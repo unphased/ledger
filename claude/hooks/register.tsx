@@ -19,8 +19,8 @@ type FileLine = Annotation & { v: number; n: number; prompt_id: string; final_id
 async function pathFor($: EngineInterface) {
   return ledgerPath(
     {
-      mip: await $.env.get('MIP_CACHE_DIR'),
-      xdg: await $.env.get('XDG_CACHE_HOME'),
+      ledgerDir: await $.env.get('LEDGER_DIR'),
+      xdgStateHome: await $.env.get('XDG_STATE_HOME'),
       home: await $.env.get('HOME'),
     },
     await $.session.id(),

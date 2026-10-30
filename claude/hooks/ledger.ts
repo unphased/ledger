@@ -237,9 +237,9 @@ export function parseLedger(text: string, rows: readonly TranscriptRow[] = []): 
   return { ...state, count: exchanges.length, lastN, threads: threadsOf(exchanges) }
 }
 
-type CacheEnv = { mip?: string; xdg?: string; home?: string }
+type LedgerEnv = { ledgerDir?: string; xdgStateHome?: string; home?: string }
 
-export function ledgerPath(env: CacheEnv, sessionId: string): string {
-  const root = env.mip || (env.xdg ? `${env.xdg}/mip` : `${env.home ?? ''}/.cache/mip`)
-  return `${root}/ledger/${sessionId}.jsonl`
+export function ledgerPath(env: LedgerEnv, sessionId: string): string {
+  const root = env.ledgerDir || (env.xdgStateHome ? `${env.xdgStateHome}/ledger` : `${env.home ?? ''}/.local/state/ledger`)
+  return `${root}/${sessionId}.jsonl`
 }
