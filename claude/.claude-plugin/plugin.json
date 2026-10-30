@@ -1,0 +1,6 @@
+{
+  "name": "ledger",
+  "version": "0.1.0",
+  "description": "Session ledger beside the chat: one line per exchange, open asks, click to scroll the transcript",
+  "types": "./types/index.d.ts"
+}
