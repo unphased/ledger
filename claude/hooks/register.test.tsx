@@ -4,7 +4,7 @@ import type { Engine } from 'claude-code/testing'
 
 import { TRANSCRIPT_FILTER, type TranscriptRow } from './ledger'
 
-const FILE = '/h/.cache/mip/ledger/s1.jsonl'
+const FILE = '/h/.local/state/ledger/s1.jsonl'
 const CONFIG = '/cfg'
 const TRANSCRIPT = `${CONFIG}/projects/-work-demo/s1.jsonl`
 const line = (o: object) => JSON.stringify({ v: 1, ...o })

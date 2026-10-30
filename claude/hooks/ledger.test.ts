@@ -141,9 +141,9 @@ test('a transcript trailer can carry title, asks, and updates', async () => {
 })
 
 test('the ledger and transcript paths follow their respective config roots', async () => {
-  expect(ledgerPath({ mip: '/m', xdg: '/x', home: '/h' }, 's')).toBe('/m/ledger/s.jsonl')
-  expect(ledgerPath({ xdg: '/x', home: '/h' }, 's')).toBe('/x/mip/ledger/s.jsonl')
-  expect(ledgerPath({ home: '/h' }, 's')).toBe('/h/.cache/mip/ledger/s.jsonl')
+  expect(ledgerPath({ ledgerDir: '/l', xdgStateHome: '/x', home: '/h' }, 's')).toBe('/l/s.jsonl')
+  expect(ledgerPath({ xdgStateHome: '/x', home: '/h' }, 's')).toBe('/x/ledger/s.jsonl')
+  expect(ledgerPath({ home: '/h' }, 's')).toBe('/h/.local/state/ledger/s.jsonl')
   expect(transcriptPath({ configDir: '/cfg' }, '/Users/a/b_c', 's')).toBe('/cfg/projects/-Users-a-b-c/s.jsonl')
   expect(transcriptPath({ home: '/h' }, '/', 's')).toBe('/h/.claude/projects/-/s.jsonl')
 })
