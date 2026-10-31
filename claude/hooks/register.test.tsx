@@ -396,13 +396,15 @@ test('InfoNotice and notification rows strip ledger trailers before rendering', 
   const trailer = '<!-- ledger {"gist":"hidden"} -->'
   let notice = ''
   let notification = ''
-  on('ui.render', { component: 'InfoNotice' }, ($, e, next) => {
+  on('ui.render', { component: 'InfoNotice' }, ($, e) => {
     notice = e.props.text
-    return next(e)
+    const { Text } = $.ui.resolve(e)
+    return <Text>{e.props.text}</Text>
   })
-  on('ui.render', { component: 'UserMessage' }, ($, e, next) => {
+  on('ui.render', { component: 'UserMessage' }, ($, e) => {
     notification = e.props.text
-    return next(e)
+    const { Text } = $.ui.resolve(e)
+    return <Text>{e.props.text}</Text>
   })
   await start($, on, {})
   const info = await $.ui.mount({

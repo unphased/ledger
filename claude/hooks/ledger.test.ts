@@ -242,8 +242,10 @@ test('backfill prompts bound exchanges and include prior thread context', async 
 test('model output parser accepts fenced JSON and extracts outer JSON from prose', async () => {
   const output = [{ n: 1, gist: 'One summary', thread: 'Topic' }]
 
-  expect(parseModelOutput('```json ' + JSON.stringify(output) + ' ```')).toEqual(output)
-  expect(parseModelOutput('Here is the result: ' + JSON.stringify(output) + ' Done.')).toEqual(output)
+  const json = JSON.stringify(output)
+  expect(parseModelOutput(['```json', json, '```'].join('\n'))).toEqual(output)
+  expect(parseModelOutput('Here is the result: ' + json + ' Done.')).toEqual(output)
+  expect(parseModelOutput('Tags for [herdr]: ' + json)).toEqual(output)
   expect(parseModelOutput('Wrapper: {"tags":[]} (end)')).toEqual({ tags: [] })
 })
 
@@ -331,6 +333,11 @@ test('tag output accepts one named tag, enumerations, and unions existing member
     { name: 'Repo A', exchanges: [1], asks: [] },
     { name: 'Repo B', exchanges: [2], asks: [] },
   ]), 'one tag per repo touched', [1, 2], [])).toHaveLength(2)
+  expect(validateTagOutput(JSON.stringify(Array.from({ length: 13 }, (_, index) => ({
+    name: `Tag ${index}`,
+    exchanges: [index + 1],
+    asks: [],
+  }))), 'one tag per item', Array.from({ length: 13 }, (_, index) => index + 1), [])).toHaveLength(12)
 })
 
 test('auto-tag candidates are untagged, oldest first, and capped at forty', async () => {
@@ -426,6 +433,7 @@ test('stripLedgerTrailer removes standalone and inline trailer spans', async () 
 Next`)).toBe(`Reply
 Next`)
   expect(stripLedgerTrailer('Away recap <!-- ledger {"gist":"hidden"} --> continues')).toBe('Away recap continues')
+  expect(stripLedgerTrailer(`  indented\n<!-- ledger {"gist":"hidden"} -->\n  still  spaced`)).toBe(`  indented\n  still  spaced`)
 })
 
 test('tag scopes are control-free, at most 64 code units, and colors are stable', async () => {

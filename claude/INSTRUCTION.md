@@ -1,5 +1,6 @@
 ## Session ledger
 End every final reply to the user with one hidden line, exactly this shape, on its own line:
+- Append this trailer only to replies to the user's messages, never to Claude Code's recaps or summaries.
 <!-- ledger {"gist":"…","thread":"…","asks":[{"id":"…","text":"…"}],"updates":[{"id":"…","status":"…"}],"title":"…"} -->
 - gist: at most 12 words: what this exchange did or answered.
 - thread: a short topic label; reuse the previous label while the topic continues.

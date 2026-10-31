@@ -36,7 +36,7 @@ export type TranscriptRow = {
 
 export type BackfillInput = { n: number; prompt: string; finalText: string }
 export type BackfillAnnotation = { n: number; gist: string; thread: string }
-export type TagExchange = { n: number; label: string }
+export type TagExchange = { n: number; label: string; thread?: string }
 export type TagAsk = { id: string; text: string }
 export type AutoTagAsk = TagAsk & { n: number; status?: string }
 export type AutoTagItem = { kind: 'exchange'; n: number; label: string } | { kind: 'ask'; id: string; text: string; n: number; status?: string }
@@ -44,7 +44,14 @@ export type SemanticTag = { name: string; axis: string; exchanges: number[]; ask
 export type TagDocument = { tags: SemanticTag[]; auto: boolean }
 
 const MAX_TAG_NAME_LENGTH = 32
-const TAG_COLORS = ['cyan', 'green', 'yellow', 'magenta', 'blue', 'red'] as const
+const TAG_COLORS = [
+  { fg: '#89dceb', bg: '#1e3a40' },
+  { fg: '#a6e3a1', bg: '#21362a' },
+  { fg: '#f9e2af', bg: '#3d3624' },
+  { fg: '#cba6f7', bg: '#33294a' },
+  { fg: '#89b4fa', bg: '#1f2d47' },
+  { fg: '#f38ba8', bg: '#45242e' },
+] as const
 
 function cleanTagName(name: string) {
   return clipChars(name.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').trim(), MAX_TAG_NAME_LENGTH)
@@ -136,9 +143,16 @@ export function parseFilteredRows(text: string): TranscriptRow[] {
 }
 
 export function stripLedgerTrailer(text: string) {
-  const lines = text.split('\n')
-  const visible = lines.filter(line => !/^\s*<!-- ledger .* -->\s*$/.test(line))
-  return visible.length === lines.length ? text : visible.join('\n')
+  if (!text.includes('<!-- ledger ')) return text
+  const visible = text.split('\n').flatMap(line => {
+    if (/^\s*<!-- ledger .* -->\s*$/.test(line)) return []
+    return [line.replace(/[ \t]*<!-- ledger .*? -->[ \t]*/g, (trailer, offset) => {
+      const hasTextBefore = offset > 0
+      const hasTextAfter = offset + trailer.length < line.length
+      return hasTextBefore && hasTextAfter && /[ \t]/.test(trailer) ? ' ' : ''
+    })]
+  })
+  return visible.join('\n')
 }
 
 export function buildBackfillPrompt(exchanges: readonly BackfillInput[], previousThread: string) {
@@ -146,10 +160,61 @@ export function buildBackfillPrompt(exchanges: readonly BackfillInput[], previou
   return `Summarize each conversation exchange. For each, write a gist of at most 12 words and a short thread topic label; reuse the previous thread label while the topic continues. Return only a strict JSON array of objects with exactly n, gist, and thread.\nPrevious thread label: ${previousThread || '(none)'}\nExchanges: ${JSON.stringify(input)}`
 }
 
+export function parseModelOutput(text: string): unknown {
+  let source = text.trim()
+  const fence = source.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i)
+  if (fence) source = fence[1]!.trim()
+  try {
+    return JSON.parse(source)
+  } catch {
+    // Find a complete JSON value inside surrounding prose.
+  }
+
+  const nextOpening = (from: number) => {
+    const arrayStart = source.indexOf('[', from)
+    const objectStart = source.indexOf('{', from)
+    return arrayStart < 0 ? objectStart : objectStart < 0 ? arrayStart : Math.min(arrayStart, objectStart)
+  }
+  let start = nextOpening(0)
+  while (start >= 0) {
+    const stack: string[] = []
+    let inString = false
+    let escaped = false
+    let end = -1
+    for (let i = start; i < source.length; i++) {
+      const character = source[i]!
+      if (inString) {
+        if (escaped) escaped = false
+        else if (character === '\\') escaped = true
+        else if (character === '"') inString = false
+      } else if (character === '"') inString = true
+      else if (character === '[' || character === '{') stack.push(character)
+      else if (character === ']' || character === '}') {
+        const opening = stack.pop()
+        if ((character === ']' && opening !== '[') || (character === '}' && opening !== '{')) break
+        if (stack.length === 0) {
+          end = i
+          break
+        }
+      }
+    }
+    if (end >= 0) {
+      try {
+        return JSON.parse(source.slice(start, end + 1))
+      } catch {
+        start = nextOpening(end + 1)
+        continue
+      }
+    }
+    start = nextOpening(start + 1)
+  }
+  return JSON.parse(source)
+}
+
 export function validateBackfillOutput(text: string, batchNs: readonly number[]): BackfillAnnotation[] {
   let value: unknown
   try {
-    value = JSON.parse(text)
+    value = parseModelOutput(text)
   } catch {
     return []
   }
@@ -172,35 +237,50 @@ export function validateBackfillOutput(text: string, batchNs: readonly number[])
   return annotations
 }
 
-export function buildTagPrompt(axis: string, exchanges: readonly TagExchange[], open: readonly TagAsk[], closed: readonly TagAsk[]) {
-  return `Group these ledger items by semantic tags fitting this axis: ${axis.trim()}. Return only strict JSON: an array of 2–6 objects, each with exactly name, exchanges, and asks. Names must be short; exchanges contains exchange numbers and asks contains ask ids. Tags are many-to-many: an item may belong to several tags or none. Do not invent item ids or numbers.\nItems: ${JSON.stringify({ exchanges, openAsks: open, closedAsks: closed })}`
+export function buildTagPrompt(
+  request: string,
+  existingTags: readonly SemanticTag[],
+  exchanges: readonly TagExchange[],
+  open: readonly TagAsk[],
+  closed: readonly TagAsk[],
+) {
+  const items = {
+    exchanges: exchanges.map(({ n, label, thread }) => ({ n, gist: label, ...(thread ? { thread } : {}) })),
+    openAsks: open,
+    closedAsks: closed,
+  }
+  return `You maintain topic tags over a work-session ledger. The user wrote a free-form instruction about which tags to introduce. Follow it literally. It may name tags exactly ("call it bugs"), describe one theme ("anything about herdr"), a contrast ("build vs plan"), a dimension to enumerate ("one tag per repo touched"), criteria, or refer to existing tags ("add the worktree work to cleanup").\n- Names: use the user's own names verbatim when given; otherwise 1–3 words. Reuse an existing tag name exactly when the instruction refers to it or means the same concept.\n- Count: as many tags as the instruction implies — often one; at most 12.\n- Membership: include an item only when its text clearly matches the tag; items may be in several tags or none; never pad to cover everything.\nReturn only JSON: [{"name":"...","exchanges":[1],"asks":["id"]}], using only the numbers and ids below.\nInstruction: ${request.trim()}\nExisting tags: ${JSON.stringify(existingTags.map(tag => tag.name))}\nItems: ${JSON.stringify(items)}`
 }
 
 export function validateTagOutput(
   text: string,
-  axis: string,
+  request: string,
   exchangeNs: readonly number[],
   askIds: readonly string[],
+  existingTags: readonly SemanticTag[] = [],
 ): SemanticTag[] {
   let value: unknown
   try {
-    value = JSON.parse(text)
+    value = parseModelOutput(text)
   } catch {
     return []
   }
   if (!Array.isArray(value)) return []
   const allowedNs = new Set(exchangeNs)
   const allowedAsks = new Set(askIds)
+  const existingByName = new Map(existingTags.map(tag => [tag.name.toLowerCase(), tag]))
   const seenNames = new Set<string>()
   const tags: SemanticTag[] = []
   for (const item of value) {
-    if (tags.length >= 6) break
+    if (tags.length >= 12) break
     if (typeof item !== 'object' || item === null || Array.isArray(item)) continue
     const row = item as Record<string, unknown>
     if (Object.keys(row).some(key => key !== 'name' && key !== 'exchanges' && key !== 'asks')) continue
     if (typeof row.name !== 'string' || !Array.isArray(row.exchanges) || !Array.isArray(row.asks)) continue
     const name = cleanTagName(row.name)
-    const normalized = name.toLowerCase()
+    const known = existingByName.get(name.toLowerCase())
+    const canonicalName = known?.name ?? name
+    const normalized = canonicalName.toLowerCase()
     if (!name || seenNames.has(normalized)) continue
     const exchanges = [...new Set(row.exchanges.filter((n): n is number =>
       typeof n === 'number' && Number.isSafeInteger(n) && allowedNs.has(n),
@@ -210,7 +290,7 @@ export function validateTagOutput(
     ))]
     if (exchanges.length === 0 && asks.length === 0) continue
     seenNames.add(normalized)
-    tags.push({ name, axis, exchanges, asks })
+    tags.push({ name: canonicalName, axis: known?.axis ?? request, exchanges, asks })
   }
   return tags
 }
@@ -246,13 +326,20 @@ export function parseTagDocument(text: string, exchangeNs: readonly number[], as
   return { tags, auto: document.auto === true }
 }
 
-/** Incoming tags replace matching names while tags from other axes stay in place. */
+/** Incoming members union into matching tags while preserving their name, axis, and color identity. */
 export function mergeTags(existing: readonly SemanticTag[], incoming: readonly SemanticTag[]): SemanticTag[] {
   const merged = [...existing]
   for (const tag of incoming) {
     const index = merged.findIndex(current => current.name.toLowerCase() === tag.name.toLowerCase())
     if (index < 0) merged.push(tag)
-    else merged[index] = tag
+    else {
+      const current = merged[index]!
+      merged[index] = {
+        ...current,
+        exchanges: [...new Set([...current.exchanges, ...tag.exchanges])],
+        asks: [...new Set([...current.asks, ...tag.asks])],
+      }
+    }
   }
   return merged
 }
@@ -284,7 +371,7 @@ export function validateAutoTagOutput(
 ): SemanticTag[] {
   let value: unknown
   try {
-    value = JSON.parse(text)
+    value = parseModelOutput(text)
   } catch {
     return []
   }

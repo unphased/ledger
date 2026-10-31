@@ -181,7 +181,12 @@ async function tagAxis($: EngineInterface, rawAxis: string) {
       model: 'haiku',
       prompt: buildTagPrompt(
         axis,
-        exchanges.map(exchange => ({ n: exchange.n, label: exchange.pending ? exchange.promptText ?? '' : exchange.gist })),
+        currentTags,
+        exchanges.map(exchange => ({
+          n: exchange.n,
+          label: exchange.pending ? exchange.promptText ?? '' : exchange.gist,
+          thread: exchange.thread,
+        })),
         open,
         closed,
       ),
@@ -194,14 +199,20 @@ async function tagAxis($: EngineInterface, rawAxis: string) {
     if (!live) throw new Error('No ledger available after tagging response')
     const liveExchanges = live.threads.flatMap(thread => thread.exchanges)
     const liveAsks = [...live.open, ...live.closed]
-    const incoming = validateTagOutput(result.text, axis, liveExchanges.map(exchange => exchange.n), liveAsks.map(ask => ask.id))
-    if (incoming.length === 0) throw new Error('No valid tags in response')
     const { tags: path } = await pathsFor($)
     const existing = parseTagDocument(
       await readFile($, path),
       liveExchanges.map(exchange => exchange.n),
       liveAsks.map(ask => ask.id),
     )
+    const incoming = validateTagOutput(
+      result.text,
+      axis,
+      liveExchanges.map(exchange => exchange.n),
+      liveAsks.map(ask => ask.id),
+      existing.tags,
+    )
+    if (incoming.length === 0) throw new Error('No valid tags in response')
     await $.fs.write(path, JSON.stringify({ tags: mergeTags(existing.tags, incoming), auto: existing.auto }))
     await load($)
   } catch (error) {
@@ -319,7 +330,7 @@ async function toggleAutoTag($: EngineInterface) {
 }
 
 const clip = (text: string, width: number) =>
-  text.length <= width ? text : `${text.slice(0, Math.max(0, width - 1))}…`
+  width <= 0 ? '' : text.length <= width ? text : `${text.slice(0, width - 1)}…`
 
 const span = (thread: Thread) => {
   const first = thread.exchanges[0]!.n
@@ -338,6 +349,17 @@ const isOpen = (l: Ledger, thread: Thread, flipped: number[]) =>
 async function reveal($: EngineInterface, n: number, messageId: string) {
   const moved = await $.ui.scroll({ to: { requestId: messageId } })
   if (moved.deny) $.ui.toast(`#${n} is not in the transcript (${moved.deny})`)
+}
+
+const CLOSED_STATUS_GLYPHS: Record<string, string> = {
+  done: '✓',
+  answered: '↩',
+  declined: '✗',
+  superseded: '⤳',
+}
+
+export function closedAskStatusGlyph(status: string) {
+  return Object.hasOwn(CLOSED_STATUS_GLYPHS, status) ? CLOSED_STATUS_GLYPHS[status]! : status[0] ?? '?'
 }
 
 export function closedAskRevealTargets(ask: ClosedAsk) {
@@ -501,6 +523,16 @@ export const register: Register = on => {
     return text === e.props.text ? next(e) : next({ ...e, props: { ...e.props, text } })
   })
 
+  on('ui.render', { component: 'InfoNotice' }, ($, e, next) => {
+    const text = stripLedgerTrailer(e.props.text)
+    return text === e.props.text ? next(e) : next({ ...e, props: { ...e.props, text } })
+  })
+
+  on('ui.render', { component: 'UserMessage' }, ($, e, next) => {
+    const text = stripLedgerTrailer(e.props.text)
+    return text === e.props.text ? next(e) : next({ ...e, props: { ...e.props, text } })
+  })
+
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const l = currentLedger
     if (e.props.hasSurvey || !l) return next(e)
@@ -521,11 +553,11 @@ export const register: Register = on => {
       <Box flexDirection="column">
         {row}
         {currentTags.length > 0 && (
-          <Box flexDirection="row" flexWrap="wrap">
+          <Box flexDirection="row" flexWrap="wrap" columnGap={2}>
             {currentTags.map(tag => (
-              <Box key={`tag-chip:${encodeURIComponent(tag.name)}`} hover={{ scope: tagScope(tag.name), backgroundColor: tagColor(tag.name) }}>
-                <Text color={tagColor(tag.name)}>{tag.name}</Text>
-                <Button key={`tag-remove:${encodeURIComponent(tag.name)}`} label="×" plain onPress={() => void removeTag($, tag.name)} />
+              <Box key={`tag-chip:${encodeURIComponent(tag.name)}`} hover={{ scope: tagScope(tag.name), backgroundColor: tagColor(tag.name).bg }}>
+                <Text color={tagColor(tag.name).fg}>{tag.name}</Text>
+                <Button key={`tag-remove:${encodeURIComponent(tag.name)}`} label=" ×" plain onPress={() => void removeTag($, tag.name)} />
               </Box>
             ))}
           </Box>
@@ -546,9 +578,14 @@ export const register: Register = on => {
     const closedOpen = flipped.includes(0)
     const closedCols = {
       raised: Math.max(0, ...l.closed.map(ask => `${ask.n}`.length)),
-      status: Math.max(0, ...l.closed.map(ask => ask.status.length)),
       closed: Math.max(0, ...l.closed.map(ask => `${ask.closedN}`.length)),
     }
+    const knownStatuses = Object.keys(CLOSED_STATUS_GLYPHS)
+    const statuses = [...new Set(l.closed.map(ask => ask.status))]
+    const legendStatuses = [
+      ...knownStatuses.filter(status => statuses.includes(status)),
+      ...statuses.filter(status => !Object.hasOwn(CLOSED_STATUS_GLYPHS, status)),
+    ]
     const width = e.props.bodyColumns
     const pendingCount = l.threads.flatMap(thread => thread.exchanges).filter(exchange => exchange.pending).length
     const threadCount = `${l.threads.length} ${l.threads.length === 1 ? 'thread' : 'threads'}`
@@ -561,7 +598,7 @@ export const register: Register = on => {
         content = (
           <Box
             key={`tag-member:${encodeURIComponent(tag.name)}:${kind}:${encodeURIComponent(id)}`}
-            hover={{ scope: tagScope(tag.name), backgroundColor: tagColor(tag.name) }}
+            hover={{ scope: tagScope(tag.name), backgroundColor: tagColor(tag.name).bg }}
           >
             {content}
           </Box>
@@ -593,16 +630,21 @@ export const register: Register = on => {
           return tagged(item, 'ask', ask.id, tag => tag.asks.includes(ask.id))
         })}
         {l.closed.length > 0 && <Text> </Text>}
-        {l.closed.length > 0 && row(
-          'closed-section-toggle',
-          `${closedOpen ? '▾' : '▸'} Closed (${l.closed.length})`,
-          () => void update($, toggled, list =>
-            list.includes(0) ? list.filter(n => n !== 0) : [...list, 0],
-          ),
+        {l.closed.length > 0 && (
+          <Box flexDirection="row">
+            {row(
+              'closed-section-toggle',
+              `${closedOpen ? '▾' : '▸'} Closed (${l.closed.length})`,
+              () => void update($, toggled, list =>
+                list.includes(0) ? list.filter(n => n !== 0) : [...list, 0],
+              ),
+            )}
+            <Text dimColor>{` · ${legendStatuses.map(status => `${closedAskStatusGlyph(status)} ${status}`).join(' ')}`}</Text>
+          </Box>
         )}
         {closedOpen && l.closed.map(ask => {
           const targets = closedAskRevealTargets(ask)
-          const prefix = closedCols.raised + closedCols.status + closedCols.closed + 3
+          const prefix = closedCols.raised + closedCols.closed + 4
           const item = (
             <Box key={`closed:${ask.id}`} flexDirection="row">
               <Button
@@ -612,7 +654,7 @@ export const register: Register = on => {
                 dimColor
                 onPress={() => void reveal($, targets.raised.n, targets.raised.promptId)}
               />
-              <Text dimColor>{` ${ask.status.padEnd(closedCols.status)} `}</Text>
+              <Text dimColor>{` ${closedAskStatusGlyph(ask.status)} `}</Text>
               <Button
                 key={`closed:${ask.id}:closed`}
                 plain
@@ -623,7 +665,7 @@ export const register: Register = on => {
               <Button
                 key={`closed:${ask.id}:text`}
                 plain
-                label={` ${clip(ask.text, Math.max(1, width - prefix))}`}
+                label={clip(` ${ask.text}`, Math.max(0, width - prefix))}
                 dimColor
                 onPress={() => void reveal($, targets.closed.n, targets.closed.promptId)}
               />
