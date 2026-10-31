@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { buildAutoTagPrompt, buildBackfillPrompt, buildTagPrompt, ledgerPath, mergeAutoTags, parseFilteredRows, parseLedger, parseTranscriptRows, selectUntaggedItems, tagsPath, transcriptPath, validateAutoTagOutput, validateBackfillOutput, validateTagOutput } from './ledger'
+import { buildAutoTagPrompt, buildBackfillPrompt, buildTagPrompt, ledgerPath, mergeAutoTags, parseFilteredRows, parseLedger, parseTranscriptRows, selectUntaggedItems, tagsPath, transcriptPath, tagColor, tagScope, validateAutoTagOutput, validateBackfillOutput, validateTagOutput } from './ledger'
 
 const line = (o: object) => JSON.stringify({ v: 1, ...o })
 const row = (uuid: string, kind: 'prompt' | 'assistant', text: string) => ({ uuid, kind, text })
@@ -355,6 +355,15 @@ test('auto-tag merge adds memberships without replacing existing axes or exceedi
   ])
   const full = Array.from({ length: 12 }, (_, index) => ({ name: `Tag${index}`, axis: 'work', exchanges: [], asks: [] }))
   expect(mergeAutoTags(full, [{ name: 'Extra', axis: 'auto', exchanges: [1], asks: [] }])).toHaveLength(12)
+})
+
+test('tag scopes are control-free, at most 64 code units, and colors are stable', async () => {
+  const scope = tagScope(`control\n${'😀'.repeat(40)}`)
+
+  expect(scope.startsWith('tag:')).toBe(true)
+  expect(scope.length).toBeLessThanOrEqual(64)
+  expect(scope).not.toMatch(/[\u0000-\u001f\u007f-\u009f]/)
+  expect(tagColor('Build')).toBe(tagColor('Build'))
 })
 
 test('tag data is stored beside the ledger file', async () => {

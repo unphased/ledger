@@ -201,22 +201,44 @@ test('auto toggle persists and runs once immediately even below the turn thresho
   await pane.unmount()
 })
 
-test('turn.complete auto-tags five or more untagged items in one Haiku call', async ($, on) => {
+test('turn.complete auto-tags five untagged exchanges and asks in one Haiku call', async ($, on) => {
   const files: Record<string, string> = {
+    [FILE]: line({ n: 1, prompt_id: 'p1', gist: 'First topic', asks: [{ id: 'todo', text: 'Add tests' }] }),
     [TAG_FILE]: JSON.stringify({ auto: true, tags: [] }),
   }
+  const rows: TranscriptRow[] = Array.from({ length: 4 }, (_, index) => ({
+    uuid: `p${index + 1}`,
+    kind: 'prompt',
+    text: `Prompt ${index + 1}`,
+  }))
   const started = await start($, on, files, {
-    modelResponse: () => ({ text: '[{"name":"Topic","exchanges":[1,2,3],"asks":[]}]' }),
+    rows,
+    modelResponse: () => ({ text: '[{"name":"Topic","exchanges":[1,2,3],"asks":["todo"]}]' }),
   })
 
   await $.turn.complete({ answer: 'Finished', isAborted: false, reason: 'answer', turnId: 'auto-turn', durationMs: 1 } as never)
 
   expect(started.modelCalls).toHaveLength(1)
   expect(started.modelCalls[0]!.model).toBe('haiku')
-  expect(started.modelCalls[0]!.prompt).toContain('Prompt 1')
+  expect(started.modelCalls[0]!.prompt).toContain('Prompt 2')
   expect(JSON.parse(files[TAG_FILE]!).tags).toEqual([
-    { name: 'Topic', axis: 'auto', exchanges: [1, 2, 3], asks: [] },
+    { name: 'Topic', axis: 'auto', exchanges: [1, 2, 3], asks: ['todo'] },
   ])
+})
+
+test('turn.complete waits for five untagged exchanges and asks before automatic tagging', async ($, on) => {
+  const files: Record<string, string> = { [TAG_FILE]: JSON.stringify({ auto: true, tags: [] }) }
+  const rows: TranscriptRow[] = Array.from({ length: 4 }, (_, index) => ({
+    uuid: `p${index + 1}`,
+    kind: 'prompt',
+    text: `Prompt ${index + 1}`,
+  }))
+  const started = await start($, on, files, { rows })
+
+  await $.turn.complete({ answer: 'Finished', isAborted: false, reason: 'answer', turnId: 'small-turn', durationMs: 1 } as never)
+
+  expect(started.modelCalls).toHaveLength(0)
+  expect(started.writes).toEqual([])
 })
 
 test('exchange and ask member rows carry one hover scope per matching tag', async ($, on) => {
