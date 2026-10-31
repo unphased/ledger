@@ -39,8 +39,10 @@ export type OpenAsk = {
   text: string
   /** The exchange that raised it. */
   n: number
+  /** The last exchange that raised or repointed it; idle counts from here. */
+  touched: number
   promptId: string
-  /** Open for DROPPED_AFTER exchanges or more. */
+  /** Untouched for DROPPED_AFTER exchanges or more. */
   isDropped: boolean
 }
 

@@ -364,7 +364,7 @@ export const register: Register = on => {
         {l.open.map(ask =>
           row(
             `ask:${ask.id}`,
-            `${ask.isDropped ? '◌' : '○'} #${ask.n} ${ask.text}${ask.isDropped ? ` · idle ${l.lastN - ask.n}` : ''}`,
+            `${ask.isDropped ? '◌' : '○'} #${ask.n} ${ask.text}${ask.isDropped ? ` · idle ${l.lastN - ask.touched}` : ''}`,
             () => void reveal($, ask.n, ask.promptId),
             ask.isDropped,
           ),

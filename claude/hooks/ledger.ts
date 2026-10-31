@@ -255,20 +255,20 @@ function replay(exchanges: Exchange[], lastN: number): Pick<Ledger, 'open' | 'ti
   for (const exchange of exchanges) {
     const annotation = exchange.annotation
     for (const ask of annotation?.asks ?? []) {
-      open.set(ask.id, { id: ask.id, text: ask.text, n: exchange.n, promptId: exchange.promptId })
+      open.set(ask.id, { id: ask.id, text: ask.text, n: exchange.n, touched: exchange.n, promptId: exchange.promptId })
     }
     for (const update of annotation?.updates ?? []) {
       if (update.status && SETTLED.has(update.status)) open.delete(update.id)
       else if (update.text) {
         const ask = open.get(update.id)
-        if (ask) open.set(update.id, { ...ask, text: update.text })
+        if (ask) open.set(update.id, { ...ask, text: update.text, touched: exchange.n })
       }
     }
     if (annotation?.title) title = annotation.title
   }
   return {
     title,
-    open: [...open.values()].map(ask => ({ ...ask, isDropped: lastN - ask.n >= DROPPED_AFTER })),
+    open: [...open.values()].map(ask => ({ ...ask, isDropped: lastN - ask.touched >= DROPPED_AFTER })),
   }
 }
 
