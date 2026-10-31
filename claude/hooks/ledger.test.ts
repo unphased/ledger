@@ -198,6 +198,22 @@ test('settled asks retain their raised and closing exchange details, newest firs
   ])
 })
 
+test('closed asks tied by closing exchange sort by most recently raised first', async () => {
+  const ledger = parseLedger('', [
+    row('p1', 'prompt', 'Raise older ask'),
+    row('a1', 'assistant', '<!-- ledger {"asks":[{"id":"older","text":"Older ask"}]} -->'),
+    row('p2', 'prompt', 'Raise newer ask'),
+    row('a2', 'assistant', '<!-- ledger {"asks":[{"id":"newer","text":"Newer ask"}]} -->'),
+    row('p3', 'prompt', 'Close both asks'),
+    row('a3', 'assistant', '<!-- ledger {"updates":[{"id":"older","status":"done"},{"id":"newer","status":"answered"}]} -->'),
+  ])
+
+  expect(ledger.closed.map(ask => [ask.id, ask.n, ask.closedN])).toEqual([
+    ['newer', 2, 3],
+    ['older', 1, 3],
+  ])
+})
+
 test('closed asks are retained only for the last 100 exchanges', async () => {
   const lines = [
     line({ prompt_id: 'p1', asks: [{ id: 'old', text: 'Old ask' }] }),

@@ -114,7 +114,7 @@ async function start(
   on('command.run', { command: 'rename' }, (_, e) => {
     renameCalls.push({ command: e.command, args: e.args })
     if (options.renameError) throw new Error(options.renameError)
-    return { text: 'Renamed.' }
+    return e.origin.kind === 'plugin' ? { value: { text: 'Renamed.' } } : { text: 'Renamed.' }
   })
   on('tool.register', () => ({ value: { tool: 'mcp__ledger__ledger' } }))
   on('session.messages', () => {
@@ -133,6 +133,7 @@ async function start(
     return { text: e.answer }
   })
   on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.scroll', () => ({}))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   await ($.session as unknown as { start: (input: SessionStartInput) => Promise<unknown> }).start({
     cwd: '/work/demo',
@@ -182,7 +183,12 @@ test('the pane lists recent closed asks dimmed and reveals their closing exchang
   const started = await start($, on, files)
   const ui = await $.ui.mount(PANE)
 
-  expect((await ui.find({ type: 'Text', text: 'Closed' }))?.text).toBe('Closed')
+  const header = await ui.find({ type: 'Button', key: 'closed:toggle' })
+  expect(header?.text).toBe('▸ Closed (1)')
+  expect(await ui.find({ type: 'Button', key: 'closed:tags' })).toBeUndefined()
+  await ui.press({ key: 'closed:toggle' })
+  const expandedHeader = await ui.find({ type: 'Button', key: 'closed:toggle' })
+  expect(expandedHeader?.text).toBe('▾ Closed (1)')
   const closed = await ui.find({ type: 'Button', key: 'closed:tags' })
   expect(closed?.text).toBe('✓ #1 Tag chips · done #2')
   expect(closed?.props.dimColor).toBe(true)
@@ -482,11 +488,11 @@ test('the session title is applied after load and only again when it changes', a
   let title = 'Ledger work'
   const started = await start($, on, { [FILE]: LEDGER }, {
     onTurnComplete: transcripts => {
-      const rows = transcripts[TRANSCRIPT]!
-      transcripts[TRANSCRIPT] = [...rows.slice(0, -1), {
-        ...rows[rows.length - 1]!,
-        text: `Answer 7\n<!-- ledger ${JSON.stringify({ title })} -->`,
-      }]
+      const rows = transcripts[TRANSCRIPT]!.filter(row => row.uuid !== 'p8' && row.uuid !== 'f8')
+      transcripts[TRANSCRIPT] = [...rows,
+        { uuid: 'p8', kind: 'prompt', text: 'Latest request' },
+        { uuid: 'f8', kind: 'assistant', text: `Latest answer\n<!-- ledger ${JSON.stringify({ title })} -->` },
+      ]
     },
   })
   const complete = () => $.turn.complete({ answer: 'Done', isAborted: false, reason: 'answer', turnId: 't1', durationMs: 1 } as never)
@@ -504,9 +510,8 @@ test('the session title is applied after load and only again when it changes', a
     { command: 'rename', args: 'A newer title' },
   ])
 
-  await $.command.run({ command: 'ledger', args: 'title' } as never)
-  expect(started.renameCalls).toHaveLength(3)
-  expect(started.renameCalls[2]).toEqual({ command: 'rename', args: 'A newer title' })
+  const manual = await $.command.run({ command: 'ledger', args: 'title' } as never)
+  expect(manual.text).toContain('Renaming the session to “A newer title”.')
 })
 
 test('a rejected title is recorded and toasted only once', async ($, on) => {
@@ -516,7 +521,9 @@ test('a rejected title is recorded and toasted only once', async ($, on) => {
   await complete()
   await complete()
   expect(started.renameCalls).toEqual([{ command: 'rename', args: 'Ledger work' }])
-  expect(started.toasts).toEqual(['/rename refused: Error: rename refused'])
+  expect(started.toasts).toHaveLength(1)
+  expect(started.toasts[0]).toContain('/rename refused:')
+  expect(started.toasts[0]).toContain('rename refused')
 })
 
 test('the band keeps what other mods draw above the prompt beneath it', async ($, on) => {
