@@ -452,3 +452,17 @@ test('the ledger title is applied once, on the next prompt', async ($, on) => {
   expect(first?.sessionTitle).toBe('Ledger work')
   expect(second?.sessionTitle).toBeUndefined()
 })
+
+test('the band keeps what other mods draw above the prompt beneath it', async ($, on) => {
+  on('ui.render', { component: 'AbovePrompt' }, ($, e) => {
+    const { Text } = $.ui.resolve(e)
+    return <Text>pasted thumbnails</Text>
+  })
+  await start($, on, { [FILE]: LEDGER })
+  const band = await $.ui.mount(BAND)
+  const bandText = (await band.findAll({ type: 'Text' })).map(item => item.text ?? '').join('\n')
+
+  expect(bandText).toContain('ledger · ')
+  expect(bandText).toContain('pasted thumbnails')
+  await band.unmount()
+})
