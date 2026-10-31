@@ -14,7 +14,7 @@ def ignored_prompt: startswith("<task-notification>") or startswith("<system-rem
 if .type == "user" and (.uuid | type) == "string" and .message.role == "user" and
    ((.isMeta // false) | not) and ((.isCompactSummary // false) | not) and ((.isSidechain // false) | not) and
    (((.message.content | type) == "string") or has_text or has_attachment) and (has_tool_result | not)
-then body as $text | if ($text | gsub("^\\s+|\\s+$"; "")) == "" then {uuid, kind: "prompt", text: "[attachment]"} elif ($text | ignored_prompt) then empty else {uuid, kind: "prompt", text: $text[0:300]} end
+then body as $text | if ($text | test("\\\\S") | not) then {uuid, kind: "prompt", text: "[attachment]"} elif ($text | ignored_prompt) then empty else {uuid, kind: "prompt", text: $text[0:300]} end
 elif .type == "assistant" and (.uuid | type) == "string" and .message.role == "assistant" and ((.isSidechain // false) | not) and has_text
 then {uuid, kind: "assistant", text: (text_blocks[-1500:])}
 else empty end
