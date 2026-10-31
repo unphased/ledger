@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { buildBackfillPrompt, buildTagPrompt, ledgerPath, parseFilteredRows, parseLedger, parseTranscriptRows, tagsPath, transcriptPath, validateBackfillOutput, validateTagOutput } from './ledger'
+import { buildAutoTagPrompt, buildBackfillPrompt, buildTagPrompt, ledgerPath, mergeAutoTags, parseFilteredRows, parseLedger, parseTranscriptRows, selectUntaggedItems, tagsPath, transcriptPath, validateAutoTagOutput, validateBackfillOutput, validateTagOutput } from './ledger'
 
 const line = (o: object) => JSON.stringify({ v: 1, ...o })
 const row = (uuid: string, kind: 'prompt' | 'assistant', text: string) => ({ uuid, kind, text })
@@ -287,6 +287,74 @@ test('tag output drops invalid members, empty and duplicate tags, and caps names
     { name: 'P'.repeat(32), axis: 'build vs plan', exchanges: [2], asks: ['closed'] },
   ])
   expect(validateTagOutput('not JSON', 'axis', [1], [])).toEqual([])
+})
+
+test('auto-tag candidates are untagged, oldest first, and capped at forty', async () => {
+  const exchanges = Array.from({ length: 45 }, (_, index) => ({ n: index + 1, label: `Exchange ${index + 1}` }))
+  const candidates = selectUntaggedItems(exchanges, [
+    { id: 'open', text: 'Open ask', n: 2 },
+    { id: 'closed', text: 'Closed ask', n: 46, status: 'done' },
+  ], [{ name: 'Existing', axis: 'work', exchanges: [1], asks: ['open'] }])
+
+  expect(candidates).toHaveLength(40)
+  expect(candidates[0]).toEqual({ kind: 'exchange', n: 2, label: 'Exchange 2' })
+  expect(candidates[38]).toEqual({ kind: 'exchange', n: 40, label: 'Exchange 40' })
+  expect(candidates[39]).toEqual({ kind: 'exchange', n: 41, label: 'Exchange 41' })
+})
+
+test('auto-tag prompt includes existing names and axes and limits new labels', async () => {
+  const prompt = buildAutoTagPrompt(
+    [{ name: 'Build', axis: 'work', exchanges: [1], asks: [] }],
+    [{ kind: 'ask', id: 'todo', text: 'Add tests', n: 2 }],
+  )
+
+  expect(prompt).toContain('Build')
+  expect(prompt).toContain('work')
+  expect(prompt).toContain('Add tests')
+  expect(prompt).toContain('at most 3 new')
+  expect(prompt).toContain('12 total')
+  expect(prompt).toContain('healthy spread')
+  expect(prompt).toContain('strict JSON')
+})
+
+test('auto-tag output reuses existing names verbatim and caps new tags and members', async () => {
+  const existing = [{ name: 'Build', axis: 'work', exchanges: [1], asks: ['old'] }]
+  const output = JSON.stringify([
+    { name: 'Build', exchanges: [2, 99], asks: ['new', 'unknown'] },
+    { name: 'build', exchanges: [3], asks: [] },
+    { name: 'New', exchanges: [3], asks: [] },
+    { name: 'Empty', exchanges: [99], asks: [] },
+    { name: 'Extra', exchanges: [4], asks: [], axis: 'wrong shape' },
+  ])
+
+  expect(validateAutoTagOutput(output, existing, [2, 3, 4], ['new'])).toEqual([
+    { name: 'Build', axis: 'work', exchanges: [2], asks: ['new'] },
+    { name: 'New', axis: 'auto', exchanges: [3], asks: [] },
+  ])
+  const eleven = Array.from({ length: 11 }, (_, index) => ({ name: `Tag${index}`, axis: 'work', exchanges: [], asks: [] }))
+  expect(validateAutoTagOutput(JSON.stringify([
+    { name: 'NewA', exchanges: [1], asks: [] },
+    { name: 'NewB', exchanges: [2], asks: [] },
+  ]), eleven, [1, 2], [])).toHaveLength(1)
+})
+
+test('auto-tag merge adds memberships without replacing existing axes or exceeding twelve tags', async () => {
+  const existing = [
+    { name: 'Build', axis: 'work', exchanges: [1], asks: ['a'] },
+    { name: 'Plan', axis: 'phase', exchanges: [4], asks: [] },
+  ]
+  const merged = mergeAutoTags(existing, [
+    { name: 'Build', axis: 'ignored', exchanges: [2, 1], asks: ['a', 'b'] },
+    { name: 'Auto', axis: 'auto', exchanges: [3], asks: [] },
+  ])
+
+  expect(merged).toEqual([
+    { name: 'Build', axis: 'work', exchanges: [1, 2], asks: ['a', 'b'] },
+    { name: 'Plan', axis: 'phase', exchanges: [4], asks: [] },
+    { name: 'Auto', axis: 'auto', exchanges: [3], asks: [] },
+  ])
+  const full = Array.from({ length: 12 }, (_, index) => ({ name: `Tag${index}`, axis: 'work', exchanges: [], asks: [] }))
+  expect(mergeAutoTags(full, [{ name: 'Extra', axis: 'auto', exchanges: [1], asks: [] }])).toHaveLength(12)
 })
 
 test('tag data is stored beside the ledger file', async () => {

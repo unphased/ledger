@@ -180,6 +180,45 @@ test('tag axis input calls Haiku, writes tags, and draws band chips with removal
   await pane.unmount()
 })
 
+test('auto toggle persists and runs once immediately even below the turn threshold', async ($, on) => {
+  const files: Record<string, string> = {}
+  const started = await start($, on, files, {
+    rows: [{ uuid: 'p1', kind: 'prompt', text: 'One request' }],
+    modelResponse: () => ({ text: '[{"name":"Small","exchanges":[1],"asks":[]}]' }),
+  })
+  const pane = await $.ui.mount(PANE)
+
+  expect((await pane.find({ type: 'Button', key: 'tag-auto' }))?.text).toBe('[auto]')
+  await pane.press({ key: 'tag-auto' })
+  expect(started.modelCalls).toHaveLength(1)
+  expect(started.modelCalls[0]!.model).toBe('haiku')
+  expect(JSON.parse(files[TAG_FILE]!).auto).toBe(true)
+  expect((await pane.find({ type: 'Button', key: 'tag-auto' }))?.text).toBe('[auto ✓]')
+
+  await pane.press({ key: 'tag-auto' })
+  expect(JSON.parse(files[TAG_FILE]!).auto).toBe(false)
+  expect(started.modelCalls).toHaveLength(1)
+  await pane.unmount()
+})
+
+test('turn.complete auto-tags five or more untagged items in one Haiku call', async ($, on) => {
+  const files: Record<string, string> = {
+    [TAG_FILE]: JSON.stringify({ auto: true, tags: [] }),
+  }
+  const started = await start($, on, files, {
+    modelResponse: () => ({ text: '[{"name":"Topic","exchanges":[1,2,3],"asks":[]}]' }),
+  })
+
+  await $.turn.complete({ answer: 'Finished', isAborted: false, reason: 'answer', turnId: 'auto-turn', durationMs: 1 } as never)
+
+  expect(started.modelCalls).toHaveLength(1)
+  expect(started.modelCalls[0]!.model).toBe('haiku')
+  expect(started.modelCalls[0]!.prompt).toContain('Prompt 1')
+  expect(JSON.parse(files[TAG_FILE]!).tags).toEqual([
+    { name: 'Topic', axis: 'auto', exchanges: [1, 2, 3], asks: [] },
+  ])
+})
+
 test('exchange and ask member rows carry one hover scope per matching tag', async ($, on) => {
   const files = {
     [FILE]: [
