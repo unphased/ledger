@@ -319,13 +319,11 @@ export const register: Register = on => {
     const { Box, Button, Text } = $.ui.resolve(e)
     // Other mods (image-view's paste thumbnails) draw here too: keep theirs below ours.
     const below = await next(e)
-    const dropped = l.open.filter(ask => ask.isDropped).length
     const threadCount = `${l.threads.length} ${l.threads.length === 1 ? 'thread' : 'threads'}`
     const row = (
       <Box>
         <Text dimColor>
           ledger · {l.count} exchanges · {threadCount} · {l.open.length} open
-          {dropped > 0 ? ` (${dropped} idle)` : ''}
           {backfillProgress ? ` · backfilling ${backfillProgress.done}/${backfillProgress.total}` : ''}{' '}
         </Text>
         <Button key="open" label="open" onPress={() => void $.ui.open({ id: PANE, title: 'Ledger', focus: true })} />
@@ -364,9 +362,8 @@ export const register: Register = on => {
         {l.open.map(ask =>
           row(
             `ask:${ask.id}`,
-            `${ask.isDropped ? '◌' : '○'} #${ask.n} ${ask.text}${ask.isDropped ? ` · idle ${l.lastN - ask.touched}` : ''}`,
+            `○ #${ask.n} ${ask.text}`,
             () => void reveal($, ask.n, ask.promptId),
-            ask.isDropped,
           ),
         )}
         <Text> </Text>

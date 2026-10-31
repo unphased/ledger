@@ -1,8 +1,5 @@
 import type { Annotation, Compaction, Exchange, Ledger, OpenAsk, Thread, Update } from '../types'
 
-/** An ask still open this many exchanges after the one that raised it reads as dropped. */
-export const DROPPED_AFTER = 5
-
 /** jq emits only the bounded, display-ready rows needed from Claude's JSONL transcript. */
 export const TRANSCRIPT_FILTER = `
 def text_blocks: [.message.content[]? | select(.type == "text") | .text | strings] | join("");
@@ -249,26 +246,26 @@ function threadsOf(exchanges: Exchange[]): Thread[] {
 /** Only these close an ask; writing it down (a plan, a doc) never does. */
 const SETTLED = new Set(['answered', 'done', 'declined', 'superseded'])
 
-function replay(exchanges: Exchange[], lastN: number): Pick<Ledger, 'open' | 'title'> {
-  const open = new Map<string, Omit<OpenAsk, 'isDropped'>>()
+function replay(exchanges: Exchange[]): Pick<Ledger, 'open' | 'title'> {
+  const open = new Map<string, OpenAsk>()
   let title: string | null = null
   for (const exchange of exchanges) {
     const annotation = exchange.annotation
     for (const ask of annotation?.asks ?? []) {
-      open.set(ask.id, { id: ask.id, text: ask.text, n: exchange.n, touched: exchange.n, promptId: exchange.promptId })
+      open.set(ask.id, { id: ask.id, text: ask.text, n: exchange.n, promptId: exchange.promptId })
     }
     for (const update of annotation?.updates ?? []) {
       if (update.status && SETTLED.has(update.status)) open.delete(update.id)
       else if (update.text) {
         const ask = open.get(update.id)
-        if (ask) open.set(update.id, { ...ask, text: update.text, touched: exchange.n })
+        if (ask) open.set(update.id, { ...ask, text: update.text })
       }
     }
     if (annotation?.title) title = annotation.title
   }
   return {
     title,
-    open: [...open.values()].map(ask => ({ ...ask, isDropped: lastN - ask.touched >= DROPPED_AFTER })),
+    open: [...open.values()],
   }
 }
 
@@ -326,7 +323,7 @@ export function parseLedger(text: string, rows: readonly TranscriptRow[] = []): 
   }
 
   const lastN = exchanges.length
-  const state = replay(exchanges, lastN)
+  const state = replay(exchanges)
   return { ...state, count: exchanges.length, lastN, threads: threadsOf(exchanges), compactions }
 }
 
