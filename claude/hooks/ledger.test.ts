@@ -166,6 +166,18 @@ test('a transcript trailer can carry title, asks, and updates', async () => {
   expect(ledger.open).toEqual([])
 })
 
+test('documenting an ask keeps it open; a text update points it at the doc', async () => {
+  const trailer = (o: object) => `<!-- ledger ${JSON.stringify(o)} -->`
+  const ledger = parseLedger('', [
+    row('p1', 'prompt', 'Plan tags and port'),
+    row('a1', 'assistant', trailer({ asks: [{ id: 'tags', text: 'Tag chips' }, { id: 'port', text: 'Pi port' }] })),
+    row('p2', 'prompt', 'Write it down'),
+    row('a2', 'assistant', trailer({ updates: [{ id: 'tags', text: 'Build out plans/tags.md' }, { id: 'port', status: 'parked' }] })),
+  ])
+
+  expect(ledger.open.map(ask => [ask.id, ask.text])).toEqual([['tags', 'Build out plans/tags.md'], ['port', 'Pi port']])
+})
+
 test('backfill prompts bound exchanges and include prior thread context', async () => {
   const prompt = buildBackfillPrompt([
     { n: 3, prompt: '\n pasted request', finalText: 'Answer\n<!-- ledger {"gist":"ignore","thread":"Ignore"} -->' },
