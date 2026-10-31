@@ -57,7 +57,7 @@ type StartOptions = {
   projectDirs?: string[]
   interactive?: boolean
   onTurnComplete?: (transcripts: Record<string, TranscriptRow[]>) => void
-  modelResponse?: (request: { model: string; prompt: string }, call: number) => { text: string } | { error: string }
+  modelResponse?: (request: { model: string; prompt: string }, call: number) => { text: string } | { error: string } | Promise<{ text: string } | { error: string }>
 }
 
 async function start(
@@ -83,13 +83,13 @@ async function start(
   })
   on('fs.exists', (_, e) => ({ value: Object.hasOwn(transcripts, e.path) }))
   on('fs.list', () => ({ value: (options.projectDirs ?? []).map(name => ({ name, kind: 'dir', size: 0, mtimeMs: 0, isLink: false })) }))
-  on('model.complete', (_, e) => {
+  on('model.complete', async (_, e) => {
     const request = { model: e.model, prompt: e.prompt }
     modelCalls.push(request)
-    const response = options.modelResponse?.(request, modelCalls.length) ?? { text: '[]' }
-    return { value: 'error' in response
+    const response = await options.modelResponse?.(request, modelCalls.length) ?? { text: '[]' }
+    return { value: ('error' in response
       ? { isAnswered: false, reason: response.error }
-      : { isAnswered: true, text: response.text, usage: { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } }
+      : { isAnswered: true, text: response.text, usage: { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } }) as never }
   })
   on('ui.toast', (_, e) => {
     toasts.push(e.text)
@@ -206,7 +206,7 @@ test('manual backfill batches pending exchanges and appends safe annotation line
   const rows: TranscriptRow[] = []
   for (let n = 1; n <= 7; n++) {
     rows.push({ uuid: `p${n}`, kind: 'prompt', text: `Prompt ${n}` })
-    rows.push({ uuid: `f${n}`, kind: 'assistant', text: `Answer ${n}${n === 2 ? '\n<!-- ledger {"gist":"old","thread":"old"} -->' : ''}` })
+    rows.push({ uuid: `f${n}`, kind: 'assistant', text: `Answer ${n}${n === 2 ? '\n<!-- ledger malformed -->' : ''}` })
   }
   const files = { [FILE]: line({ n: 1, prompt_id: 'p1', gist: 'Existing', thread: 'Existing topic' }) }
   const started = await start($, on, files, {
@@ -233,6 +233,76 @@ test('manual backfill batches pending exchanges and appends safe annotation line
   )
   expect(started.writes).toEqual([FILE, FILE])
   await ui.unmount()
+})
+
+test('backfill progress appears in the band while completion is pending', async ($, on) => {
+  let finish!: () => void
+  let notifyStarted!: () => void
+  const waiting = new Promise<void>(resolve => { finish = resolve })
+  const modelStarted = new Promise<void>(resolve => { notifyStarted = resolve })
+  const started = await start($, on, {}, {
+    rows: [{ uuid: 'p1', kind: 'prompt', text: 'Pending request' }],
+    modelResponse: async () => {
+      notifyStarted()
+      await waiting
+      return { text: '[{"n":1,"gist":"Summarized request","thread":"Request"}]' }
+    },
+  })
+  const pane = await $.ui.mount(PANE)
+  const pressing = pane.press({ key: 'backfill' })
+  await modelStarted
+  const band = await $.ui.mount(BAND)
+
+  expect((await band.findAll({ type: 'Text' })).some(item => item.text?.includes('backfilling 0/1'))).toBe(true)
+  finish()
+  await pressing
+  await band.unmount()
+  await pane.unmount()
+})
+
+test('manual backfill skips exchanges completed while the model runs', async ($, on) => {
+  const transcripts: Record<string, TranscriptRow[]> = {
+    [TRANSCRIPT]: [
+      { uuid: 'p1', kind: 'prompt', text: 'Pending request' },
+      { uuid: 'f1', kind: 'assistant', text: 'Completed answer' },
+    ],
+  }
+  const completed = `Completed answer\n<!-- ledger ${JSON.stringify({ gist: 'Current answer', thread: 'Current topic', asks: [{ id: 'keep', text: 'Preserve ask' }] })} -->`
+  const started = await start($, on, {}, {
+    transcripts,
+    modelResponse: () => {
+      transcripts[TRANSCRIPT] = [
+        transcripts[TRANSCRIPT]![0]!,
+        { uuid: 'f1', kind: 'assistant', text: completed },
+      ]
+      return { text: '[{"n":1,"gist":"Backfill summary","thread":"Backfill topic"}]' }
+    },
+  })
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'backfill' })
+
+  expect(started.writes).toEqual([])
+  expect((await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'show' } as never)).result).toContain('Preserve ask')
+  await pane.unmount()
+})
+
+test('invalid backfill output stops with an error toast', async ($, on) => {
+  const rows: TranscriptRow[] = Array.from({ length: 6 }, (_, index) => ({
+    uuid: `p${index + 1}`,
+    kind: 'prompt' as const,
+    text: `Pending request ${index + 1}`,
+  }))
+  const started = await start($, on, {}, {
+    rows,
+    modelResponse: () => ({ text: 'not JSON' }),
+  })
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'backfill' })
+
+  expect(started.toasts.some(text => text.includes('valid annotations'))).toBe(true)
+  expect(started.writes).toEqual([])
+  expect(started.modelCalls).toHaveLength(1)
+  await pane.unmount()
 })
 
 test('manual backfill stops and reports model failures', async ($, on) => {

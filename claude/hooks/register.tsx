@@ -2,7 +2,8 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Annotation, Ledger, Thread } from '../types'
-import { ledgerPath, parseFilteredRows, parseLedger, transcriptPath, TRANSCRIPT_FILTER } from './ledger'
+import { buildBackfillPrompt, ledgerPath, parseFilteredRows, parseLedger, stripLedgerTrailer, transcriptPath, TRANSCRIPT_FILTER, validateBackfillOutput } from './ledger'
+export { stripLedgerTrailer } from './ledger'
 
 const PANE = 'ledger'
 const toggled = atom({ plugin: 'ledger', key: 'toggled' } as const, [])
@@ -12,6 +13,8 @@ const interactive = atom({ plugin: 'ledger', key: 'interactive' } as const, fals
 // Transcript-derived data stays in memory; render hooks never access it through state APIs.
 let currentLedger: Ledger | null = null
 let loadVersion = 0
+let backfillRunning = false
+let backfillProgress: { done: number; total: number } | null = null
 
 type ToolInput = Annotation & { action?: 'show' | 'amend'; n?: number }
 type FileLine = Annotation & { v: number; n: number; prompt_id: string; final_id?: string | null }
@@ -86,6 +89,67 @@ async function load($: EngineInterface) {
   $.ui.invalidate('ui.render')
 }
 
+async function backfill($: EngineInterface) {
+  if (backfillRunning || !currentLedger) return
+  const exchanges = currentLedger.threads.flatMap(thread => thread.exchanges)
+  const pending = exchanges.filter(exchange => exchange.pending)
+  if (pending.length === 0) return
+
+  backfillRunning = true
+  backfillProgress = { done: 0, total: pending.length }
+  $.ui.invalidate('ui.render')
+  try {
+    const firstPending = exchanges.findIndex(exchange => exchange.pending)
+    let previousThread = exchanges.slice(0, firstPending).map(exchange => exchange.thread).filter(Boolean).at(-1) ?? ''
+    for (let offset = 0; offset < pending.length; offset += 5) {
+      const batch = pending.slice(offset, offset + 5)
+      const result = await $.model.complete({
+        model: 'haiku',
+        prompt: buildBackfillPrompt(batch.map(exchange => ({
+          n: exchange.n,
+          prompt: exchange.prompt,
+          finalText: exchange.finalText,
+        })), previousThread),
+        effort: 'low',
+      })
+      if (!result.isAnswered) throw new Error(result.reason)
+
+      const annotations = new Map(validateBackfillOutput(result.text, batch.map(exchange => exchange.n)).map(item => [item.n, item]))
+      if (annotations.size === 0) throw new Error('No valid annotations in backfill response')
+      await load($)
+      const stillPending = new Set(currentLedger?.threads.flatMap(thread => thread.exchanges).filter(exchange => exchange.pending).map(exchange => exchange.promptId) ?? [])
+      const lines = batch.flatMap(exchange => {
+        const annotation = annotations.get(exchange.n)
+        if (!annotation || !stillPending.has(exchange.promptId)) return []
+        previousThread = annotation.thread
+        return [JSON.stringify({
+          v: 1,
+          n: exchange.n,
+          prompt_id: exchange.promptId,
+          ...(exchange.finalId ? { final_id: exchange.finalId } : {}),
+          gist: annotation.gist,
+          thread: annotation.thread,
+          source: 'backfill',
+        })]
+      })
+      if (lines.length > 0) {
+        const path = await pathFor($)
+        const text = await readFile($, path)
+        await $.fs.write(path, `${text}${text && !text.endsWith('\n') ? '\n' : ''}${lines.join('\n')}\n`)
+      }
+      await load($)
+      backfillProgress.done += batch.length
+      $.ui.invalidate('ui.render')
+    }
+  } catch (error) {
+    $.ui.toast(`Backfill stopped: ${error instanceof Error ? error.message : String(error)}`)
+  } finally {
+    backfillRunning = false
+    backfillProgress = null
+    $.ui.invalidate('ui.render')
+  }
+}
+
 const clip = (text: string, width: number) =>
   text.length <= width ? text : `${text.slice(0, Math.max(0, width - 1))}…`
 
@@ -94,6 +158,10 @@ const span = (thread: Thread) => {
   const last = thread.exchanges[thread.exchanges.length - 1]!.n
   return first === last ? `#${first}` : `#${first}–${last}`
 }
+
+const tokenLabel = (tokens: number) => tokens >= 1000 ? `${Math.round(tokens / 1000)}k` : `${tokens}`
+const compactLabel = (compact: Ledger['compactions'][number]) =>
+  `── compacted (${compact.trigger}) ${tokenLabel(compact.preTokens)}→${tokenLabel(compact.postTokens)} ──`
 
 /** The latest thread starts open, every other closed; a press flips one. */
 const isOpen = (l: Ledger, thread: Thread, flipped: number[]) =>
@@ -109,12 +177,6 @@ async function applyTitle<R extends { sessionTitle?: string }>($: EngineInterfac
   if (!title || title === (await read($, appliedTitle))) return result
   await update($, appliedTitle, () => title)
   return { ...result, sessionTitle: title }
-}
-
-export function stripLedgerTrailer(text: string) {
-  const lines = text.split('\n')
-  const visible = lines.filter(line => !/^\s*<!-- ledger .* -->\s*$/.test(line))
-  return visible.length === lines.length ? text : visible.join('\n')
 }
 
 function replaceLine(text: string, line: FileLine) {
@@ -147,6 +209,8 @@ function showLedger(l: Ledger) {
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const isTopInteractive = e.isInteractive && e.surface !== null
+    backfillRunning = false
+    backfillProgress = null
     await update($, interactive, () => isTopInteractive)
     await $.command.register({ name: 'ledger', description: 'Show this session’s ledger beside the chat' })
     if (isTopInteractive) {
@@ -254,11 +318,13 @@ export const register: Register = on => {
     if (e.props.hasSurvey || !l) return next(e)
     const { Box, Button, Text } = $.ui.resolve(e)
     const dropped = l.open.filter(ask => ask.isDropped).length
+    const threadCount = `${l.threads.length} ${l.threads.length === 1 ? 'thread' : 'threads'}`
     return (
       <Box>
         <Text dimColor>
-          ledger · {l.count} exchanges · {l.threads.length} threads · {l.open.length} open
-          {dropped > 0 ? ` (${dropped} idle)` : ''}{' '}
+          ledger · {l.count} exchanges · {threadCount} · {l.open.length} open
+          {dropped > 0 ? ` (${dropped} idle)` : ''}
+          {backfillProgress ? ` · backfilling ${backfillProgress.done}/${backfillProgress.total}` : ''}{' '}
         </Text>
         <Button key="open" label="open" onPress={() => void $.ui.open({ id: PANE, title: 'Ledger', focus: true })} />
       </Box>
@@ -272,6 +338,8 @@ export const register: Register = on => {
     // This atom is unshaped: reading it cannot migrate or write state during render.
     const flipped = await read($, toggled)
     const width = e.props.bodyColumns
+    const pendingCount = l.threads.flatMap(thread => thread.exchanges).filter(exchange => exchange.pending).length
+    const threadCount = `${l.threads.length} ${l.threads.length === 1 ? 'thread' : 'threads'}`
     const row = (key: string, label: string, onPress: () => void, dim = false) => (
       <Button key={key} plain label={clip(label, width)} dimColor={dim || undefined} onPress={onPress} />
     )
@@ -280,8 +348,9 @@ export const register: Register = on => {
       <Box flexDirection="column">
         {l.title && <Text weight="bold">{clip(l.title, width)}</Text>}
         <Text dimColor>
-          {l.count} exchanges · {l.threads.length} threads
+          {l.count} exchanges · {threadCount}
         </Text>
+        {pendingCount > 0 && !backfillRunning && <Button key="backfill" label={`Backfill ${pendingCount} pending`} onPress={() => backfill($)} />}
         {l.open.length > 0 && <Text> </Text>}
         {l.open.length > 0 && <Text weight="bold">Open asks</Text>}
         {l.open.map(ask =>
@@ -294,6 +363,7 @@ export const register: Register = on => {
         )}
         <Text> </Text>
         <Text weight="bold">Threads</Text>
+        {l.compactions.flatMap((compact, index) => compact.n === 0 ? [<Text key={`compact:${index}`} dimColor>{compactLabel(compact)}</Text>] : [])}
         {l.threads.flatMap(thread => {
           const first = thread.exchanges[0]!.n
           const header = row(
@@ -306,14 +376,17 @@ export const register: Register = on => {
           if (!isOpen(l, thread, flipped)) return [header]
           return [
             header,
-            ...thread.exchanges.map(exchange => {
+            ...thread.exchanges.flatMap(exchange => {
               const label = exchange.pending ? exchange.promptText ?? '' : exchange.gist
-              return row(
-                `x:${exchange.n}`,
-                `   #${exchange.n} ${label}`,
-                () => void reveal($, exchange.n, exchange.promptId),
-                exchange.pending,
-              )
+              return [
+                row(
+                  `x:${exchange.n}`,
+                  `   #${exchange.n} ${label}`,
+                  () => void reveal($, exchange.n, exchange.promptId),
+                  exchange.pending,
+                ),
+                ...l.compactions.flatMap((compact, index) => compact.n === exchange.n ? [<Text key={`compact:${index}`} dimColor>{compactLabel(compact)}</Text>] : []),
+              ]
             }),
           ]
         })}

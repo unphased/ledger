@@ -29,7 +29,7 @@ const transcript = [
 test('JSONL rows filter prompts and assistant text using transcript fields', async () => {
   const rows = parseTranscriptRows(transcript)
 
-  expect(rows.map(({ uuid, kind, text }) => [uuid, kind, text.length, text.slice(0, 24)])).toEqual([
+  expect(rows.map(row => row.kind === 'compact' ? [row.uuid, row.kind] : [row.uuid, row.kind, row.text.length, row.text.slice(0, 24)])).toEqual([
     ['p1', 'prompt', 13, 'First request'],
     ['f1', 'assistant', 21, 'Thinking first answer'],
     ['pasted', 'prompt', 32, '<pasted_content>actual u'],
@@ -133,6 +133,22 @@ test('file annotations replay asks and titles; old asks become dropped', async (
     ['b', 1, true],
     ['c', 3, false],
   ])
+})
+
+test('live transcript trailers remain authoritative over backfill annotations', async () => {
+  const ledger = parseLedger([
+    line({ prompt_id: 'p0', n: 1, gist: 'Earlier', thread: 'Current topic', asks: [{ id: 'older', text: 'Earlier ask' }] }),
+    line({ prompt_id: 'p1', n: 2, gist: 'Backfilled summary', thread: 'Backfilled topic', source: 'backfill' }),
+  ].join('\n'), [
+    row('p0', 'prompt', 'Earlier question'),
+    row('a0', 'assistant', 'Earlier answer'),
+    row('p1', 'prompt', 'Question'),
+    row('a1', 'assistant', `Answer\n<!-- ledger ${JSON.stringify({ gist: 'Current summary', thread: 'Current topic', updates: [{ id: 'older', status: 'done' }], asks: [{ id: 'keep', text: 'Preserve this ask' }], title: 'Current title' })} -->`),
+  ])
+
+  expect(ledger.threads.flatMap(thread => thread.exchanges)[1]!.gist).toBe('Current summary')
+  expect(ledger.title).toBe('Current title')
+  expect(ledger.open.map(ask => ask.id)).toEqual(['keep'])
 })
 
 test('a transcript trailer can carry title, asks, and updates', async () => {

@@ -17,6 +17,8 @@ export type Exchange = {
   annotation?: Annotation
   pending?: boolean
   promptText?: string
+  prompt: string
+  finalText: string
 }
 
 export type TranscriptRow = {
@@ -24,6 +26,9 @@ export type TranscriptRow = {
   kind: 'prompt' | 'assistant'
   text: string
 }
+
+/** A transcript compaction boundary, positioned after exchange n. */
+export type Compaction = { n: number; trigger: 'auto' | 'manual'; preTokens: number; postTokens: number }
 
 /** A run of consecutive exchanges sharing one thread label. */
 export type Thread = { label: string; exchanges: Exchange[] }
@@ -43,6 +48,7 @@ export type Ledger = {
   count: number
   lastN: number
   threads: Thread[]
+  compactions: Compaction[]
   open: OpenAsk[]
 }
 

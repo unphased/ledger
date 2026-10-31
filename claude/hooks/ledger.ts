@@ -1,4 +1,4 @@
-import type { Annotation, Exchange, Ledger, OpenAsk, Thread } from '../types'
+import type { Annotation, Compaction, Exchange, Ledger, OpenAsk, Thread } from '../types'
 
 /** An ask still open this many exchanges after the one that raised it reads as dropped. */
 export const DROPPED_AFTER = 5
@@ -17,6 +17,10 @@ if .type == "user" and (.uuid | type) == "string" and .message.role == "user" an
 then body as $text | if ($text | test("\\\\S") | not) then {uuid, kind: "prompt", text: "[attachment]"} elif ($text | ignored_prompt) then empty else {uuid, kind: "prompt", text: $text[0:300]} end
 elif .type == "assistant" and (.uuid | type) == "string" and .message.role == "assistant" and ((.isSidechain // false) | not) and has_text
 then {uuid, kind: "assistant", text: (text_blocks[-1500:])}
+elif .type == "system" and .subtype == "compact_boundary" and (.uuid | type) == "string" and
+     (.compactMetadata.trigger == "auto" or .compactMetadata.trigger == "manual") and
+     (.compactMetadata.preTokens | type) == "number" and (.compactMetadata.postTokens | type) == "number"
+then {uuid, kind: "compact", trigger: .compactMetadata.trigger, preTokens: .compactMetadata.preTokens, postTokens: .compactMetadata.postTokens}
 else empty end
 `.trim()
 
@@ -25,7 +29,16 @@ export type TranscriptRow = {
   uuid: string
   kind: 'prompt' | 'assistant'
   text: string
+} | {
+  uuid: string
+  kind: 'compact'
+  trigger: 'auto' | 'manual'
+  preTokens: number
+  postTokens: number
 }
+
+export type BackfillInput = { n: number; prompt: string; finalText: string }
+export type BackfillAnnotation = { n: number; gist: string; thread: string }
 
 function clipChars(text: string, width: number) {
   return [...text].slice(0, width).join('')
@@ -38,8 +51,18 @@ function lastChars(text: string, width: number) {
 function recordRow(value: unknown): TranscriptRow | null {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return null
   const record = value as Record<string, unknown>
+  if (typeof record.uuid !== 'string') return null
+  if (record.type === 'system' && record.subtype === 'compact_boundary') {
+    const metadata = record.compactMetadata
+    if (typeof metadata !== 'object' || metadata === null || Array.isArray(metadata)) return null
+    const compact = metadata as Record<string, unknown>
+    if ((compact.trigger === 'auto' || compact.trigger === 'manual') && typeof compact.preTokens === 'number' && typeof compact.postTokens === 'number') {
+      return { uuid: record.uuid, kind: 'compact', trigger: compact.trigger, preTokens: compact.preTokens, postTokens: compact.postTokens }
+    }
+    return null
+  }
   const message = record.message
-  if (typeof record.uuid !== 'string' || typeof message !== 'object' || message === null || Array.isArray(message)) return null
+  if (typeof message !== 'object' || message === null || Array.isArray(message)) return null
   const content = (message as { content?: unknown; role?: unknown }).content
   const role = (message as { role?: unknown }).role
   if (record.type === 'user' && role === 'user' && !record.isMeta && !record.isCompactSummary && !record.isSidechain) {
@@ -88,14 +111,55 @@ export function parseFilteredRows(text: string): TranscriptRow[] {
       const value: unknown = JSON.parse(raw)
       if (typeof value !== 'object' || value === null || Array.isArray(value)) continue
       const row = value as Record<string, unknown>
-      if (typeof row.uuid === 'string' && typeof row.text === 'string' && (row.kind === 'prompt' || row.kind === 'assistant')) {
+      if (typeof row.uuid !== 'string') continue
+      if (typeof row.text === 'string' && (row.kind === 'prompt' || row.kind === 'assistant')) {
         rows.push({ uuid: row.uuid, kind: row.kind, text: row.text })
+      } else if ((row.kind === 'compact') && (row.trigger === 'auto' || row.trigger === 'manual') &&
+        typeof row.preTokens === 'number' && typeof row.postTokens === 'number') {
+        rows.push({ uuid: row.uuid, kind: 'compact', trigger: row.trigger, preTokens: row.preTokens, postTokens: row.postTokens })
       }
     } catch {
       // A truncated final output row is not usable.
     }
   }
   return rows
+}
+
+export function stripLedgerTrailer(text: string) {
+  const lines = text.split('\n')
+  const visible = lines.filter(line => !/^\s*<!-- ledger .* -->\s*$/.test(line))
+  return visible.length === lines.length ? text : visible.join('\n')
+}
+
+export function buildBackfillPrompt(exchanges: readonly BackfillInput[], previousThread: string) {
+  const input = exchanges.map(({ n, prompt, finalText }) => ({ n, prompt, final: stripLedgerTrailer(finalText) }))
+  return `Summarize each conversation exchange. For each, write a gist of at most 12 words and a short thread topic label; reuse the previous thread label while the topic continues. Return only a strict JSON array of objects with exactly n, gist, and thread.\nPrevious thread label: ${previousThread || '(none)'}\nExchanges: ${JSON.stringify(input)}`
+}
+
+export function validateBackfillOutput(text: string, batchNs: readonly number[]): BackfillAnnotation[] {
+  let value: unknown
+  try {
+    value = JSON.parse(text)
+  } catch {
+    return []
+  }
+  if (!Array.isArray(value)) return []
+  const allowed = new Set(batchNs)
+  const seen = new Set<number>()
+  const annotations: BackfillAnnotation[] = []
+  for (const item of value) {
+    if (typeof item !== 'object' || item === null || Array.isArray(item)) continue
+    const row = item as Record<string, unknown>
+    if (Object.keys(row).some(key => key !== 'n' && key !== 'gist' && key !== 'thread')) continue
+    if (typeof row.n !== 'number' || !Number.isSafeInteger(row.n) || !allowed.has(row.n) || seen.has(row.n)) continue
+    if (typeof row.gist !== 'string' || typeof row.thread !== 'string') continue
+    const gist = row.gist.trim()
+    const thread = row.thread.trim()
+    if (!gist || gist.split(/\s+/).length > 12 || !thread || thread.length > 80) continue
+    seen.add(row.n)
+    annotations.push({ n: row.n, gist, thread })
+  }
+  return annotations
 }
 
 /** The Claude transcript file for the session's current working directory. */
@@ -110,6 +174,7 @@ type Line = Annotation & {
   n?: number
   prompt_id: string
   final_id?: string | null
+  source?: string
 }
 
 const isLine = (value: unknown): value is Line => {
@@ -199,6 +264,12 @@ function replay(exchanges: Exchange[], lastN: number): Pick<Ledger, 'open' | 'ti
 export function parseLedger(text: string, rows: readonly TranscriptRow[] = []): Ledger {
   const byPrompt = linesFrom(text)
   const exchanges: Exchange[] = []
+  const compactions: Compaction[] = []
+  let precedingPrompts = 0
+  for (const row of rows) {
+    if (row.kind === 'prompt') precedingPrompts++
+    else if (row.kind === 'compact') compactions.push({ n: precedingPrompts, trigger: row.trigger, preTokens: row.preTokens, postTokens: row.postTokens })
+  }
   let carriedThread = ''
   let promptIndex = 0
 
@@ -208,18 +279,26 @@ export function parseLedger(text: string, rows: readonly TranscriptRow[] = []): 
     promptIndex++
     const exchangeRows: TranscriptRow[] = []
     let finalId: string | null = null
+    let finalText = ''
     for (let j = i + 1; j < rows.length && rows[j]!.kind !== 'prompt'; j++) {
       const candidate = rows[j]!
+      if (candidate.kind === 'compact') continue
       exchangeRows.push(candidate)
-      if (candidate.kind === 'assistant') finalId = candidate.uuid
+      if (candidate.kind === 'assistant') {
+        finalId = candidate.uuid
+        finalText = candidate.text
+      }
     }
 
     const fileLine = byPrompt.get(prompt.uuid)
     const trailer = trailerOf(exchangeRows)
-    const annotation = fileLine ? annotationOf(fileLine) : trailer ?? {}
+    const fileAnnotation = fileLine ? annotationOf(fileLine) : null
+    const annotation = fileAnnotation
+      ? fileLine?.source === 'backfill' && trailer ? { ...fileAnnotation, ...trailer } : fileAnnotation
+      : trailer ?? {}
     if (Object.prototype.hasOwnProperty.call(annotation, 'thread')) carriedThread = annotation.thread ?? ''
     const thread = Object.prototype.hasOwnProperty.call(annotation, 'thread') ? annotation.thread : carriedThread
-    const promptText = prompt.text.split(/\r?\n/, 1)[0] ?? ''
+    const promptText = prompt.text.split(/\r?\n/).map(line => line.trim()).find(Boolean) ?? ''
     exchanges.push({
       n: promptIndex,
       promptId: prompt.uuid,
@@ -229,12 +308,14 @@ export function parseLedger(text: string, rows: readonly TranscriptRow[] = []): 
       annotation,
       pending: !fileLine && trailer === null,
       promptText,
+      prompt: prompt.text,
+      finalText,
     })
   }
 
   const lastN = exchanges.length
   const state = replay(exchanges, lastN)
-  return { ...state, count: exchanges.length, lastN, threads: threadsOf(exchanges) }
+  return { ...state, count: exchanges.length, lastN, threads: threadsOf(exchanges), compactions }
 }
 
 type LedgerEnv = { ledgerDir?: string; xdgStateHome?: string; home?: string }
