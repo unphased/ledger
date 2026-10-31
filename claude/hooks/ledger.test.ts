@@ -178,6 +178,17 @@ test('documenting an ask keeps it open; a text update points it at the doc', asy
   expect(ledger.open.map(ask => [ask.id, ask.text])).toEqual([['tags', 'Build out plans/tags.md'], ['port', 'Pi port']])
 })
 
+test('repointing an ask restarts its idle count but keeps where it was raised', async () => {
+  const trailer = (o: object) => `<!-- ledger ${JSON.stringify(o)} -->`
+  const rows = [row('p1', 'prompt', 'Ask'), row('a1', 'assistant', trailer({ asks: [{ id: 'tags', text: 'Tag chips' }] }))]
+  for (let n = 2; n <= DROPPED_AFTER + 2; n++) rows.push(row(`p${n}`, 'prompt', `Turn ${n}`), row(`a${n}`, 'assistant', 'ok'))
+  rows.push(row('pz', 'prompt', 'Document it'), row('az', 'assistant', trailer({ updates: [{ id: 'tags', text: 'Build out plans/tags.md' }] })))
+  const [ask] = parseLedger('', rows).open
+
+  expect(ask!.n).toBe(1)
+  expect(ask!.isDropped).toBe(false)
+})
+
 test('backfill prompts bound exchanges and include prior thread context', async () => {
   const prompt = buildBackfillPrompt([
     { n: 3, prompt: '\n pasted request', finalText: 'Answer\n<!-- ledger {"gist":"ignore","thread":"Ignore"} -->' },
