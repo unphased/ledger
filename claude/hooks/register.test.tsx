@@ -57,6 +57,7 @@ type StartOptions = {
   projectDirs?: string[]
   interactive?: boolean
   onTurnComplete?: (transcripts: Record<string, TranscriptRow[]>) => void
+  renameError?: string
   modelResponse?: (request: { model: string; prompt: string }, call: number) => { text: string } | { error: string } | Promise<{ text: string } | { error: string }>
 }
 
@@ -77,6 +78,7 @@ async function start(
   const processCalls: { argv: readonly string[]; init?: { timeoutMs?: number } }[] = []
   const writes: string[] = []
   const modelCalls: { model: string; prompt: string }[] = []
+  const renameCalls: { command: string; args: string }[] = []
   const toasts: string[] = []
   let sessionMessagesCalls = 0
 
@@ -109,6 +111,11 @@ async function start(
     return { value: { exitCode: rows ? 0 : 2, stdout: rows ? stdout(rows) : '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('command.register', () => ({ value: { command: 'ledger' } }))
+  on('command.run', { command: 'rename' }, (_, e) => {
+    renameCalls.push({ command: e.command, args: e.args })
+    if (options.renameError) throw new Error(options.renameError)
+    return { text: 'Renamed.' }
+  })
   on('tool.register', () => ({ value: { tool: 'mcp__ledger__ledger' } }))
   on('session.messages', () => {
     sessionMessagesCalls++
@@ -127,13 +134,12 @@ async function start(
   })
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('classic.UserPromptSubmit', () => ({}))
   await ($.session as unknown as { start: (input: SessionStartInput) => Promise<unknown> }).start({
     cwd: '/work/demo',
     surface: 'terminal',
     isInteractive: options.interactive ?? true,
   })
-  return { transcripts, processCalls, writes, modelCalls, toasts, get sessionMessagesCalls() { return sessionMessagesCalls } }
+  return { transcripts, processCalls, writes, modelCalls, renameCalls, toasts, get sessionMessagesCalls() { return sessionMessagesCalls } }
 }
 
 const texts = async (ui: { findAll: (q: { type: string }) => Promise<{ text?: string }[]> }) =>
@@ -153,6 +159,7 @@ test('the pane lists open asks, collapses older threads and expands the latest',
   expect(buttons.some(t => t.includes('▾') && t.includes('Now'))).toBe(true)
   expect(buttons.some(t => t.includes('Build the mod'))).toBe(true)
   expect(buttons.some(t => t.includes('More old'))).toBe(false)
+  expect((await ui.find({ type: 'Text', text: 'Closed' }))).toBeUndefined()
   await ui.unmount()
 })
 
@@ -164,6 +171,23 @@ test('pressing a collapsed thread expands it', async ($, on) => {
 
   const expanded = await texts(ui)
   expect(expanded.some(t => t.includes('More old'))).toBe(true)
+  await ui.unmount()
+})
+
+test('the pane lists recent closed asks dimmed and reveals their closing exchange', async ($, on) => {
+  const files = { [FILE]: [
+    line({ n: 1, prompt_id: 'p1', asks: [{ id: 'tags', text: 'Tag chips' }] }),
+    line({ n: 2, prompt_id: 'p2', updates: [{ id: 'tags', status: 'done' }] }),
+  ].join('\n') }
+  const started = await start($, on, files)
+  const ui = await $.ui.mount(PANE)
+
+  expect((await ui.find({ type: 'Text', text: 'Closed' }))?.text).toBe('Closed')
+  const closed = await ui.find({ type: 'Button', key: 'closed:tags' })
+  expect(closed?.text).toBe('✓ #1 Tag chips · done #2')
+  expect(closed?.props.dimColor).toBe(true)
+  await ui.press({ key: 'closed:tags' })
+  expect(started.toasts).toEqual([])
   await ui.unmount()
 })
 
@@ -447,20 +471,52 @@ test('transcript lookup falls back to a session file in another project director
   await ui.unmount()
 })
 
-test('headless sessions do not compose the ledger section', async ($, on) => {
-  await start($, on, {}, { interactive: false })
+test('headless sessions do not compose the ledger section or rename the session', async ($, on) => {
+  const started = await start($, on, { [FILE]: LEDGER }, { interactive: false })
+  expect(started.renameCalls).toEqual([])
   const result = await $.prompt.compose({ model: 'm', promptModel: 'm', surfaces: [], tools: [], outputStyle: null, traits: ['print'] })
   expect(result.sections.some(section => section.text.includes('## Session ledger'))).toBe(false)
 })
 
-test('the ledger title is applied once, on the next prompt', async ($, on) => {
-  await start($, on, { [FILE]: LEDGER })
+test('the session title is applied after load and only again when it changes', async ($, on) => {
+  let title = 'Ledger work'
+  const started = await start($, on, { [FILE]: LEDGER }, {
+    onTurnComplete: transcripts => {
+      const rows = transcripts[TRANSCRIPT]!
+      transcripts[TRANSCRIPT] = [...rows.slice(0, -1), {
+        ...rows[rows.length - 1]!,
+        text: `Answer 7\n<!-- ledger ${JSON.stringify({ title })} -->`,
+      }]
+    },
+  })
+  const complete = () => $.turn.complete({ answer: 'Done', isAborted: false, reason: 'answer', turnId: 't1', durationMs: 1 } as never)
 
-  const first = await $.classic.UserPromptSubmit({ prompt: 'hi' } as never)
-  const second = await $.classic.UserPromptSubmit({ prompt: 'again' } as never)
+  expect(started.renameCalls).toEqual([{ command: 'rename', args: 'Ledger work' }])
+  await complete()
+  await complete()
+  expect(started.renameCalls).toEqual([{ command: 'rename', args: 'Ledger work' }])
 
-  expect(first?.sessionTitle).toBe('Ledger work')
-  expect(second?.sessionTitle).toBeUndefined()
+  title = 'A newer title'
+  await complete()
+  await complete()
+  expect(started.renameCalls).toEqual([
+    { command: 'rename', args: 'Ledger work' },
+    { command: 'rename', args: 'A newer title' },
+  ])
+
+  await $.command.run({ command: 'ledger', args: 'title' } as never)
+  expect(started.renameCalls).toHaveLength(3)
+  expect(started.renameCalls[2]).toEqual({ command: 'rename', args: 'A newer title' })
+})
+
+test('a rejected title is recorded and toasted only once', async ($, on) => {
+  const started = await start($, on, { [FILE]: LEDGER }, { renameError: 'rename refused' })
+  const complete = () => $.turn.complete({ answer: 'Done', isAborted: false, reason: 'answer', turnId: 't1', durationMs: 1 } as never)
+
+  await complete()
+  await complete()
+  expect(started.renameCalls).toEqual([{ command: 'rename', args: 'Ledger work' }])
+  expect(started.toasts).toEqual(['/rename refused: Error: rename refused'])
 })
 
 test('the band keeps what other mods draw above the prompt beneath it', async ($, on) => {

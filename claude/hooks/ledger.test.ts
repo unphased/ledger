@@ -178,6 +178,38 @@ test('documenting an ask keeps it open; a text update points it at the doc', asy
   expect(ledger.open.map(ask => [ask.id, ask.text])).toEqual([['tags', 'Build out plans/tags.md'], ['port', 'Pi port']])
 })
 
+test('settled asks retain their raised and closing exchange details, newest first', async () => {
+  const trailer = (o: object) => `<!-- ledger ${JSON.stringify(o)} -->`
+  const ledger = parseLedger('', [
+    row('p1', 'prompt', 'Raise both asks'),
+    row('a1', 'assistant', trailer({ asks: [{ id: 'tags', text: 'Tag chips' }, { id: 'api', text: 'Document API' }] })),
+    row('p2', 'prompt', 'Point tags to the plan'),
+    row('a2', 'assistant', trailer({ updates: [{ id: 'tags', text: 'Tag chips in plans' }] })),
+    row('p3', 'prompt', 'Finish tags'),
+    row('a3', 'assistant', trailer({ updates: [{ id: 'tags', status: 'done' }] })),
+    row('p4', 'prompt', 'Decline API work'),
+    row('a4', 'assistant', trailer({ updates: [{ id: 'api', status: 'declined' }] })),
+  ])
+
+  expect(ledger.open).toEqual([])
+  expect(ledger.closed).toEqual([
+    { id: 'api', text: 'Document API', n: 1, promptId: 'p1', status: 'declined', closedN: 4, closedPromptId: 'p4' },
+    { id: 'tags', text: 'Tag chips in plans', n: 1, promptId: 'p1', status: 'done', closedN: 3, closedPromptId: 'p3' },
+  ])
+})
+
+test('closed asks are retained only for the last 100 exchanges', async () => {
+  const lines = [
+    line({ prompt_id: 'p1', asks: [{ id: 'old', text: 'Old ask' }] }),
+    line({ prompt_id: 'p2', updates: [{ id: 'old', status: 'done' }], asks: [{ id: 'recent', text: 'Recent ask' }] }),
+    line({ prompt_id: 'p3', updates: [{ id: 'recent', status: 'answered' }] }),
+  ]
+  for (let n = 4; n <= 102; n++) lines.push(line({ prompt_id: `p${n}` }))
+  const ledger = parseLedger(lines.join('\n'), Array.from({ length: 102 }, (_, i) => row(`p${i + 1}`, 'prompt', `Prompt ${i + 1}`)))
+
+  expect(ledger.closed.map(ask => [ask.id, ask.closedN])).toEqual([['recent', 3]])
+})
+
 test('backfill prompts bound exchanges and include prior thread context', async () => {
   const prompt = buildBackfillPrompt([
     { n: 3, prompt: '\n pasted request', finalText: 'Answer\n<!-- ledger {"gist":"ignore","thread":"Ignore"} -->' },
