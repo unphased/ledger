@@ -1,9 +1,10 @@
 import { expect, test } from 'claude-code/testing'
 
-import { DROPPED_AFTER, ledgerPath, parseFilteredRows, parseLedger, parseTranscriptRows, transcriptPath } from './ledger'
+import { buildBackfillPrompt, DROPPED_AFTER, ledgerPath, parseFilteredRows, parseLedger, parseTranscriptRows, transcriptPath, validateBackfillOutput } from './ledger'
 
 const line = (o: object) => JSON.stringify({ v: 1, ...o })
 const row = (uuid: string, kind: 'prompt' | 'assistant', text: string) => ({ uuid, kind, text })
+const compact = (uuid: string, trigger: 'auto' | 'manual', preTokens: number, postTokens: number) => ({ uuid, kind: 'compact' as const, trigger, preTokens, postTokens })
 
 const transcript = [
   { type: 'user', uuid: 'p1', isSidechain: false, message: { role: 'user', content: 'First request' } },
@@ -41,15 +42,21 @@ test('JSONL rows filter prompts and assistant text using transcript fields', asy
 test('jq output rows are validated and a truncated last row is ignored', async () => {
   expect(parseFilteredRows([
     JSON.stringify({ uuid: 'p1', kind: 'prompt', text: 'Question' }),
+    JSON.stringify({ uuid: 'c1', kind: 'compact', trigger: 'auto', preTokens: 427000, postTokens: 14000 }),
+    JSON.stringify({ uuid: 'c2', kind: 'compact', trigger: 'unknown', preTokens: 427000, postTokens: 14000 }),
     '{torn',
     JSON.stringify({ uuid: 'a1', kind: 'unknown', text: 'Nope' }),
-  ].join('\n'))).toEqual([{ uuid: 'p1', kind: 'prompt', text: 'Question' }])
+  ].join('\n'))).toEqual([
+    { uuid: 'p1', kind: 'prompt', text: 'Question' },
+    compact('c1', 'auto', 427000, 14000),
+  ])
 })
 
-test('transcript rows derive exchanges, final UUIDs, and pending prompt labels', async () => {
+test('transcript rows derive exchanges, final UUIDs, prompt labels, and compaction positions', async () => {
   const rows = [
-    row('p1', 'prompt', 'First request\nsecond line'),
+    row('p1', 'prompt', '\n  First request  \nsecond line'),
     row('a1', 'assistant', 'First answer'),
+    compact('c1', 'auto', 427000, 14000),
     row('a2', 'assistant', 'Final answer'),
     row('p2', 'prompt', 'Follow-up'),
     row('p3', 'prompt', 'Still pending\nextra'),
@@ -64,7 +71,10 @@ test('transcript rows derive exchanges, final UUIDs, and pending prompt labels',
     [3, 'p3', null],
   ])
   expect(exchanges[2]!.pending).toBe(true)
+  expect(exchanges[0]!.promptText).toBe('First request')
+  expect(exchanges[0]!.prompt).toBe('\n  First request  \nsecond line')
   expect(exchanges[2]!.promptText).toBe('Still pending')
+  expect(ledger.compactions).toEqual([{ n: 1, trigger: 'auto', preTokens: 427000, postTokens: 14000 }])
   expect(ledger.threads.map(thread => thread.label)).toEqual(['(not yet in ledger)'])
 })
 
@@ -138,6 +148,34 @@ test('a transcript trailer can carry title, asks, and updates', async () => {
   expect(exchanges[0]!.gist).toBe('Trailer gist')
   expect(ledger.title).toBe('A title')
   expect(ledger.open).toEqual([])
+})
+
+test('backfill prompts bound exchanges and include prior thread context', async () => {
+  const prompt = buildBackfillPrompt([
+    { n: 3, prompt: '\n pasted request', finalText: 'Answer\n<!-- ledger {"gist":"ignore","thread":"Ignore"} -->' },
+  ], 'Existing topic')
+
+  expect(prompt).toContain('Previous thread label: Existing topic')
+  expect(prompt).toContain('"n":3')
+  expect(prompt).toContain('pasted request')
+  expect(prompt).toContain('Answer')
+  expect(prompt).not.toContain('<!-- ledger')
+  expect(prompt).toContain('strict JSON')
+})
+
+test('backfill output accepts only valid batch entries', async () => {
+  expect(validateBackfillOutput(JSON.stringify([
+    { n: 2, gist: 'Summarized the release notes', thread: 'Release' },
+    { n: 3, gist: 'One two three four five six seven eight nine ten eleven twelve thirteen', thread: 'Too long' },
+    { n: 4, gist: 'Changed this repository tests', thread: 'Build' },
+    { n: 4, gist: 'Duplicate row', thread: 'Build' },
+    { n: 99, gist: 'Out of batch', thread: 'Other' },
+    { n: 5, gist: 12, thread: 'Malformed' },
+  ]), [2, 3, 4])).toEqual([
+    { n: 2, gist: 'Summarized the release notes', thread: 'Release' },
+    { n: 4, gist: 'Changed this repository tests', thread: 'Build' },
+  ])
+  expect(validateBackfillOutput('not json', [1])).toEqual([])
 })
 
 test('the ledger and transcript paths follow their respective config roots', async () => {

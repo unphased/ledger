@@ -19,6 +19,21 @@ const DEFAULT_ROWS: TranscriptRow[] = Array.from({ length: 7 }, (_, i) => [
   { uuid: `f${i + 1}`, kind: 'assistant' as const, text: `Answer ${i + 1}` },
 ]).flat()
 
+const BAND = {
+  plugin: 'ledger',
+  component: 'AbovePrompt',
+  requestId: 'above-prompt',
+  surface: 'terminal',
+  props: {
+    hasSurvey: false,
+    isWorking: false,
+    maxRows: 10,
+    bodyColumns: 60,
+    scroll: { offset: 0, bodyRows: 10 },
+    view: {},
+  },
+} as const
+
 const PANE = {
   plugin: 'ledger',
   component: 'Pane',
@@ -42,6 +57,7 @@ type StartOptions = {
   projectDirs?: string[]
   interactive?: boolean
   onTurnComplete?: (transcripts: Record<string, TranscriptRow[]>) => void
+  modelResponse?: (request: { model: string; prompt: string }, call: number) => { text: string } | { error: string }
 }
 
 async function start(
@@ -53,6 +69,8 @@ async function start(
   const transcripts = options.transcripts ?? (options.rows ? { [TRANSCRIPT]: options.rows } : { [TRANSCRIPT]: DEFAULT_ROWS })
   const processCalls: { argv: readonly string[]; init?: { timeoutMs?: number } }[] = []
   const writes: string[] = []
+  const modelCalls: { model: string; prompt: string }[] = []
+  const toasts: string[] = []
   let sessionMessagesCalls = 0
 
   mock.env(on, { HOME: '/h', CLAUDE_CONFIG_DIR: CONFIG })
@@ -65,6 +83,18 @@ async function start(
   })
   on('fs.exists', (_, e) => ({ value: Object.hasOwn(transcripts, e.path) }))
   on('fs.list', () => ({ value: (options.projectDirs ?? []).map(name => ({ name, kind: 'dir', size: 0, mtimeMs: 0, isLink: false })) }))
+  on('model.complete', (_, e) => {
+    const request = { model: e.model, prompt: e.prompt }
+    modelCalls.push(request)
+    const response = options.modelResponse?.(request, modelCalls.length) ?? { text: '[]' }
+    return { value: 'error' in response
+      ? { isAnswered: false, reason: response.error }
+      : { isAnswered: true, text: response.text, usage: { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } }
+  })
+  on('ui.toast', (_, e) => {
+    toasts.push(e.text)
+    return { value: undefined }
+  })
   on('process.run', (_, e) => {
     processCalls.push({ argv: e.argv, init: e.init })
     const path = e.argv[3]
@@ -96,7 +126,7 @@ async function start(
     surface: 'terminal',
     isInteractive: options.interactive ?? true,
   })
-  return { transcripts, processCalls, writes, get sessionMessagesCalls() { return sessionMessagesCalls } }
+  return { transcripts, processCalls, writes, modelCalls, toasts, get sessionMessagesCalls() { return sessionMessagesCalls } }
 }
 
 const texts = async (ui: { findAll: (q: { type: string }) => Promise<{ text?: string }[]> }) =>
@@ -137,16 +167,85 @@ test('without a transcript or ledger file the pane says so', async ($, on) => {
   await ui.unmount()
 })
 
-test('pending transcript prompts render dimly with their first line as a clickable row', async ($, on) => {
+test('pending prompt labels skip blank lines and counts use singular thread', async ($, on) => {
   await start($, on, {}, {
-    rows: [{ uuid: 'pending-1', kind: 'prompt', text: 'First line\nsecond line' }],
+    rows: [{ uuid: 'pending-1', kind: 'prompt', text: '\n\n  First line  \nsecond line' }],
   })
   const ui = await $.ui.mount(PANE)
   const pending = await ui.find({ type: 'Button', key: 'x:1' })
 
   expect(pending?.text).toContain('First line')
+  expect(pending?.text).not.toContain('  First line')
   expect(pending?.props.dimColor).toBe(true)
   expect(pending?.props.key).toBe('x:1')
+  const paneText = (await ui.findAll({ type: 'Text' })).map(item => item.text ?? '').join('\n')
+  expect(paneText).toContain('1 exchanges · 1 thread')
+  await ui.unmount()
+
+  const band = await $.ui.mount(BAND)
+  const bandText = (await band.findAll({ type: 'Text' })).map(item => item.text ?? '').join('\n')
+  expect(bandText).toContain('1 exchanges · 1 thread')
+  await band.unmount()
+})
+
+test('compaction dividers appear after the exchange they follow', async ($, on) => {
+  await start($, on, {}, { rows: [
+    { uuid: 'p1', kind: 'prompt', text: 'First' },
+    { uuid: 'f1', kind: 'assistant', text: 'Answer' },
+    { uuid: 'c1', kind: 'compact', trigger: 'manual', preTokens: 427000, postTokens: 14000 },
+    { uuid: 'p2', kind: 'prompt', text: 'Second' },
+  ] })
+  const ui = await $.ui.mount(PANE)
+  const labels = (await ui.findAll({ type: 'Text' })).map(item => item.text ?? '')
+
+  expect(labels.some(text => text.includes('── compacted (manual) 427k→14k ──'))).toBe(true)
+  await ui.unmount()
+})
+
+test('manual backfill batches pending exchanges and appends safe annotation lines', async ($, on) => {
+  const rows: TranscriptRow[] = []
+  for (let n = 1; n <= 7; n++) {
+    rows.push({ uuid: `p${n}`, kind: 'prompt', text: `Prompt ${n}` })
+    rows.push({ uuid: `f${n}`, kind: 'assistant', text: `Answer ${n}${n === 2 ? '\n<!-- ledger {"gist":"old","thread":"old"} -->' : ''}` })
+  }
+  const files = { [FILE]: line({ n: 1, prompt_id: 'p1', gist: 'Existing', thread: 'Existing topic' }) }
+  const started = await start($, on, files, {
+    rows,
+    modelResponse: (_, call) => ({ text: JSON.stringify((call === 1 ? [2, 3, 4, 5, 6] : [7]).map(n => ({
+      n,
+      gist: `Backfilled ${n}`,
+      thread: 'Backfilled topic',
+    }))) }),
+  })
+  const ui = await $.ui.mount(PANE)
+  expect((await texts(ui)).some(text => text === 'Backfill 6 pending')).toBe(true)
+  await ui.press({ key: 'backfill' })
+
+  expect(started.modelCalls.map(call => call.model)).toEqual(['haiku', 'haiku'])
+  expect(started.modelCalls[0]!.prompt).toContain('Previous thread label: Existing topic')
+  expect(started.modelCalls[0]!.prompt).toContain('Prompt 2')
+  expect(started.modelCalls[0]!.prompt).not.toContain('<!-- ledger')
+  expect(started.modelCalls[1]!.prompt).toContain('Previous thread label: Backfilled topic')
+  const lines = files[FILE]!.trim().split('\n').map(text => JSON.parse(text) as Record<string, unknown>)
+  expect(lines).toHaveLength(7)
+  expect(lines.slice(1).map(({ n, prompt_id, gist, thread, source, asks, updates, title }) => [n, prompt_id, gist, thread, source, asks, updates, title])).toEqual(
+    [2, 3, 4, 5, 6, 7].map(n => [n, `p${n}`, `Backfilled ${n}`, 'Backfilled topic', 'backfill', undefined, undefined, undefined]),
+  )
+  expect(started.writes).toEqual([FILE, FILE])
+  await ui.unmount()
+})
+
+test('manual backfill stops and reports model failures', async ($, on) => {
+  const started = await start($, on, {}, {
+    rows: [{ uuid: 'p1', kind: 'prompt', text: 'Pending request' }],
+    modelResponse: () => ({ error: 'api-error' }),
+  })
+  const ui = await $.ui.mount(PANE)
+  await ui.press({ key: 'backfill' })
+
+  expect(started.toasts.some(text => text.includes('api-error'))).toBe(true)
+  expect(started.writes).toEqual([])
+  expect(started.modelCalls).toHaveLength(1)
   await ui.unmount()
 })
 
