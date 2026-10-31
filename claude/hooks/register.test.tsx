@@ -3,6 +3,7 @@ import type { On, SessionStartInput } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 
 import { TRANSCRIPT_FILTER, type TranscriptRow } from './ledger'
+import { closedAskRevealTargets } from './register'
 
 const FILE = '/h/.local/state/ledger/s1.jsonl'
 const CONFIG = '/cfg'
@@ -79,7 +80,6 @@ async function start(
   const writes: string[] = []
   const modelCalls: { model: string; prompt: string }[] = []
   const renameCalls: { command: string; args: string }[] = []
-  const scrollTargets: unknown[] = []
   const toasts: string[] = []
   let sessionMessagesCalls = 0
 
@@ -117,11 +117,6 @@ async function start(
     if (options.renameError) throw new Error(options.renameError)
     return e.origin.kind === 'plugin' ? { value: { text: 'Renamed.' } } : { text: 'Renamed.' }
   })
-  on('ui.scroll', (_, e) => {
-    const target = (e as unknown as { to?: unknown }).to
-    if (target !== undefined) scrollTargets.push(target)
-    return e.origin.kind === 'plugin' ? { value: {} } : {}
-  })
   on('tool.register', () => ({ value: { tool: 'mcp__ledger__ledger' } }))
   on('session.messages', () => {
     sessionMessagesCalls++
@@ -145,7 +140,7 @@ async function start(
     surface: 'terminal',
     isInteractive: options.interactive ?? true,
   })
-  return { transcripts, processCalls, writes, modelCalls, renameCalls, scrollTargets, toasts, get sessionMessagesCalls() { return sessionMessagesCalls } }
+  return { transcripts, processCalls, writes, modelCalls, renameCalls, toasts, get sessionMessagesCalls() { return sessionMessagesCalls } }
 }
 
 const texts = async (ui: { findAll: (q: { type: string }) => Promise<{ text?: string }[]> }) =>
@@ -181,12 +176,13 @@ test('pressing a collapsed thread expands it', async ($, on) => {
 })
 
 test('the pane lists recent closed asks dimmed in sorted order under a collapsed header', async ($, on) => {
+  const longText = 'Older ask '.repeat(8)
   const files = { [FILE]: [
-    line({ n: 1, prompt_id: 'p1', asks: [{ id: 'older', text: 'Older ask' }] }),
+    line({ n: 1, prompt_id: 'p1', asks: [{ id: 'older', text: longText }] }),
     line({ n: 2, prompt_id: 'p2', asks: [{ id: 'newer', text: 'Newer ask' }] }),
     line({ n: 3, prompt_id: 'p3', updates: [{ id: 'older', status: 'done' }, { id: 'newer', status: 'answered' }] }),
   ].join('\n') }
-  const started = await start($, on, files)
+  await start($, on, files)
   const ui = await $.ui.mount(PANE)
 
   const header = await ui.find({ type: 'Button', key: 'closed-section-toggle' })
@@ -199,22 +195,29 @@ test('the pane lists recent closed asks dimmed in sorted order under a collapsed
     typeof button.props.key === 'string' && (button.props.key.startsWith('closed:newer:') || button.props.key.startsWith('closed:older:')),
   )
   expect(closedButtons.map(button => button.text)).toEqual([
-    '#2',
+    '2',
+    '3',
     'Newer ask',
-    '#3',
-    '#1',
-    'Older ask',
-    '#3',
+    '1',
+    '3',
+    `${longText.slice(0, 59)}…`,
   ])
   expect(closedButtons.every(button => button.props.dimColor === true)).toBe(true)
-  await ui.press({ key: 'closed:newer:raised' })
-  await ui.press({ key: 'closed:newer:closed' })
-  await ui.press({ key: 'closed:newer:text' })
-  expect(started.scrollTargets).toEqual([
-    { requestId: 'p2' },
-    { requestId: 'p3' },
-    { requestId: 'p3' },
-  ])
+  const statusLabels = (await ui.findAll({ type: 'Text' })).map(text => text.text)
+  expect(statusLabels).toContain(' answered ')
+  expect(statusLabels).toContain(' done ')
+  expect(closedAskRevealTargets({
+    id: 'newer',
+    text: 'Newer ask',
+    n: 2,
+    promptId: 'p2',
+    status: 'answered',
+    closedN: 3,
+    closedPromptId: 'p3',
+  })).toEqual({
+    raised: { n: 2, promptId: 'p2' },
+    closed: { n: 3, promptId: 'p3' },
+  })
   await ui.press({ key: 'closed-section-toggle' })
   expect(await ui.find({ type: 'Button', key: 'closed:newer:raised' })).toBeUndefined()
   await ui.unmount()

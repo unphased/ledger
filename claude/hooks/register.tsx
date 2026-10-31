@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Annotation, Ledger, Thread } from '../types'
+import type { Annotation, ClosedAsk, Ledger, Thread } from '../types'
 import { buildBackfillPrompt, ledgerPath, parseFilteredRows, parseLedger, stripLedgerTrailer, transcriptPath, TRANSCRIPT_FILTER, validateBackfillOutput } from './ledger'
 export { stripLedgerTrailer } from './ledger'
 
@@ -15,6 +15,7 @@ let currentLedger: Ledger | null = null
 let loadVersion = 0
 let backfillRunning = false
 let backfillProgress: { done: number; total: number } | null = null
+const titleFailuresNotified = new Set<string>()
 
 type ToolInput = Annotation & { action?: 'show' | 'amend'; n?: number }
 type FileLine = Annotation & { v: number; n: number; prompt_id: string; final_id?: string | null }
@@ -172,11 +173,30 @@ async function reveal($: EngineInterface, n: number, messageId: string) {
   if (moved.deny) $.ui.toast(`#${n} is not in the transcript (${moved.deny})`)
 }
 
-async function applyTitle<R extends { sessionTitle?: string }>($: EngineInterface, result: R): Promise<R> {
-  const title = currentLedger?.title
-  if (!title || title === (await read($, appliedTitle))) return result
+export function closedAskRevealTargets(ask: ClosedAsk) {
+  return {
+    raised: { n: ask.n, promptId: ask.promptId },
+    closed: { n: ask.closedN, promptId: ask.closedPromptId },
+  }
+}
+
+async function renameTitle($: EngineInterface, title: string) {
+  try {
+    await $.command.run({ command: 'rename', args: title })
+  } catch (error) {
+    if (!titleFailuresNotified.has(title)) {
+      titleFailuresNotified.add(title)
+      $.ui.toast(`/rename refused: ${String(error)}`)
+    }
+  }
   await update($, appliedTitle, () => title)
-  return { ...result, sessionTitle: title }
+}
+
+async function applyLoadedTitle($: EngineInterface) {
+  if (!(await read($, interactive))) return
+  const title = currentLedger?.title
+  if (!title || title === (await read($, appliedTitle))) return
+  await renameTitle($, title)
 }
 
 function replaceLine(text: string, line: FileLine) {
@@ -209,6 +229,7 @@ function showLedger(l: Ledger) {
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const isTopInteractive = e.isInteractive && e.surface !== null
+    titleFailuresNotified.clear()
     backfillRunning = false
     backfillProgress = null
     await update($, interactive, () => isTopInteractive)
@@ -233,6 +254,7 @@ export const register: Register = on => {
       })
     }
     await load($)
+    await applyLoadedTitle($)
     return next(e)
   })
 
@@ -256,14 +278,10 @@ export const register: Register = on => {
 
   on('command.run', { command: 'ledger' }, async ($, e) => {
     await load($)
-    // A managed hook can end classic.UserPromptSubmit above every mod, so use /rename.
     if (e.args.trim() === 'title') {
       const title = currentLedger?.title
       if (!title) return { text: 'This ledger has no title yet.' }
-      void $.command.run({ command: 'rename', args: title }).then(
-        () => update($, appliedTitle, () => title),
-        error => $.ui.toast(`/rename refused: ${String(error)}`),
-      )
+      if (await read($, interactive)) void renameTitle($, title)
       return { text: `Renaming the session to “${title}”.` }
     }
     await $.ui.open({ id: PANE, title: 'Ledger', focus: true })
@@ -302,11 +320,9 @@ export const register: Register = on => {
   on('turn.complete', async ($, e, next) => {
     const result = await next(e)
     await load($)
+    await applyLoadedTitle($)
     return result
   })
-
-  on('classic.UserPromptSubmit', async ($, e, next) => applyTitle($, await next(e)))
-  on('classic.SessionStart', async ($, e, next) => applyTitle($, await next(e)))
 
   on('ui.render', { component: 'AssistantMessage' }, ($, e, next) => {
     const text = stripLedgerTrailer(e.props.text)
@@ -343,6 +359,7 @@ export const register: Register = on => {
     if (!l) return <Text dimColor>No ledger yet for this session.</Text>
     // This atom is unshaped: reading it cannot migrate or write state during render.
     const flipped = await read($, toggled)
+    const closedOpen = flipped.includes(0)
     const width = e.props.bodyColumns
     const pendingCount = l.threads.flatMap(thread => thread.exchanges).filter(exchange => exchange.pending).length
     const threadCount = `${l.threads.length} ${l.threads.length === 1 ? 'thread' : 'threads'}`
@@ -366,6 +383,43 @@ export const register: Register = on => {
             () => void reveal($, ask.n, ask.promptId),
           ),
         )}
+        {l.closed.length > 0 && <Text> </Text>}
+        {l.closed.length > 0 && row(
+          'closed-section-toggle',
+          `${closedOpen ? '▾' : '▸'} Closed (${l.closed.length})`,
+          () => void update($, toggled, list =>
+            list.includes(0) ? list.filter(n => n !== 0) : [...list, 0],
+          ),
+        )}
+        {closedOpen && l.closed.map(ask => {
+          const targets = closedAskRevealTargets(ask)
+          return (
+            <Box key={`closed:${ask.id}`} flexDirection="row">
+              <Button
+                key={`closed:${ask.id}:raised`}
+                plain
+                label={`${ask.n}`}
+                dimColor
+                onPress={() => void reveal($, targets.raised.n, targets.raised.promptId)}
+              />
+              <Text dimColor>{` ${ask.status} `}</Text>
+              <Button
+                key={`closed:${ask.id}:closed`}
+                plain
+                label={`${ask.closedN}`}
+                dimColor
+                onPress={() => void reveal($, targets.closed.n, targets.closed.promptId)}
+              />
+              <Button
+                key={`closed:${ask.id}:text`}
+                plain
+                label={clip(ask.text, width)}
+                dimColor
+                onPress={() => void reveal($, targets.closed.n, targets.closed.promptId)}
+              />
+            </Box>
+          )
+        })}
         <Text> </Text>
         <Text weight="bold">Threads</Text>
         {l.compactions.flatMap((compact, index) => compact.n === 0 ? [<Text key={`compact:${index}`} dimColor>{compactLabel(compact)}</Text>] : [])}

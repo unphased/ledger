@@ -245,18 +245,30 @@ function threadsOf(exchanges: Exchange[]): Thread[] {
 
 /** Only these close an ask; writing it down (a plan, a doc) never does. */
 const SETTLED = new Set(['answered', 'done', 'declined', 'superseded'])
-
-function replay(exchanges: Exchange[]): Pick<Ledger, 'open' | 'title'> {
+function replay(exchanges: Exchange[]): Pick<Ledger, 'open' | 'closed' | 'title'> {
   const open = new Map<string, OpenAsk>()
+  const closed = new Map<string, Ledger['closed'][number]>()
   let title: string | null = null
   for (const exchange of exchanges) {
     const annotation = exchange.annotation
     for (const ask of annotation?.asks ?? []) {
       open.set(ask.id, { id: ask.id, text: ask.text, n: exchange.n, promptId: exchange.promptId })
+      closed.delete(ask.id)
     }
     for (const update of annotation?.updates ?? []) {
-      if (update.status && SETTLED.has(update.status)) open.delete(update.id)
-      else if (update.text) {
+      if (update.status && SETTLED.has(update.status)) {
+        const ask = open.get(update.id)
+        if (ask) {
+          open.delete(update.id)
+          closed.delete(update.id)
+          closed.set(update.id, {
+            ...ask,
+            status: update.status,
+            closedN: exchange.n,
+            closedPromptId: exchange.promptId,
+          })
+        }
+      } else if (update.text) {
         const ask = open.get(update.id)
         if (ask) open.set(update.id, { ...ask, text: update.text })
       }
@@ -266,6 +278,7 @@ function replay(exchanges: Exchange[]): Pick<Ledger, 'open' | 'title'> {
   return {
     title,
     open: [...open.values()],
+    closed: [...closed.values()].sort((a, b) => b.closedN - a.closedN || b.n - a.n),
   }
 }
 

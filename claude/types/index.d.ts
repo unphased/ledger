@@ -42,6 +42,12 @@ export type OpenAsk = {
   promptId: string
 }
 
+export type ClosedAsk = OpenAsk & {
+  status: string
+  closedN: number
+  closedPromptId: string
+}
+
 export type Ledger = {
   title: string | null
   count: number
@@ -49,6 +55,7 @@ export type Ledger = {
   threads: Thread[]
   compactions: Compaction[]
   open: OpenAsk[]
+  closed: ClosedAsk[]
 }
 
 declare module 'claude-code' {
