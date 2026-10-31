@@ -2,7 +2,8 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Annotation, ClosedAsk, Ledger, Thread } from '../types'
-import { buildBackfillPrompt, ledgerPath, parseFilteredRows, parseLedger, stripLedgerTrailer, transcriptPath, TRANSCRIPT_FILTER, validateBackfillOutput } from './ledger'
+import { buildBackfillPrompt, buildTagPrompt, ledgerPath, mergeTags, parseFilteredRows, parseLedger, parseTagDocument, stripLedgerTrailer, tagColor, tagScope, tagsPath, transcriptPath, TRANSCRIPT_FILTER, validateBackfillOutput, validateTagOutput } from './ledger'
+import type { SemanticTag } from './ledger'
 export { stripLedgerTrailer } from './ledger'
 
 const PANE = 'ledger'
@@ -12,23 +13,30 @@ const interactive = atom({ plugin: 'ledger', key: 'interactive' } as const, fals
 
 // Transcript-derived data stays in memory; render hooks never access it through state APIs.
 let currentLedger: Ledger | null = null
+let currentTags: SemanticTag[] = []
 let loadVersion = 0
 let backfillRunning = false
 let backfillProgress: { done: number; total: number } | null = null
 const titleFailuresNotified = new Set<string>()
+let tagRunning = false
+let tagProgress: string | null = null
 
 type ToolInput = Annotation & { action?: 'show' | 'amend'; n?: number }
 type FileLine = Annotation & { v: number; n: number; prompt_id: string; final_id?: string | null }
 
+async function pathsFor($: EngineInterface) {
+  const [ledgerDir, xdgStateHome, home, sessionId] = await Promise.all([
+    $.env.get('LEDGER_DIR'),
+    $.env.get('XDG_STATE_HOME'),
+    $.env.get('HOME'),
+    $.session.id(),
+  ])
+  const env = { ledgerDir, xdgStateHome, home }
+  return { ledger: ledgerPath(env, sessionId), tags: tagsPath(env, sessionId) }
+}
+
 async function pathFor($: EngineInterface) {
-  return ledgerPath(
-    {
-      ledgerDir: await $.env.get('LEDGER_DIR'),
-      xdgStateHome: await $.env.get('XDG_STATE_HOME'),
-      home: await $.env.get('HOME'),
-    },
-    await $.session.id(),
-  )
+  return (await pathsFor($)).ledger
 }
 
 async function readFile($: EngineInterface, path: string) {
@@ -76,15 +84,19 @@ async function transcriptFile($: EngineInterface) {
 /** Reads the small annotation file and jq's bounded rows from Claude's transcript. */
 async function load($: EngineInterface) {
   const version = ++loadVersion
-  const [ledgerFile, transcript] = await Promise.all([pathFor($), transcriptFile($)])
-  const [text, result] = await Promise.all([
+  const [{ ledger: ledgerFile, tags: tagsFile }, transcript] = await Promise.all([pathsFor($), transcriptFile($)])
+  const [text, tagsText, result] = await Promise.all([
     readFile($, ledgerFile),
+    readFile($, tagsFile),
     $.process.run(['jq', '-c', TRANSCRIPT_FILTER, transcript], { timeoutMs: 30_000 }).catch(() => null),
   ])
   if (version !== loadVersion) return
 
   const rows = parseFilteredRows(result?.stdout ?? '')
   const parsed = parseLedger(text, rows)
+  const exchanges = parsed.threads.flatMap(thread => thread.exchanges)
+  const asks = [...parsed.open, ...parsed.closed]
+  currentTags = parseTagDocument(tagsText, exchanges.map(exchange => exchange.n), asks.map(ask => ask.id)).tags
   currentLedger = parsed.count > 0 ? parsed : null
   // The snapshot is not $.state, so nothing redraws by itself.
   $.ui.invalidate('ui.render')
@@ -148,6 +160,72 @@ async function backfill($: EngineInterface) {
     backfillRunning = false
     backfillProgress = null
     $.ui.invalidate('ui.render')
+  }
+}
+
+async function tagAxis($: EngineInterface, rawAxis: string) {
+  const axis = rawAxis.trim()
+  const snapshot = currentLedger
+  if (tagRunning || !axis || !snapshot) return
+  const exchanges = snapshot.threads.flatMap(thread => thread.exchanges)
+  const open = snapshot.open.map(({ id, text }) => ({ id, text }))
+  const closed = snapshot.closed.map(({ id, text }) => ({ id, text }))
+  tagRunning = true
+  tagProgress = `tagging ${axis}`
+  $.ui.invalidate('ui.render')
+  try {
+    const result = await $.model.complete({
+      model: 'haiku',
+      prompt: buildTagPrompt(
+        axis,
+        exchanges.map(exchange => ({ n: exchange.n, label: exchange.pending ? exchange.promptText ?? '' : exchange.gist })),
+        open,
+        closed,
+      ),
+      effort: 'low',
+    })
+    if (!result.isAnswered) throw new Error(result.reason)
+
+    await load($)
+    const live = currentLedger
+    if (!live) throw new Error('No ledger available after tagging response')
+    const liveExchanges = live.threads.flatMap(thread => thread.exchanges)
+    const liveAsks = [...live.open, ...live.closed]
+    const incoming = validateTagOutput(result.text, axis, liveExchanges.map(exchange => exchange.n), liveAsks.map(ask => ask.id))
+    if (incoming.length === 0) throw new Error('No valid tags in response')
+    const { tags: path } = await pathsFor($)
+    const existing = parseTagDocument(
+      await readFile($, path),
+      liveExchanges.map(exchange => exchange.n),
+      liveAsks.map(ask => ask.id),
+    )
+    await $.fs.write(path, JSON.stringify({ tags: mergeTags(existing.tags, incoming), auto: existing.auto }))
+    await load($)
+  } catch (error) {
+    $.ui.toast(`Tagging stopped: ${error instanceof Error ? error.message : String(error)}`)
+  } finally {
+    tagRunning = false
+    tagProgress = null
+    $.ui.invalidate('ui.render')
+  }
+}
+
+async function removeTag($: EngineInterface, name: string) {
+  const ledger = currentLedger
+  if (!ledger) return
+  const exchanges = ledger.threads.flatMap(thread => thread.exchanges)
+  const asks = [...ledger.open, ...ledger.closed]
+  try {
+    const { tags: path } = await pathsFor($)
+    const document = parseTagDocument(
+      await readFile($, path),
+      exchanges.map(exchange => exchange.n),
+      asks.map(ask => ask.id),
+    )
+    await $.fs.write(path, JSON.stringify({ tags: document.tags.filter(tag => tag.name !== name), auto: document.auto }))
+    await load($)
+  } catch (error) {
+    $.ui.toast(`Tag removal failed: ${error instanceof Error ? error.message : String(error)}`)
   }
 }
 
@@ -232,6 +310,9 @@ export const register: Register = on => {
     titleFailuresNotified.clear()
     backfillRunning = false
     backfillProgress = null
+    currentTags = []
+    tagRunning = false
+    tagProgress = null
     await update($, interactive, () => isTopInteractive)
     await $.command.register({ name: 'ledger', description: 'Show this session’s ledger beside the chat' })
     if (isTopInteractive) {
@@ -340,7 +421,7 @@ export const register: Register = on => {
       <Box>
         <Text dimColor>
           ledger · {l.count} exchanges · {threadCount} · {l.open.length} open
-          {backfillProgress ? ` · backfilling ${backfillProgress.done}/${backfillProgress.total}` : ''}{' '}
+          {backfillProgress ? ` · backfilling ${backfillProgress.done}/${backfillProgress.total}` : ''}{tagProgress ? ` · ${tagProgress}` : ''}{' '}
         </Text>
         <Button key="open" label="open" onPress={() => void $.ui.open({ id: PANE, title: 'Ledger', focus: true })} />
       </Box>
@@ -348,13 +429,25 @@ export const register: Register = on => {
     return (
       <Box flexDirection="column">
         {row}
+        {currentTags.length > 0 && (
+          <Box flexDirection="row" flexWrap="wrap">
+            {currentTags.map(tag => (
+              <Box key={`tag-chip:${encodeURIComponent(tag.name)}`} hover={{ scope: tagScope(tag.name), backgroundColor: tagColor(tag.name) }}>
+                <Text color={tagColor(tag.name)}>{tag.name}</Text>
+                <Button key={`tag-remove:${encodeURIComponent(tag.name)}`} label="×" plain onPress={() => void removeTag($, tag.name)} />
+              </Box>
+            ))}
+          </Box>
+        )}
         {below}
       </Box>
     )
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Button, Text } = $.ui.resolve(e)
+    const elements = $.ui.resolve(e)
+    const { Box, Button, Text } = elements
+    const Input = 'Input' in elements ? elements.Input : undefined
     const l = currentLedger
     if (!l) return <Text dimColor>No ledger yet for this session.</Text>
     // This atom is unshaped: reading it cannot migrate or write state during render.
@@ -371,6 +464,20 @@ export const register: Register = on => {
     const row = (key: string, label: string, onPress: () => void, dim = false) => (
       <Button key={key} plain label={clip(label, width)} dimColor={dim || undefined} onPress={onPress} />
     )
+    const tagged = (node: ReturnType<typeof row>, kind: string, id: string, member: (tag: SemanticTag) => boolean) => {
+      let content = node
+      for (const tag of currentTags.filter(member).reverse()) {
+        content = (
+          <Box
+            key={`tag-member:${encodeURIComponent(tag.name)}:${kind}:${encodeURIComponent(id)}`}
+            hover={{ scope: tagScope(tag.name), backgroundColor: tagColor(tag.name) }}
+          >
+            {content}
+          </Box>
+        )
+      }
+      return content
+    }
 
     return (
       <Box flexDirection="column">
@@ -378,16 +485,21 @@ export const register: Register = on => {
         <Text dimColor>
           {l.count} exchanges · {threadCount}
         </Text>
+        <Box flexDirection="row">
+          {Input && <Input key="tag-axis" placeholder="tag by… e.g. build vs plan" onSubmit={(value: string) => void tagAxis($, value)} />}
+        </Box>
+        {tagProgress && <Text dimColor>{tagProgress}…</Text>}
         {pendingCount > 0 && !backfillRunning && <Button key="backfill" label={`Backfill ${pendingCount} pending`} onPress={() => backfill($)} />}
         {l.open.length > 0 && <Text> </Text>}
         {l.open.length > 0 && <Text weight="bold">Open asks</Text>}
-        {l.open.map(ask =>
-          row(
+        {l.open.map(ask => {
+          const item = row(
             `ask:${ask.id}`,
             `○ #${ask.n} ${ask.text}`,
             () => void reveal($, ask.n, ask.promptId),
-          ),
-        )}
+          )
+          return tagged(item, 'ask', ask.id, tag => tag.asks.includes(ask.id))
+        })}
         {l.closed.length > 0 && <Text> </Text>}
         {l.closed.length > 0 && row(
           'closed-section-toggle',
@@ -399,7 +511,7 @@ export const register: Register = on => {
         {closedOpen && l.closed.map(ask => {
           const targets = closedAskRevealTargets(ask)
           const prefix = closedCols.raised + closedCols.status + closedCols.closed + 3
-          return (
+          const item = (
             <Box key={`closed:${ask.id}`} flexDirection="row">
               <Button
                 key={`closed:${ask.id}:raised`}
@@ -425,6 +537,7 @@ export const register: Register = on => {
               />
             </Box>
           )
+          return tagged(item, 'ask', ask.id, tag => tag.asks.includes(ask.id))
         })}
         <Text> </Text>
         <Text weight="bold">Threads</Text>
@@ -443,13 +556,14 @@ export const register: Register = on => {
             header,
             ...thread.exchanges.flatMap(exchange => {
               const label = exchange.pending ? exchange.promptText ?? '' : exchange.gist
+              const item = row(
+                `x:${exchange.n}`,
+                `   #${exchange.n} ${label}`,
+                () => void reveal($, exchange.n, exchange.promptId),
+                exchange.pending,
+              )
               return [
-                row(
-                  `x:${exchange.n}`,
-                  `   #${exchange.n} ${label}`,
-                  () => void reveal($, exchange.n, exchange.promptId),
-                  exchange.pending,
-                ),
+                tagged(item, 'exchange', `${exchange.n}`, tag => tag.exchanges.includes(exchange.n)),
                 ...l.compactions.flatMap((compact, index) => compact.n === exchange.n ? [<Text key={`compact:${index}`} dimColor>{compactLabel(compact)}</Text>] : []),
               ]
             }),

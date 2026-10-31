@@ -149,7 +149,7 @@ const texts = async (ui: { findAll: (q: { type: string }) => Promise<{ text?: st
 
 test('tag axis input calls Haiku, writes tags, and draws band chips with removal controls', async ($, on) => {
   engineBand(on)
-  const files = { [FILE]: line({ n: 1, prompt_id: 'p1', gist: 'Implement chips', thread: 'Build', asks: [{ id: 'a', text: 'Add tests' }] }) }
+  const files: Record<string, string> = { [FILE]: line({ n: 1, prompt_id: 'p1', gist: 'Implement chips', thread: 'Build', asks: [{ id: 'a', text: 'Add tests' }] }) }
   const started = await start($, on, files, {
     modelResponse: () => ({ text: JSON.stringify([
       { name: 'Build', exchanges: [1], asks: ['a'] },
@@ -182,19 +182,30 @@ test('tag axis input calls Haiku, writes tags, and draws band chips with removal
 
 test('exchange and ask member rows carry one hover scope per matching tag', async ($, on) => {
   const files = {
-    [FILE]: line({ n: 1, prompt_id: 'p1', gist: 'Implement chips', thread: 'Build', asks: [{ id: 'a', text: 'Add tests' }] }),
+    [FILE]: [
+      line({ n: 1, prompt_id: 'p1', gist: 'Implement chips', thread: 'Build', asks: [{ id: 'a', text: 'Add tests' }, { id: 'closed', text: 'Finish tests' }] }),
+      line({ n: 2, prompt_id: 'p2', updates: [{ id: 'closed', status: 'done' }] }),
+    ].join('\n'),
     [TAG_FILE]: JSON.stringify({ tags: [
-      { name: 'Build', axis: 'work', exchanges: [1], asks: ['a'] },
+      { name: 'Build', axis: 'work', exchanges: [1], asks: ['a', 'closed'] },
       { name: 'Urgent', axis: 'priority', exchanges: [1], asks: [] },
     ] }),
   }
   await start($, on, files)
   const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'thread:1' })
+  await pane.press({ key: 'closed-section-toggle' })
+  type Rendered = { type: string; props?: Record<string, unknown>; hover?: { scope?: string; backgroundColor?: string }; children?: Rendered[] }
+  const tree = (await pane.findAll({ type: 'Box' }))[0] as Rendered
+  const visit = (node: Rendered): Rendered[] => [node, ...(node.children ?? []).flatMap(visit)]
+  const memberBoxes = visit(tree).filter(node => typeof node.props?.key === 'string' && node.props.key.startsWith('tag-member:'))
+  const scopes = new Map(memberBoxes.map(node => [node.props!.key as string, node.hover?.scope]))
 
-  expect((await pane.find({ type: 'Box', key: 'tag-member:Build:exchange:1' }))?.props.hover).toEqual({ scope: 'tag:Build', backgroundColor: expect.any(String) })
-  expect((await pane.find({ type: 'Box', key: 'tag-member:Urgent:exchange:1' }))?.props.hover).toEqual({ scope: 'tag:Urgent', backgroundColor: expect.any(String) })
-  expect((await pane.find({ type: 'Box', key: 'tag-member:Build:ask:a' }))?.props.hover.scope).toBe('tag:Build')
-  expect(await pane.find({ type: 'Box', key: 'tag-member:Urgent:ask:a' })).toBeUndefined()
+  expect(scopes.get('tag-member:Build:exchange:1')).toBe('tag:Build')
+  expect(scopes.get('tag-member:Urgent:exchange:1')).toBe('tag:Urgent')
+  expect(scopes.get('tag-member:Build:ask:a')).toBe('tag:Build')
+  expect(scopes.get('tag-member:Build:ask:closed')).toBe('tag:Build')
+  expect(scopes.has('tag-member:Urgent:ask:a')).toBe(false)
   await pane.unmount()
 })
 

@@ -36,6 +36,17 @@ export type TranscriptRow = {
 
 export type BackfillInput = { n: number; prompt: string; finalText: string }
 export type BackfillAnnotation = { n: number; gist: string; thread: string }
+export type TagExchange = { n: number; label: string }
+export type TagAsk = { id: string; text: string }
+export type SemanticTag = { name: string; axis: string; exchanges: number[]; asks: string[] }
+export type TagDocument = { tags: SemanticTag[]; auto: boolean }
+
+const MAX_TAG_NAME_LENGTH = 32
+const TAG_COLORS = ['cyan', 'green', 'yellow', 'magenta', 'blue', 'red'] as const
+
+function cleanTagName(name: string) {
+  return clipChars(name.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').trim(), MAX_TAG_NAME_LENGTH)
+}
 
 function clipChars(text: string, width: number) {
   return [...text].slice(0, width).join('')
@@ -157,6 +168,101 @@ export function validateBackfillOutput(text: string, batchNs: readonly number[])
     annotations.push({ n: row.n, gist, thread })
   }
   return annotations
+}
+
+export function buildTagPrompt(axis: string, exchanges: readonly TagExchange[], open: readonly TagAsk[], closed: readonly TagAsk[]) {
+  return `Group these ledger items by semantic tags fitting this axis: ${axis.trim()}. Return only strict JSON: an array of 2–6 objects, each with exactly name, exchanges, and asks. Names must be short; exchanges contains exchange numbers and asks contains ask ids. Tags are many-to-many: an item may belong to several tags or none. Do not invent item ids or numbers.\nItems: ${JSON.stringify({ exchanges, openAsks: open, closedAsks: closed })}`
+}
+
+export function validateTagOutput(
+  text: string,
+  axis: string,
+  exchangeNs: readonly number[],
+  askIds: readonly string[],
+): SemanticTag[] {
+  let value: unknown
+  try {
+    value = JSON.parse(text)
+  } catch {
+    return []
+  }
+  if (!Array.isArray(value)) return []
+  const allowedNs = new Set(exchangeNs)
+  const allowedAsks = new Set(askIds)
+  const seenNames = new Set<string>()
+  const tags: SemanticTag[] = []
+  for (const item of value) {
+    if (tags.length >= 6) break
+    if (typeof item !== 'object' || item === null || Array.isArray(item)) continue
+    const row = item as Record<string, unknown>
+    if (Object.keys(row).some(key => key !== 'name' && key !== 'exchanges' && key !== 'asks')) continue
+    if (typeof row.name !== 'string' || !Array.isArray(row.exchanges) || !Array.isArray(row.asks)) continue
+    const name = cleanTagName(row.name)
+    const normalized = name.toLowerCase()
+    if (!name || seenNames.has(normalized)) continue
+    const exchanges = [...new Set(row.exchanges.filter((n): n is number =>
+      typeof n === 'number' && Number.isSafeInteger(n) && allowedNs.has(n),
+    ))]
+    const asks = [...new Set(row.asks.filter((id): id is string =>
+      typeof id === 'string' && allowedAsks.has(id),
+    ))]
+    if (exchanges.length === 0 && asks.length === 0) continue
+    seenNames.add(normalized)
+    tags.push({ name, axis, exchanges, asks })
+  }
+  return tags
+}
+
+/** Parses stored tags and removes members that no longer exist in the loaded ledger. */
+export function parseTagDocument(text: string, exchangeNs: readonly number[], askIds: readonly string[]): TagDocument {
+  let value: unknown
+  try {
+    value = JSON.parse(text)
+  } catch {
+    return { tags: [], auto: false }
+  }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return { tags: [], auto: false }
+  const document = value as Record<string, unknown>
+  if (!Array.isArray(document.tags)) return { tags: [], auto: document.auto === true }
+  const tags: SemanticTag[] = []
+  const seen = new Set<string>()
+  for (const item of document.tags) {
+    if (typeof item !== 'object' || item === null || Array.isArray(item)) continue
+    const row = item as Record<string, unknown>
+    if (Object.keys(row).some(key => !['name', 'axis', 'exchanges', 'asks'].includes(key))) continue
+    if (typeof row.name !== 'string' || typeof row.axis !== 'string') continue
+    const validated = validateTagOutput(JSON.stringify([{
+      name: row.name,
+      exchanges: row.exchanges,
+      asks: row.asks,
+    }]), row.axis, exchangeNs, askIds)
+    const tag = validated[0]
+    if (!tag || seen.has(tag.name.toLowerCase())) continue
+    seen.add(tag.name.toLowerCase())
+    tags.push(tag)
+  }
+  return { tags, auto: document.auto === true }
+}
+
+/** Incoming tags replace matching names while tags from other axes stay in place. */
+export function mergeTags(existing: readonly SemanticTag[], incoming: readonly SemanticTag[]): SemanticTag[] {
+  const merged = [...existing]
+  for (const tag of incoming) {
+    const index = merged.findIndex(current => current.name.toLowerCase() === tag.name.toLowerCase())
+    if (index < 0) merged.push(tag)
+    else merged[index] = tag
+  }
+  return merged
+}
+
+export function tagScope(name: string) {
+  return `tag:${[...name.replace(/[\u0000-\u001f\u007f-\u009f]/g, '')].slice(0, 60).join('')}`
+}
+
+export function tagColor(name: string) {
+  let hash = 0
+  for (const character of name) hash = (hash * 31 + character.codePointAt(0)!) >>> 0
+  return TAG_COLORS[hash % TAG_COLORS.length]!
 }
 
 /** The Claude transcript file for the session's current working directory. */
@@ -345,4 +451,8 @@ type LedgerEnv = { ledgerDir?: string; xdgStateHome?: string; home?: string }
 export function ledgerPath(env: LedgerEnv, sessionId: string): string {
   const root = env.ledgerDir || (env.xdgStateHome ? `${env.xdgStateHome}/ledger` : `${env.home ?? ''}/.local/state/ledger`)
   return `${root}/${sessionId}.jsonl`
+}
+
+export function tagsPath(env: LedgerEnv, sessionId: string): string {
+  return ledgerPath(env, sessionId).replace(/\.jsonl$/, '.tags.json')
 }
