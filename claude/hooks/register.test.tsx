@@ -60,6 +60,13 @@ type StartOptions = {
   modelResponse?: (request: { model: string; prompt: string }, call: number) => { text: string } | { error: string } | Promise<{ text: string } | { error: string }>
 }
 
+/** Stands for the engine beneath the band: with no other mod there it draws nothing. */
+const engineBand = (on: On) =>
+  on('ui.render', { component: 'AbovePrompt' }, ($, e) => {
+    const { Box } = $.ui.resolve(e)
+    return <Box />
+  })
+
 async function start(
   $: Engine,
   on: On,
@@ -168,6 +175,7 @@ test('without a transcript or ledger file the pane says so', async ($, on) => {
 })
 
 test('pending prompt labels skip blank lines and counts use singular thread', async ($, on) => {
+  engineBand(on)
   await start($, on, {}, {
     rows: [{ uuid: 'pending-1', kind: 'prompt', text: '\n\n  First line  \nsecond line' }],
   })
@@ -236,6 +244,7 @@ test('manual backfill batches pending exchanges and appends safe annotation line
 })
 
 test('backfill progress appears in the band while completion is pending', async ($, on) => {
+  engineBand(on)
   let finish!: () => void
   let notifyStarted!: () => void
   const waiting = new Promise<void>(resolve => { finish = resolve })

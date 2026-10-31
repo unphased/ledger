@@ -313,13 +313,15 @@ export const register: Register = on => {
     return text === e.props.text ? next(e) : next({ ...e, props: { ...e.props, text } })
   })
 
-  on('ui.render', { component: 'AbovePrompt' }, ($, e, next) => {
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const l = currentLedger
     if (e.props.hasSurvey || !l) return next(e)
     const { Box, Button, Text } = $.ui.resolve(e)
+    // Other mods (image-view's paste thumbnails) draw here too: keep theirs below ours.
+    const below = await next(e)
     const dropped = l.open.filter(ask => ask.isDropped).length
     const threadCount = `${l.threads.length} ${l.threads.length === 1 ? 'thread' : 'threads'}`
-    return (
+    const row = (
       <Box>
         <Text dimColor>
           ledger · {l.count} exchanges · {threadCount} · {l.open.length} open
@@ -327,6 +329,12 @@ export const register: Register = on => {
           {backfillProgress ? ` · backfilling ${backfillProgress.done}/${backfillProgress.total}` : ''}{' '}
         </Text>
         <Button key="open" label="open" onPress={() => void $.ui.open({ id: PANE, title: 'Ledger', focus: true })} />
+      </Box>
+    )
+    return (
+      <Box flexDirection="column">
+        {row}
+        {below}
       </Box>
     )
   })
