@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Annotation, ClosedAsk, Ledger, Thread } from '../types'
-import { buildBackfillPrompt, buildTagPrompt, ledgerPath, mergeTags, parseFilteredRows, parseLedger, parseTagDocument, stripLedgerTrailer, tagColor, tagScope, tagsPath, transcriptPath, TRANSCRIPT_FILTER, validateBackfillOutput, validateTagOutput } from './ledger'
+import { buildAutoTagPrompt, buildBackfillPrompt, buildTagPrompt, ledgerPath, mergeAutoTags, mergeTags, parseFilteredRows, parseLedger, parseTagDocument, selectUntaggedItems, stripLedgerTrailer, tagColor, tagScope, tagsPath, transcriptPath, TRANSCRIPT_FILTER, validateAutoTagOutput, validateBackfillOutput, validateTagOutput } from './ledger'
 import type { SemanticTag } from './ledger'
 export { stripLedgerTrailer } from './ledger'
 
@@ -20,6 +20,7 @@ let backfillProgress: { done: number; total: number } | null = null
 const titleFailuresNotified = new Set<string>()
 let tagRunning = false
 let tagProgress: string | null = null
+let autoTagEnabled = false
 
 type ToolInput = Annotation & { action?: 'show' | 'amend'; n?: number }
 type FileLine = Annotation & { v: number; n: number; prompt_id: string; final_id?: string | null }
@@ -96,7 +97,9 @@ async function load($: EngineInterface) {
   const parsed = parseLedger(text, rows)
   const exchanges = parsed.threads.flatMap(thread => thread.exchanges)
   const asks = [...parsed.open, ...parsed.closed]
-  currentTags = parseTagDocument(tagsText, exchanges.map(exchange => exchange.n), asks.map(ask => ask.id)).tags
+  const tagDocument = parseTagDocument(tagsText, exchanges.map(exchange => exchange.n), asks.map(ask => ask.id))
+  currentTags = tagDocument.tags
+  autoTagEnabled = tagDocument.auto
   currentLedger = parsed.count > 0 ? parsed : null
   // The snapshot is not $.state, so nothing redraws by itself.
   $.ui.invalidate('ui.render')
@@ -229,6 +232,92 @@ async function removeTag($: EngineInterface, name: string) {
   }
 }
 
+async function runAutoTag($: EngineInterface, force = false) {
+  const snapshot = currentLedger
+  if (tagRunning || !snapshot || (!force && !autoTagEnabled)) return
+  const exchanges = snapshot.threads.flatMap(thread => thread.exchanges)
+  const asks = [
+    ...snapshot.open.map(({ id, text, n }) => ({ id, text, n })),
+    ...snapshot.closed.map(({ id, text, n, status }) => ({ id, text, n, status })),
+  ]
+  const candidates = selectUntaggedItems(
+    exchanges.map(exchange => ({ n: exchange.n, label: exchange.pending ? exchange.promptText ?? '' : exchange.gist })),
+    asks,
+    currentTags,
+  )
+  if (candidates.length === 0 || (!force && candidates.length < 5)) return
+
+  tagRunning = true
+  tagProgress = `auto-tagging ${candidates.length} items`
+  $.ui.invalidate('ui.render')
+  try {
+    const result = await $.model.complete({
+      model: 'haiku',
+      prompt: buildAutoTagPrompt(currentTags, candidates),
+      effort: 'low',
+    })
+    if (!result.isAnswered) throw new Error(result.reason)
+
+    await load($)
+    const live = currentLedger
+    if (!live) return
+    const liveExchanges = live.threads.flatMap(thread => thread.exchanges)
+    const liveAsks = [
+      ...live.open.map(({ id, text, n }) => ({ id, text, n })),
+      ...live.closed.map(({ id, text, n, status }) => ({ id, text, n, status })),
+    ]
+    const keys = new Set(candidates.map(item => item.kind === 'exchange' ? `exchange:${item.n}` : `ask:${item.id}`))
+    const stillUntagged = selectUntaggedItems(
+      liveExchanges.map(exchange => ({ n: exchange.n, label: exchange.pending ? exchange.promptText ?? '' : exchange.gist })),
+      liveAsks,
+      currentTags,
+    ).filter(item => keys.has(item.kind === 'exchange' ? `exchange:${item.n}` : `ask:${item.id}`))
+    if (stillUntagged.length === 0) return
+    const incoming = validateAutoTagOutput(
+      result.text,
+      currentTags,
+      stillUntagged.flatMap(item => item.kind === 'exchange' ? [item.n] : []),
+      stillUntagged.flatMap(item => item.kind === 'ask' ? [item.id] : []),
+    )
+    if (incoming.length === 0) throw new Error('No valid tags in auto-tag response')
+    const { tags: path } = await pathsFor($)
+    const document = parseTagDocument(
+      await readFile($, path),
+      liveExchanges.map(exchange => exchange.n),
+      liveAsks.map(ask => ask.id),
+    )
+    await $.fs.write(path, JSON.stringify({ tags: mergeAutoTags(document.tags, incoming), auto: document.auto }))
+    await load($)
+  } catch (error) {
+    $.ui.toast(`Auto-tagging stopped: ${error instanceof Error ? error.message : String(error)}`)
+  } finally {
+    tagRunning = false
+    tagProgress = null
+    $.ui.invalidate('ui.render')
+  }
+}
+
+async function toggleAutoTag($: EngineInterface) {
+  const ledger = currentLedger
+  if (!ledger) return
+  const exchanges = ledger.threads.flatMap(thread => thread.exchanges)
+  const asks = [...ledger.open, ...ledger.closed]
+  const enabled = !autoTagEnabled
+  try {
+    const { tags: path } = await pathsFor($)
+    const document = parseTagDocument(
+      await readFile($, path),
+      exchanges.map(exchange => exchange.n),
+      asks.map(ask => ask.id),
+    )
+    await $.fs.write(path, JSON.stringify({ tags: document.tags, auto: enabled }))
+    await load($)
+    if (enabled) await runAutoTag($, true)
+  } catch (error) {
+    $.ui.toast(`Auto-tag setting failed: ${error instanceof Error ? error.message : String(error)}`)
+  }
+}
+
 const clip = (text: string, width: number) =>
   text.length <= width ? text : `${text.slice(0, Math.max(0, width - 1))}…`
 
@@ -313,6 +402,7 @@ export const register: Register = on => {
     currentTags = []
     tagRunning = false
     tagProgress = null
+    autoTagEnabled = false
     await update($, interactive, () => isTopInteractive)
     await $.command.register({ name: 'ledger', description: 'Show this session’s ledger beside the chat' })
     if (isTopInteractive) {
@@ -402,6 +492,7 @@ export const register: Register = on => {
     const result = await next(e)
     await load($)
     await applyLoadedTitle($)
+    await runAutoTag($)
     return result
   })
 
@@ -487,6 +578,7 @@ export const register: Register = on => {
         </Text>
         <Box flexDirection="row">
           {Input && <Input key="tag-axis" placeholder="tag by… e.g. build vs plan" onSubmit={(value: string) => void tagAxis($, value)} />}
+          <Button key="tag-auto" label={autoTagEnabled ? '[auto ✓]' : '[auto]'} onPress={() => void toggleAutoTag($)} />
         </Box>
         {tagProgress && <Text dimColor>{tagProgress}…</Text>}
         {pendingCount > 0 && !backfillRunning && <Button key="backfill" label={`Backfill ${pendingCount} pending`} onPress={() => backfill($)} />}

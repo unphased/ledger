@@ -38,6 +38,8 @@ export type BackfillInput = { n: number; prompt: string; finalText: string }
 export type BackfillAnnotation = { n: number; gist: string; thread: string }
 export type TagExchange = { n: number; label: string }
 export type TagAsk = { id: string; text: string }
+export type AutoTagAsk = TagAsk & { n: number; status?: string }
+export type AutoTagItem = { kind: 'exchange'; n: number; label: string } | { kind: 'ask'; id: string; text: string; n: number; status?: string }
 export type SemanticTag = { name: string; axis: string; exchanges: number[]; asks: string[] }
 export type TagDocument = { tags: SemanticTag[]; auto: boolean }
 
@@ -255,8 +257,107 @@ export function mergeTags(existing: readonly SemanticTag[], incoming: readonly S
   return merged
 }
 
+export function selectUntaggedItems(
+  exchanges: readonly TagExchange[],
+  asks: readonly AutoTagAsk[],
+  tags: readonly SemanticTag[],
+): AutoTagItem[] {
+  const taggedExchanges = new Set(tags.flatMap(tag => tag.exchanges))
+  const taggedAsks = new Set(tags.flatMap(tag => tag.asks))
+  return [
+    ...exchanges.filter(exchange => !taggedExchanges.has(exchange.n)).map(exchange => ({ ...exchange, kind: 'exchange' as const })),
+    ...asks.filter(ask => !taggedAsks.has(ask.id)).map(ask => ({ ...ask, kind: 'ask' as const })),
+  ].sort((a, b) => a.n - b.n).slice(0, 40)
+}
+
+export function buildAutoTagPrompt(existing: readonly SemanticTag[], items: readonly AutoTagItem[]) {
+  const names = existing.map(({ name, axis }) => ({ name, axis }))
+  const newLimit = Math.min(3, Math.max(0, 12 - existing.length))
+  return `Assign these untagged ledger items to existing tags wherever they fit, reusing each existing name verbatim. Propose new short tags only for items that fit none, at most ${newLimit} new tags and 12 total. Aim for a healthy spread; do not make any tag swallow almost everything. Return only strict JSON array of objects with exactly name, exchanges, and asks, using only supplied ids and numbers. An item may belong to several tags or none.\nExisting tags: ${JSON.stringify(names)}\nItems: ${JSON.stringify(items)}`
+}
+
+export function validateAutoTagOutput(
+  text: string,
+  existing: readonly SemanticTag[],
+  exchangeNs: readonly number[],
+  askIds: readonly string[],
+): SemanticTag[] {
+  let value: unknown
+  try {
+    value = JSON.parse(text)
+  } catch {
+    return []
+  }
+  if (!Array.isArray(value)) return []
+  const existingByName = new Map(existing.map(tag => [tag.name, tag]))
+  const existingFolded = new Set(existing.map(tag => tag.name.toLowerCase()))
+  const allowedNs = new Set(exchangeNs)
+  const allowedAsks = new Set(askIds)
+  const seen = new Set<string>()
+  const tags: SemanticTag[] = []
+  let newCount = 0
+  const newLimit = Math.min(3, Math.max(0, 12 - existing.length))
+  for (const item of value) {
+    if (typeof item !== 'object' || item === null || Array.isArray(item)) continue
+    const row = item as Record<string, unknown>
+    if (Object.keys(row).some(key => key !== 'name' && key !== 'exchanges' && key !== 'asks')) continue
+    if (typeof row.name !== 'string' || !Array.isArray(row.exchanges) || !Array.isArray(row.asks)) continue
+    const rawName = row.name.trim()
+    const name = cleanTagName(rawName)
+    const folded = name.toLowerCase()
+    if (!name || seen.has(folded)) continue
+    const known = existingByName.get(rawName)
+    if (!known && existingFolded.has(folded)) continue
+    const exchanges = [...new Set(row.exchanges.filter((n): n is number =>
+      typeof n === 'number' && Number.isSafeInteger(n) && allowedNs.has(n),
+    ))]
+    const asks = [...new Set(row.asks.filter((id): id is string =>
+      typeof id === 'string' && allowedAsks.has(id),
+    ))]
+    if (exchanges.length === 0 && asks.length === 0) continue
+    if (known) tags.push({ name: known.name, axis: known.axis, exchanges, asks })
+    else {
+      if (newCount >= newLimit) continue
+      newCount++
+      tags.push({ name, axis: 'auto', exchanges, asks })
+    }
+    seen.add(folded)
+  }
+  const matchedExchanges = new Set(tags.filter(tag => existingByName.has(tag.name)).flatMap(tag => tag.exchanges))
+  const matchedAsks = new Set(tags.filter(tag => existingByName.has(tag.name)).flatMap(tag => tag.asks))
+  return tags.flatMap(tag => {
+    if (existingByName.has(tag.name)) return [tag]
+    const exchanges = tag.exchanges.filter(n => !matchedExchanges.has(n))
+    const asks = tag.asks.filter(id => !matchedAsks.has(id))
+    return exchanges.length > 0 || asks.length > 0 ? [{ ...tag, exchanges, asks }] : []
+  })
+}
+
+export function mergeAutoTags(existing: readonly SemanticTag[], incoming: readonly SemanticTag[]): SemanticTag[] {
+  const merged = [...existing]
+  for (const tag of incoming) {
+    const index = merged.findIndex(current => current.name === tag.name)
+    if (index < 0) {
+      if (merged.length < 12) merged.push(tag)
+      continue
+    }
+    const current = merged[index]!
+    merged[index] = {
+      ...current,
+      exchanges: [...new Set([...current.exchanges, ...tag.exchanges])],
+      asks: [...new Set([...current.asks, ...tag.asks])],
+    }
+  }
+  return merged
+}
+
 export function tagScope(name: string) {
-  return `tag:${[...name.replace(/[\u0000-\u001f\u007f-\u009f]/g, '')].slice(0, 60).join('')}`
+  let safe = ''
+  for (const character of name.replace(/[\u0000-\u001f\u007f-\u009f]/g, '')) {
+    if (safe.length + character.length > 60) break
+    safe += character
+  }
+  return `tag:${safe}`
 }
 
 export function tagColor(name: string) {
