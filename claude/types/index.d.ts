@@ -1,5 +1,6 @@
 export type Ask = { id: string; text: string }
-export type Update = { id: string; status: string; n?: number }
+/** Settles an ask (status), or rewrites an open ask's text (text alone, e.g. to point at its plan). */
+export type Update = { id: string; status?: string; text?: string; n?: number }
 export type Annotation = {
   gist?: string
   thread?: string

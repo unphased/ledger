@@ -1,4 +1,4 @@
-import type { Annotation, Compaction, Exchange, Ledger, OpenAsk, Thread } from '../types'
+import type { Annotation, Compaction, Exchange, Ledger, OpenAsk, Thread, Update } from '../types'
 
 /** An ask still open this many exchanges after the one that raised it reads as dropped. */
 export const DROPPED_AFTER = 5
@@ -206,8 +206,11 @@ function annotationOf(value: Record<string, unknown>): Annotation {
         typeof ask === 'object' && ask !== null && typeof (ask as { id?: unknown }).id === 'string' && typeof (ask as { text?: unknown }).text === 'string') }
       : {}),
     ...(Array.isArray(value.updates)
-      ? { updates: value.updates.filter((update): update is { id: string; status: string } =>
-        typeof update === 'object' && update !== null && typeof (update as { id?: unknown }).id === 'string' && typeof (update as { status?: unknown }).status === 'string') }
+      ? { updates: value.updates.filter((update): update is Update => {
+        if (typeof update !== 'object' || update === null) return false
+        const { id, status, text } = update as { id?: unknown; status?: unknown; text?: unknown }
+        return typeof id === 'string' && (typeof status === 'string' || typeof text === 'string')
+      }) }
       : {}),
     ...(typeof value.title === 'string' ? { title: value.title } : {}),
   }
@@ -243,6 +246,9 @@ function threadsOf(exchanges: Exchange[]): Thread[] {
   return threads
 }
 
+/** Only these close an ask; writing it down (a plan, a doc) never does. */
+const SETTLED = new Set(['answered', 'done', 'declined', 'superseded'])
+
 function replay(exchanges: Exchange[], lastN: number): Pick<Ledger, 'open' | 'title'> {
   const open = new Map<string, Omit<OpenAsk, 'isDropped'>>()
   let title: string | null = null
@@ -251,7 +257,13 @@ function replay(exchanges: Exchange[], lastN: number): Pick<Ledger, 'open' | 'ti
     for (const ask of annotation?.asks ?? []) {
       open.set(ask.id, { id: ask.id, text: ask.text, n: exchange.n, promptId: exchange.promptId })
     }
-    for (const update of annotation?.updates ?? []) open.delete(update.id)
+    for (const update of annotation?.updates ?? []) {
+      if (update.status && SETTLED.has(update.status)) open.delete(update.id)
+      else if (update.text) {
+        const ask = open.get(update.id)
+        if (ask) open.set(update.id, { ...ask, text: update.text })
+      }
+    }
     if (annotation?.title) title = annotation.title
   }
   return {

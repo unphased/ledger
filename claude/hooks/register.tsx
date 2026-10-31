@@ -225,7 +225,7 @@ export const register: Register = on => {
             gist: { type: 'string' },
             thread: { type: 'string' },
             asks: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, text: { type: 'string' } }, required: ['id', 'text'] } },
-            updates: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, status: { type: 'string' } }, required: ['id', 'status'] } },
+            updates: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, status: { type: 'string' }, text: { type: 'string' } }, required: ['id'] } },
             title: { type: 'string' },
           },
           required: ['action'],
