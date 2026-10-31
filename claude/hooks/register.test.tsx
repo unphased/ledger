@@ -6,6 +6,7 @@ import { TRANSCRIPT_FILTER, type TranscriptRow } from './ledger'
 import { closedAskRevealTargets } from './register'
 
 const FILE = '/h/.local/state/ledger/s1.jsonl'
+const TAG_FILE = '/h/.local/state/ledger/s1.tags.json'
 const CONFIG = '/cfg'
 const TRANSCRIPT = `${CONFIG}/projects/-work-demo/s1.jsonl`
 const line = (o: object) => JSON.stringify({ v: 1, ...o })
@@ -145,6 +146,57 @@ async function start(
 
 const texts = async (ui: { findAll: (q: { type: string }) => Promise<{ text?: string }[]> }) =>
   (await ui.findAll({ type: 'Button' })).map(b => b.text ?? '')
+
+test('tag axis input calls Haiku, writes tags, and draws band chips with removal controls', async ($, on) => {
+  engineBand(on)
+  const files = { [FILE]: line({ n: 1, prompt_id: 'p1', gist: 'Implement chips', thread: 'Build', asks: [{ id: 'a', text: 'Add tests' }] }) }
+  const started = await start($, on, files, {
+    modelResponse: () => ({ text: JSON.stringify([
+      { name: 'Build', exchanges: [1], asks: ['a'] },
+      { name: 'Plan', exchanges: [2], asks: [] },
+    ]) }),
+  })
+  const pane = await $.ui.mount(PANE)
+  await $.ui.input({ plugin: 'ledger', key: 'tag-axis', text: 'build vs plan' })
+
+  expect(started.modelCalls).toHaveLength(1)
+  expect(started.modelCalls[0]!.model).toBe('haiku')
+  expect(started.modelCalls[0]!.prompt).toContain('build vs plan')
+  expect(started.writes).toEqual([TAG_FILE])
+  expect(JSON.parse(files[TAG_FILE]!).tags).toEqual([
+    { name: 'Build', axis: 'build vs plan', exchanges: [1], asks: ['a'] },
+    { name: 'Plan', axis: 'build vs plan', exchanges: [2], asks: [] },
+  ])
+
+  const band = await $.ui.mount(BAND)
+  const bandText = (await band.findAll({ type: 'Text' })).map(item => item.text ?? '').join('\n')
+  expect(bandText).toContain('Build')
+  expect(bandText).toContain('Plan')
+  expect(await band.find({ type: 'Button', key: 'tag-remove:Build' })).toBeDefined()
+  await band.press({ key: 'tag-remove:Build' })
+  expect(JSON.parse(files[TAG_FILE]!).tags.map((tag: { name: string }) => tag.name)).toEqual(['Plan'])
+  expect(started.writes).toEqual([TAG_FILE, TAG_FILE])
+  await band.unmount()
+  await pane.unmount()
+})
+
+test('exchange and ask member rows carry one hover scope per matching tag', async ($, on) => {
+  const files = {
+    [FILE]: line({ n: 1, prompt_id: 'p1', gist: 'Implement chips', thread: 'Build', asks: [{ id: 'a', text: 'Add tests' }] }),
+    [TAG_FILE]: JSON.stringify({ tags: [
+      { name: 'Build', axis: 'work', exchanges: [1], asks: ['a'] },
+      { name: 'Urgent', axis: 'priority', exchanges: [1], asks: [] },
+    ] }),
+  }
+  await start($, on, files)
+  const pane = await $.ui.mount(PANE)
+
+  expect((await pane.find({ type: 'Box', key: 'tag-member:Build:exchange:1' }))?.props.hover).toEqual({ scope: 'tag:Build', backgroundColor: expect.any(String) })
+  expect((await pane.find({ type: 'Box', key: 'tag-member:Urgent:exchange:1' }))?.props.hover).toEqual({ scope: 'tag:Urgent', backgroundColor: expect.any(String) })
+  expect((await pane.find({ type: 'Box', key: 'tag-member:Build:ask:a' }))?.props.hover.scope).toBe('tag:Build')
+  expect(await pane.find({ type: 'Box', key: 'tag-member:Urgent:ask:a' })).toBeUndefined()
+  await pane.unmount()
+})
 
 test('the pane lists open asks, collapses older threads and expands the latest', async ($, on) => {
   const started = await start($, on, { [FILE]: LEDGER })

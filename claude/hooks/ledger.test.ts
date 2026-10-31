@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { buildBackfillPrompt, ledgerPath, parseFilteredRows, parseLedger, parseTranscriptRows, transcriptPath, validateBackfillOutput } from './ledger'
+import { buildBackfillPrompt, buildTagPrompt, ledgerPath, parseFilteredRows, parseLedger, parseTranscriptRows, tagsPath, transcriptPath, validateBackfillOutput, validateTagOutput } from './ledger'
 
 const line = (o: object) => JSON.stringify({ v: 1, ...o })
 const row = (uuid: string, kind: 'prompt' | 'assistant', text: string) => ({ uuid, kind, text })
@@ -252,6 +252,47 @@ test('backfill output accepts only valid batch entries', async () => {
     { n: 4, gist: 'Changed this repository tests', thread: 'Build' },
   ])
   expect(validateBackfillOutput('not json', [1])).toEqual([])
+})
+
+test('tag prompts name the axis and include every exchange and ask label', async () => {
+  const prompt = buildTagPrompt(
+    'build vs plan',
+    [{ n: 2, label: 'Implement tag chips' }, { n: 3, label: 'Pending: Document API' }],
+    [{ id: 'open', text: 'Add tests' }],
+    [{ id: 'closed', text: 'Ship release' }],
+  )
+
+  expect(prompt).toContain('build vs plan')
+  expect(prompt).toContain('strict JSON')
+  expect(prompt).toContain('2–6')
+  expect(prompt).toContain('many-to-many')
+  expect(prompt).toContain('"n":2')
+  expect(prompt).toContain('Pending: Document API')
+  expect(prompt).toContain('"id":"open"')
+  expect(prompt).toContain('"id":"closed"')
+})
+
+test('tag output drops invalid members, empty and duplicate tags, and caps names', async () => {
+  const text = JSON.stringify([
+    { name: ' Build ', exchanges: [1, 1, 99, '2'], asks: ['open', 'unknown', 'open'] },
+    { name: 'build', exchanges: [2], asks: [] },
+    { name: 'Empty', exchanges: [99], asks: [] },
+    { name: 'P'.repeat(80), exchanges: [2], asks: ['closed'] },
+    { name: 'Malformed', exchanges: '1', asks: [] },
+    { name: 'Extra', exchanges: [1], asks: [], axis: 'not part of model output' },
+  ])
+
+  expect(validateTagOutput(text, 'build vs plan', [1, 2], ['open', 'closed'])).toEqual([
+    { name: 'Build', axis: 'build vs plan', exchanges: [1], asks: ['open'] },
+    { name: 'P'.repeat(32), axis: 'build vs plan', exchanges: [2], asks: ['closed'] },
+  ])
+  expect(validateTagOutput('not JSON', 'axis', [1], [])).toEqual([])
+})
+
+test('tag data is stored beside the ledger file', async () => {
+  expect(tagsPath({ ledgerDir: '/l', xdgStateHome: '/x', home: '/h' }, 's')).toBe('/l/s.tags.json')
+  expect(tagsPath({ xdgStateHome: '/x', home: '/h' }, 's')).toBe('/x/ledger/s.tags.json')
+  expect(tagsPath({ home: '/h' }, 's')).toBe('/h/.local/state/ledger/s.tags.json')
 })
 
 test('the ledger and transcript paths follow their respective config roots', async () => {
