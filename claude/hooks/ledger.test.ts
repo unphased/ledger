@@ -322,7 +322,7 @@ test('auto-tag output reuses existing names verbatim and caps new tags and membe
   const output = JSON.stringify([
     { name: 'Build', exchanges: [2, 99], asks: ['new', 'unknown'] },
     { name: 'build', exchanges: [3], asks: [] },
-    { name: 'New', exchanges: [3], asks: [] },
+    { name: 'New', exchanges: [2, 3], asks: ['new'] },
     { name: 'Empty', exchanges: [99], asks: [] },
     { name: 'Extra', exchanges: [4], asks: [], axis: 'wrong shape' },
   ])
