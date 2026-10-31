@@ -194,18 +194,19 @@ test('the pane lists recent closed asks dimmed in sorted order under a collapsed
   const closedButtons = (await ui.findAll({ type: 'Button' })).filter(button =>
     typeof button.props.key === 'string' && (button.props.key.startsWith('closed:newer:') || button.props.key.startsWith('closed:older:')),
   )
+  // Columns align: numbers padded, status padded to the longest, one space before the text.
   expect(closedButtons.map(button => button.text)).toEqual([
     '2',
     '3',
-    'Newer ask',
+    ' Newer ask',
     '1',
     '3',
-    `${longText.slice(0, 59)}…`,
+    ` ${longText.slice(0, 46)}…`,
   ])
   expect(closedButtons.every(button => button.props.dimColor === true)).toBe(true)
   const statusLabels = (await ui.findAll({ type: 'Text' })).map(text => text.text)
   expect(statusLabels).toContain(' answered ')
-  expect(statusLabels).toContain(' done ')
+  expect(statusLabels).toContain(' done     ')
   expect(closedAskRevealTargets({
     id: 'newer',
     text: 'Newer ask',
