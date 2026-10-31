@@ -79,6 +79,7 @@ async function start(
   const writes: string[] = []
   const modelCalls: { model: string; prompt: string }[] = []
   const renameCalls: { command: string; args: string }[] = []
+  const scrollTargets: unknown[] = []
   const toasts: string[] = []
   let sessionMessagesCalls = 0
 
@@ -116,6 +117,11 @@ async function start(
     if (options.renameError) throw new Error(options.renameError)
     return e.origin.kind === 'plugin' ? { value: { text: 'Renamed.' } } : { text: 'Renamed.' }
   })
+  on('ui.scroll', (_, e) => {
+    const target = (e as unknown as { to?: unknown }).to
+    if (target !== undefined) scrollTargets.push(target)
+    return e.origin.kind === 'plugin' ? { value: {} } : {}
+  })
   on('tool.register', () => ({ value: { tool: 'mcp__ledger__ledger' } }))
   on('session.messages', () => {
     sessionMessagesCalls++
@@ -133,14 +139,13 @@ async function start(
     return { text: e.answer }
   })
   on('ui.open', () => ({ value: { isPlaced: true } }))
-  on('ui.scroll', () => ({}))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   await ($.session as unknown as { start: (input: SessionStartInput) => Promise<unknown> }).start({
     cwd: '/work/demo',
     surface: 'terminal',
     isInteractive: options.interactive ?? true,
   })
-  return { transcripts, processCalls, writes, modelCalls, renameCalls, toasts, get sessionMessagesCalls() { return sessionMessagesCalls } }
+  return { transcripts, processCalls, writes, modelCalls, renameCalls, scrollTargets, toasts, get sessionMessagesCalls() { return sessionMessagesCalls } }
 }
 
 const texts = async (ui: { findAll: (q: { type: string }) => Promise<{ text?: string }[]> }) =>
@@ -175,25 +180,43 @@ test('pressing a collapsed thread expands it', async ($, on) => {
   await ui.unmount()
 })
 
-test('the pane lists recent closed asks dimmed and reveals their closing exchange', async ($, on) => {
+test('the pane lists recent closed asks dimmed in sorted order under a collapsed header', async ($, on) => {
   const files = { [FILE]: [
-    line({ n: 1, prompt_id: 'p1', asks: [{ id: 'tags', text: 'Tag chips' }] }),
-    line({ n: 2, prompt_id: 'p2', updates: [{ id: 'tags', status: 'done' }] }),
+    line({ n: 1, prompt_id: 'p1', asks: [{ id: 'older', text: 'Older ask' }] }),
+    line({ n: 2, prompt_id: 'p2', asks: [{ id: 'newer', text: 'Newer ask' }] }),
+    line({ n: 3, prompt_id: 'p3', updates: [{ id: 'older', status: 'done' }, { id: 'newer', status: 'answered' }] }),
   ].join('\n') }
   const started = await start($, on, files)
   const ui = await $.ui.mount(PANE)
 
-  const header = await ui.find({ type: 'Button', key: 'closed:toggle' })
-  expect(header?.text).toBe('▸ Closed (1)')
-  expect(await ui.find({ type: 'Button', key: 'closed:tags' })).toBeUndefined()
-  await ui.press({ key: 'closed:toggle' })
-  const expandedHeader = await ui.find({ type: 'Button', key: 'closed:toggle' })
-  expect(expandedHeader?.text).toBe('▾ Closed (1)')
-  const closed = await ui.find({ type: 'Button', key: 'closed:tags' })
-  expect(closed?.text).toBe('✓ #1 Tag chips · done #2')
-  expect(closed?.props.dimColor).toBe(true)
-  await ui.press({ key: 'closed:tags' })
-  expect(started.toasts).toEqual([])
+  const header = await ui.find({ type: 'Button', key: 'closed-section-toggle' })
+  expect(header?.text).toBe('▸ Closed (2)')
+  expect(await ui.find({ type: 'Button', key: 'closed:older:raised' })).toBeUndefined()
+  await ui.press({ key: 'closed-section-toggle' })
+  const expandedHeader = await ui.find({ type: 'Button', key: 'closed-section-toggle' })
+  expect(expandedHeader?.text).toBe('▾ Closed (2)')
+  const closedButtons = (await ui.findAll({ type: 'Button' })).filter(button =>
+    typeof button.props.key === 'string' && (button.props.key.startsWith('closed:newer:') || button.props.key.startsWith('closed:older:')),
+  )
+  expect(closedButtons.map(button => button.text)).toEqual([
+    '#2',
+    'Newer ask',
+    '#3',
+    '#1',
+    'Older ask',
+    '#3',
+  ])
+  expect(closedButtons.every(button => button.props.dimColor === true)).toBe(true)
+  await ui.press({ key: 'closed:newer:raised' })
+  await ui.press({ key: 'closed:newer:closed' })
+  await ui.press({ key: 'closed:newer:text' })
+  expect(started.scrollTargets).toEqual([
+    { requestId: 'p2' },
+    { requestId: 'p3' },
+    { requestId: 'p3' },
+  ])
+  await ui.press({ key: 'closed-section-toggle' })
+  expect(await ui.find({ type: 'Button', key: 'closed:newer:raised' })).toBeUndefined()
   await ui.unmount()
 })
 

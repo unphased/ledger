@@ -214,7 +214,7 @@ test('closed asks tied by closing exchange sort by most recently raised first', 
   ])
 })
 
-test('closed asks are retained only for the last 100 exchanges', async () => {
+test('closed asks are never culled, regardless of age', async () => {
   const lines = [
     line({ prompt_id: 'p1', asks: [{ id: 'old', text: 'Old ask' }] }),
     line({ prompt_id: 'p2', updates: [{ id: 'old', status: 'done' }], asks: [{ id: 'recent', text: 'Recent ask' }] }),
@@ -223,7 +223,7 @@ test('closed asks are retained only for the last 100 exchanges', async () => {
   for (let n = 4; n <= 102; n++) lines.push(line({ prompt_id: `p${n}` }))
   const ledger = parseLedger(lines.join('\n'), Array.from({ length: 102 }, (_, i) => row(`p${i + 1}`, 'prompt', `Prompt ${i + 1}`)))
 
-  expect(ledger.closed.map(ask => [ask.id, ask.closedN])).toEqual([['recent', 3]])
+  expect(ledger.closed.map(ask => [ask.id, ask.closedN])).toEqual([['recent', 3], ['old', 2]])
 })
 
 test('backfill prompts bound exchanges and include prior thread context', async () => {
