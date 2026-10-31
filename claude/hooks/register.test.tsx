@@ -3,7 +3,8 @@ import type { On, SessionStartInput } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 
 import { TRANSCRIPT_FILTER, type TranscriptRow } from './ledger'
-import { closedAskRevealTargets } from './register'
+import { closedAskRevealTargets, closedAskStatusGlyph } from './register'
+import { tagColor } from './ledger'
 
 const FILE = '/h/.local/state/ledger/s1.jsonl'
 const TAG_FILE = '/h/.local/state/ledger/s1.tags.json'
@@ -172,11 +173,46 @@ test('tag axis input calls Haiku, writes tags, and draws band chips with removal
   const bandText = (await band.findAll({ type: 'Text' })).map(item => item.text ?? '').join('\n')
   expect(bandText).toContain('Build')
   expect(bandText).toContain('Plan')
-  expect(await band.find({ type: 'Button', key: 'tag-remove:Build' })).toBeDefined()
+  expect((await band.findAll({ type: 'Text' })).find(item => item.text === 'Build')?.props.color).toBe(tagColor('Build').fg)
+  const chipBoxes = await band.findAll({ type: 'Box' })
+  expect(chipBoxes.some(box => box.props.columnGap === 2 && box.props.flexWrap === 'wrap')).toBe(true)
+  expect((await band.find({ type: 'Button', key: 'tag-remove:Build' }))?.text).toBe(' ×')
   await band.press({ key: 'tag-remove:Build' })
   expect(JSON.parse(files[TAG_FILE]!).tags.map((tag: { name: string }) => tag.name)).toEqual(['Plan'])
   expect(started.writes).toEqual([TAG_FILE, TAG_FILE])
   await band.unmount()
+  await pane.unmount()
+})
+
+test('a free-form tagging instruction adds members to an existing tag without replacing its axis', async ($, on) => {
+  const files: Record<string, string> = {
+    [FILE]: line({ n: 1, prompt_id: 'p1', gist: 'Existing cleanup work', thread: 'Maintenance' }),
+    [TAG_FILE]: JSON.stringify({ auto: false, tags: [
+      { name: 'Cleanup', axis: 'maintenance', exchanges: [1], asks: [] },
+    ] }),
+  }
+  const started = await start($, on, files, {
+    modelResponse: () => ({ text: '[{"name":"Cleanup","exchanges":[2],"asks":[]}]' }),
+  })
+  const pane = await $.ui.mount(PANE)
+  await $.ui.input({ plugin: 'ledger', key: 'tag-axis', text: 'add worktree work to cleanup' })
+
+  expect(started.modelCalls[0]!.prompt).toContain('add worktree work to cleanup')
+  expect(started.modelCalls[0]!.prompt).toContain('Existing tags: ["Cleanup"]')
+  expect(JSON.parse(files[TAG_FILE]!).tags).toEqual([
+    { name: 'Cleanup', axis: 'maintenance', exchanges: [1, 2], asks: [] },
+  ])
+  await pane.unmount()
+})
+
+test('tagging failure toast includes the model failure reason', async ($, on) => {
+  const started = await start($, on, { [FILE]: LEDGER }, {
+    modelResponse: () => ({ error: 'tag-provider-error' }),
+  })
+  const pane = await $.ui.mount(PANE)
+  await $.ui.input({ plugin: 'ledger', key: 'tag-axis', text: 'anything about herdr' })
+
+  expect(started.toasts.some(text => text.includes('tag-provider-error'))).toBe(true)
   await pane.unmount()
 })
 
@@ -261,8 +297,11 @@ test('exchange and ask member rows carry one hover scope per matching tag', asyn
   const visit = (node: Rendered): Rendered[] => [node, ...(node.children ?? []).flatMap(visit)]
   const memberBoxes = visit(tree).filter(node => typeof node.props?.key === 'string' && node.props.key.startsWith('tag-member:'))
   const scopes = new Map(memberBoxes.map(node => [node.props!.key as string, node.hover?.scope]))
+  const backgrounds = new Map(memberBoxes.map(node => [node.props!.key as string, node.hover?.backgroundColor]))
 
   expect(scopes.get('tag-member:Build:exchange:1')).toBe('tag:Build')
+  expect(backgrounds.get('tag-member:Build:exchange:1')).toBe(tagColor('Build').bg)
+  expect(backgrounds.get('tag-member:Urgent:exchange:1')).toBe(tagColor('Urgent').bg)
   expect(scopes.get('tag-member:Urgent:exchange:1')).toBe('tag:Urgent')
   expect(scopes.get('tag-member:Build:ask:a')).toBe('tag:Build')
   expect(scopes.get('tag-member:Build:ask:closed')).toBe('tag:Build')
@@ -311,6 +350,7 @@ test('the pane lists recent closed asks dimmed in sorted order under a collapsed
 
   const header = await ui.find({ type: 'Button', key: 'closed-section-toggle' })
   expect(header?.text).toBe('▸ Closed (2)')
+  expect((await ui.findAll({ type: 'Text' })).map(text => text.text)).toContain(' · ✓ done ↩ answered')
   expect(await ui.find({ type: 'Button', key: 'closed:older:raised' })).toBeUndefined()
   await ui.press({ key: 'closed-section-toggle' })
   const expandedHeader = await ui.find({ type: 'Button', key: 'closed-section-toggle' })
@@ -318,19 +358,19 @@ test('the pane lists recent closed asks dimmed in sorted order under a collapsed
   const closedButtons = (await ui.findAll({ type: 'Button' })).filter(button =>
     typeof button.props.key === 'string' && (button.props.key.startsWith('closed:newer:') || button.props.key.startsWith('closed:older:')),
   )
-  // Columns align: numbers padded, status padded to the longest, one space before the text.
+  // Columns align, statuses use one glyph, and text uses the remaining width.
   expect(closedButtons.map(button => button.text)).toEqual([
     '2',
     '3',
     ' Newer ask',
     '1',
     '3',
-    ` ${longText.slice(0, 46)}…`,
+    ` ${longText.slice(0, 52)}…`,
   ])
   expect(closedButtons.every(button => button.props.dimColor === true)).toBe(true)
   const statusLabels = (await ui.findAll({ type: 'Text' })).map(text => text.text)
-  expect(statusLabels).toContain(' answered ')
-  expect(statusLabels).toContain(' done     ')
+  expect(statusLabels).toContain(' ↩ ')
+  expect(statusLabels).toContain(' ✓ ')
   expect(closedAskRevealTargets({
     id: 'newer',
     text: 'Newer ask',
@@ -346,6 +386,38 @@ test('the pane lists recent closed asks dimmed in sorted order under a collapsed
   await ui.press({ key: 'closed-section-toggle' })
   expect(await ui.find({ type: 'Button', key: 'closed:newer:raised' })).toBeUndefined()
   await ui.unmount()
+})
+
+test('closed status glyphs cover known states and fall back to the first letter', async () => {
+  expect(['done', 'answered', 'declined', 'superseded', 'unknown'].map(closedAskStatusGlyph)).toEqual(['✓', '↩', '✗', '⤳', 'u'])
+})
+
+test('InfoNotice and notification rows strip ledger trailers before rendering', async ($, on) => {
+  const trailer = '<!-- ledger {"gist":"hidden"} -->'
+  let notice = ''
+  let notification = ''
+  on('ui.render', { component: 'InfoNotice' }, ($, e, next) => {
+    notice = e.props.text
+    return next(e)
+  })
+  on('ui.render', { component: 'UserMessage' }, ($, e, next) => {
+    notification = e.props.text
+    return next(e)
+  })
+  await start($, on, {})
+  const info = await $.ui.mount({
+    plugin: 'ledger', component: 'InfoNotice', requestId: 'away-summary', surface: 'terminal',
+    props: { text: `While you were away ${trailer}`, command: null },
+  })
+  await info.unmount()
+  const userMessage = await $.ui.mount({
+    plugin: 'ledger', component: 'UserMessage', requestId: 'notification', surface: 'terminal',
+    props: { text: `Task summary ${trailer}`, origin: { kind: 'task-notification' }, isExpanded: true },
+  })
+  await userMessage.unmount()
+
+  expect(notice).toBe('While you were away')
+  expect(notification).toBe('Task summary')
 })
 
 test('without a transcript or ledger file the pane says so', async ($, on) => {

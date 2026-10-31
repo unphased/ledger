@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { buildAutoTagPrompt, buildBackfillPrompt, buildTagPrompt, ledgerPath, mergeAutoTags, parseFilteredRows, parseLedger, parseTranscriptRows, selectUntaggedItems, tagsPath, transcriptPath, tagColor, tagScope, validateAutoTagOutput, validateBackfillOutput, validateTagOutput } from './ledger'
+import { buildAutoTagPrompt, buildBackfillPrompt, buildTagPrompt, ledgerPath, mergeAutoTags, parseFilteredRows, parseLedger, parseModelOutput, parseTranscriptRows, mergeTags, selectUntaggedItems, stripLedgerTrailer, tagsPath, transcriptPath, tagColor, tagScope, validateAutoTagOutput, validateBackfillOutput, validateTagOutput } from './ledger'
 
 const line = (o: object) => JSON.stringify({ v: 1, ...o })
 const row = (uuid: string, kind: 'prompt' | 'assistant', text: string) => ({ uuid, kind, text })
@@ -239,6 +239,14 @@ test('backfill prompts bound exchanges and include prior thread context', async 
   expect(prompt).toContain('strict JSON')
 })
 
+test('model output parser accepts fenced JSON and extracts outer JSON from prose', async () => {
+  const output = [{ n: 1, gist: 'One summary', thread: 'Topic' }]
+
+  expect(parseModelOutput('```json ' + JSON.stringify(output) + ' ```')).toEqual(output)
+  expect(parseModelOutput('Here is the result: ' + JSON.stringify(output) + ' Done.')).toEqual(output)
+  expect(parseModelOutput('Wrapper: {"tags":[]} (end)')).toEqual({ tags: [] })
+})
+
 test('backfill output accepts only valid batch entries', async () => {
   expect(validateBackfillOutput(JSON.stringify([
     { n: 2, gist: 'Summarized the release notes', thread: 'Release' },
@@ -252,22 +260,33 @@ test('backfill output accepts only valid batch entries', async () => {
     { n: 4, gist: 'Changed this repository tests', thread: 'Build' },
   ])
   expect(validateBackfillOutput('not json', [1])).toEqual([])
+  const valid = JSON.stringify([{ n: 1, gist: 'A concise summary', thread: 'Topic' }])
+  expect(validateBackfillOutput('```json ' + valid + ' ```', [1])).toEqual([
+    { n: 1, gist: 'A concise summary', thread: 'Topic' },
+  ])
+  expect(validateBackfillOutput('Model response: ' + valid + ' Thanks.', [1])).toEqual([
+    { n: 1, gist: 'A concise summary', thread: 'Topic' },
+  ])
 })
 
-test('tag prompts name the axis and include every exchange and ask label', async () => {
+test('tag prompts follow free-form instructions and include existing names and thread context', async () => {
   const prompt = buildTagPrompt(
-    'build vs plan',
-    [{ n: 2, label: 'Implement tag chips' }, { n: 3, label: 'Pending: Document API' }],
+    'one tag per repo touched',
+    [{ name: 'Cleanup', axis: 'work', exchanges: [1], asks: [] }],
+    [{ n: 2, label: 'Update Herdr controls', thread: 'Terminal UX' }, { n: 3, label: 'Fix CLI parsing', thread: 'CLI' }],
     [{ id: 'open', text: 'Add tests' }],
     [{ id: 'closed', text: 'Ship release' }],
   )
 
-  expect(prompt).toContain('build vs plan')
-  expect(prompt).toContain('strict JSON')
-  expect(prompt).toContain('2–6')
-  expect(prompt).toContain('many-to-many')
+  expect(prompt).toContain('one tag per repo touched')
+  expect(prompt).toContain('free-form instruction')
+  expect(prompt).toContain('names verbatim')
+  expect(prompt).toContain('at most 12')
+  expect(prompt).toContain('clearly matches')
+  expect(prompt).toContain('Existing tags: ["Cleanup"]')
   expect(prompt).toContain('"n":2')
-  expect(prompt).toContain('Pending: Document API')
+  expect(prompt).toContain('"gist":"Update Herdr controls"')
+  expect(prompt).toContain('"thread":"Terminal UX"')
   expect(prompt).toContain('"id":"open"')
   expect(prompt).toContain('"id":"closed"')
 })
@@ -287,6 +306,31 @@ test('tag output drops invalid members, empty and duplicate tags, and caps names
     { name: 'P'.repeat(32), axis: 'build vs plan', exchanges: [2], asks: ['closed'] },
   ])
   expect(validateTagOutput('not JSON', 'axis', [1], [])).toEqual([])
+  const valid = JSON.stringify([{ name: 'Build', exchanges: [1], asks: [] }])
+  const expected = [{ name: 'Build', axis: 'axis', exchanges: [1], asks: [] }]
+  expect(validateTagOutput('```json ' + valid + ' ```', 'axis', [1], [])).toEqual(expected)
+  expect(validateTagOutput('Suggested tags: ' + valid + ' End.', 'axis', [1], [])).toEqual(expected)
+  expect(validateTagOutput(valid, 'axis', [1], [])).toHaveLength(1)
+})
+
+test('tag output accepts one named tag, enumerations, and unions existing members', async () => {
+  expect(validateTagOutput('[{"name":"bugs","exchanges":[1],"asks":[]}]', 'call it bugs', [1], [])).toEqual([
+    { name: 'bugs', axis: 'call it bugs', exchanges: [1], asks: [] },
+  ])
+
+  const existing = [{ name: 'Cleanup', axis: 'maintenance', exchanges: [1], asks: ['old'] }]
+  const reused = validateTagOutput(
+    '[{"name":"cleanup","exchanges":[2],"asks":["new"]}]',
+    'add worktree work to cleanup', [1, 2], ['old', 'new'], existing,
+  )
+  expect(mergeTags(existing, reused)).toEqual([
+    { name: 'Cleanup', axis: 'maintenance', exchanges: [1, 2], asks: ['old', 'new'] },
+  ])
+
+  expect(validateTagOutput(JSON.stringify([
+    { name: 'Repo A', exchanges: [1], asks: [] },
+    { name: 'Repo B', exchanges: [2], asks: [] },
+  ]), 'one tag per repo touched', [1, 2], [])).toHaveLength(2)
 })
 
 test('auto-tag candidates are untagged, oldest first, and capped at forty', async () => {
@@ -336,6 +380,13 @@ test('auto-tag output reuses existing names verbatim and caps new tags and membe
     { name: 'NewA', exchanges: [1], asks: [] },
     { name: 'NewB', exchanges: [2], asks: [] },
   ]), eleven, [1, 2], [])).toHaveLength(1)
+  const valid = '[{"name":"Build","exchanges":[2],"asks":[]}]'
+  expect(validateAutoTagOutput('``` ' + valid + ' ```', existing, [2], [])).toEqual([
+    { name: 'Build', axis: 'work', exchanges: [2], asks: [] },
+  ])
+  expect(validateAutoTagOutput('I assigned this item: ' + valid + ' Done.', existing, [2], [])).toEqual([
+    { name: 'Build', axis: 'work', exchanges: [2], asks: [] },
+  ])
 })
 
 test('auto-tag merge adds memberships without replacing existing axes or exceeding twelve tags', async () => {
@@ -357,13 +408,32 @@ test('auto-tag merge adds memberships without replacing existing axes or exceedi
   expect(mergeAutoTags(full, [{ name: 'Extra', axis: 'auto', exchanges: [1], asks: [] }])).toHaveLength(12)
 })
 
+test('tag colors return stable foreground and muted hover-background pairs', async () => {
+  expect(['tag2', 'tag3', 'tag4', 'tag5', 'tag0', 'tag1'].map(tagColor)).toEqual([
+    { fg: '#89dceb', bg: '#1e3a40' },
+    { fg: '#a6e3a1', bg: '#21362a' },
+    { fg: '#f9e2af', bg: '#3d3624' },
+    { fg: '#cba6f7', bg: '#33294a' },
+    { fg: '#89b4fa', bg: '#1f2d47' },
+    { fg: '#f38ba8', bg: '#45242e' },
+  ])
+  expect(tagColor('Build')).toBe(tagColor('Build'))
+})
+
+test('stripLedgerTrailer removes standalone and inline trailer spans', async () => {
+  expect(stripLedgerTrailer(`Reply
+<!-- ledger {"gist":"hidden"} -->
+Next`)).toBe(`Reply
+Next`)
+  expect(stripLedgerTrailer('Away recap <!-- ledger {"gist":"hidden"} --> continues')).toBe('Away recap continues')
+})
+
 test('tag scopes are control-free, at most 64 code units, and colors are stable', async () => {
   const scope = tagScope(`control\n${'😀'.repeat(40)}`)
 
   expect(scope.startsWith('tag:')).toBe(true)
   expect(scope.length).toBeLessThanOrEqual(64)
   expect(scope).not.toMatch(/[\u0000-\u001f\u007f-\u009f]/)
-  expect(tagColor('Build')).toBe(tagColor('Build'))
 })
 
 test('tag data is stored beside the ledger file', async () => {
