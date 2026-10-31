@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { buildBackfillPrompt, DROPPED_AFTER, ledgerPath, parseFilteredRows, parseLedger, parseTranscriptRows, transcriptPath, validateBackfillOutput } from './ledger'
+import { buildBackfillPrompt, ledgerPath, parseFilteredRows, parseLedger, parseTranscriptRows, transcriptPath, validateBackfillOutput } from './ledger'
 
 const line = (o: object) => JSON.stringify({ v: 1, ...o })
 const row = (uuid: string, kind: 'prompt' | 'assistant', text: string) => ({ uuid, kind, text })
@@ -118,20 +118,20 @@ test('thread is carried forward when an annotation omits it', async () => {
   expect(ledger.threads.map(thread => thread.label)).toEqual(['Carried'])
 })
 
-test('file annotations replay asks and titles; old asks become dropped', async () => {
+test('file annotations replay asks and titles; asks stay open until settled, however old', async () => {
   const lines = [
     line({ prompt_id: 'p1', gist: '', thread: 'T', asks: [{ id: 'a', text: 'A' }, { id: 'b', text: 'B' }], title: 'First' }),
     line({ prompt_id: 'p2', gist: '', thread: 'T', updates: [{ id: 'a', status: 'done' }], title: 'Latest' }),
   ]
-  for (let n = 3; n <= 1 + DROPPED_AFTER; n++) {
+  for (let n = 3; n <= 20; n++) {
     lines.push(line({ prompt_id: `p${n}`, thread: 'T', asks: n === 3 ? [{ id: 'c', text: 'C' }] : [] }))
   }
-  const ledger = parseLedger(lines.join('\n'), Array.from({ length: 1 + DROPPED_AFTER }, (_, i) => row(`p${i + 1}`, 'prompt', `Prompt ${i + 1}`)))
+  const ledger = parseLedger(lines.join('\n'), Array.from({ length: 20 }, (_, i) => row(`p${i + 1}`, 'prompt', `Prompt ${i + 1}`)))
 
   expect(ledger.title).toBe('Latest')
-  expect(ledger.open.map(ask => [ask.id, ask.n, ask.isDropped])).toEqual([
-    ['b', 1, true],
-    ['c', 3, false],
+  expect(ledger.open).toEqual([
+    { id: 'b', text: 'B', n: 1, promptId: 'p1' },
+    { id: 'c', text: 'C', n: 3, promptId: 'p3' },
   ])
 })
 
@@ -176,17 +176,6 @@ test('documenting an ask keeps it open; a text update points it at the doc', asy
   ])
 
   expect(ledger.open.map(ask => [ask.id, ask.text])).toEqual([['tags', 'Build out plans/tags.md'], ['port', 'Pi port']])
-})
-
-test('repointing an ask restarts its idle count but keeps where it was raised', async () => {
-  const trailer = (o: object) => `<!-- ledger ${JSON.stringify(o)} -->`
-  const rows = [row('p1', 'prompt', 'Ask'), row('a1', 'assistant', trailer({ asks: [{ id: 'tags', text: 'Tag chips' }] }))]
-  for (let n = 2; n <= DROPPED_AFTER + 2; n++) rows.push(row(`p${n}`, 'prompt', `Turn ${n}`), row(`a${n}`, 'assistant', 'ok'))
-  rows.push(row('pz', 'prompt', 'Document it'), row('az', 'assistant', trailer({ updates: [{ id: 'tags', text: 'Build out plans/tags.md' }] })))
-  const [ask] = parseLedger('', rows).open
-
-  expect(ask!.n).toBe(1)
-  expect(ask!.isDropped).toBe(false)
 })
 
 test('backfill prompts bound exchanges and include prior thread context', async () => {

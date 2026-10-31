@@ -146,7 +146,8 @@ test('the pane lists open asks, collapses older threads and expands the latest',
 
   expect((await ui.find({ type: 'Text', text: /Ledger work/ }))?.text).toContain('Ledger work')
   const buttons = await texts(ui)
-  expect(buttons.some(t => t.includes('#1') && t.includes('Clean worktrees') && t.startsWith('◌') && t.includes('idle 6'))).toBe(true)
+  expect(buttons.some(t => t.startsWith('○ #1 Clean worktrees'))).toBe(true)
+  expect(buttons.some(t => t.includes('idle') || t.startsWith('◌'))).toBe(false)
   expect(buttons.some(t => t.includes('#7') && t.includes('Ship it'))).toBe(true)
   expect(buttons.some(t => t.includes('▸') && t.includes('Old'))).toBe(true)
   expect(buttons.some(t => t.includes('▾') && t.includes('Now'))).toBe(true)
