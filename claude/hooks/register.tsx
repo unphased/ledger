@@ -360,6 +360,11 @@ export const register: Register = on => {
     // This atom is unshaped: reading it cannot migrate or write state during render.
     const flipped = await read($, toggled)
     const closedOpen = flipped.includes(0)
+    const closedCols = {
+      raised: Math.max(0, ...l.closed.map(ask => `${ask.n}`.length)),
+      status: Math.max(0, ...l.closed.map(ask => ask.status.length)),
+      closed: Math.max(0, ...l.closed.map(ask => `${ask.closedN}`.length)),
+    }
     const width = e.props.bodyColumns
     const pendingCount = l.threads.flatMap(thread => thread.exchanges).filter(exchange => exchange.pending).length
     const threadCount = `${l.threads.length} ${l.threads.length === 1 ? 'thread' : 'threads'}`
@@ -393,27 +398,28 @@ export const register: Register = on => {
         )}
         {closedOpen && l.closed.map(ask => {
           const targets = closedAskRevealTargets(ask)
+          const prefix = closedCols.raised + closedCols.status + closedCols.closed + 3
           return (
             <Box key={`closed:${ask.id}`} flexDirection="row">
               <Button
                 key={`closed:${ask.id}:raised`}
                 plain
-                label={`${ask.n}`}
+                label={`${ask.n}`.padStart(closedCols.raised)}
                 dimColor
                 onPress={() => void reveal($, targets.raised.n, targets.raised.promptId)}
               />
-              <Text dimColor>{` ${ask.status} `}</Text>
+              <Text dimColor>{` ${ask.status.padEnd(closedCols.status)} `}</Text>
               <Button
                 key={`closed:${ask.id}:closed`}
                 plain
-                label={`${ask.closedN}`}
+                label={`${ask.closedN}`.padStart(closedCols.closed)}
                 dimColor
                 onPress={() => void reveal($, targets.closed.n, targets.closed.promptId)}
               />
               <Button
                 key={`closed:${ask.id}:text`}
                 plain
-                label={clip(ask.text, width)}
+                label={` ${clip(ask.text, Math.max(1, width - prefix))}`}
                 dimColor
                 onPress={() => void reveal($, targets.closed.n, targets.closed.promptId)}
               />
