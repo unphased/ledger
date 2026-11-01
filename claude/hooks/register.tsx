@@ -784,7 +784,7 @@ export const register: Register = on => {
           {query && <Text color="#f9e2af" weight="bold">{`(filtered: "${query}")`}</Text>}
           <Button
             key="expand-all"
-            label="exp"
+            label="▾"
             hotkey="e"
             onPress={() => void update($, toggled, list => [
               ...list.filter(n => n === 0),
@@ -793,7 +793,7 @@ export const register: Register = on => {
           />
           <Button
             key="collapse-all"
-            label="col"
+            label="▸"
             hotkey="c"
             onPress={() => void update($, toggled, list => [
               ...list.filter(n => n === 0),
