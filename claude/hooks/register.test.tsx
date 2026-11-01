@@ -970,3 +970,25 @@ test('the ledger tool shows closed asks with where they were raised and settled'
   expect(shown).toContain('Closed asks:')
   expect(shown).toContain('a (raised #1, done #2): Clean worktrees')
 })
+
+test('the ledger tool lists tags and lets the main agent replace the tag set', async ($, on) => {
+  const files: Record<string, string> = {
+    [FILE]: LEDGER,
+    [TAG_FILE]: JSON.stringify({ auto: true, tags: [{ name: 'Old', axis: 'work', exchanges: [1, 2], asks: ['a'], color: 4 }], reviewed: { exchanges: [6], asks: [] } }),
+  }
+  await start($, on, files)
+  const listed = JSON.stringify(await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'tags' } as never))
+  expect(listed).toContain('Old (work): exchanges #1 #2; asks a')
+  expect(listed).toContain('Untagged: exchanges #6 #7; asks b')
+
+  await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'set_tags', tags: [
+    { name: 'History', from: 'Old', exchanges: [1, 2], asks: ['a'] },
+    { name: 'Ledger', exchanges: [6, 7], asks: ['b'] },
+  ] } as never)
+  const saved = JSON.parse(files[TAG_FILE]!)
+  expect(saved.auto).toBe(true)
+  expect(saved.tags).toEqual([
+    { name: 'History', axis: 'work', exchanges: [1, 2], asks: ['a'], color: 4 },
+    { name: 'Ledger', axis: 'agent', exchanges: [6, 7], asks: ['b'], color: 0 },
+  ])
+})

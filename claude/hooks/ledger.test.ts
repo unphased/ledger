@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { buildAutoTagPrompt, buildBackfillPrompt, buildTagPrompt, ledgerPath, mergeAutoTags, parseFilteredRows, parseLedger, parseModelOutput, parseTranscriptRows, mergeTags, parseTagDocument, selectUntaggedItems, stripLedgerTrailer, tagsPath, transcriptPath, tagColor, tagScope, validateAutoTagOutput, validateBackfillOutput, validateTagOutput } from './ledger'
+import { replaceTags, buildAutoTagPrompt, buildBackfillPrompt, buildTagPrompt, ledgerPath, mergeAutoTags, parseFilteredRows, parseLedger, parseModelOutput, parseTranscriptRows, mergeTags, parseTagDocument, selectUntaggedItems, stripLedgerTrailer, tagsPath, transcriptPath, tagColor, tagScope, validateAutoTagOutput, validateBackfillOutput, validateTagOutput } from './ledger'
 
 const line = (o: object) => JSON.stringify({ v: 1, ...o })
 const row = (uuid: string, kind: 'prompt' | 'assistant', text: string) => ({ uuid, kind, text })
@@ -510,4 +510,26 @@ test('auto-tag candidates include every unreviewed untagged item, like a manual 
   const candidates = selectUntaggedItems(exchanges, [], [], { exchanges: [], asks: [] })
   expect(candidates).toHaveLength(120)
   expect(candidates.at(-1)).toEqual({ kind: 'exchange', n: 120, label: 'Exchange 120' })
+})
+
+test('replaceTags swaps the whole set, keeping colors by name or rename and clearing review only for new names', async () => {
+  const existing = [
+    { name: 'Build', axis: 'work', exchanges: [1], asks: [], color: 3 },
+    { name: 'Plan', axis: 'work', exchanges: [2], asks: [], color: 5 },
+  ]
+  const reviewed = { exchanges: [4], asks: ['z'] }
+  const out = replaceTags(existing, reviewed, [
+    { name: 'build', exchanges: [1, 2, 99], asks: ['a'] },
+    { name: 'Roadmap', from: 'Plan', exchanges: [2], asks: [] },
+    { name: 'Empty', exchanges: [], asks: [] },
+  ], [1, 2, 3, 4], ['a', 'z'])
+  expect(out.tags).toEqual([
+    { name: 'Build', axis: 'work', exchanges: [1, 2], asks: ['a'], color: 3 },
+    { name: 'Roadmap', axis: 'work', exchanges: [2], asks: [], color: 5 },
+  ])
+  // A rename is not a new topic, but Roadmap is a new name, so stragglers get another look.
+  expect(out.reviewed).toEqual({ exchanges: [], asks: [] })
+  expect(replaceTags(existing, reviewed, [{ name: 'Build', exchanges: [1], asks: [] }], [1], []).reviewed).toEqual(reviewed)
+  const fresh = replaceTags([], reviewed, [{ name: 'New', axis: 'mine', exchanges: [1], asks: [] }], [1], [])
+  expect(fresh.tags).toEqual([{ name: 'New', axis: 'mine', exchanges: [1], asks: [], color: 0 }])
 })
