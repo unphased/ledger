@@ -734,7 +734,7 @@ export const register: Register = on => {
           <Box flexDirection="row">
             {row(
               'closed-section-toggle',
-              `${closedOpen ? '▾' : '▸'} Closed (${v.closed.length})`,
+              `${closedOpen ? '▼' : '▶'} Closed (${v.closed.length})`,
               () => void update($, toggled, list =>
                 list.includes(0) ? list.filter(n => n !== 0) : [...list, 0],
               ),
@@ -784,7 +784,7 @@ export const register: Register = on => {
           {query && <Text color="#f9e2af" weight="bold">{`(filtered: "${query}")`}</Text>}
           <Button
             key="expand-all"
-            label="▾"
+            label="▼"
             hotkey="e"
             onPress={() => void update($, toggled, list => [
               ...list.filter(n => n === 0),
@@ -793,7 +793,7 @@ export const register: Register = on => {
           />
           <Button
             key="collapse-all"
-            label="▸"
+            label="▶"
             hotkey="c"
             onPress={() => void update($, toggled, list => [
               ...list.filter(n => n === 0),
@@ -806,7 +806,7 @@ export const register: Register = on => {
           const first = thread.exchanges[0]!.n
           const header = row(
             `thread:${first}`,
-            `${threadOpen(thread) ? '▾' : '▸'} ${thread.label} ${span(thread)}`,
+            `${threadOpen(thread) ? '▼' : '▶'} ${thread.label} ${span(thread)}`,
             () => void update($, toggled, list =>
               list.includes(first) ? list.filter(n => n !== first) : [...list, first],
             ),
