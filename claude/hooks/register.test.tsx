@@ -135,14 +135,23 @@ async function start(
     options.onTurnComplete?.(transcripts)
     return { text: e.answer }
   })
-  on('ui.open', () => ({ value: { isPlaced: true } }))
+  const panes = new Map<string, string>()
+  on('ui.open', (_, e) => {
+    panes.set(e.id, e.title ?? e.id)
+    return { value: { isPlaced: true } }
+  })
+  on('ui.close', (_, e) => {
+    panes.delete(e.id)
+    return { value: undefined }
+  })
+  on('ui.panes', () => ({ value: [...panes].map(([id, title]) => ({ id, title, isShown: true, isFocused: false, isPlaced: true })) }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   await ($.session as unknown as { start: (input: SessionStartInput) => Promise<unknown> }).start({
     cwd: '/work/demo',
     surface: 'terminal',
     isInteractive: options.interactive ?? true,
   })
-  return { transcripts, processCalls, writes, modelCalls, renameCalls, toasts, get sessionMessagesCalls() { return sessionMessagesCalls } }
+  return { transcripts, processCalls, writes, modelCalls, renameCalls, toasts, panes, get sessionMessagesCalls() { return sessionMessagesCalls } }
 }
 
 const texts = async (ui: { findAll: (q: { type: string }) => Promise<{ text?: string }[]> }) =>
@@ -1029,4 +1038,19 @@ test('clicking band chips pins tag highlights on the panel until a panel press c
   expect(await pinnedBg('tag-member:Build:exchange:7')).toBeUndefined()
   await band.unmount()
   await pane.unmount()
+})
+
+test('the band button toggles the pane: open when hidden, hide when shown', async ($, on) => {
+  engineBand(on)
+  const started = await start($, on, { [FILE]: LEDGER })
+  const band = await $.ui.mount(BAND)
+  const label = async () => (await band.find({ type: 'Button', key: 'open' }))?.text
+  expect(await label()).toBe('open')
+  await band.press({ key: 'open' })
+  expect([...started.panes.keys()]).toEqual(['ledger'])
+  expect(await label()).toBe('hide')
+  await band.press({ key: 'open' })
+  expect(started.panes.size).toBe(0)
+  expect(await label()).toBe('open')
+  await band.unmount()
 })
