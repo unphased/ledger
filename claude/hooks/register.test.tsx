@@ -992,3 +992,41 @@ test('the ledger tool lists tags and lets the main agent replace the tag set', a
     { name: 'Ledger', axis: 'agent', exchanges: [6, 7], asks: ['b'], color: 0 },
   ])
 })
+
+test('clicking band chips pins tag highlights on the panel until a panel press clears them', async ($, on) => {
+  engineBand(on)
+  const files = {
+    [FILE]: LEDGER,
+    [TAG_FILE]: JSON.stringify({ tags: [
+      { name: 'Build', axis: 'work', exchanges: [7], asks: [], color: 0 },
+      { name: 'Plan', axis: 'work', exchanges: [6, 7], asks: [], color: 1 },
+    ] }),
+  }
+  await start($, on, files)
+  const band = await $.ui.mount(BAND)
+  const pane = await $.ui.mount(PANE)
+  type Rendered = { type: string; props?: Record<string, unknown>; children?: Rendered[] }
+  const visit = (node: Rendered): Rendered[] => [node, ...(node.children ?? []).flatMap(visit)]
+  const pinnedBg = async (key: string) => {
+    const tree = (await pane.findAll({ type: 'Box' }))[0] as Rendered
+    return visit(tree).find(node => node.props?.key === key)?.props?.backgroundColor
+  }
+  expect(await pinnedBg('tag-member:Build:exchange:7')).toBeUndefined()
+
+  await band.press({ key: 'tag-pin:Build' })
+  // A lit row shows every one of its tags, as on hover; rows outside the pinned tag stay plain.
+  expect(await pinnedBg('tag-member:Build:exchange:7')).toBe(tagColor(0).bg)
+  expect(await pinnedBg('tag-member:Plan:exchange:7')).toBe(tagColor(1).bg)
+  expect(await pinnedBg('tag-member:Plan:exchange:6')).toBeUndefined()
+
+  await band.press({ key: 'tag-pin:Plan' })
+  expect(await pinnedBg('tag-member:Plan:exchange:6')).toBe(tagColor(1).bg)
+  await band.press({ key: 'tag-pin:Plan' })
+  expect(await pinnedBg('tag-member:Plan:exchange:6')).toBeUndefined()
+  expect(await pinnedBg('tag-member:Build:exchange:7')).toBe(tagColor(0).bg)
+
+  await pane.press({ key: 'thread:1' })
+  expect(await pinnedBg('tag-member:Build:exchange:7')).toBeUndefined()
+  await band.unmount()
+  await pane.unmount()
+})
