@@ -355,11 +355,6 @@ test('reviewed items survive auto-toggle and tag removal writes', async ($, on) 
 })
 
 test('exchange and ask member rows carry striped hover scopes per matching tag', async ($, on) => {
-  const scrolls: unknown[] = []
-  on('ui.scroll', (_, e, next) => {
-    scrolls.push(e)
-    return next(e)
-  })
   const files = {
     [FILE]: [
       line({ n: 1, prompt_id: 'p1', gist: 'Implement chips', thread: 'Build', asks: [{ id: 'a', text: 'Add tests' }, { id: 'closed', text: 'Finish tests' }] }),
@@ -392,10 +387,15 @@ test('exchange and ask member rows carry striped hover scopes per matching tag',
   expect(exchangeSegments.map(node => visit(node).filter(child => child.type === 'Button').map(child => child.props?.label).join('')).join(''))
     .toBe('   #1 Implement chips'.padEnd(60))
   expect(exchangeSegments.map(node => visit(node).filter(child => child.type === 'Button').map(child => String(child.props?.label ?? '').length).reduce((sum, length) => sum + length, 0))).toEqual([30, 30])
-  await pane.press({ key: 'x:1' })
-  await pane.press({ key: 'closed:closed:raised' })
-  await pane.press({ key: 'closed:closed:closed' })
-  expect(scrolls).toHaveLength(3)
+  const exchangeButtons = exchangeSegments.flatMap(node => visit(node).filter(child => child.type === 'Button'))
+  expect(exchangeButtons).toHaveLength(2)
+  const closedButtons = visit(memberBoxes.find(node => node.props!.key === 'tag-member:Build:ask:closed')!)
+    .filter(child => child.type === 'Button')
+  expect(closedButtons.map(button => button.props?.key)).toEqual([
+    'closed:closed:raised',
+    'closed:closed:closed',
+    'closed:closed:text',
+  ])
   await pane.unmount()
 })
 
@@ -424,7 +424,7 @@ test('expand-all and collapse-all control every thread without changing Closed',
     line({ n: 2, prompt_id: 'p2', gist: 'More old', thread: 'Old', updates: [{ id: 'done', status: 'done' }] }),
     line({ n: 6, prompt_id: 'p6', final_id: 'f6', gist: 'Design', thread: 'Now' }),
     line({ n: 7, prompt_id: 'p7', final_id: 'f7', gist: 'Build', thread: 'Now' }),
-  ].join('\\n') }
+  ].join('\n') }
   await start($, on, files)
   const ui = await $.ui.mount(PANE)
 

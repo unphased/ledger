@@ -448,7 +448,7 @@ test('legacy tags get least-used colors in list order and retain them when reloa
   ] }
   const parsed = parseTagDocument(JSON.stringify(document), [1, 2, 3], [])
 
-  expect(parsed.tags.map(tag => tag.color)).toEqual([0, 1, 0])
+  expect(parsed.tags.map(tag => tag.color)).toEqual([0, 1, 2])
   expect(parseTagDocument(JSON.stringify(parsed), [1, 2, 3], []).tags).toEqual(parsed.tags)
 })
 

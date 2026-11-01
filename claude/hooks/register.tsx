@@ -3,7 +3,7 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import type { Annotation, ClosedAsk, Ledger, Thread } from '../types'
 import { buildAutoTagPrompt, buildBackfillPrompt, buildTagPrompt, ledgerPath, mergeAutoTags, mergeTags, parseFilteredRows, parseLedger, parseTagDocument, selectUntaggedItems, stripLedgerTrailer, tagColor, tagScope, tagsPath, transcriptPath, TRANSCRIPT_FILTER, validateAutoTagOutput, validateBackfillOutput, validateTagOutput } from './ledger'
-import type { SemanticTag } from './ledger'
+import type { ReviewedItems, SemanticTag } from './ledger'
 export { stripLedgerTrailer } from './ledger'
 
 const PANE = 'ledger'
@@ -14,6 +14,7 @@ const interactive = atom({ plugin: 'ledger', key: 'interactive' } as const, fals
 // Transcript-derived data stays in memory; render hooks never access it through state APIs.
 let currentLedger: Ledger | null = null
 let currentTags: SemanticTag[] = []
+let currentReviewed: ReviewedItems = { exchanges: [], asks: [] }
 let loadVersion = 0
 let backfillRunning = false
 let backfillProgress: { done: number; total: number } | null = null
@@ -99,6 +100,7 @@ async function load($: EngineInterface) {
   const asks = [...parsed.open, ...parsed.closed]
   const tagDocument = parseTagDocument(tagsText, exchanges.map(exchange => exchange.n), asks.map(ask => ask.id))
   currentTags = tagDocument.tags
+  currentReviewed = tagDocument.reviewed
   autoTagEnabled = tagDocument.auto
   currentLedger = parsed.count > 0 ? parsed : null
   // The snapshot is not $.state, so nothing redraws by itself.
@@ -213,7 +215,12 @@ async function tagAxis($: EngineInterface, rawAxis: string) {
       existing.tags,
     )
     if (incoming.length === 0) throw new Error('No valid tags in response')
-    await $.fs.write(path, JSON.stringify({ tags: mergeTags(existing.tags, incoming), auto: existing.auto }))
+    const createsTag = incoming.some(tag => !existing.tags.some(current => current.name.toLowerCase() === tag.name.toLowerCase()))
+    await $.fs.write(path, JSON.stringify({
+      tags: mergeTags(existing.tags, incoming),
+      auto: existing.auto,
+      reviewed: createsTag ? { exchanges: [], asks: [] } : existing.reviewed,
+    }))
     await load($)
   } catch (error) {
     $.ui.toast(`Tagging stopped: ${error instanceof Error ? error.message : String(error)}`)
@@ -236,7 +243,7 @@ async function removeTag($: EngineInterface, name: string) {
       exchanges.map(exchange => exchange.n),
       asks.map(ask => ask.id),
     )
-    await $.fs.write(path, JSON.stringify({ tags: document.tags.filter(tag => tag.name !== name), auto: document.auto }))
+    await $.fs.write(path, JSON.stringify({ tags: document.tags.filter(tag => tag.name !== name), auto: document.auto, reviewed: document.reviewed }))
     await load($)
   } catch (error) {
     $.ui.toast(`Tag removal failed: ${error instanceof Error ? error.message : String(error)}`)
@@ -255,6 +262,7 @@ async function runAutoTag($: EngineInterface, force = false) {
     exchanges.map(exchange => ({ n: exchange.n, label: exchange.pending ? exchange.promptText ?? '' : exchange.gist })),
     asks,
     currentTags,
+    currentReviewed,
   )
   if (candidates.length === 0 || (!force && candidates.length < 5)) return
 
@@ -282,6 +290,7 @@ async function runAutoTag($: EngineInterface, force = false) {
       liveExchanges.map(exchange => ({ n: exchange.n, label: exchange.pending ? exchange.promptText ?? '' : exchange.gist })),
       liveAsks,
       currentTags,
+      currentReviewed,
     ).filter(item => keys.has(item.kind === 'exchange' ? `exchange:${item.n}` : `ask:${item.id}`))
     if (stillUntagged.length === 0) return
     const incoming = validateAutoTagOutput(
@@ -290,14 +299,28 @@ async function runAutoTag($: EngineInterface, force = false) {
       stillUntagged.flatMap(item => item.kind === 'exchange' ? [item.n] : []),
       stillUntagged.flatMap(item => item.kind === 'ask' ? [item.id] : []),
     )
-    if (incoming.length === 0) throw new Error('No valid tags in auto-tag response')
     const { tags: path } = await pathsFor($)
     const document = parseTagDocument(
       await readFile($, path),
       liveExchanges.map(exchange => exchange.n),
       liveAsks.map(ask => ask.id),
     )
-    await $.fs.write(path, JSON.stringify({ tags: mergeAutoTags(document.tags, incoming), auto: document.auto }))
+    const tags = mergeAutoTags(document.tags, incoming)
+    const oldNames = new Set(document.tags.map(tag => tag.name))
+    const createsTag = tags.some(tag => !oldNames.has(tag.name))
+    const taggedExchanges = new Set(incoming.flatMap(tag => tag.exchanges))
+    const taggedAsks = new Set(incoming.flatMap(tag => tag.asks))
+    const reviewed = createsTag ? { exchanges: [], asks: [] } : {
+      exchanges: [...new Set([
+        ...document.reviewed.exchanges,
+        ...stillUntagged.flatMap(item => item.kind === 'exchange' && !taggedExchanges.has(item.n) ? [item.n] : []),
+      ])],
+      asks: [...new Set([
+        ...document.reviewed.asks,
+        ...stillUntagged.flatMap(item => item.kind === 'ask' && !taggedAsks.has(item.id) ? [item.id] : []),
+      ])],
+    }
+    await $.fs.write(path, JSON.stringify({ tags, auto: document.auto, reviewed }))
     await load($)
   } catch (error) {
     $.ui.toast(`Auto-tagging stopped: ${error instanceof Error ? error.message : String(error)}`)
@@ -321,7 +344,7 @@ async function toggleAutoTag($: EngineInterface) {
       exchanges.map(exchange => exchange.n),
       asks.map(ask => ask.id),
     )
-    await $.fs.write(path, JSON.stringify({ tags: document.tags, auto: enabled }))
+    await $.fs.write(path, JSON.stringify({ tags: document.tags, auto: enabled, reviewed: document.reviewed }))
     await load($)
     if (enabled) await runAutoTag($, true)
   } catch (error) {

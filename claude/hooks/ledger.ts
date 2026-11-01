@@ -41,7 +41,8 @@ export type TagAsk = { id: string; text: string }
 export type AutoTagAsk = TagAsk & { n: number; status?: string }
 export type AutoTagItem = { kind: 'exchange'; n: number; label: string } | { kind: 'ask'; id: string; text: string; n: number; status?: string }
 export type SemanticTag = { name: string; axis: string; exchanges: number[]; asks: string[]; color?: number }
-export type TagDocument = { tags: SemanticTag[]; auto: boolean }
+export type ReviewedItems = { exchanges: number[]; asks: string[] }
+export type TagDocument = { tags: SemanticTag[]; auto: boolean; reviewed: ReviewedItems }
 
 const MAX_TAG_NAME_LENGTH = 32
 const TAG_COLORS = [
@@ -325,11 +326,24 @@ export function parseTagDocument(text: string, exchangeNs: readonly number[], as
   try {
     value = JSON.parse(text)
   } catch {
-    return { tags: [], auto: false }
+    return { tags: [], auto: false, reviewed: { exchanges: [], asks: [] } }
   }
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return { tags: [], auto: false }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return { tags: [], auto: false, reviewed: { exchanges: [], asks: [] } }
   const document = value as Record<string, unknown>
-  if (!Array.isArray(document.tags)) return { tags: [], auto: document.auto === true }
+  const allowedNs = new Set(exchangeNs)
+  const allowedAsks = new Set(askIds)
+  const savedReview = typeof document.reviewed === 'object' && document.reviewed !== null && !Array.isArray(document.reviewed)
+    ? document.reviewed as Record<string, unknown>
+    : {}
+  const reviewed = {
+    exchanges: [...new Set((Array.isArray(savedReview.exchanges) ? savedReview.exchanges : []).filter((n): n is number =>
+      typeof n === 'number' && Number.isSafeInteger(n) && allowedNs.has(n),
+    ))],
+    asks: [...new Set((Array.isArray(savedReview.asks) ? savedReview.asks : []).filter((id): id is string =>
+      typeof id === 'string' && allowedAsks.has(id),
+    ))],
+  }
+  if (!Array.isArray(document.tags)) return { tags: [], auto: document.auto === true, reviewed }
   const tags: SemanticTag[] = []
   const seen = new Set<string>()
   for (const item of document.tags) {
@@ -347,9 +361,8 @@ export function parseTagDocument(text: string, exchangeNs: readonly number[], as
     seen.add(tag.name.toLowerCase())
     tags.push({ ...tag, color: isTagColor(row.color) ? row.color : leastUsedTagColor(tags) })
   }
-  return { tags, auto: document.auto === true }
+  return { tags, auto: document.auto === true, reviewed }
 }
-
 /** Incoming members union into matching tags while preserving their name, axis, and color identity. */
 export function mergeTags(existing: readonly SemanticTag[], incoming: readonly SemanticTag[]): SemanticTag[] {
   const merged = assignTagColors(existing)
@@ -372,12 +385,15 @@ export function selectUntaggedItems(
   exchanges: readonly TagExchange[],
   asks: readonly AutoTagAsk[],
   tags: readonly SemanticTag[],
+  reviewed: ReviewedItems = { exchanges: [], asks: [] },
 ): AutoTagItem[] {
   const taggedExchanges = new Set(tags.flatMap(tag => tag.exchanges))
   const taggedAsks = new Set(tags.flatMap(tag => tag.asks))
+  const reviewedExchanges = new Set(reviewed.exchanges)
+  const reviewedAsks = new Set(reviewed.asks)
   return [
-    ...exchanges.filter(exchange => !taggedExchanges.has(exchange.n)).map(exchange => ({ ...exchange, kind: 'exchange' as const })),
-    ...asks.filter(ask => !taggedAsks.has(ask.id)).map(ask => ({ ...ask, kind: 'ask' as const })),
+    ...exchanges.filter(exchange => !taggedExchanges.has(exchange.n) && !reviewedExchanges.has(exchange.n)).map(exchange => ({ ...exchange, kind: 'exchange' as const })),
+    ...asks.filter(ask => !taggedAsks.has(ask.id) && !reviewedAsks.has(ask.id)).map(ask => ({ ...ask, kind: 'ask' as const })),
   ].sort((a, b) => a.n - b.n).slice(0, 40)
 }
 
