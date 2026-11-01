@@ -229,12 +229,12 @@ test('auto toggle persists and runs once immediately even below the turn thresho
   })
   const pane = await $.ui.mount(PANE)
 
-  expect((await pane.find({ type: 'Button', key: 'tag-auto' }))?.text).toBe('[auto]')
+  expect((await pane.find({ type: 'Button', key: 'tag-auto' }))?.text).toBe('auto')
   await pane.press({ key: 'tag-auto' })
   expect(started.modelCalls).toHaveLength(1)
   expect(started.modelCalls[0]!.model).toBe('haiku')
   expect(JSON.parse(files[TAG_FILE]!).auto).toBe(true)
-  expect((await pane.find({ type: 'Button', key: 'tag-auto' }))?.text).toBe('[auto ✓]')
+  expect((await pane.find({ type: 'Button', key: 'tag-auto' }))?.text).toBe('auto ✓')
 
   await pane.press({ key: 'tag-auto' })
   expect(JSON.parse(files[TAG_FILE]!).auto).toBe(false)

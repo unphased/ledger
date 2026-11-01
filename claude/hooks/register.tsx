@@ -686,9 +686,9 @@ export const register: Register = on => {
         <Text dimColor>
           {l.count} exchanges · {threadCount}
         </Text>
-        <Box flexDirection="row">
+        <Box flexDirection="row" columnGap={1}>
           {Input && <Input key="tag-axis" placeholder="tag by… e.g. build vs plan" onSubmit={(value: string) => void tagAxis($, value)} />}
-          <Button key="tag-auto" label={autoTagEnabled ? '[auto ✓]' : '[auto]'} onPress={() => void toggleAutoTag($)} />
+          <Button key="tag-auto" label={autoTagEnabled ? 'auto ✓' : 'auto'} onPress={() => void toggleAutoTag($)} />
         </Box>
         {tagProgress && <Text dimColor>{tagProgress}…</Text>}
         {pendingCount > 0 && !backfillRunning && <Button key="backfill" label={`Backfill ${pendingCount} pending`} onPress={() => backfill($)} />}
@@ -753,11 +753,11 @@ export const register: Register = on => {
           ])
         })}
         <Text> </Text>
-        <Box flexDirection="row">
+        <Box flexDirection="row" columnGap={1}>
           <Text weight="bold">Threads</Text>
           <Button
             key="expand-all"
-            label="[expand all]"
+            label="expand all"
             hotkey="e"
             onPress={() => void update($, toggled, list => [
               ...list.filter(n => n === 0),
@@ -766,7 +766,7 @@ export const register: Register = on => {
           />
           <Button
             key="collapse-all"
-            label="[collapse all]"
+            label="collapse all"
             hotkey="c"
             onPress={() => void update($, toggled, list => [
               ...list.filter(n => n === 0),
