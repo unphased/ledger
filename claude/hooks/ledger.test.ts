@@ -340,7 +340,7 @@ test('tag output accepts one named tag, enumerations, and unions existing member
   }))), 'one tag per item', Array.from({ length: 13 }, (_, index) => index + 1), [])).toHaveLength(12)
 })
 
-test('auto-tag candidates exclude reviewed items before applying the forty-item window', async () => {
+test('auto-tag candidates exclude reviewed items from the candidates', async () => {
   const exchanges = Array.from({ length: 45 }, (_, index) => ({ n: index + 1, label: `Exchange ${index + 1}` }))
   const candidates = selectUntaggedItems(exchanges, [
     { id: 'open', text: 'Open ask', n: 2 },

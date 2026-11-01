@@ -394,7 +394,7 @@ export function selectUntaggedItems(
   return [
     ...exchanges.filter(exchange => !taggedExchanges.has(exchange.n) && !reviewedExchanges.has(exchange.n)).map(exchange => ({ ...exchange, kind: 'exchange' as const })),
     ...asks.filter(ask => !taggedAsks.has(ask.id) && !reviewedAsks.has(ask.id)).map(ask => ({ ...ask, kind: 'ask' as const })),
-  ].sort((a, b) => a.n - b.n).slice(0, 40)
+  ].sort((a, b) => a.n - b.n)
 }
 
 export function buildAutoTagPrompt(existing: readonly SemanticTag[], items: readonly AutoTagItem[]) {
