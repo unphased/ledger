@@ -699,11 +699,19 @@ export const register: Register = on => {
           <Input
             key="search"
             placeholder="search…"
+            value={query}
             onInput={(value: string) => void update($, search, () => value)}
             onSubmit={(value: string) => void update($, search, () => value)}
           />
         )}
-        {query && <Text dimColor>{`${v.threads.reduce((sum, thread) => sum + thread.exchanges.length, 0)} exchanges · ${v.open.length + v.closed.length} asks match`}</Text>}
+        {query && (
+          <Box flexDirection="row" columnGap={1} backgroundColor="#5d5646">
+            <Text color="#f9e2af" weight="bold">
+              {clip(`▶ FILTER "${query}" · ${v.threads.reduce((sum, thread) => sum + thread.exchanges.length, 0)} exchanges · ${v.open.length + v.closed.length} asks`, Math.max(0, width - 10))}
+            </Text>
+            <Button key="search-clear" label="clear" onPress={() => void update($, search, () => '')} />
+          </Box>
+        )}
         <Box flexDirection="row" columnGap={1}>
           {Input && <Input key="tag-axis" placeholder="tag by… e.g. build vs plan" onSubmit={(value: string) => void tagAxis($, value)} />}
           <Button key="tag-auto" label={autoTagEnabled ? 'auto ✓' : 'auto'} onPress={() => void toggleAutoTag($)} />
@@ -773,6 +781,7 @@ export const register: Register = on => {
         <Text> </Text>
         <Box flexDirection="row" columnGap={1}>
           <Text weight="bold">Threads</Text>
+          {query && <Text color="#f9e2af" weight="bold">{`(filtered: "${query}")`}</Text>}
           <Button
             key="expand-all"
             label="expand all"
