@@ -979,7 +979,7 @@ test('the ledger tool lists tags and lets the main agent replace the tag set', a
   await start($, on, files)
   const listed = JSON.stringify(await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'tags' } as never))
   expect(listed).toContain('Old (work): exchanges #1 #2; asks a')
-  expect(listed).toContain('Untagged: exchanges #6 #7; asks b')
+  expect(listed).toContain('Untagged: exchanges #3 #4 #5 #6 #7; asks b')
 
   await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'set_tags', tags: [
     { name: 'History', from: 'Old', exchanges: [1, 2], asks: ['a'] },

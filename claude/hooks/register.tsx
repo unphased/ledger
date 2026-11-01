@@ -2,8 +2,8 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Annotation, ClosedAsk, Ledger, Thread } from '../types'
-import { buildAutoTagPrompt, buildBackfillPrompt, buildTagPrompt, filterLedger, ledgerPath, mergeAutoTags, mergeTags, parseFilteredRows, parseLedger, parseTagDocument, selectUntaggedItems, stripLedgerTrailer, tagColor, tagScope, tagsPath, transcriptPath, TRANSCRIPT_FILTER, validateAutoTagOutput, validateBackfillOutput, validateTagOutput } from './ledger'
-import type { ReviewedItems, SemanticTag } from './ledger'
+import { buildAutoTagPrompt, buildBackfillPrompt, buildTagPrompt, filterLedger, replaceTags, ledgerPath, mergeAutoTags, mergeTags, parseFilteredRows, parseLedger, parseTagDocument, selectUntaggedItems, stripLedgerTrailer, tagColor, tagScope, tagsPath, transcriptPath, TRANSCRIPT_FILTER, validateAutoTagOutput, validateBackfillOutput, validateTagOutput } from './ledger'
+import type { ReviewedItems, SemanticTag, TagInput } from './ledger'
 export { stripLedgerTrailer } from './ledger'
 
 const PANE = 'ledger'
@@ -24,7 +24,7 @@ let tagRunning = false
 let tagProgress: string | null = null
 let autoTagEnabled = false
 
-type ToolInput = Annotation & { action?: 'show' | 'amend'; n?: number }
+type ToolInput = Annotation & { action?: 'show' | 'amend' | 'tags' | 'set_tags'; n?: number; tags?: TagInput[] }
 type FileLine = Annotation & { v: number; n: number; prompt_id: string; final_id?: string | null }
 
 async function pathsFor($: EngineInterface) {
@@ -433,6 +433,15 @@ function replaceLine(text: string, line: FileLine) {
   return `${rows.join('\n')}\n`
 }
 
+function showTags(tags: readonly SemanticTag[], exchangeNs: readonly number[], askIds: readonly string[]) {
+  const taggedNs = new Set(tags.flatMap(tag => tag.exchanges))
+  const taggedAsks = new Set(tags.flatMap(tag => tag.asks))
+  return [
+    ...tags.map(tag => `- ${tag.name} (${tag.axis}): exchanges ${tag.exchanges.map(n => `#${n}`).join(' ') || '-'}; asks ${tag.asks.join(' ') || '-'}`),
+    `Untagged: exchanges ${exchangeNs.filter(n => !taggedNs.has(n)).map(n => `#${n}`).join(' ') || '-'}; asks ${askIds.filter(id => !taggedAsks.has(id)).join(' ') || '-'}`,
+  ].join('\n')
+}
+
 function showLedger(l: Ledger) {
   const exchanges = l.threads.flatMap(thread => thread.exchanges)
   const rows = exchanges.map(exchange =>
@@ -461,17 +470,24 @@ export const register: Register = on => {
     if (isTopInteractive) {
       await $.tool.register({
         name: 'ledger',
-        description: 'Show or amend the session ledger; not for routine use.',
+        description: 'Show or amend the session ledger, list its tags (tags), or replace the whole tag set (set_tags: each tag is name, optional from (old name when renaming, keeps its color), exchanges, asks); not for routine use.',
         inputSchema: {
           type: 'object',
           properties: {
-            action: { type: 'string', enum: ['show', 'amend'] },
+            action: { type: 'string', enum: ['show', 'amend', 'tags', 'set_tags'] },
             n: { type: 'number' },
             gist: { type: 'string' },
             thread: { type: 'string' },
             asks: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, text: { type: 'string' } }, required: ['id', 'text'] } },
             updates: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, status: { type: 'string' }, text: { type: 'string' } }, required: ['id'] } },
             title: { type: 'string' },
+            tags: { type: 'array', items: { type: 'object', properties: {
+              name: { type: 'string' },
+              from: { type: 'string' },
+              axis: { type: 'string' },
+              exchanges: { type: 'array', items: { type: 'number' } },
+              asks: { type: 'array', items: { type: 'string' } },
+            }, required: ['name', 'exchanges', 'asks'] } },
           },
           required: ['action'],
         },
@@ -518,8 +534,22 @@ export const register: Register = on => {
     const input = e as unknown as ToolInput
     const current = currentLedger
     if (input.action === 'show') return { result: current ? showLedger(current) : 'No exchanges yet.' }
+    if ((input.action === 'tags' || input.action === 'set_tags') && current) {
+      const exchangeNs = current.threads.flatMap(thread => thread.exchanges).map(exchange => exchange.n)
+      const askIds = [...current.open, ...current.closed].map(ask => ask.id)
+      const { tags: path } = await pathsFor($)
+      const document = parseTagDocument(await readFile($, path), exchangeNs, askIds)
+      if (input.action === 'set_tags') {
+        if (!Array.isArray(input.tags)) return { result: 'set_tags needs tags: [{ name, from?, exchanges, asks }].' }
+        const next = replaceTags(document.tags, document.reviewed, input.tags, exchangeNs, askIds)
+        await $.fs.write(path, JSON.stringify({ tags: next.tags, auto: document.auto, reviewed: next.reviewed }))
+        await load($)
+        return { result: showTags(next.tags, exchangeNs, askIds) }
+      }
+      return { result: showTags(document.tags, exchangeNs, askIds) }
+    }
     if (input.action !== 'amend' || typeof input.n !== 'number' || !current) {
-      return { result: 'Use action show, or amend an exchange by n.' }
+      return { result: 'Use action show, tags or set_tags, or amend an exchange by n.' }
     }
     const exchange = current.threads.flatMap(thread => thread.exchanges).find(item => item.n === input.n)
     if (!exchange || !exchange.promptId) return { result: `No exchange #${input.n} with a transcript id.` }

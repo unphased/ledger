@@ -381,6 +381,39 @@ export function mergeTags(existing: readonly SemanticTag[], incoming: readonly S
   return merged
 }
 
+export type TagInput = { name: string; from?: string; axis?: string; exchanges: number[]; asks: string[] }
+
+/**
+ * The main agent's wholesale rewrite of the tag set. A tag keeps its color (and axis) by name, or by
+ * `from` when renamed; members are limited to existing items; empty tags are dropped. Untagged items
+ * Haiku already reviewed get another look only when a new name appears.
+ */
+export function replaceTags(
+  existing: readonly SemanticTag[],
+  reviewed: ReviewedItems,
+  incoming: readonly TagInput[],
+  exchangeNs: readonly number[],
+  askIds: readonly string[],
+): { tags: SemanticTag[]; reviewed: ReviewedItems } {
+  const byName = new Map(existing.map(tag => [tag.name.toLowerCase(), tag]))
+  const allowedNs = new Set(exchangeNs)
+  const allowedAsks = new Set(askIds)
+  const tags: SemanticTag[] = []
+  for (const item of incoming) {
+    if (tags.length >= TAG_COLORS.length) break
+    const name = cleanTagName(item.name)
+    const prior = byName.get(name.toLowerCase()) ?? (item.from ? byName.get(item.from.toLowerCase()) : undefined)
+    const canonical = byName.get(name.toLowerCase())?.name ?? name
+    if (!name || tags.some(tag => tag.name.toLowerCase() === canonical.toLowerCase())) continue
+    const exchanges = [...new Set(item.exchanges.filter(n => allowedNs.has(n)))]
+    const asks = [...new Set(item.asks.filter(id => allowedAsks.has(id)))]
+    if (exchanges.length === 0 && asks.length === 0) continue
+    tags.push({ name: canonical, axis: item.axis ?? prior?.axis ?? 'agent', exchanges, asks, ...(isTagColor(prior?.color) ? { color: prior.color } : {}) })
+  }
+  const grew = tags.some(tag => !byName.has(tag.name.toLowerCase()))
+  return { tags: assignTagColors(tags), reviewed: grew ? { exchanges: [], asks: [] } : reviewed }
+}
+
 export function selectUntaggedItems(
   exchanges: readonly TagExchange[],
   asks: readonly AutoTagAsk[],
