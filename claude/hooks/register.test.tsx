@@ -383,6 +383,12 @@ test('exchange and ask member rows carry striped hover scopes per matching tag',
   expect(scopes.get('tag-member:Build:ask:a')).toBe('tag:Build')
   expect(scopes.get('tag-member:Build:ask:closed')).toBe('tag:Build')
   expect(scopes.has('tag-member:Urgent:ask:a')).toBe(false)
+  // A lit row shows all its tags: each segment also lights, in its own color, when the row's other tags are hovered.
+  expect(scopes.get('tag-member:Build:exchange:1:via:Urgent')).toBe('tag:Urgent')
+  expect(backgrounds.get('tag-member:Build:exchange:1:via:Urgent')).toBe(tagColor(0).bg)
+  expect(scopes.get('tag-member:Urgent:exchange:1:via:Build')).toBe('tag:Build')
+  expect(backgrounds.get('tag-member:Urgent:exchange:1:via:Build')).toBe(tagColor(1).bg)
+  expect(scopes.has('tag-member:Build:ask:a:via:Urgent')).toBe(false)
   const exchangeSegments = memberBoxes.filter(node => node.props!.key === 'tag-member:Build:exchange:1' || node.props!.key === 'tag-member:Urgent:exchange:1')
   expect(exchangeSegments.map(node => visit(node).filter(child => child.type === 'Button').map(child => child.props?.label).join('')).join(''))
     .toBe('   #1 Implement chips'.padEnd(60))
