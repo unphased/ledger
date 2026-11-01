@@ -940,3 +940,18 @@ test('search filters threads, exchanges and asks live, and clearing restores the
   expect(shown.some(text => text.includes('#2 More old'))).toBe(false)
   await pane.unmount()
 })
+
+test('an active search shows a loud filter banner with a clear button that restores the view', async ($, on) => {
+  await start($, on, { [FILE]: LEDGER })
+  const pane = await $.ui.mount(PANE)
+  expect(await pane.find({ type: 'Button', key: 'search-clear' })).toBeUndefined()
+  await $.ui.input({ plugin: 'ledger', key: 'search', text: 'build' })
+  const banner = (await pane.findAll({ type: 'Text' })).map(text => text.text ?? '').find(text => text.includes('FILTER'))
+  expect(banner).toContain('"build"')
+  expect((await pane.find({ type: 'Input', key: 'search' }))?.props.value).toBe('build')
+  await pane.press({ key: 'search-clear' })
+  expect(await pane.find({ type: 'Button', key: 'search-clear' })).toBeUndefined()
+  expect((await pane.find({ type: 'Input', key: 'search' }))?.props.value).toBe('')
+  expect((await texts(pane)).some(text => text.includes('#6 Design the ledger'))).toBe(true)
+  await pane.unmount()
+})
