@@ -913,3 +913,30 @@ test('exchange rows reveal the final response, asks the prompt, closed resolutio
   expect(closedAskRevealTargets({ id: 'c', text: 'Closed', n: 2, promptId: 'p2', status: 'done', closedN: 3, closedPromptId: 'p3', closedFinalId: 'f3' }))
     .toEqual({ raised: { n: 2, promptId: 'p2' }, closed: { n: 3, promptId: 'f3' } })
 })
+
+test('search filters threads, exchanges and asks live, and clearing restores the full view', async ($, on) => {
+  await start($, on, { [FILE]: LEDGER })
+  const pane = await $.ui.mount(PANE)
+  await $.ui.input({ plugin: 'ledger', key: 'search', text: 'build MOD' })
+  let shown = await texts(pane)
+  expect(shown.some(text => text.includes('#7 Build the mod'))).toBe(true)
+  expect(shown.some(text => text.includes('#6 Design the ledger'))).toBe(false)
+  expect(shown.some(text => text.includes('Old'))).toBe(false)
+  expect(shown.some(text => text.includes('Clean worktrees'))).toBe(false)
+
+  // A collapsed thread with a match opens; asks match on their text.
+  await $.ui.input({ plugin: 'ledger', key: 'search', text: 'worktrees' })
+  shown = await texts(pane)
+  expect(shown.some(text => text.includes('Clean worktrees'))).toBe(true)
+  expect(shown.some(text => text.includes('#7 Build the mod'))).toBe(false)
+
+  await $.ui.input({ plugin: 'ledger', key: 'search', text: 'more old' })
+  shown = await texts(pane)
+  expect(shown.some(text => text.includes('#2 More old'))).toBe(true)
+
+  await $.ui.input({ plugin: 'ledger', key: 'search', text: '' })
+  shown = await texts(pane)
+  expect(shown.some(text => text.includes('#6 Design the ledger'))).toBe(true)
+  expect(shown.some(text => text.includes('#2 More old'))).toBe(false)
+  await pane.unmount()
+})
