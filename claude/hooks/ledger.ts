@@ -1,4 +1,4 @@
-import type { Annotation, Compaction, Exchange, Ledger, OpenAsk, Thread, Update } from '../types'
+import type { Annotation, Compaction, Exchange, TitleChange, Ledger, OpenAsk, Thread, Update } from '../types'
 
 /** jq emits only the bounded, display-ready rows needed from Claude's JSONL transcript. */
 export const TRANSCRIPT_FILTER = `
@@ -18,6 +18,10 @@ elif .type == "system" and .subtype == "compact_boundary" and (.uuid | type) == 
      (.compactMetadata.trigger == "auto" or .compactMetadata.trigger == "manual") and
      (.compactMetadata.preTokens | type) == "number" and (.compactMetadata.postTokens | type) == "number"
 then {uuid, kind: "compact", trigger: .compactMetadata.trigger, preTokens: .compactMetadata.preTokens, postTokens: .compactMetadata.postTokens}
+elif .type == "custom-title" and (.customTitle | type) == "string" and .customTitle != ""
+then {kind: "title", title: .customTitle, source: "custom"}
+elif .type == "ai-title" and (.aiTitle | type) == "string" and .aiTitle != ""
+then {kind: "title", title: .aiTitle, source: "ai"}
 else empty end
 `.trim()
 
@@ -32,6 +36,11 @@ export type TranscriptRow = {
   trigger: 'auto' | 'manual'
   preTokens: number
   postTokens: number
+} | {
+  /** Claude re-appends title records all session without ids; only their order places them. */
+  kind: 'title'
+  title: string
+  source: 'custom' | 'ai'
 }
 
 export type BackfillInput = { n: number; prompt: string; finalText: string }
@@ -93,6 +102,8 @@ function lastChars(text: string, width: number) {
 function recordRow(value: unknown): TranscriptRow | null {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return null
   const record = value as Record<string, unknown>
+  if (record.type === 'custom-title' && typeof record.customTitle === 'string' && record.customTitle) return { kind: 'title', title: record.customTitle, source: 'custom' }
+  if (record.type === 'ai-title' && typeof record.aiTitle === 'string' && record.aiTitle) return { kind: 'title', title: record.aiTitle, source: 'ai' }
   if (typeof record.uuid !== 'string') return null
   if (record.type === 'system' && record.subtype === 'compact_boundary') {
     const metadata = record.compactMetadata
@@ -153,6 +164,10 @@ export function parseFilteredRows(text: string): TranscriptRow[] {
       const value: unknown = JSON.parse(raw)
       if (typeof value !== 'object' || value === null || Array.isArray(value)) continue
       const row = value as Record<string, unknown>
+      if (row.kind === 'title' && typeof row.title === 'string' && (row.source === 'custom' || row.source === 'ai')) {
+        rows.push({ kind: 'title', title: row.title, source: row.source })
+        continue
+      }
       if (typeof row.uuid !== 'string') continue
       if (typeof row.text === 'string' && (row.kind === 'prompt' || row.kind === 'assistant')) {
         rows.push({ uuid: row.uuid, kind: row.kind, text: row.text })
@@ -648,6 +663,25 @@ function replay(exchanges: Exchange[]): Pick<Ledger, 'open' | 'closed' | 'title'
   }
 }
 
+/** Collapses Claude's repeated title records into changes; a custom title outranks the auto one. */
+function titleChanges(rows: readonly TranscriptRow[], exchanges: readonly Exchange[]): TitleChange[] {
+  const changes: TitleChange[] = []
+  let n = 0
+  let custom: string | null = null
+  let auto: string | null = null
+  for (const row of rows) {
+    if (row.kind === 'prompt') n++
+    if (row.kind !== 'title') continue
+    if (row.source === 'custom') custom = row.title
+    else auto = row.title
+    const title = custom ?? auto!
+    if (title === changes[changes.length - 1]?.title) continue
+    const byLedger = row.source === 'custom' && exchanges.some(exchange => exchange.n <= n && exchange.annotation?.title === title)
+    changes.push({ n, title, by: row.source === 'ai' && custom === null ? 'auto' : byLedger ? 'ledger' : 'you' })
+  }
+  return changes
+}
+
 /** Derives one exchange per prompt row; unmatched file lines never enter the display. */
 export function parseLedger(text: string, rows: readonly TranscriptRow[] = []): Ledger {
   const byPrompt = linesFrom(text)
@@ -703,7 +737,7 @@ export function parseLedger(text: string, rows: readonly TranscriptRow[] = []): 
 
   const lastN = exchanges.length
   const state = replay(exchanges)
-  return { ...state, count: exchanges.length, lastN, threads: threadsOf(exchanges), compactions }
+  return { ...state, count: exchanges.length, lastN, threads: threadsOf(exchanges), compactions, titles: titleChanges(rows, exchanges) }
 }
 
 type LedgerEnv = { ledgerDir?: string; xdgStateHome?: string; home?: string }

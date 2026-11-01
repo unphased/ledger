@@ -891,7 +891,7 @@ test('the session title is applied after load and only again when it changes', a
   let title = 'Ledger work'
   const started = await start($, on, { [FILE]: LEDGER }, {
     onTurnComplete: transcripts => {
-      const rows = transcripts[TRANSCRIPT]!.filter(row => row.uuid !== 'p8' && row.uuid !== 'f8')
+      const rows = transcripts[TRANSCRIPT]!.filter(row => row.kind === 'title' || (row.uuid !== 'p8' && row.uuid !== 'f8'))
       transcripts[TRANSCRIPT] = [...rows,
         { uuid: 'p8', kind: 'prompt', text: 'Latest request' },
         { uuid: 'f8', kind: 'assistant', text: `Latest answer\n<!-- ledger ${JSON.stringify({ title })} -->` },

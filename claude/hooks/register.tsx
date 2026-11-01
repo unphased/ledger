@@ -364,6 +364,7 @@ const span = (thread: Thread) => {
 }
 
 const tokenLabel = (tokens: number) => tokens >= 1000 ? `${Math.round(tokens / 1000)}k` : `${tokens}`
+const titleLabel = (change: Ledger['titles'][number]) => `── ✎ ${change.title} (${change.by}) ──`
 const compactLabel = (compact: Ledger['compactions'][number]) =>
   `── compacted (${compact.trigger}) ${tokenLabel(compact.preTokens)}→${tokenLabel(compact.postTokens)} ──`
 
@@ -884,6 +885,7 @@ export const register: Register = on => {
           />
         </Box>
         {l.compactions.flatMap((compact, index) => compact.n === 0 ? [<Text key={`compact:${index}`} dimColor>{compactLabel(compact)}</Text>] : [])}
+        {l.titles.flatMap((change, index) => change.n === 0 ? [<Text key={`title:${index}`} dimColor>{titleLabel(change)}</Text>] : [])}
         {v.threads.flatMap(thread => {
           const first = thread.exchanges[0]!.n
           const header = row(
@@ -907,6 +909,7 @@ export const register: Register = on => {
                   { key, start: 0, end: width, onPress },
                 ]),
                 ...l.compactions.flatMap((compact, index) => compact.n === exchange.n ? [<Text key={`compact:${index}`} dimColor>{compactLabel(compact)}</Text>] : []),
+                ...l.titles.flatMap((change, index) => change.n === exchange.n ? [<Text key={`title:${index}`} dimColor>{titleLabel(change)}</Text>] : []),
               ]
             }),
           ]

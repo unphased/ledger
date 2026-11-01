@@ -31,6 +31,9 @@ export type TranscriptRow = {
 /** A transcript compaction boundary, positioned after exchange n. */
 export type Compaction = { n: number; trigger: 'auto' | 'manual'; preTokens: number; postTokens: number }
 
+/** A change of session title, positioned after exchange n; by says who set it. */
+export type TitleChange = { n: number; title: string; by: 'auto' | 'ledger' | 'you' }
+
 /** A run of consecutive exchanges sharing one thread label. */
 export type Thread = { label: string; exchanges: Exchange[] }
 
@@ -56,6 +59,7 @@ export type Ledger = {
   lastN: number
   threads: Thread[]
   compactions: Compaction[]
+  titles: TitleChange[]
   open: OpenAsk[]
   closed: ClosedAsk[]
 }

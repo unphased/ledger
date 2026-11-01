@@ -29,7 +29,7 @@ const transcript = [
 test('JSONL rows filter prompts and assistant text using transcript fields', async () => {
   const rows = parseTranscriptRows(transcript)
 
-  expect(rows.map(row => row.kind === 'compact' ? [row.uuid, row.kind] : [row.uuid, row.kind, row.text.length, row.text.slice(0, 24)])).toEqual([
+  expect(rows.map(row => row.kind === 'title' ? [row.kind, row.title] : row.kind === 'compact' ? [row.uuid, row.kind] : [row.uuid, row.kind, row.text.length, row.text.slice(0, 24)])).toEqual([
     ['p1', 'prompt', 13, 'First request'],
     ['f1', 'assistant', 21, 'Thinking first answer'],
     ['pasted', 'prompt', 32, '<pasted_content>actual u'],
