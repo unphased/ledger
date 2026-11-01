@@ -326,7 +326,7 @@ test('tag output accepts one named tag, enumerations, and unions existing member
     'add worktree work to cleanup', [1, 2], ['old', 'new'], existing,
   )
   expect(mergeTags(existing, reused)).toEqual([
-    { name: 'Cleanup', axis: 'maintenance', exchanges: [1, 2], asks: ['old', 'new'] },
+    { name: 'Cleanup', axis: 'maintenance', exchanges: [1, 2], asks: ['old', 'new'], color: 0 },
   ])
 
   expect(validateTagOutput(JSON.stringify([
@@ -407,24 +407,59 @@ test('auto-tag merge adds memberships without replacing existing axes or exceedi
   ])
 
   expect(merged).toEqual([
-    { name: 'Build', axis: 'work', exchanges: [1, 2], asks: ['a', 'b'] },
-    { name: 'Plan', axis: 'phase', exchanges: [4], asks: [] },
-    { name: 'Auto', axis: 'auto', exchanges: [3], asks: [] },
+    { name: 'Build', axis: 'work', exchanges: [1, 2], asks: ['a', 'b'], color: 0 },
+    { name: 'Plan', axis: 'phase', exchanges: [4], asks: [], color: 1 },
+    { name: 'Auto', axis: 'auto', exchanges: [3], asks: [], color: 2 },
   ])
-  const full = Array.from({ length: 12 }, (_, index) => ({ name: `Tag${index}`, axis: 'work', exchanges: [], asks: [] }))
+  const full = Array.from({ length: 12 }, (_, index) => ({ name: `Tag${index}`, axis: 'work', exchanges: [], asks: [], color: index }))
   expect(mergeAutoTags(full, [{ name: 'Extra', axis: 'auto', exchanges: [1], asks: [] }])).toHaveLength(12)
 })
 
-test('tag colors return stable foreground and muted hover-background pairs', async () => {
-  expect(['tag2', 'tag3', 'tag4', 'tag5', 'tag0', 'tag1'].map(tagColor)).toEqual([
+test('tag palette has twelve distinct foregrounds and muted hover backgrounds', async () => {
+  const colors = Array.from({ length: 12 }, (_, index) => tagColor(index))
+  expect(colors).toEqual([
     { fg: '#89dceb', bg: '#395459' },
     { fg: '#a6e3a1', bg: '#435641' },
     { fg: '#f9e2af', bg: '#5d5646' },
     { fg: '#cba6f7', bg: '#4f435d' },
     { fg: '#89b4fa', bg: '#39475e' },
     { fg: '#f38ba8', bg: '#5b3a43' },
+    { fg: '#fab387', bg: '#5e4739' },
+    { fg: '#94e2d5', bg: '#3d5652' },
+    { fg: '#f38b8b', bg: '#5b3a3a' },
+    { fg: '#b4befe', bg: '#474a5f' },
+    { fg: '#74c7ec', bg: '#334d59' },
+    { fg: '#f2cdcd', bg: '#5b4f4f' },
   ])
-  expect(tagColor('Build')).toBe(tagColor('Build'))
+  expect(new Set(colors.map(color => color.fg)).size).toBe(12)
+})
+
+test('legacy tags get least-used colors in list order and retain them when reloaded', async () => {
+  const document = { tags: [
+    { name: 'First', axis: 'a', exchanges: [1], asks: [] },
+    { name: 'Stored', axis: 'b', exchanges: [2], asks: [], color: 1 },
+    { name: 'Third', axis: 'c', exchanges: [3], asks: [] },
+  ] }
+  const parsed = parseTagDocument(JSON.stringify(document), [1, 2, 3], [])
+
+  expect(parsed.tags.map(tag => tag.color)).toEqual([0, 1, 0])
+  expect(parseTagDocument(JSON.stringify(parsed), [1, 2, 3], []).tags).toEqual(parsed.tags)
+})
+
+test('manual tag merge assigns least-used colors and preserves a same-name color', async () => {
+  const existing = [
+    { name: 'First', axis: 'a', exchanges: [1], asks: [], color: 3 },
+    { name: 'Second', axis: 'b', exchanges: [2], asks: [], color: 4 },
+    { name: 'Keep', axis: 'c', exchanges: [3], asks: [], color: 8 },
+  ]
+  const merged = mergeTags(existing, [
+    { name: 'keep', axis: 'ignored', exchanges: [4], asks: [], color: 2 },
+    { name: 'New', axis: 'd', exchanges: [5], asks: [] },
+    { name: 'Next', axis: 'd', exchanges: [6], asks: [] },
+  ])
+
+  expect(merged.map(tag => tag.color)).toEqual([3, 4, 8, 0, 1])
+  expect(merged[2]).toEqual({ name: 'Keep', axis: 'c', exchanges: [3, 4], asks: [], color: 8 })
 })
 
 test('stripLedgerTrailer removes standalone and inline trailer spans', async () => {

@@ -165,15 +165,15 @@ test('tag axis input calls Haiku, writes tags, and draws band chips with removal
   expect(started.modelCalls[0]!.prompt).toContain('build vs plan')
   expect(started.writes).toEqual([TAG_FILE])
   expect(JSON.parse(files[TAG_FILE]!).tags).toEqual([
-    { name: 'Build', axis: 'build vs plan', exchanges: [1], asks: ['a'] },
-    { name: 'Plan', axis: 'build vs plan', exchanges: [2], asks: [] },
+    { name: 'Build', axis: 'build vs plan', exchanges: [1], asks: ['a'], color: 0 },
+    { name: 'Plan', axis: 'build vs plan', exchanges: [2], asks: [], color: 1 },
   ])
 
   const band = await $.ui.mount(BAND)
   const bandText = (await band.findAll({ type: 'Text' })).map(item => item.text ?? '').join('\n')
   expect(bandText).toContain('Build')
   expect(bandText).toContain('Plan')
-  expect((await band.findAll({ type: 'Text' })).find(item => item.text === 'Build')?.props.color).toBe(tagColor('Build').fg)
+  expect((await band.findAll({ type: 'Text' })).find(item => item.text === 'Build')?.props.color).toBe(tagColor(0).fg)
   const chipBoxes = await band.findAll({ type: 'Box' })
   expect(chipBoxes.some(box => box.props.columnGap === 2 && box.props.flexWrap === 'wrap')).toBe(true)
   expect((await band.find({ type: 'Button', key: 'tag-remove:Build' }))?.text).toBe(' ×')
@@ -200,7 +200,7 @@ test('a free-form tagging instruction adds members to an existing tag without re
   expect(started.modelCalls[0]!.prompt).toContain('add worktree work to cleanup')
   expect(started.modelCalls[0]!.prompt).toContain('Existing tags: ["Cleanup"]')
   expect(JSON.parse(files[TAG_FILE]!).tags).toEqual([
-    { name: 'Cleanup', axis: 'maintenance', exchanges: [1, 2], asks: [] },
+    { name: 'Cleanup', axis: 'maintenance', exchanges: [1, 2], asks: [], color: 0 },
   ])
   await pane.unmount()
 })
@@ -258,7 +258,7 @@ test('turn.complete auto-tags five untagged exchanges and asks in one Haiku call
   expect(started.modelCalls[0]!.model).toBe('haiku')
   expect(started.modelCalls[0]!.prompt).toContain('Prompt 2')
   expect(JSON.parse(files[TAG_FILE]!).tags).toEqual([
-    { name: 'Topic', axis: 'auto', exchanges: [1, 2, 3], asks: ['todo'] },
+    { name: 'Topic', axis: 'auto', exchanges: [1, 2, 3], asks: ['todo'], color: 0 },
   ])
 })
 
@@ -277,7 +277,12 @@ test('turn.complete waits for five untagged exchanges and asks before automatic 
   expect(started.writes).toEqual([])
 })
 
-test('exchange and ask member rows carry one hover scope per matching tag', async ($, on) => {
+test('exchange and ask member rows carry striped hover scopes per matching tag', async ($, on) => {
+  const scrolls: unknown[] = []
+  on('ui.scroll', (_, e, next) => {
+    scrolls.push(e)
+    return next(e)
+  })
   const files = {
     [FILE]: [
       line({ n: 1, prompt_id: 'p1', gist: 'Implement chips', thread: 'Build', asks: [{ id: 'a', text: 'Add tests' }, { id: 'closed', text: 'Finish tests' }] }),
@@ -300,12 +305,20 @@ test('exchange and ask member rows carry one hover scope per matching tag', asyn
   const backgrounds = new Map(memberBoxes.map(node => [node.props!.key as string, node.hover?.backgroundColor]))
 
   expect(scopes.get('tag-member:Build:exchange:1')).toBe('tag:Build')
-  expect(backgrounds.get('tag-member:Build:exchange:1')).toBe(tagColor('Build').bg)
-  expect(backgrounds.get('tag-member:Urgent:exchange:1')).toBe(tagColor('Urgent').bg)
+  expect(backgrounds.get('tag-member:Build:exchange:1')).toBe(tagColor(0).bg)
+  expect(backgrounds.get('tag-member:Urgent:exchange:1')).toBe(tagColor(1).bg)
   expect(scopes.get('tag-member:Urgent:exchange:1')).toBe('tag:Urgent')
   expect(scopes.get('tag-member:Build:ask:a')).toBe('tag:Build')
   expect(scopes.get('tag-member:Build:ask:closed')).toBe('tag:Build')
   expect(scopes.has('tag-member:Urgent:ask:a')).toBe(false)
+  const exchangeSegments = memberBoxes.filter(node => node.props!.key === 'tag-member:Build:exchange:1' || node.props!.key === 'tag-member:Urgent:exchange:1')
+  expect(exchangeSegments.map(node => visit(node).filter(child => child.type === 'Button').map(child => child.props?.label).join('')).join(''))
+    .toBe('   #1 Implement chips'.padEnd(60))
+  expect(exchangeSegments.map(node => visit(node).filter(child => child.type === 'Button').map(child => String(child.props?.label ?? '').length).reduce((sum, length) => sum + length, 0))).toEqual([30, 30])
+  await pane.press({ key: 'x:1' })
+  await pane.press({ key: 'closed:closed:raised' })
+  await pane.press({ key: 'closed:closed:closed' })
+  expect(scrolls).toHaveLength(3)
   await pane.unmount()
 })
 
@@ -317,6 +330,7 @@ test('the pane lists open asks, collapses older threads and expands the latest',
   expect((await ui.find({ type: 'Text', text: /Ledger work/ }))?.text).toContain('Ledger work')
   const buttons = await texts(ui)
   expect(buttons.some(t => t.startsWith('○ #1 Clean worktrees'))).toBe(true)
+  expect((await ui.find({ type: 'Button', key: 'ask:a' }))?.text).toBe('○ #1 Clean worktrees')
   expect(buttons.some(t => t.includes('idle') || t.startsWith('◌'))).toBe(false)
   expect(buttons.some(t => t.includes('#7') && t.includes('Ship it'))).toBe(true)
   expect(buttons.some(t => t.includes('▸') && t.includes('Old'))).toBe(true)
