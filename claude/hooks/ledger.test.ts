@@ -504,3 +504,10 @@ test('the ledger and transcript paths follow their respective config roots', asy
   expect(transcriptPath({ configDir: '/cfg' }, '/Users/a/b_c', 's')).toBe('/cfg/projects/-Users-a-b-c/s.jsonl')
   expect(transcriptPath({ home: '/h' }, '/', 's')).toBe('/h/.claude/projects/-/s.jsonl')
 })
+
+test('auto-tag candidates include every unreviewed untagged item, like a manual tag-by run', async () => {
+  const exchanges = Array.from({ length: 120 }, (_, index) => ({ n: index + 1, label: `Exchange ${index + 1}` }))
+  const candidates = selectUntaggedItems(exchanges, [], [], { exchanges: [], asks: [] })
+  expect(candidates).toHaveLength(120)
+  expect(candidates.at(-1)).toEqual({ kind: 'exchange', n: 120, label: 'Exchange 120' })
+})
