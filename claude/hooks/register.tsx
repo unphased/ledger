@@ -662,7 +662,17 @@ export const register: Register = on => {
                 flexDirection="row"
                 hover={{ scope: tagScope(tag.name), backgroundColor: tagColor(tag.color ?? 0).bg }}
               >
-                {pieces}
+                {/* Also light this segment when the row's other tags are hovered, so a lit row shows all its tags. */}
+                {tags.filter(other => other !== tag).reduce<JSX.Element[]>((inner, other) => [
+                  <Box
+                    key={`tag-member:${encodeURIComponent(tag.name)}:${kind}:${encodeURIComponent(id)}:via:${encodeURIComponent(other.name)}`}
+                    width={end - start}
+                    flexDirection="row"
+                    hover={{ scope: tagScope(other.name), backgroundColor: tagColor(tag.color ?? 0).bg }}
+                  >
+                    {inner}
+                  </Box>,
+                ], pieces)}
               </Box>
             )
           })}
