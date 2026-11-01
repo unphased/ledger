@@ -629,6 +629,14 @@ export const register: Register = on => {
       const text = clip(label, width).padEnd(width)
       const segmentWidth = Math.floor(width / tags.length)
       const actionParts = new Map<string, number>()
+      // Lights a slice when the row's other tags are lit. Text nested in Text follows a scope
+      // without heating it, so hovering a segment still lights only that segment's own tag.
+      const follow = (tag: SemanticTag, slice: string, key?: string) => {
+        const bg = tagColor(tag.color ?? 0).bg
+        const inner = tags.filter(other => other !== tag)
+          .reduce<JSX.Element | string>((child, other) => <Text hover={{ scope: tagScope(other.name), backgroundColor: bg }}>{child}</Text>, slice)
+        return <Text key={key} dimColor={dim || undefined}>{inner}</Text>
+      }
       return (
         <Box flexDirection="row">
           {tags.map((tag, index) => {
@@ -640,7 +648,7 @@ export const register: Register = on => {
               const actionStart = Math.max(cursor, start, action.start)
               const actionEnd = Math.min(end, action.end)
               if (actionStart >= actionEnd) continue
-              if (cursor < actionStart) pieces.push(<Text key={`text:${cursor}`} dimColor={dim || undefined}>{text.slice(cursor, actionStart)}</Text>)
+              if (cursor < actionStart) pieces.push(follow(tag, text.slice(cursor, actionStart), `text:${cursor}`))
               const part = actionParts.get(action.key) ?? 0
               actionParts.set(action.key, part + 1)
               pieces.push(
@@ -650,11 +658,13 @@ export const register: Register = on => {
                   label={text.slice(actionStart, actionEnd)}
                   dimColor={dim || undefined}
                   onPress={action.onPress}
-                />,
+                >
+                  {follow(tag, text.slice(actionStart, actionEnd))}
+                </Button>,
               )
               cursor = actionEnd
             }
-            if (cursor < end) pieces.push(<Text key={`text:${cursor}`} dimColor={dim || undefined}>{text.slice(cursor, end)}</Text>)
+            if (cursor < end) pieces.push(follow(tag, text.slice(cursor, end), `text:${cursor}`))
             return (
               <Box
                 key={`tag-member:${encodeURIComponent(tag.name)}:${kind}:${encodeURIComponent(id)}`}
@@ -662,17 +672,7 @@ export const register: Register = on => {
                 flexDirection="row"
                 hover={{ scope: tagScope(tag.name), backgroundColor: tagColor(tag.color ?? 0).bg }}
               >
-                {/* Also light this segment when the row's other tags are hovered, so a lit row shows all its tags. */}
-                {tags.filter(other => other !== tag).reduce<JSX.Element[]>((inner, other) => [
-                  <Box
-                    key={`tag-member:${encodeURIComponent(tag.name)}:${kind}:${encodeURIComponent(id)}:via:${encodeURIComponent(other.name)}`}
-                    width={end - start}
-                    flexDirection="row"
-                    hover={{ scope: tagScope(other.name), backgroundColor: tagColor(tag.color ?? 0).bg }}
-                  >
-                    {inner}
-                  </Box>,
-                ], pieces)}
+                {pieces}
               </Box>
             )
           })}
