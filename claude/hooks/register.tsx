@@ -555,8 +555,8 @@ export const register: Register = on => {
         {currentTags.length > 0 && (
           <Box flexDirection="row" flexWrap="wrap" columnGap={2}>
             {currentTags.map(tag => (
-              <Box key={`tag-chip:${encodeURIComponent(tag.name)}`} hover={{ scope: tagScope(tag.name), backgroundColor: tagColor(tag.name).bg }}>
-                <Text color={tagColor(tag.name).fg}>{tag.name}</Text>
+              <Box key={`tag-chip:${encodeURIComponent(tag.name)}`} hover={{ scope: tagScope(tag.name), backgroundColor: tagColor(tag.color ?? 0).bg }}>
+                <Text color={tagColor(tag.color ?? 0).fg}>{tag.name}</Text>
                 <Button key={`tag-remove:${encodeURIComponent(tag.name)}`} label=" ×" plain onPress={() => void removeTag($, tag.name)} />
               </Box>
             ))}
@@ -586,25 +586,65 @@ export const register: Register = on => {
       ...knownStatuses.filter(status => statuses.includes(status)),
       ...statuses.filter(status => !Object.hasOwn(CLOSED_STATUS_GLYPHS, status)),
     ]
-    const width = e.props.bodyColumns
+    const width = e.props.bodyColumns > 0 ? e.props.bodyColumns : 40
     const pendingCount = l.threads.flatMap(thread => thread.exchanges).filter(exchange => exchange.pending).length
     const threadCount = `${l.threads.length} ${l.threads.length === 1 ? 'thread' : 'threads'}`
     const row = (key: string, label: string, onPress: () => void, dim = false) => (
       <Button key={key} plain label={clip(label, width)} dimColor={dim || undefined} onPress={onPress} />
     )
-    const tagged = (node: ReturnType<typeof row>, kind: string, id: string, member: (tag: SemanticTag) => boolean) => {
-      let content = node
-      for (const tag of currentTags.filter(member).reverse()) {
-        content = (
-          <Box
-            key={`tag-member:${encodeURIComponent(tag.name)}:${kind}:${encodeURIComponent(id)}`}
-            hover={{ scope: tagScope(tag.name), backgroundColor: tagColor(tag.name).bg }}
-          >
-            {content}
-          </Box>
-        )
-      }
-      return content
+    const tagged = (
+      node: ReturnType<typeof row>,
+      kind: string,
+      id: string,
+      member: (tag: SemanticTag) => boolean,
+      label: string,
+      dim: boolean,
+      actions: { key: string; start: number; end: number; onPress: () => void }[],
+    ) => {
+      const tags = currentTags.filter(member)
+      if (tags.length === 0) return node
+      const text = clip(label, width).padEnd(width)
+      const segmentWidth = Math.floor(width / tags.length)
+      const actionParts = new Map<string, number>()
+      return (
+        <Box flexDirection="row">
+          {tags.map((tag, index) => {
+            const start = index * segmentWidth
+            const end = index === tags.length - 1 ? width : start + segmentWidth
+            const pieces = []
+            let cursor = start
+            for (const action of actions) {
+              const actionStart = Math.max(cursor, start, action.start)
+              const actionEnd = Math.min(end, action.end)
+              if (actionStart >= actionEnd) continue
+              if (cursor < actionStart) pieces.push(<Text key={`text:${cursor}`} dimColor={dim || undefined}>{text.slice(cursor, actionStart)}</Text>)
+              const part = actionParts.get(action.key) ?? 0
+              actionParts.set(action.key, part + 1)
+              pieces.push(
+                <Button
+                  key={part === 0 ? action.key : `${action.key}:segment:${part}`}
+                  plain
+                  label={text.slice(actionStart, actionEnd)}
+                  dimColor={dim || undefined}
+                  onPress={action.onPress}
+                />,
+              )
+              cursor = actionEnd
+            }
+            if (cursor < end) pieces.push(<Text key={`text:${cursor}`} dimColor={dim || undefined}>{text.slice(cursor, end)}</Text>)
+            return (
+              <Box
+                key={`tag-member:${encodeURIComponent(tag.name)}:${kind}:${encodeURIComponent(id)}`}
+                width={end - start}
+                flexDirection="row"
+                hover={{ scope: tagScope(tag.name), backgroundColor: tagColor(tag.color ?? 0).bg }}
+              >
+                {pieces}
+              </Box>
+            )
+          })}
+        </Box>
+      )
     }
 
     return (
@@ -622,12 +662,13 @@ export const register: Register = on => {
         {l.open.length > 0 && <Text> </Text>}
         {l.open.length > 0 && <Text weight="bold">Open asks</Text>}
         {l.open.map(ask => {
-          const item = row(
-            `ask:${ask.id}`,
-            `○ #${ask.n} ${ask.text}`,
-            () => void reveal($, ask.n, ask.promptId),
-          )
-          return tagged(item, 'ask', ask.id, tag => tag.asks.includes(ask.id))
+          const key = `ask:${ask.id}`
+          const label = `○ #${ask.n} ${ask.text}`
+          const onPress = () => void reveal($, ask.n, ask.promptId)
+          const item = row(key, label, onPress)
+          return tagged(item, 'ask', ask.id, tag => tag.asks.includes(ask.id), label, false, [
+            { key, start: 0, end: width, onPress },
+          ])
         })}
         {l.closed.length > 0 && <Text> </Text>}
         {l.closed.length > 0 && (
@@ -645,6 +686,7 @@ export const register: Register = on => {
         {closedOpen && l.closed.map(ask => {
           const targets = closedAskRevealTargets(ask)
           const prefix = closedCols.raised + closedCols.closed + 4
+          const closedLabel = `${ask.n.toString().padStart(closedCols.raised)} ${closedAskStatusGlyph(ask.status)} ${ask.closedN.toString().padStart(closedCols.closed)}${clip(` ${ask.text}`, Math.max(0, width - prefix))}`
           const item = (
             <Box key={`closed:${ask.id}`} flexDirection="row">
               <Button
@@ -671,7 +713,11 @@ export const register: Register = on => {
               />
             </Box>
           )
-          return tagged(item, 'ask', ask.id, tag => tag.asks.includes(ask.id))
+          return tagged(item, 'ask', ask.id, tag => tag.asks.includes(ask.id), closedLabel, true, [
+            { key: `closed:${ask.id}:raised`, start: 0, end: closedCols.raised, onPress: () => void reveal($, targets.raised.n, targets.raised.promptId) },
+            { key: `closed:${ask.id}:closed`, start: closedCols.raised + 3, end: closedCols.raised + 3 + closedCols.closed, onPress: () => void reveal($, targets.closed.n, targets.closed.promptId) },
+            { key: `closed:${ask.id}:text`, start: prefix, end: width, onPress: () => void reveal($, targets.closed.n, targets.closed.promptId) },
+          ])
         })}
         <Text> </Text>
         <Text weight="bold">Threads</Text>
@@ -690,14 +736,14 @@ export const register: Register = on => {
             header,
             ...thread.exchanges.flatMap(exchange => {
               const label = exchange.pending ? exchange.promptText ?? '' : exchange.gist
-              const item = row(
-                `x:${exchange.n}`,
-                `   #${exchange.n} ${label}`,
-                () => void reveal($, exchange.n, exchange.promptId),
-                exchange.pending,
-              )
+              const key = `x:${exchange.n}`
+              const rowLabel = `   #${exchange.n} ${label}`
+              const onPress = () => void reveal($, exchange.n, exchange.promptId)
+              const item = row(key, rowLabel, onPress, exchange.pending)
               return [
-                tagged(item, 'exchange', `${exchange.n}`, tag => tag.exchanges.includes(exchange.n)),
+                tagged(item, 'exchange', `${exchange.n}`, tag => tag.exchanges.includes(exchange.n), rowLabel, exchange.pending === true, [
+                  { key, start: 0, end: width, onPress },
+                ]),
                 ...l.compactions.flatMap((compact, index) => compact.n === exchange.n ? [<Text key={`compact:${index}`} dimColor>{compactLabel(compact)}</Text>] : []),
               ]
             }),

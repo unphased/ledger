@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { buildAutoTagPrompt, buildBackfillPrompt, buildTagPrompt, ledgerPath, mergeAutoTags, parseFilteredRows, parseLedger, parseModelOutput, parseTranscriptRows, mergeTags, selectUntaggedItems, stripLedgerTrailer, tagsPath, transcriptPath, tagColor, tagScope, validateAutoTagOutput, validateBackfillOutput, validateTagOutput } from './ledger'
+import { buildAutoTagPrompt, buildBackfillPrompt, buildTagPrompt, ledgerPath, mergeAutoTags, parseFilteredRows, parseLedger, parseModelOutput, parseTranscriptRows, mergeTags, parseTagDocument, selectUntaggedItems, stripLedgerTrailer, tagsPath, transcriptPath, tagColor, tagScope, validateAutoTagOutput, validateBackfillOutput, validateTagOutput } from './ledger'
 
 const line = (o: object) => JSON.stringify({ v: 1, ...o })
 const row = (uuid: string, kind: 'prompt' | 'assistant', text: string) => ({ uuid, kind, text })

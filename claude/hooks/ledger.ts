@@ -40,7 +40,7 @@ export type TagExchange = { n: number; label: string; thread?: string }
 export type TagAsk = { id: string; text: string }
 export type AutoTagAsk = TagAsk & { n: number; status?: string }
 export type AutoTagItem = { kind: 'exchange'; n: number; label: string } | { kind: 'ask'; id: string; text: string; n: number; status?: string }
-export type SemanticTag = { name: string; axis: string; exchanges: number[]; asks: string[] }
+export type SemanticTag = { name: string; axis: string; exchanges: number[]; asks: string[]; color?: number }
 export type TagDocument = { tags: SemanticTag[]; auto: boolean }
 
 const MAX_TAG_NAME_LENGTH = 32
@@ -51,7 +51,31 @@ const TAG_COLORS = [
   { fg: '#cba6f7', bg: '#4f435d' },
   { fg: '#89b4fa', bg: '#39475e' },
   { fg: '#f38ba8', bg: '#5b3a43' },
+  { fg: '#fab387', bg: '#5e4739' },
+  { fg: '#94e2d5', bg: '#3d5652' },
+  { fg: '#f38b8b', bg: '#5b3a3a' },
+  { fg: '#b4befe', bg: '#474a5f' },
+  { fg: '#74c7ec', bg: '#334d59' },
+  { fg: '#f2cdcd', bg: '#5b4f4f' },
 ] as const
+
+const isTagColor = (color: unknown): color is number =>
+  typeof color === 'number' && Number.isInteger(color) && color >= 0 && color < TAG_COLORS.length
+
+function leastUsedTagColor(tags: readonly SemanticTag[]) {
+  const counts = Array(TAG_COLORS.length).fill(0) as number[]
+  for (const tag of tags) if (isTagColor(tag.color)) counts[tag.color] = counts[tag.color]! + 1
+  return counts.indexOf(Math.min(...counts))
+}
+
+function assignTagColors(tags: readonly SemanticTag[]) {
+  const assigned: SemanticTag[] = []
+  for (const tag of tags) {
+    const color = isTagColor(tag.color) ? tag.color : leastUsedTagColor(assigned)
+    assigned.push({ ...tag, color })
+  }
+  return assigned
+}
 
 function cleanTagName(name: string) {
   return clipChars(name.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').trim(), MAX_TAG_NAME_LENGTH)
@@ -311,7 +335,7 @@ export function parseTagDocument(text: string, exchangeNs: readonly number[], as
   for (const item of document.tags) {
     if (typeof item !== 'object' || item === null || Array.isArray(item)) continue
     const row = item as Record<string, unknown>
-    if (Object.keys(row).some(key => !['name', 'axis', 'exchanges', 'asks'].includes(key))) continue
+    if (Object.keys(row).some(key => !['name', 'axis', 'exchanges', 'asks', 'color'].includes(key))) continue
     if (typeof row.name !== 'string' || typeof row.axis !== 'string') continue
     const validated = validateTagOutput(JSON.stringify([{
       name: row.name,
@@ -321,17 +345,17 @@ export function parseTagDocument(text: string, exchangeNs: readonly number[], as
     const tag = validated[0]
     if (!tag || seen.has(tag.name.toLowerCase())) continue
     seen.add(tag.name.toLowerCase())
-    tags.push(tag)
+    tags.push({ ...tag, color: isTagColor(row.color) ? row.color : leastUsedTagColor(tags) })
   }
   return { tags, auto: document.auto === true }
 }
 
 /** Incoming members union into matching tags while preserving their name, axis, and color identity. */
 export function mergeTags(existing: readonly SemanticTag[], incoming: readonly SemanticTag[]): SemanticTag[] {
-  const merged = [...existing]
+  const merged = assignTagColors(existing)
   for (const tag of incoming) {
     const index = merged.findIndex(current => current.name.toLowerCase() === tag.name.toLowerCase())
-    if (index < 0) merged.push(tag)
+    if (index < 0) merged.push({ ...tag, color: leastUsedTagColor(merged) })
     else {
       const current = merged[index]!
       merged[index] = {
@@ -421,11 +445,11 @@ export function validateAutoTagOutput(
 }
 
 export function mergeAutoTags(existing: readonly SemanticTag[], incoming: readonly SemanticTag[]): SemanticTag[] {
-  const merged = [...existing]
+  const merged = assignTagColors(existing)
   for (const tag of incoming) {
     const index = merged.findIndex(current => current.name === tag.name)
     if (index < 0) {
-      if (merged.length < 12) merged.push(tag)
+      if (merged.length < 12) merged.push({ ...tag, color: leastUsedTagColor(merged) })
       continue
     }
     const current = merged[index]!
@@ -447,10 +471,8 @@ export function tagScope(name: string) {
   return `tag:${safe}`
 }
 
-export function tagColor(name: string) {
-  let hash = 0
-  for (const character of name) hash = (hash * 31 + character.codePointAt(0)!) >>> 0
-  return TAG_COLORS[hash % TAG_COLORS.length]!
+export function tagColor(index: number) {
+  return TAG_COLORS[index] ?? TAG_COLORS[0]!
 }
 
 /** The Claude transcript file for the session's current working directory. */
