@@ -10,6 +10,9 @@ const lines = [
   { type: 'user', uuid: 'u3', message: { role: 'user', content: '<task-notification>x</task-notification>' } },
   { type: 'assistant', uuid: 'a1', message: { role: 'assistant', content: [{ type: 'text', text: 'done' }] } },
   { type: 'system', subtype: 'compact_boundary', uuid: 'c1', timestamp: '2026-01-01T00:00:00Z', compactMetadata: { trigger: 'auto', preTokens: 427000, postTokens: 14000 } },
+  { type: 'ai-title', aiTitle: 'Auto named', sessionId: 's1' },
+  { type: 'custom-title', customTitle: 'Hand named', sessionId: 's1' },
+  { type: 'custom-title', customTitle: '', sessionId: 's1' },
 ]
 const out = execFileSync('jq', ['-c', TRANSCRIPT_FILTER], { input: lines.map((l) => JSON.stringify(l)).join('\n') })
 const rows = out.toString().trim().split('\n').map((l) => JSON.parse(l))
@@ -18,5 +21,7 @@ assert.deepEqual(rows, [
   { uuid: 'u2', kind: 'prompt', text: '[attachment]' },
   { uuid: 'a1', kind: 'assistant', text: 'done' },
   { uuid: 'c1', kind: 'compact', trigger: 'auto', preTokens: 427000, postTokens: 14000 },
+  { kind: 'title', title: 'Auto named', source: 'ai' },
+  { kind: 'title', title: 'Hand named', source: 'custom' },
 ])
 console.log('transcript filter: ok')

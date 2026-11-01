@@ -616,6 +616,33 @@ test('compaction dividers appear after the exchange they follow', async ($, on) 
   await ui.unmount()
 })
 
+test('session renames appear as dividers after the exchange they follow, with who set them', async ($, on) => {
+  await start($, on, {}, { rows: [
+    { uuid: 'p1', kind: 'prompt', text: 'First' },
+    { uuid: 'f1', kind: 'assistant', text: 'Answer' },
+    { kind: 'title', title: 'Auto named', source: 'ai' },
+    { uuid: 'p2', kind: 'prompt', text: 'Second' },
+    { uuid: 'f2', kind: 'assistant', text: 'Answer\n<!-- ledger {"gist":"Two","thread":"T","title":"Ledger named"} -->' },
+    { kind: 'title', title: 'Ledger named', source: 'custom' },
+    // Claude re-appends the same title rows all session; only changes count, and a custom title outranks the auto one.
+    { kind: 'title', title: 'Auto named', source: 'ai' },
+    { kind: 'title', title: 'Ledger named', source: 'custom' },
+    { uuid: 'p3', kind: 'prompt', text: 'Third' },
+    { uuid: 'f3', kind: 'assistant', text: 'Answer' },
+    { kind: 'title', title: 'Hand named', source: 'custom' },
+  ] })
+  const ui = await $.ui.mount(PANE)
+  await ui.press({ key: 'expand-all' })
+  const labels = (await ui.findAll({ type: 'Text' })).map(item => item.text ?? '').filter(text => text.includes('✎'))
+
+  expect(labels).toEqual([
+    '── ✎ Auto named (auto) ──',
+    '── ✎ Ledger named (ledger) ──',
+    '── ✎ Hand named (you) ──',
+  ])
+  await ui.unmount()
+})
+
 test('manual backfill batches pending exchanges and appends safe annotation lines', async ($, on) => {
   const rows: TranscriptRow[] = []
   for (let n = 1; n <= 7; n++) {
