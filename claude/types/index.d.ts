@@ -67,6 +67,8 @@ declare module 'claude-code' {
       toggled: number[]
       appliedTitle: string | null
       interactive: boolean
+      /** The pane's search text; empty shows everything. */
+      search: string
     }
   }
 }

@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Annotation, ClosedAsk, Ledger, Thread } from '../types'
-import { buildAutoTagPrompt, buildBackfillPrompt, buildTagPrompt, ledgerPath, mergeAutoTags, mergeTags, parseFilteredRows, parseLedger, parseTagDocument, selectUntaggedItems, stripLedgerTrailer, tagColor, tagScope, tagsPath, transcriptPath, TRANSCRIPT_FILTER, validateAutoTagOutput, validateBackfillOutput, validateTagOutput } from './ledger'
+import { buildAutoTagPrompt, buildBackfillPrompt, buildTagPrompt, filterLedger, ledgerPath, mergeAutoTags, mergeTags, parseFilteredRows, parseLedger, parseTagDocument, selectUntaggedItems, stripLedgerTrailer, tagColor, tagScope, tagsPath, transcriptPath, TRANSCRIPT_FILTER, validateAutoTagOutput, validateBackfillOutput, validateTagOutput } from './ledger'
 import type { ReviewedItems, SemanticTag } from './ledger'
 export { stripLedgerTrailer } from './ledger'
 
@@ -10,6 +10,7 @@ const PANE = 'ledger'
 const toggled = atom({ plugin: 'ledger', key: 'toggled' } as const, [])
 const appliedTitle = atom({ plugin: 'ledger', key: 'appliedTitle' } as const, null)
 const interactive = atom({ plugin: 'ledger', key: 'interactive' } as const, false)
+const search = atom({ plugin: 'ledger', key: 'search' } as const, '')
 
 // Transcript-derived data stays in memory; render hooks never access it through state APIs.
 let currentLedger: Ledger | null = null
@@ -602,7 +603,11 @@ export const register: Register = on => {
     if (!l) return <Text dimColor>No ledger yet for this session.</Text>
     // This atom is unshaped: reading it cannot migrate or write state during render.
     const flipped = await read($, toggled)
-    const closedOpen = flipped.includes(0)
+    const query = (await read($, search)).trim()
+    // A search shows only matching rows, with every section holding a match opened.
+    const v = query ? filterLedger(l, query) : l
+    const closedOpen = query ? true : flipped.includes(0)
+    const threadOpen = (thread: Thread) => query ? true : isOpen(l, thread, flipped)
     const closedCols = {
       raised: Math.max(0, ...l.closed.map(ask => `${ask.n}`.length)),
       closed: Math.max(0, ...l.closed.map(ask => `${ask.closedN}`.length)),
@@ -690,15 +695,24 @@ export const register: Register = on => {
         <Text dimColor>
           {l.count} exchanges · {threadCount}
         </Text>
+        {Input && (
+          <Input
+            key="search"
+            placeholder="search…"
+            onInput={(value: string) => void update($, search, () => value)}
+            onSubmit={(value: string) => void update($, search, () => value)}
+          />
+        )}
+        {query && <Text dimColor>{`${v.threads.reduce((sum, thread) => sum + thread.exchanges.length, 0)} exchanges · ${v.open.length + v.closed.length} asks match`}</Text>}
         <Box flexDirection="row" columnGap={1}>
           {Input && <Input key="tag-axis" placeholder="tag by… e.g. build vs plan" onSubmit={(value: string) => void tagAxis($, value)} />}
           <Button key="tag-auto" label={autoTagEnabled ? 'auto ✓' : 'auto'} onPress={() => void toggleAutoTag($)} />
         </Box>
         {tagProgress && <Text dimColor>{tagProgress}…</Text>}
         {pendingCount > 0 && !backfillRunning && <Button key="backfill" label={`Backfill ${pendingCount} pending`} onPress={() => backfill($)} />}
-        {l.open.length > 0 && <Text> </Text>}
-        {l.open.length > 0 && <Text weight="bold">Open asks</Text>}
-        {l.open.map(ask => {
+        {v.open.length > 0 && <Text> </Text>}
+        {v.open.length > 0 && <Text weight="bold">Open asks</Text>}
+        {v.open.map(ask => {
           const key = `ask:${ask.id}`
           const label = `○ #${ask.n} ${ask.text}`
           const onPress = () => void reveal($, ask.n, ask.promptId)
@@ -707,12 +721,12 @@ export const register: Register = on => {
             { key, start: 0, end: width, onPress },
           ])
         })}
-        {l.closed.length > 0 && <Text> </Text>}
-        {l.closed.length > 0 && (
+        {v.closed.length > 0 && <Text> </Text>}
+        {v.closed.length > 0 && (
           <Box flexDirection="row">
             {row(
               'closed-section-toggle',
-              `${closedOpen ? '▾' : '▸'} Closed (${l.closed.length})`,
+              `${closedOpen ? '▾' : '▸'} Closed (${v.closed.length})`,
               () => void update($, toggled, list =>
                 list.includes(0) ? list.filter(n => n !== 0) : [...list, 0],
               ),
@@ -720,7 +734,7 @@ export const register: Register = on => {
             <Text dimColor>{` · ${legendStatuses.map(status => `${closedAskStatusGlyph(status)} ${status}`).join(' ')}`}</Text>
           </Box>
         )}
-        {closedOpen && l.closed.map(ask => {
+        {closedOpen && v.closed.map(ask => {
           const targets = closedAskRevealTargets(ask)
           const prefix = closedCols.raised + closedCols.closed + 4
           const closedLabel = `${ask.n.toString().padStart(closedCols.raised)} ${closedAskStatusGlyph(ask.status)} ${ask.closedN.toString().padStart(closedCols.closed)}${clip(` ${ask.text}`, Math.max(0, width - prefix))}`
@@ -779,16 +793,16 @@ export const register: Register = on => {
           />
         </Box>
         {l.compactions.flatMap((compact, index) => compact.n === 0 ? [<Text key={`compact:${index}`} dimColor>{compactLabel(compact)}</Text>] : [])}
-        {l.threads.flatMap(thread => {
+        {v.threads.flatMap(thread => {
           const first = thread.exchanges[0]!.n
           const header = row(
             `thread:${first}`,
-            `${isOpen(l, thread, flipped) ? '▾' : '▸'} ${thread.label} ${span(thread)}`,
+            `${threadOpen(thread) ? '▾' : '▸'} ${thread.label} ${span(thread)}`,
             () => void update($, toggled, list =>
               list.includes(first) ? list.filter(n => n !== first) : [...list, first],
             ),
           )
-          if (!isOpen(l, thread, flipped)) return [header]
+          if (!threadOpen(thread)) return [header]
           return [
             header,
             ...thread.exchanges.flatMap(exchange => {

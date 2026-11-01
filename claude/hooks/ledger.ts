@@ -683,3 +683,20 @@ export function ledgerPath(env: LedgerEnv, sessionId: string): string {
 export function tagsPath(env: LedgerEnv, sessionId: string): string {
   return ledgerPath(env, sessionId).replace(/\.jsonl$/, '.tags.json')
 }
+
+/** Narrows the ledger to rows whose text holds every search term, case-insensitively. */
+export function filterLedger(l: Ledger, query: string): Pick<Ledger, 'open' | 'closed' | 'threads'> {
+  const terms = query.toLowerCase().split(/\s+/).filter(Boolean)
+  const hit = (...parts: (string | null | undefined)[]) => {
+    const text = parts.join(' ').toLowerCase()
+    return terms.every(term => text.includes(term))
+  }
+  return {
+    open: l.open.filter(ask => hit(ask.text, ask.id)),
+    closed: l.closed.filter(ask => hit(ask.text, ask.id, ask.status)),
+    threads: l.threads.flatMap(thread => {
+      const exchanges = thread.exchanges.filter(exchange => hit(thread.label, `#${exchange.n}`, exchange.gist, exchange.promptText))
+      return exchanges.length > 0 ? [{ ...thread, exchanges }] : []
+    }),
+  }
+}
