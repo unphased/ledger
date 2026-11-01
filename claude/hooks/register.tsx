@@ -439,7 +439,10 @@ function showLedger(l: Ledger) {
     `#${exchange.n} ${exchange.promptId || '(no transcript id)'}${exchange.pending ? ` · pending: ${exchange.promptText ?? ''}` : exchange.gist ? ` · ${exchange.gist}` : ''}${exchange.thread ? ` · ${exchange.thread}` : ''}`,
   )
   if (l.title) rows.unshift(`Title: ${l.title}`)
-  if (l.open.length) rows.push(`Open asks: ${l.open.map(ask => `${ask.id}: ${ask.text}`).join('; ')}`)
+  // Raised/settled exchange numbers let a review judge each ask's age without re-deriving it.
+  const now = exchanges.length ? exchanges[exchanges.length - 1]!.n : 0
+  if (l.open.length) rows.push(`Open asks (now at #${now}):`, ...l.open.map(ask => `- ${ask.id} (raised #${ask.n}, ${now - ask.n} exchanges ago): ${ask.text}`))
+  if (l.closed.length) rows.push('Closed asks:', ...l.closed.map(ask => `- ${ask.id} (raised #${ask.n}, ${ask.status} #${ask.closedN}): ${ask.text}`))
   return rows.join('\n') || 'No exchanges yet.'
 }
 
