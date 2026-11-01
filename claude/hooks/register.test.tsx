@@ -341,6 +341,34 @@ test('the pane lists open asks, collapses older threads and expands the latest',
   await ui.unmount()
 })
 
+test('expand-all and collapse-all control every thread without changing Closed', async ($, on) => {
+  const files = { [FILE]: [
+    line({ n: 1, prompt_id: 'p1', gist: 'Kickoff', thread: 'Old', asks: [{ id: 'done', text: 'Closed ask' }] }),
+    line({ n: 2, prompt_id: 'p2', gist: 'More old', thread: 'Old', updates: [{ id: 'done', status: 'done' }] }),
+    line({ n: 6, prompt_id: 'p6', final_id: 'f6', gist: 'Design', thread: 'Now' }),
+    line({ n: 7, prompt_id: 'p7', final_id: 'f7', gist: 'Build', thread: 'Now' }),
+  ].join('\\n') }
+  await start($, on, files)
+  const ui = await $.ui.mount(PANE)
+
+  expect((await ui.find({ type: 'Button', key: 'expand-all' }))?.props.hotkey).toBe('e')
+  expect((await ui.find({ type: 'Button', key: 'collapse-all' }))?.props.hotkey).toBe('c')
+  await ui.press({ key: 'expand-all' })
+  let labels = await texts(ui)
+  expect(labels.some(label => label.startsWith('▾ Old'))).toBe(true)
+  expect(labels.some(label => label.startsWith('▾ Now'))).toBe(true)
+  expect(labels.some(label => label.startsWith('▸ Closed'))).toBe(true)
+  expect(labels.some(label => label.includes('More old'))).toBe(true)
+
+  await ui.press({ key: 'collapse-all' })
+  labels = await texts(ui)
+  expect(labels.some(label => label.startsWith('▸ Old'))).toBe(true)
+  expect(labels.some(label => label.startsWith('▸ Now'))).toBe(true)
+  expect(labels.some(label => label.startsWith('▸ Closed'))).toBe(true)
+  expect(labels.some(label => label.includes('More old'))).toBe(false)
+  await ui.unmount()
+})
+
 test('pressing a collapsed thread expands it', async ($, on) => {
   await start($, on, { [FILE]: LEDGER })
   const ui = await $.ui.mount(PANE)
