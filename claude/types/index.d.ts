@@ -46,6 +46,8 @@ export type ClosedAsk = OpenAsk & {
   status: string
   closedN: number
   closedPromptId: string
+  /** The resolving exchange's final response, where a resolution click lands. */
+  closedFinalId?: string
 }
 
 export type Ledger = {

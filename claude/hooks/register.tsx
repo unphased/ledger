@@ -369,8 +369,9 @@ const compactLabel = (compact: Ledger['compactions'][number]) =>
 const isOpen = (l: Ledger, thread: Thread, flipped: number[]) =>
   (thread === l.threads[l.threads.length - 1]!) !== flipped.includes(thread.exchanges[0]!.n)
 
-async function reveal($: EngineInterface, n: number, messageId: string) {
-  const moved = await $.ui.scroll({ to: { requestId: messageId } })
+async function reveal($: EngineInterface, n: number, messageId: string, fallbackId?: string) {
+  let moved = await $.ui.scroll({ to: { requestId: messageId }, block: 'start' })
+  if (moved.deny && fallbackId && fallbackId !== messageId) moved = await $.ui.scroll({ to: { requestId: fallbackId }, block: 'start' })
   if (moved.deny) $.ui.toast(`#${n} is not in the transcript (${moved.deny})`)
 }
 
@@ -385,10 +386,13 @@ export function closedAskStatusGlyph(status: string) {
   return Object.hasOwn(CLOSED_STATUS_GLYPHS, status) ? CLOSED_STATUS_GLYPHS[status]! : status[0] ?? '?'
 }
 
+/** An exchange row lands on its final response; an ask on the prompt that raised it. */
+export const exchangeRevealId = (exchange: { promptId: string; finalId?: string | null }) => exchange.finalId ?? exchange.promptId
+
 export function closedAskRevealTargets(ask: ClosedAsk) {
   return {
     raised: { n: ask.n, promptId: ask.promptId },
-    closed: { n: ask.closedN, promptId: ask.closedPromptId },
+    closed: { n: ask.closedN, promptId: ask.closedFinalId ?? ask.closedPromptId },
   }
 }
 
@@ -735,21 +739,21 @@ export const register: Register = on => {
                 plain
                 label={`${ask.closedN}`.padStart(closedCols.closed)}
                 dimColor
-                onPress={() => void reveal($, targets.closed.n, targets.closed.promptId)}
+                onPress={() => void reveal($, targets.closed.n, targets.closed.promptId, ask.closedPromptId)}
               />
               <Button
                 key={`closed:${ask.id}:text`}
                 plain
                 label={clip(` ${ask.text}`, Math.max(0, width - prefix))}
                 dimColor
-                onPress={() => void reveal($, targets.closed.n, targets.closed.promptId)}
+                onPress={() => void reveal($, targets.closed.n, targets.closed.promptId, ask.closedPromptId)}
               />
             </Box>
           )
           return tagged(item, 'ask', ask.id, tag => tag.asks.includes(ask.id), closedLabel, true, [
             { key: `closed:${ask.id}:raised`, start: 0, end: closedCols.raised, onPress: () => void reveal($, targets.raised.n, targets.raised.promptId) },
-            { key: `closed:${ask.id}:closed`, start: closedCols.raised + 3, end: closedCols.raised + 3 + closedCols.closed, onPress: () => void reveal($, targets.closed.n, targets.closed.promptId) },
-            { key: `closed:${ask.id}:text`, start: prefix, end: width, onPress: () => void reveal($, targets.closed.n, targets.closed.promptId) },
+            { key: `closed:${ask.id}:closed`, start: closedCols.raised + 3, end: closedCols.raised + 3 + closedCols.closed, onPress: () => void reveal($, targets.closed.n, targets.closed.promptId, ask.closedPromptId) },
+            { key: `closed:${ask.id}:text`, start: prefix, end: width, onPress: () => void reveal($, targets.closed.n, targets.closed.promptId, ask.closedPromptId) },
           ])
         })}
         <Text> </Text>
@@ -791,7 +795,7 @@ export const register: Register = on => {
               const label = exchange.pending ? exchange.promptText ?? '' : exchange.gist
               const key = `x:${exchange.n}`
               const rowLabel = `   #${exchange.n} ${label}`
-              const onPress = () => void reveal($, exchange.n, exchange.promptId)
+              const onPress = () => void reveal($, exchange.n, exchangeRevealId(exchange), exchange.promptId)
               const item = row(key, rowLabel, onPress, exchange.pending)
               return [
                 tagged(item, 'exchange', `${exchange.n}`, tag => tag.exchanges.includes(exchange.n), rowLabel, exchange.pending === true, [

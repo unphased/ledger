@@ -193,8 +193,8 @@ test('settled asks retain their raised and closing exchange details, newest firs
 
   expect(ledger.open).toEqual([])
   expect(ledger.closed).toEqual([
-    { id: 'api', text: 'Document API', n: 1, promptId: 'p1', status: 'declined', closedN: 4, closedPromptId: 'p4' },
-    { id: 'tags', text: 'Tag chips in plans', n: 1, promptId: 'p1', status: 'done', closedN: 3, closedPromptId: 'p3' },
+    { id: 'api', text: 'Document API', n: 1, promptId: 'p1', status: 'declined', closedN: 4, closedPromptId: 'p4', closedFinalId: 'a4' },
+    { id: 'tags', text: 'Tag chips in plans', n: 1, promptId: 'p1', status: 'done', closedN: 3, closedPromptId: 'p3', closedFinalId: 'a3' },
   ])
 })
 

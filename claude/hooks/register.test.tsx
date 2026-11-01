@@ -3,7 +3,7 @@ import type { On, SessionStartInput } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 
 import { TRANSCRIPT_FILTER, type TranscriptRow } from './ledger'
-import { closedAskRevealTargets, closedAskStatusGlyph } from './register'
+import { closedAskRevealTargets, closedAskStatusGlyph, exchangeRevealId } from './register'
 import { tagColor } from './ledger'
 
 const FILE = '/h/.local/state/ledger/s1.jsonl'
@@ -904,4 +904,12 @@ test('the band keeps what other mods draw above the prompt beneath it', async ($
   expect(bandText).toContain('ledger · ')
   expect(bandText).toContain('pasted thumbnails')
   await band.unmount()
+})
+
+test('exchange rows reveal the final response, asks the prompt, closed resolutions the resolving response', async () => {
+  // The test kit has no ui.scroll implementation, so the targets are checked through the helpers the rows use.
+  expect(exchangeRevealId({ promptId: 'p7', finalId: 'f7' })).toBe('f7')
+  expect(exchangeRevealId({ promptId: 'p7', finalId: null })).toBe('p7')
+  expect(closedAskRevealTargets({ id: 'c', text: 'Closed', n: 2, promptId: 'p2', status: 'done', closedN: 3, closedPromptId: 'p3', closedFinalId: 'f3' }))
+    .toEqual({ raised: { n: 2, promptId: 'p2' }, closed: { n: 3, promptId: 'f3' } })
 })

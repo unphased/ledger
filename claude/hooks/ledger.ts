@@ -598,6 +598,7 @@ function replay(exchanges: Exchange[]): Pick<Ledger, 'open' | 'closed' | 'title'
             status: update.status,
             closedN: exchange.n,
             closedPromptId: exchange.promptId,
+            ...(exchange.finalId ? { closedFinalId: exchange.finalId } : {}),
           })
         }
       } else if (update.text) {
