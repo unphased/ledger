@@ -11,6 +11,7 @@ const toggled = atom({ plugin: 'ledger', key: 'toggled' } as const, [])
 const appliedTitle = atom({ plugin: 'ledger', key: 'appliedTitle' } as const, null)
 const interactive = atom({ plugin: 'ledger', key: 'interactive' } as const, false)
 const search = atom({ plugin: 'ledger', key: 'search' } as const, '')
+const pinned = atom({ plugin: 'ledger', key: 'pinned' } as const, [])
 
 // Transcript-derived data stays in memory; render hooks never access it through state APIs.
 let currentLedger: Ledger | null = null
@@ -571,6 +572,12 @@ export const register: Register = on => {
     return { result: JSON.stringify(line) }
   })
 
+  // Any press in the pane clears pinned tag highlights; hovering never does.
+  on('ui.press', async ($, e, next) => {
+    if (e.plugin === 'ledger' && e.component === 'Pane' && (await read($, pinned)).length > 0) await update($, pinned, () => [])
+    return next(e)
+  })
+
   on('turn.complete', async ($, e, next) => {
     const result = await next(e)
     await load($)
@@ -601,6 +608,7 @@ export const register: Register = on => {
     // Other mods (image-view's paste thumbnails) draw here too: keep theirs below ours.
     const below = await next(e)
     const threadCount = `${l.threads.length} ${l.threads.length === 1 ? 'thread' : 'threads'}`
+    const pins = await read($, pinned)
     const row = (
       <Box>
         <Text dimColor>
@@ -616,8 +624,20 @@ export const register: Register = on => {
         {currentTags.length > 0 && (
           <Box flexDirection="row" flexWrap="wrap" columnGap={2}>
             {currentTags.map(tag => (
-              <Box key={`tag-chip:${encodeURIComponent(tag.name)}`} hover={{ scope: tagScope(tag.name), backgroundColor: tagColor(tag.color ?? 0).bg }}>
-                <Text color={tagColor(tag.color ?? 0).fg}>{tag.name}</Text>
+              <Box
+                key={`tag-chip:${encodeURIComponent(tag.name)}`}
+                backgroundColor={pins.includes(tag.name) ? tagColor(tag.color ?? 0).bg : undefined}
+                hover={{ scope: tagScope(tag.name), backgroundColor: tagColor(tag.color ?? 0).bg }}
+              >
+                <Button
+                  key={`tag-pin:${encodeURIComponent(tag.name)}`}
+                  plain
+                  label={tag.name}
+                  onPress={() => void update($, pinned, list => list.includes(tag.name) ? list.filter(name => name !== tag.name) : [...list, tag.name])}
+                >
+                  {pins.includes(tag.name) && <Text color={tagColor(tag.color ?? 0).fg} weight="bold">◆ </Text>}
+                  <Text color={tagColor(tag.color ?? 0).fg} weight={pins.includes(tag.name) ? 'bold' : undefined}>{tag.name}</Text>
+                </Button>
                 <Button key={`tag-remove:${encodeURIComponent(tag.name)}`} label=" ×" plain onPress={() => void removeTag($, tag.name)} />
               </Box>
             ))}
@@ -637,10 +657,15 @@ export const register: Register = on => {
     // This atom is unshaped: reading it cannot migrate or write state during render.
     const flipped = await read($, toggled)
     const query = (await read($, search)).trim()
+    const pins = await read($, pinned)
     // A search shows only matching rows, with every section holding a match opened.
     const v = query ? filterLedger(l, query) : l
-    const closedOpen = query ? true : flipped.includes(0)
-    const threadOpen = (thread: Thread) => query ? true : isOpen(l, thread, flipped)
+    // Pinned tags open the sections holding their members, so scrolling shows every hit.
+    const pinnedTags = currentTags.filter(tag => pins.includes(tag.name))
+    const pinnedNs = new Set(pinnedTags.flatMap(tag => tag.exchanges))
+    const pinnedAsks = new Set(pinnedTags.flatMap(tag => tag.asks))
+    const closedOpen = query || v.closed.some(ask => pinnedAsks.has(ask.id)) ? true : flipped.includes(0)
+    const threadOpen = (thread: Thread) => query || thread.exchanges.some(exchange => pinnedNs.has(exchange.n)) ? true : isOpen(l, thread, flipped)
     const closedCols = {
       raised: Math.max(0, ...l.closed.map(ask => `${ask.n}`.length)),
       closed: Math.max(0, ...l.closed.map(ask => `${ask.closedN}`.length)),
@@ -668,6 +693,8 @@ export const register: Register = on => {
     ) => {
       const tags = currentTags.filter(member)
       if (tags.length === 0) return node
+      // A row in a pinned tag stays lit, showing all its tags, as hover does.
+      const pinnedLit = tags.some(tag => pins.includes(tag.name))
       const text = clip(label, width).padEnd(width)
       const segmentWidth = Math.floor(width / tags.length)
       const actionParts = new Map<string, number>()
@@ -712,6 +739,7 @@ export const register: Register = on => {
                 key={`tag-member:${encodeURIComponent(tag.name)}:${kind}:${encodeURIComponent(id)}`}
                 width={end - start}
                 flexDirection="row"
+                backgroundColor={pinnedLit ? tagColor(tag.color ?? 0).bg : undefined}
                 hover={{ scope: tagScope(tag.name), backgroundColor: tagColor(tag.color ?? 0).bg }}
               >
                 {pieces}

@@ -69,6 +69,8 @@ declare module 'claude-code' {
       interactive: boolean
       /** The pane's search text; empty shows everything. */
       search: string
+      /** Tags whose members stay highlighted in the pane until a pane press. */
+      pinned: string[]
     }
   }
 }
