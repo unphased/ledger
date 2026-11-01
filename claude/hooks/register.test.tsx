@@ -383,12 +383,27 @@ test('exchange and ask member rows carry striped hover scopes per matching tag',
   expect(scopes.get('tag-member:Build:ask:a')).toBe('tag:Build')
   expect(scopes.get('tag-member:Build:ask:closed')).toBe('tag:Build')
   expect(scopes.has('tag-member:Urgent:ask:a')).toBe(false)
-  // A lit row shows all its tags: each segment also lights, in its own color, when the row's other tags are hovered.
-  expect(scopes.get('tag-member:Build:exchange:1:via:Urgent')).toBe('tag:Urgent')
-  expect(backgrounds.get('tag-member:Build:exchange:1:via:Urgent')).toBe(tagColor(0).bg)
-  expect(scopes.get('tag-member:Urgent:exchange:1:via:Build')).toBe('tag:Build')
-  expect(backgrounds.get('tag-member:Urgent:exchange:1:via:Build')).toBe(tagColor(1).bg)
-  expect(scopes.has('tag-member:Build:ask:a:via:Urgent')).toBe(false)
+  // A lit row shows all its tags: each segment also lights, in its own color, when the row's other tags
+  // are lit, through Text nested in Text, which follows a scope without heating it. So hovering one
+  // segment lights only that segment's tag; only the segment's own Box heats.
+  const followers = (segmentKey: string) => {
+    const found: { scope?: string; bg?: string }[] = []
+    const walk = (node: Rendered, inText: boolean) => {
+      if (node.type === 'Text' && node.hover?.scope) {
+        expect(inText).toBe(true)
+        found.push({ scope: node.hover.scope, bg: node.hover.backgroundColor })
+      }
+      if (node.type === 'Box' && node !== segment) expect(node.hover?.scope).toBeUndefined()
+      for (const child of node.children ?? []) walk(child, inText || node.type === 'Text')
+    }
+    const segment = memberBoxes.find(node => node.props!.key === segmentKey)!
+    walk(segment, false)
+    return found
+  }
+  expect(followers('tag-member:Build:exchange:1').length).toBeGreaterThan(0)
+  expect(followers('tag-member:Build:exchange:1').every(f => f.scope === 'tag:Urgent' && f.bg === tagColor(0).bg)).toBe(true)
+  expect(followers('tag-member:Urgent:exchange:1').every(f => f.scope === 'tag:Build' && f.bg === tagColor(1).bg)).toBe(true)
+  expect(followers('tag-member:Build:ask:a')).toEqual([])
   const exchangeSegments = memberBoxes.filter(node => node.props!.key === 'tag-member:Build:exchange:1' || node.props!.key === 'tag-member:Urgent:exchange:1')
   expect(exchangeSegments.map(node => visit(node).filter(child => child.type === 'Button').map(child => child.props?.label).join('')).join(''))
     .toBe('   #1 Implement chips'.padEnd(60))
