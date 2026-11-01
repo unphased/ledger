@@ -340,17 +340,23 @@ test('tag output accepts one named tag, enumerations, and unions existing member
   }))), 'one tag per item', Array.from({ length: 13 }, (_, index) => index + 1), [])).toHaveLength(12)
 })
 
-test('auto-tag candidates are untagged, oldest first, and capped at forty', async () => {
+test('auto-tag candidates exclude reviewed items before applying the forty-item window', async () => {
   const exchanges = Array.from({ length: 45 }, (_, index) => ({ n: index + 1, label: `Exchange ${index + 1}` }))
   const candidates = selectUntaggedItems(exchanges, [
     { id: 'open', text: 'Open ask', n: 2 },
     { id: 'closed', text: 'Closed ask', n: 46, status: 'done' },
-  ], [{ name: 'Existing', axis: 'work', exchanges: [1], asks: ['open'] }])
+  ], [{ name: 'Existing', axis: 'work', exchanges: [1], asks: ['open'] }], {
+    exchanges: Array.from({ length: 40 }, (_, index) => index + 1),
+    asks: ['closed'],
+  })
 
-  expect(candidates).toHaveLength(40)
-  expect(candidates[0]).toEqual({ kind: 'exchange', n: 2, label: 'Exchange 2' })
-  expect(candidates[38]).toEqual({ kind: 'exchange', n: 40, label: 'Exchange 40' })
-  expect(candidates[39]).toEqual({ kind: 'exchange', n: 41, label: 'Exchange 41' })
+  expect(candidates).toEqual([
+    { kind: 'exchange', n: 41, label: 'Exchange 41' },
+    { kind: 'exchange', n: 42, label: 'Exchange 42' },
+    { kind: 'exchange', n: 43, label: 'Exchange 43' },
+    { kind: 'exchange', n: 44, label: 'Exchange 44' },
+    { kind: 'exchange', n: 45, label: 'Exchange 45' },
+  ])
 })
 
 test('auto-tag prompt includes existing names and axes and limits new labels', async () => {
@@ -444,6 +450,12 @@ test('legacy tags get least-used colors in list order and retain them when reloa
 
   expect(parsed.tags.map(tag => tag.color)).toEqual([0, 1, 0])
   expect(parseTagDocument(JSON.stringify(parsed), [1, 2, 3], []).tags).toEqual(parsed.tags)
+})
+
+test('tag documents parse and validate reviewed exchange and ask ids', async () => {
+  expect(parseTagDocument(JSON.stringify({ tags: [], reviewed: { exchanges: [2, 2, 99, '1'], asks: ['ok', 'missing', 'ok'] } }), [1, 2], ['ok']))
+    .toEqual({ tags: [], auto: false, reviewed: { exchanges: [2], asks: ['ok'] } })
+  expect(parseTagDocument('{"tags":[]}', [1], []).reviewed).toEqual({ exchanges: [], asks: [] })
 })
 
 test('manual tag merge assigns least-used colors and preserves a same-name color', async () => {

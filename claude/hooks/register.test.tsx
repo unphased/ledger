@@ -150,7 +150,10 @@ const texts = async (ui: { findAll: (q: { type: string }) => Promise<{ text?: st
 
 test('tag axis input calls Haiku, writes tags, and draws band chips with removal controls', async ($, on) => {
   engineBand(on)
-  const files: Record<string, string> = { [FILE]: line({ n: 1, prompt_id: 'p1', gist: 'Implement chips', thread: 'Build', asks: [{ id: 'a', text: 'Add tests' }] }) }
+  const files: Record<string, string> = {
+    [FILE]: line({ n: 1, prompt_id: 'p1', gist: 'Implement chips', thread: 'Build', asks: [{ id: 'a', text: 'Add tests' }] }),
+    [TAG_FILE]: JSON.stringify({ auto: false, tags: [], reviewed: { exchanges: [1], asks: ['a'] } }),
+  }
   const started = await start($, on, files, {
     modelResponse: () => ({ text: JSON.stringify([
       { name: 'Build', exchanges: [1], asks: ['a'] },
@@ -168,6 +171,7 @@ test('tag axis input calls Haiku, writes tags, and draws band chips with removal
     { name: 'Build', axis: 'build vs plan', exchanges: [1], asks: ['a'], color: 0 },
     { name: 'Plan', axis: 'build vs plan', exchanges: [2], asks: [], color: 1 },
   ])
+  expect(JSON.parse(files[TAG_FILE]!).reviewed).toEqual({ exchanges: [], asks: [] })
 
   const band = await $.ui.mount(BAND)
   const bandText = (await band.findAll({ type: 'Text' })).map(item => item.text ?? '').join('\n')
@@ -189,7 +193,7 @@ test('a free-form tagging instruction adds members to an existing tag without re
     [FILE]: line({ n: 1, prompt_id: 'p1', gist: 'Existing cleanup work', thread: 'Maintenance' }),
     [TAG_FILE]: JSON.stringify({ auto: false, tags: [
       { name: 'Cleanup', axis: 'maintenance', exchanges: [1], asks: [] },
-    ] }),
+    ], reviewed: { exchanges: [1], asks: [] } }),
   }
   const started = await start($, on, files, {
     modelResponse: () => ({ text: '[{"name":"Cleanup","exchanges":[2],"asks":[]}]' }),
@@ -202,6 +206,7 @@ test('a free-form tagging instruction adds members to an existing tag without re
   expect(JSON.parse(files[TAG_FILE]!).tags).toEqual([
     { name: 'Cleanup', axis: 'maintenance', exchanges: [1, 2], asks: [], color: 0 },
   ])
+  expect(JSON.parse(files[TAG_FILE]!).reviewed).toEqual({ exchanges: [1], asks: [] })
   await pane.unmount()
 })
 
@@ -262,9 +267,13 @@ test('turn.complete auto-tags five untagged exchanges and asks in one Haiku call
   ])
 })
 
-test('turn.complete waits for five untagged exchanges and asks before automatic tagging', async ($, on) => {
-  const files: Record<string, string> = { [TAG_FILE]: JSON.stringify({ auto: true, tags: [] }) }
-  const rows: TranscriptRow[] = Array.from({ length: 4 }, (_, index) => ({
+test('turn.complete counts five only unreviewed items for automatic tagging', async ($, on) => {
+  const files: Record<string, string> = { [TAG_FILE]: JSON.stringify({
+    auto: true,
+    tags: [],
+    reviewed: { exchanges: [1], asks: [] },
+  }) }
+  const rows: TranscriptRow[] = Array.from({ length: 5 }, (_, index) => ({
     uuid: `p${index + 1}`,
     kind: 'prompt',
     text: `Prompt ${index + 1}`,
@@ -275,6 +284,74 @@ test('turn.complete waits for five untagged exchanges and asks before automatic 
 
   expect(started.modelCalls).toHaveLength(0)
   expect(started.writes).toEqual([])
+})
+
+test('auto-tag reviews stragglers and sends newer items beyond forty reviewed exchanges', async ($, on) => {
+  const rows: TranscriptRow[] = Array.from({ length: 45 }, (_, index) => ({
+    uuid: `p${index + 1}`,
+    kind: 'prompt',
+    text: `Prompt ${index + 1}`,
+  }))
+  const files: Record<string, string> = { [TAG_FILE]: JSON.stringify({
+    auto: true,
+    tags: [],
+    reviewed: { exchanges: Array.from({ length: 40 }, (_, index) => index + 1), asks: [] },
+  }) }
+  const started = await start($, on, files, { rows, modelResponse: () => ({ text: '[]' }) })
+  const turn = (turnId: string) => $.turn.complete({ answer: 'Finished', isAborted: false, reason: 'answer', turnId, durationMs: 1 } as never)
+
+  await turn('review-stragglers')
+  expect(started.modelCalls).toHaveLength(1)
+  const promptItems = JSON.parse(started.modelCalls[0]!.prompt.split('Items: ')[1]!) as { n: number }[]
+  expect(promptItems.map(item => item.n)).toEqual([41, 42, 43, 44, 45])
+  expect(JSON.parse(files[TAG_FILE]!).reviewed.exchanges).toEqual(Array.from({ length: 45 }, (_, index) => index + 1))
+
+  await turn('do-not-resend-stragglers')
+  expect(started.modelCalls).toHaveLength(1)
+})
+
+test('auto-tag clears reviewed items when it creates a new tag name', async ($, on) => {
+  const rows: TranscriptRow[] = Array.from({ length: 6 }, (_, index) => ({
+    uuid: `p${index + 1}`,
+    kind: 'prompt',
+    text: `Prompt ${index + 1}`,
+  }))
+  const files: Record<string, string> = { [TAG_FILE]: JSON.stringify({
+    auto: true,
+    tags: [],
+    reviewed: { exchanges: [1], asks: [] },
+  }) }
+  const started = await start($, on, files, {
+    rows,
+    modelResponse: () => ({ text: '[{"name":"Fresh","exchanges":[2],"asks":[]}]' }),
+  })
+
+  await $.turn.complete({ answer: 'Finished', isAborted: false, reason: 'answer', turnId: 'new-tag', durationMs: 1 } as never)
+
+  expect(JSON.parse(files[TAG_FILE]!).tags.map((tag: { name: string }) => tag.name)).toEqual(['Fresh'])
+  expect(JSON.parse(files[TAG_FILE]!).reviewed).toEqual({ exchanges: [], asks: [] })
+})
+
+test('reviewed items survive auto-toggle and tag removal writes', async ($, on) => {
+  engineBand(on)
+  const files: Record<string, string> = {
+    [FILE]: LEDGER,
+    [TAG_FILE]: JSON.stringify({
+      auto: true,
+      tags: [{ name: 'Keep', axis: 'work', exchanges: [1], asks: [] }],
+      reviewed: { exchanges: [2], asks: ['b'] },
+    }),
+  }
+  const started = await start($, on, files)
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'tag-auto' })
+  expect(JSON.parse(files[TAG_FILE]!).reviewed).toEqual({ exchanges: [2], asks: ['b'] })
+  const band = await $.ui.mount(BAND)
+  await band.press({ key: 'tag-remove:Keep' })
+  expect(JSON.parse(files[TAG_FILE]!).reviewed).toEqual({ exchanges: [2], asks: ['b'] })
+  expect(started.modelCalls).toHaveLength(0)
+  await band.unmount()
+  await pane.unmount()
 })
 
 test('exchange and ask member rows carry striped hover scopes per matching tag', async ($, on) => {
