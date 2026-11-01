@@ -601,6 +601,18 @@ export const register: Register = on => {
     return text === e.props.text ? next(e) : next({ ...e, props: { ...e.props, text } })
   })
 
+  // The band's open/hide label follows the pane, however it was opened or closed.
+  on('ui.open', async ($, e, next) => {
+    const result = await next(e)
+    if (e.id === PANE) $.ui.invalidate('ui.render')
+    return result
+  })
+  on('ui.close', async ($, e, next) => {
+    const result = await next(e)
+    if (e.id === PANE) $.ui.invalidate('ui.render')
+    return result
+  })
+
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const l = currentLedger
     if (e.props.hasSurvey || !l) return next(e)
@@ -609,13 +621,22 @@ export const register: Register = on => {
     const below = await next(e)
     const threadCount = `${l.threads.length} ${l.threads.length === 1 ? 'thread' : 'threads'}`
     const pins = await read($, pinned)
+    // Shown, not merely open: a pane tabbed behind another still reads "open", which brings it forward.
+    const paneUp = (await $.ui.panes()).some(pane => pane.id === PANE && pane.isShown)
     const row = (
       <Box>
         <Text dimColor>
           ledger · {l.count} exchanges · {threadCount} · {l.open.length} open
           {backfillProgress ? ` · backfilling ${backfillProgress.done}/${backfillProgress.total}` : ''}{tagProgress ? ` · ${tagProgress}` : ''}{' '}
         </Text>
-        <Button key="open" label="open" onPress={() => void $.ui.open({ id: PANE, title: 'Ledger', focus: true })} />
+        <Button
+          key="open"
+          label={paneUp ? 'hide' : 'open'}
+          onPress={async () => {
+            await (paneUp ? $.ui.close({ id: PANE }) : $.ui.open({ id: PANE, title: 'Ledger', focus: true }))
+            $.ui.invalidate('ui.render')
+          }}
+        />
       </Box>
     )
     return (
