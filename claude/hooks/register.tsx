@@ -720,7 +720,27 @@ export const register: Register = on => {
           ])
         })}
         <Text> </Text>
-        <Text weight="bold">Threads</Text>
+        <Box flexDirection="row">
+          <Text weight="bold">Threads</Text>
+          <Button
+            key="expand-all"
+            label="[expand all]"
+            hotkey="e"
+            onPress={() => void update($, toggled, list => [
+              ...list.filter(n => n === 0),
+              ...l.threads.slice(0, -1).map(thread => thread.exchanges[0]!.n),
+            ])}
+          />
+          <Button
+            key="collapse-all"
+            label="[collapse all]"
+            hotkey="c"
+            onPress={() => void update($, toggled, list => [
+              ...list.filter(n => n === 0),
+              ...(l.threads.length > 0 ? [l.threads[l.threads.length - 1]!.exchanges[0]!.n] : []),
+            ])}
+          />
+        </Box>
         {l.compactions.flatMap((compact, index) => compact.n === 0 ? [<Text key={`compact:${index}`} dimColor>{compactLabel(compact)}</Text>] : [])}
         {l.threads.flatMap(thread => {
           const first = thread.exchanges[0]!.n
