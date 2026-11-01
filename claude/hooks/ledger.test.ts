@@ -417,12 +417,12 @@ test('auto-tag merge adds memberships without replacing existing axes or exceedi
 
 test('tag colors return stable foreground and muted hover-background pairs', async () => {
   expect(['tag2', 'tag3', 'tag4', 'tag5', 'tag0', 'tag1'].map(tagColor)).toEqual([
-    { fg: '#89dceb', bg: '#1e3a40' },
-    { fg: '#a6e3a1', bg: '#21362a' },
-    { fg: '#f9e2af', bg: '#3d3624' },
-    { fg: '#cba6f7', bg: '#33294a' },
-    { fg: '#89b4fa', bg: '#1f2d47' },
-    { fg: '#f38ba8', bg: '#45242e' },
+    { fg: '#89dceb', bg: '#395459' },
+    { fg: '#a6e3a1', bg: '#435641' },
+    { fg: '#f9e2af', bg: '#5d5646' },
+    { fg: '#cba6f7', bg: '#4f435d' },
+    { fg: '#89b4fa', bg: '#39475e' },
+    { fg: '#f38ba8', bg: '#5b3a43' },
   ])
   expect(tagColor('Build')).toBe(tagColor('Build'))
 })
