@@ -802,7 +802,8 @@ test('the ledger tool shows open asks and amends a matching exchange', async ($,
   await start($, on, files)
 
   const shown = await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'show' } as never)
-  expect(JSON.stringify(shown)).toContain('b: Ship it')
+  expect(JSON.stringify(shown)).toContain('b (raised #7, 0 exchanges ago): Ship it')
+  expect(JSON.stringify(shown)).toContain('Open asks (now at #7):')
 
   await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'amend', n: 7, gist: 'Improve the mod' } as never)
   const lines = files[FILE]!.trim().split('\n').map(text => JSON.parse(text) as Record<string, unknown>)
@@ -954,4 +955,18 @@ test('an active search shows a loud filter banner with a clear button that resto
   expect((await pane.find({ type: 'Input', key: 'search' }))?.props.value).toBe('')
   expect((await texts(pane)).some(text => text.includes('#6 Design the ledger'))).toBe(true)
   await pane.unmount()
+})
+
+test('the ledger tool shows closed asks with where they were raised and settled', async ($, on) => {
+  const files = { [FILE]: [
+    line({ n: 1, prompt_id: 'p1', gist: 'Kickoff', thread: 'T', asks: [{ id: 'a', text: 'Clean worktrees' }] }),
+    line({ n: 2, prompt_id: 'p2', gist: 'Cleaned', thread: 'T', updates: [{ id: 'a', status: 'done' }] }),
+  ].join('\n') }
+  await start($, on, files, { rows: [
+    { uuid: 'p1', kind: 'prompt', text: 'one' }, { uuid: 'f1', kind: 'assistant', text: 'a' },
+    { uuid: 'p2', kind: 'prompt', text: 'two' }, { uuid: 'f2', kind: 'assistant', text: 'b' },
+  ] })
+  const shown = JSON.stringify(await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'show' } as never))
+  expect(shown).toContain('Closed asks:')
+  expect(shown).toContain('a (raised #1, done #2): Clean worktrees')
 })
