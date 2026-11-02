@@ -1,233 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
-import { replaceTags, buildAutoTagPrompt, buildBackfillPrompt, buildTagPrompt, fromSnapshot, ledgerPath, mergeAutoTags, parseFilteredRows, parseLedger, parseModelOutput, parseTranscriptRows, mergeTags, parseTagDocument, selectUntaggedItems, stripLedgerTrailer, tagsPath, toSnapshot, transcriptPath, tagColor, tagScope, validateAutoTagOutput, validateBackfillOutput, validateTagOutput } from './ledger'
+import { replaceTags, buildAutoTagPrompt, buildBackfillPrompt, buildTagPrompt, fromSnapshot, ledgerPath, mergeAutoTags, parseModelOutput, mergeTags, parseTagDocument, selectUntaggedItems, stripLedgerTrailer, tagsPath, transcriptPath, tagColor, tagScope, validateAutoTagOutput, validateBackfillOutput, validateTagOutput } from './ledger'
 import type { Snapshot } from '../types'
-import snapshots from './fixtures'
-
-const line = (o: object) => JSON.stringify({ v: 1, ...o })
-const row = (uuid: string, kind: 'prompt' | 'assistant', text: string) => ({ uuid, kind, text })
-const compact = (uuid: string, trigger: 'auto' | 'manual', preTokens: number, postTokens: number) => ({ uuid, kind: 'compact' as const, trigger, preTokens, postTokens })
-
-const transcript = [
-  { type: 'user', uuid: 'p1', isSidechain: false, message: { role: 'user', content: 'First request' } },
-  { type: 'assistant', uuid: 'f1', isSidechain: false, message: { role: 'assistant', content: [{ type: 'text', text: 'Thinking' }, { type: 'text', text: ' first answer' }] } },
-  { type: 'user', uuid: 'meta', isMeta: true, message: { role: 'user', content: 'injected' } },
-  { type: 'user', uuid: 'summary', isCompactSummary: true, message: { role: 'user', content: 'summary' } },
-  { type: 'user', uuid: 'side', isSidechain: true, message: { role: 'user', content: 'sidechain' } },
-  { type: 'user', uuid: 'notify', message: { role: 'user', content: '<task-notification>done</task-notification>' } },
-  { type: 'user', uuid: 'interrupted', message: { role: 'user', content: '[Request interrupted by user]' } },
-  { type: 'user', uuid: 'reminder', message: { role: 'user', content: '<system-reminder>context</system-reminder>' } },
-  { type: 'user', uuid: 'local', message: { role: 'user', content: '<local-command-stdout>ok' } },
-  { type: 'user', uuid: 'command', message: { role: 'user', content: '<command-name>compact' } },
-  { type: 'user', uuid: 'bash', message: { role: 'user', content: '<bash-input>pwd' } },
-  { type: 'user', uuid: 'pasted', message: { role: 'user', content: '<pasted_content>actual user text' } },
-  { type: 'user', uuid: 'tool-result', message: { role: 'user', content: [{ type: 'tool_result', content: 'not a prompt' }] } },
-  { type: 'user', uuid: 'mixed-tool-result', message: { role: 'user', content: [{ type: 'text', text: 'also not a prompt' }, { type: 'tool_result', content: 'tool output' }] } },
-  { type: 'user', uuid: 'attachment', message: { role: 'user', content: [{ type: 'image', source: { type: 'base64', data: 'invented' } }] } },
-  { type: 'user', uuid: 'empty', message: { role: 'user', content: '' } },
-  { type: 'assistant', uuid: 'side-answer', isSidechain: true, message: { role: 'assistant', content: [{ type: 'text', text: 'ignored' }] } },
-  { type: 'assistant', uuid: 'answer', message: { role: 'assistant', content: [{ type: 'thinking', thinking: 'hidden' }, { type: 'text', text: 'A'.repeat(1600) }] } },
-].map(value => JSON.stringify(value)).join('\n')
-
-test('JSONL rows filter prompts and assistant text using transcript fields', async () => {
-  const rows = parseTranscriptRows(transcript)
-
-  expect(rows.map(row => row.kind === 'title' ? [row.kind, row.title] : row.kind === 'compact' ? [row.uuid, row.kind] : [row.uuid, row.kind, row.text.length, row.text.slice(0, 24)])).toEqual([
-    ['p1', 'prompt', 13, 'First request'],
-    ['f1', 'assistant', 21, 'Thinking first answer'],
-    ['pasted', 'prompt', 32, '<pasted_content>actual u'],
-    ['attachment', 'prompt', 12, '[attachment]'],
-    ['empty', 'prompt', 12, '[attachment]'],
-    ['answer', 'assistant', 1500, 'AAAAAAAAAAAAAAAAAAAAAAAA'],
-  ])
-})
-
-test('jq output rows are validated and a truncated last row is ignored', async () => {
-  expect(parseFilteredRows([
-    JSON.stringify({ uuid: 'p1', kind: 'prompt', text: 'Question' }),
-    JSON.stringify({ uuid: 'c1', kind: 'compact', trigger: 'auto', preTokens: 427000, postTokens: 14000 }),
-    JSON.stringify({ uuid: 'c2', kind: 'compact', trigger: 'unknown', preTokens: 427000, postTokens: 14000 }),
-    '{torn',
-    JSON.stringify({ uuid: 'a1', kind: 'unknown', text: 'Nope' }),
-  ].join('\n'))).toEqual([
-    { uuid: 'p1', kind: 'prompt', text: 'Question' },
-    compact('c1', 'auto', 427000, 14000),
-  ])
-})
-
-test('transcript rows derive exchanges, final UUIDs, prompt labels, and compaction positions', async () => {
-  const rows = [
-    row('p1', 'prompt', '\n  First request  \nsecond line'),
-    row('a1', 'assistant', 'First answer'),
-    compact('c1', 'auto', 427000, 14000),
-    row('a2', 'assistant', 'Final answer'),
-    row('p2', 'prompt', 'Follow-up'),
-    row('p3', 'prompt', 'Still pending\nextra'),
-  ]
-  const ledger = parseLedger('', rows)
-  const exchanges = ledger.threads.flatMap(thread => thread.exchanges)
-
-  expect(ledger.count).toBe(3)
-  expect(exchanges.map(({ n, promptId, finalId }) => [n, promptId, finalId])).toEqual([
-    [1, 'p1', 'a2'],
-    [2, 'p2', null],
-    [3, 'p3', null],
-  ])
-  expect(exchanges[2]!.pending).toBe(true)
-  expect(exchanges[0]!.promptText).toBe('First request')
-  expect(exchanges[0]!.prompt).toBe('\n  First request  \nsecond line')
-  expect(exchanges[2]!.promptText).toBe('Still pending')
-  expect(ledger.compactions).toEqual([{ n: 1, trigger: 'auto', preTokens: 427000, postTokens: 14000 }])
-  expect(ledger.threads.map(thread => thread.label)).toEqual(['(not yet in ledger)'])
-})
-
-test('latest matching file annotation wins over transcript trailers; unknown ids are dropped', async () => {
-  const trailer = (gist: string, thread: string) => `<!-- ledger ${JSON.stringify({ gist, thread })} -->`
-  const rows = [
-    row('p1', 'prompt', 'First'),
-    row('a1', 'assistant', `Draft\n${trailer('early', 'Early')}`),
-    row('a2', 'assistant', `Final\n${trailer('latest trailer', 'Trailer thread')}`),
-    row('p2', 'prompt', 'Second'),
-    row('a3', 'assistant', `Second answer\n${trailer('from trailer', 'Trailer thread')}`),
-    row('p3', 'prompt', 'Third'),
-  ]
-  const ledger = parseLedger([
-    line({ prompt_id: 'p1', gist: 'old file', thread: 'Old file thread' }),
-    line({ prompt_id: 'orphan', gist: 'ignore this' }),
-    line({ prompt_id: 'p1', gist: 'latest file' }),
-  ].join('\n'), rows)
-  const exchanges = ledger.threads.flatMap(thread => thread.exchanges)
-
-  expect(ledger.count).toBe(3)
-  expect(exchanges.map(({ promptId, gist, thread, pending }) => [promptId, gist, thread, pending])).toEqual([
-    ['p1', 'latest file', '', false],
-    ['p2', 'from trailer', 'Trailer thread', false],
-    ['p3', '', 'Trailer thread', true],
-  ])
-  expect(exchanges[0]!.finalId).toBe('a2')
-})
-
-test('thread is carried forward when an annotation omits it', async () => {
-  const ledger = parseLedger([
-    line({ prompt_id: 'p1', thread: 'Carried' }),
-    line({ prompt_id: 'p2', gist: 'No explicit thread' }),
-  ].join('\n'), [
-    row('p1', 'prompt', 'First'),
-    row('p2', 'prompt', 'Second'),
-  ])
-  const exchanges = ledger.threads.flatMap(thread => thread.exchanges)
-
-  expect(exchanges.map(exchange => exchange.thread)).toEqual(['Carried', 'Carried'])
-  expect(ledger.threads.map(thread => thread.label)).toEqual(['Carried'])
-})
-
-test('file annotations replay asks and titles; asks stay open until settled, however old', async () => {
-  const lines = [
-    line({ prompt_id: 'p1', gist: '', thread: 'T', asks: [{ id: 'a', text: 'A' }, { id: 'b', text: 'B' }], title: 'First' }),
-    line({ prompt_id: 'p2', gist: '', thread: 'T', updates: [{ id: 'a', status: 'done' }], title: 'Latest' }),
-  ]
-  for (let n = 3; n <= 20; n++) {
-    lines.push(line({ prompt_id: `p${n}`, thread: 'T', asks: n === 3 ? [{ id: 'c', text: 'C' }] : [] }))
-  }
-  const ledger = parseLedger(lines.join('\n'), Array.from({ length: 20 }, (_, i) => row(`p${i + 1}`, 'prompt', `Prompt ${i + 1}`)))
-
-  expect(ledger.title).toBe('Latest')
-  expect(ledger.open).toEqual([
-    { id: 'b', text: 'B', n: 1, promptId: 'p1', on: 'agent' },
-    { id: 'c', text: 'C', n: 3, promptId: 'p3', on: 'agent' },
-  ])
-})
-
-test('live transcript trailers remain authoritative over backfill annotations', async () => {
-  const ledger = parseLedger([
-    line({ prompt_id: 'p0', n: 1, gist: 'Earlier', thread: 'Current topic', asks: [{ id: 'older', text: 'Earlier ask' }] }),
-    line({ prompt_id: 'p1', n: 2, gist: 'Backfilled summary', thread: 'Backfilled topic', source: 'backfill' }),
-  ].join('\n'), [
-    row('p0', 'prompt', 'Earlier question'),
-    row('a0', 'assistant', 'Earlier answer'),
-    row('p1', 'prompt', 'Question'),
-    row('a1', 'assistant', `Answer\n<!-- ledger ${JSON.stringify({ gist: 'Current summary', thread: 'Current topic', updates: [{ id: 'older', status: 'done' }], asks: [{ id: 'keep', text: 'Preserve this ask' }], title: 'Current title' })} -->`),
-  ])
-
-  expect(ledger.threads.flatMap(thread => thread.exchanges)[1]!.gist).toBe('Current summary')
-  expect(ledger.title).toBe('Current title')
-  expect(ledger.open.map(ask => ask.id)).toEqual(['keep'])
-})
-
-test('a transcript trailer can carry title, asks, and updates', async () => {
-  const annotation = { gist: 'Trailer gist', title: 'A title', asks: [{ id: 'ask', text: 'Follow up' }] }
-  const ledger = parseLedger('', [
-    row('p1', 'prompt', 'Question'),
-    row('a1', 'assistant', `Answer\n<!-- ledger ${JSON.stringify(annotation)} -->`),
-    row('p2', 'prompt', 'Next'),
-    row('a2', 'assistant', `<!-- ledger ${JSON.stringify({ updates: [{ id: 'ask', status: 'done' }] })} -->`),
-  ])
-  const exchanges = ledger.threads.flatMap(thread => thread.exchanges)
-
-  expect(exchanges[0]!.gist).toBe('Trailer gist')
-  expect(ledger.title).toBe('A title')
-  expect(ledger.open).toEqual([])
-})
-
-test('documenting an ask keeps it open; a text update points it at the doc', async () => {
-  const trailer = (o: object) => `<!-- ledger ${JSON.stringify(o)} -->`
-  const ledger = parseLedger('', [
-    row('p1', 'prompt', 'Plan tags and port'),
-    row('a1', 'assistant', trailer({ asks: [{ id: 'tags', text: 'Tag chips' }, { id: 'port', text: 'Pi port' }] })),
-    row('p2', 'prompt', 'Write it down'),
-    row('a2', 'assistant', trailer({ updates: [{ id: 'tags', text: 'Build out plans/tags.md' }, { id: 'port', status: 'parked' }] })),
-  ])
-
-  expect(ledger.open.map(ask => [ask.id, ask.text, ask.on])).toEqual([['tags', 'Build out plans/tags.md', 'agent'], ['port', 'Pi port', 'agent']])
-})
-
-test('settled asks retain their raised and closing exchange details, newest first', async () => {
-  const trailer = (o: object) => `<!-- ledger ${JSON.stringify(o)} -->`
-  const ledger = parseLedger('', [
-    row('p1', 'prompt', 'Raise both asks'),
-    row('a1', 'assistant', trailer({ asks: [{ id: 'tags', text: 'Tag chips' }, { id: 'api', text: 'Document API' }] })),
-    row('p2', 'prompt', 'Point tags to the plan'),
-    row('a2', 'assistant', trailer({ updates: [{ id: 'tags', text: 'Tag chips in plans' }] })),
-    row('p3', 'prompt', 'Finish tags'),
-    row('a3', 'assistant', trailer({ updates: [{ id: 'tags', status: 'done' }] })),
-    row('p4', 'prompt', 'Decline API work'),
-    row('a4', 'assistant', trailer({ updates: [{ id: 'api', status: 'declined' }] })),
-  ])
-
-  expect(ledger.open).toEqual([])
-  expect(ledger.closed).toEqual([
-    { id: 'api', text: 'Document API', n: 1, promptId: 'p1', status: 'dropped', closedN: 4, closedPromptId: 'p4', closedFinalId: 'a4' },
-    { id: 'tags', text: 'Tag chips in plans', n: 1, promptId: 'p1', status: 'done', closedN: 3, closedPromptId: 'p3', closedFinalId: 'a3' },
-  ])
-})
-
-test('closed items tied by closing exchange sort by most recently raised first', async () => {
-  const ledger = parseLedger('', [
-    row('p1', 'prompt', 'Raise older ask'),
-    row('a1', 'assistant', '<!-- ledger {"asks":[{"id":"older","text":"Older ask"}]} -->'),
-    row('p2', 'prompt', 'Raise newer ask'),
-    row('a2', 'assistant', '<!-- ledger {"asks":[{"id":"newer","text":"Newer ask"}]} -->'),
-    row('p3', 'prompt', 'Close both asks'),
-    row('a3', 'assistant', '<!-- ledger {"updates":[{"id":"older","status":"done"},{"id":"newer","status":"answered"}]} -->'),
-  ])
-
-  expect(ledger.closed.map(ask => [ask.id, ask.n, ask.closedN])).toEqual([
-    ['newer', 2, 3],
-    ['older', 1, 3],
-  ])
-})
-
-test('closed items are never culled, regardless of age', async () => {
-  const lines = [
-    line({ prompt_id: 'p1', asks: [{ id: 'old', text: 'Old ask' }] }),
-    line({ prompt_id: 'p2', updates: [{ id: 'old', status: 'done' }], asks: [{ id: 'recent', text: 'Recent ask' }] }),
-    line({ prompt_id: 'p3', updates: [{ id: 'recent', status: 'answered' }] }),
-  ]
-  for (let n = 4; n <= 102; n++) lines.push(line({ prompt_id: `p${n}` }))
-  const ledger = parseLedger(lines.join('\n'), Array.from({ length: 102 }, (_, i) => row(`p${i + 1}`, 'prompt', `Prompt ${i + 1}`)))
-
-  expect(ledger.closed.map(ask => [ask.id, ask.status, ask.closedN])).toEqual([['recent', 'done', 3], ['old', 'done', 2]])
-})
 
 test('backfill prompts bound exchanges and include prior thread context', async () => {
   const prompt = buildBackfillPrompt([
@@ -537,205 +311,93 @@ test('replaceTags swaps the whole set, keeping colors by name or rename and clea
   expect(fresh.tags).toEqual([{ name: 'New', axis: 'mine', exchanges: [1], asks: [], color: 0 }])
 })
 
-test('all standalone trailers merge without relabeling gist or thread and title is last-wins', async () => {
-  const trailer = (value: object) => `<!-- ledger ${JSON.stringify(value)} -->`
-  const ledger = parseLedger('', [
-    row('p91', 'prompt', 'Shape'),
-    row('a91', 'assistant', `First reply\n${trailer({ gist: 'Gist A', thread: 'Thread X', title: 'Title A', items: [{ id: 'a', on: 'done', text: 'Item A' }] })}`),
-    row('a92', 'assistant', `Second reply\n${trailer({ gist: 'Gist B', thread: 'Thread Y', title: 'Title B', items: [{ id: 'b', on: 'agent', text: 'Item B' }] })}`),
-  ])
-  const exchange = ledger.threads.flatMap(thread => thread.exchanges)[0]!
-
-  expect([exchange.gist, exchange.thread, ledger.title]).toEqual(['Gist A', 'Thread X', 'Title B'])
-  expect(ledger.closed.map(({ id, status, closedN }) => [id, status, closedN])).toEqual([['a', 'done', 1]])
-  expect(ledger.open).toEqual([{ id: 'b', on: 'agent', text: 'Item B', n: 1, promptId: 'p91' }])
-})
-
-test('quoted and fenced trailer examples do not annotate an exchange', async () => {
-  const rows = [
-    row('p1', 'prompt', 'Question'),
-    row('a1', 'assistant', [
-      'This example is inline <!-- ledger {"gist":"quoted"} --> only.',
-      '```',
-      '<!-- ledger {"gist":"fenced"} -->',
-      '```',
-    ].join('\n')),
-  ]
-  const exchange = parseLedger('', rows).threads.flatMap(thread => thread.exchanges)[0]!
-  expect(exchange.gist).toBe('')
-  expect(exchange.pending).toBe(true)
-})
-
-test('v1 asks and updates migrate to item states while preserving open text edits', async () => {
-  const ledger = parseLedger([
-    line({ prompt_id: 'p1', asks: [
-      { id: 'done', text: 'Done item' }, { id: 'answered', text: 'Answered item' },
-      { id: 'declined', text: 'Declined item' }, { id: 'superseded', text: 'Superseded item' },
-      { id: 'parked', text: 'Parked item' }, { id: 'text-only', text: 'Text item' },
-    ] }),
-    line({ prompt_id: 'p2', updates: [
-      { id: 'done', status: 'done' }, { id: 'answered', status: 'answered' },
-      { id: 'declined', status: 'declined' }, { id: 'superseded', status: 'superseded' },
-      { id: 'parked', status: 'parked', text: 'Still parked' }, { id: 'text-only', text: 'Still open' },
-    ] }),
-  ].join('\n'), [row('p1', 'prompt', 'First'), row('p2', 'prompt', 'Second')])
-
-  expect(ledger.open).toEqual([
-    { id: 'parked', on: 'agent', text: 'Still parked', n: 1, promptId: 'p1' },
-    { id: 'text-only', on: 'agent', text: 'Still open', n: 1, promptId: 'p1' },
-  ])
-  expect(ledger.closed.map(({ id, status }) => [id, status])).toEqual([
-    ['done', 'done'], ['answered', 'done'], ['declined', 'dropped'], ['superseded', 'dropped'],
-  ])
-})
-
-test('new items need text and entries need a valid on state', async () => {
-  const ledger = parseLedger('', [
-    row('p1', 'prompt', 'Question'),
-    row('a1', 'assistant', '<!-- ledger {"items":[{"id":"no-text","on":"agent"},{"id":"no-on","text":"No state"},{"id":"bad-on","on":"parked","text":"Bad state"},{"id":"valid","on":"user","text":"Wait"}]} -->'),
-  ])
-  expect(ledger.open).toEqual([{ id: 'valid', on: 'user', text: 'Wait', n: 1, promptId: 'p1' }])
-})
-
-test('interrupted prompt rows are excluded by the JSONL parser and exchange replay', async () => {
-  const rows = parseTranscriptRows(JSON.stringify({
-    type: 'user', uuid: 'interrupted', message: { role: 'user', content: '[Request interrupted by user]' },
-  }))
-  expect(rows).toEqual([])
-  expect(parseLedger('', rows).count).toBe(0)
-})
-
-test('raw transcript parsing preserves every outside-fence trailer before clipping', async () => {
-  const reply = `${'x'.repeat(1600)}\n<!-- ledger {"gist":"early"} -->\n\`\`\`\n<!-- ledger {"gist":"fenced"} -->\n\`\`\`\n${'y'.repeat(1600)}\n<!-- ledger {"thread":"latest"} -->`
-  const rows = parseTranscriptRows(JSON.stringify({
-    type: 'assistant', uuid: 'a1', message: { role: 'assistant', content: [{ type: 'text', text: reply }] },
-  }))
-  const exchange = parseLedger('', [row('p1', 'prompt', 'Question'), ...rows]).threads.flatMap(thread => thread.exchanges)[0]!
-
-  expect(exchange.gist).toBe('early')
-  expect(exchange.thread).toBe('latest')
-})
-
-// Generated from fixtures/*/expected.json; freshness is checked by the Node smoke test.
-const snapshotFixtures = Object.entries(snapshots) as unknown as [string, Snapshot][]
+const snapshot: Snapshot = {
+  v: 1,
+  session: { id: 's1', harness: 'claude', transcript: '/tmp/s1.jsonl', title: 'Current title' },
+  exchanges: [
+    {
+      n: 1, promptId: 'p1', finalId: 'a1', prompt: 'First request', gist: 'First gist',
+      thread: 'Build', pending: false, finalLast: 'First answer',
+      turns: [{ k: 1, trigger: 'you', startId: 'p1', finalId: 'a1', inputs: [
+        { uuid: 'q1', kind: 'you', text: 'Mid-turn question' },
+      ] }],
+    },
+    { n: 2, promptId: 'p2', finalId: null, prompt: 'Follow-up', gist: '', thread: 'Build', pending: true },
+  ],
+  items: [{
+    id: 'task', on: 'done', text: 'Finish task', n: 1, changedN: 2,
+    history: [{ n: 1, k: 1, on: 'agent', text: 'Finish task' }, { n: 2, k: 1, on: 'done' }],
+  }],
+  compactions: [],
+  titles: [{ n: 0, title: 'Auto title', by: 'auto' }],
+}
 
 test('fromSnapshot ignores anomaly metadata', async () => {
-  const snapshot = snapshotFixtures[0]![1]
   const withAnomalies = { ...snapshot, anomalies: [{ kind: 'malformed-trailer', detail: 'ignored metadata' }] }
-
   expect(fromSnapshot(withAnomalies)).toEqual(fromSnapshot(snapshot))
 })
 
-test('fromSnapshot tolerates turn details and turn-numbered item history', async () => {
-  const snapshot = snapshotFixtures.find(([, value]) => value.items.length > 0)![1]
-  const withTurns = {
-    ...snapshot,
-    exchanges: snapshot.exchanges.map(exchange => ({
-      ...exchange,
-      turns: [{ k: 1, trigger: 'you' as const, startId: exchange.promptId, finalId: exchange.finalId }],
-    })),
-    items: snapshot.items.map(item => ({
-      ...item,
-      history: item.history.map(event => ({ ...event, k: 1 })),
-    })),
-  }
-
-  const restored = fromSnapshot(withTurns)
-  expect(restored.count).toBe(snapshot.exchanges.length)
-  expect(restored.items?.[0]?.history[0]?.n).toBe(snapshot.items[0]?.history[0]?.n)
+test('fromSnapshot projects Rust turn and item history details into pane state', async () => {
+  const ledger = fromSnapshot(snapshot)
+  expect(ledger.title).toBe('Current title')
+  expect(ledger.count).toBe(2)
+  expect(ledger.threads.map(thread => [thread.label, thread.exchanges.map(exchange => exchange.n)])).toEqual([
+    ['Build', [1]],
+    ['(not yet in ledger)', [2]],
+  ])
+  expect(ledger.threads[0]!.exchanges[0]!.turns?.[0]?.inputs).toEqual([
+    { uuid: 'q1', kind: 'you', text: 'Mid-turn question' },
+  ])
+  expect(ledger.closed).toEqual([{
+    id: 'task', text: 'Finish task', n: 1, promptId: 'p1', status: 'done',
+    closedN: 2, closedPromptId: 'p2',
+  }])
+  expect(ledger.items?.[0]?.history.map(event => event.k)).toEqual([1, 1])
 })
 
-for (const [name, snapshot] of snapshotFixtures) {
-  test(`fromSnapshot restores pane state and round-trips ${name}`, async () => {
-    const ledger = fromSnapshot(snapshot) as ReturnType<typeof parseLedger>
-    const exchanges = ledger.threads.flatMap(thread => thread.exchanges)
+test('fromSnapshot preserves open, reopened and closed item provenance with metadata', async () => {
+  const input: Snapshot = {
+    v: 1,
+    session: { id: 's2', harness: 'claude', transcript: '/tmp/s2.jsonl', title: 'Snapshot title' },
+    exchanges: [
+      { n: 1, promptId: 'p1', finalId: 'f1', prompt: 'One', gist: 'One', pending: false },
+      { n: 2, promptId: 'p2', finalId: 'f2', prompt: 'Two', gist: 'Two', pending: false },
+      { n: 3, promptId: 'p3', finalId: 'f3', prompt: 'Three', gist: 'Three', pending: false },
+      { n: 4, promptId: 'p4', finalId: 'f4', prompt: 'Four', gist: 'Four', pending: false },
+    ],
+    items: [
+      { id: 'agent', on: 'agent', text: 'Agent', n: 1, changedN: 1, history: [{ n: 1, on: 'agent', text: 'Agent' }] },
+      { id: 'working', on: 'working', text: 'Working', n: 2, changedN: 2, history: [{ n: 2, on: 'working', text: 'Working' }] },
+      { id: 'user', on: 'user', text: 'User', n: 3, changedN: 3, history: [{ n: 3, on: 'user', text: 'User' }] },
+      { id: 'reopened', on: 'working', text: 'Reopened', n: 1, changedN: 3, history: [
+        { n: 1, on: 'agent', text: 'Reopened' }, { n: 2, on: 'done' }, { n: 3, on: 'working' },
+      ] },
+      { id: 'closed-one', on: 'done', text: 'First closed', n: 1, changedN: 4, history: [
+        { n: 1, on: 'agent', text: 'First closed' }, { n: 4, on: 'done' },
+      ] },
+      { id: 'closed-two', on: 'dropped', text: 'Second closed', n: 2, changedN: 4, history: [
+        { n: 2, on: 'agent', text: 'Second closed' }, { n: 4, on: 'dropped' },
+      ] },
+      { id: 'closed-earlier', on: 'done', text: 'Earlier close', n: 3, changedN: 3, history: [
+        { n: 3, on: 'agent', text: 'Earlier close' }, { n: 3, on: 'done' },
+      ] },
+    ],
+    compactions: [{ n: 2, trigger: 'manual', preTokens: 300000, postTokens: 12000 }],
+    titles: [{ n: 3, title: 'Renamed', by: 'you' }],
+  }
 
-    expect(ledger.title).toBe(snapshot.session.title ?? null)
-    expect([ledger.count, ledger.lastN]).toEqual([
-      snapshot.exchanges.length,
-      snapshot.exchanges.at(-1)?.n ?? 0,
-    ])
-
-    const expectedThreads: { label: string; exchanges: number[] }[] = []
-    for (const exchange of snapshot.exchanges) {
-      const label = exchange.pending ? '(not yet in ledger)' : exchange.thread ?? ''
-      const last = expectedThreads.at(-1)
-      if (last?.label === label) last.exchanges.push(exchange.n)
-      else expectedThreads.push({ label, exchanges: [exchange.n] })
-    }
-    expect(ledger.threads.map(thread => ({
-      label: thread.label,
-      exchanges: thread.exchanges.map(exchange => exchange.n),
-    }))).toEqual(expectedThreads)
-
-    expect(exchanges.map(exchange => [
-      exchange.n,
-      exchange.promptText,
-      exchange.promptId,
-      exchange.finalId,
-      exchange.gist,
-      exchange.thread,
-      exchange.pending,
-      exchange.finalLast,
-    ])).toEqual(snapshot.exchanges.map(exchange => [
-      exchange.n,
-      exchange.prompt,
-      exchange.promptId,
-      exchange.finalId,
-      exchange.gist,
-      exchange.thread,
-      exchange.pending,
-      exchange.finalLast,
-    ]))
-
-    const promptIdAt = (n: number) => snapshot.exchanges.find(exchange => exchange.n === n)!.promptId
-    const latestRaise = (item: Snapshot['items'][number]) => {
-      let raised = item.history[0]!
-      let closed = false
-      for (const event of item.history) {
-        if (event.on === 'agent' || event.on === 'working' || event.on === 'user') {
-          if (closed) raised = event
-          closed = false
-        } else if (event.on) closed = true
-      }
-      return raised
-    }
-    const expectedOpen = snapshot.items
-      .filter(item => item.on === 'agent' || item.on === 'working' || item.on === 'user')
-      .map(item => ({
-        id: item.id,
-        text: item.text,
-        on: item.on as 'agent' | 'working' | 'user',
-        n: latestRaise(item).n,
-        promptId: promptIdAt(latestRaise(item).n),
-      }))
-    expect(ledger.open).toEqual(expectedOpen)
-
-    const expectedClosed = snapshot.items
-      .filter(item => item.on === 'done' || item.on === 'dropped')
-      .map(item => {
-        const raised = latestRaise(item)
-        const closedN = item.history.filter(event => event.on === 'done' || event.on === 'dropped').at(-1)!.n
-        const closing = snapshot.exchanges.find(exchange => exchange.n === closedN)!
-        return {
-          id: item.id,
-          text: item.text,
-          n: raised.n,
-          promptId: promptIdAt(raised.n),
-          status: item.on as 'done' | 'dropped',
-          closedN,
-          closedPromptId: closing.promptId,
-          ...(closing.finalId ? { closedFinalId: closing.finalId } : {}),
-        }
-      })
-      .sort((a, b) => b.closedN - a.closedN || b.n - a.n)
-    expect(ledger.closed).toEqual(expectedClosed)
-
-    expect(ledger.compactions).toEqual(snapshot.compactions)
-    expect(ledger.titles).toEqual(snapshot.titles)
-    const exposedItems = (ledger as typeof ledger & { items?: unknown }).items
-    if (exposedItems !== undefined) expect(exposedItems).toEqual(snapshot.items)
-
-    expect(toSnapshot(ledger, [], snapshot.session.id, snapshot.session.transcript)).toEqual(snapshot)
-  })
-}
+  const ledger = fromSnapshot(input)
+  expect(ledger.open).toEqual([
+    { id: 'agent', text: 'Agent', n: 1, promptId: 'p1', on: 'agent' },
+    { id: 'working', text: 'Working', n: 2, promptId: 'p2', on: 'working' },
+    { id: 'user', text: 'User', n: 3, promptId: 'p3', on: 'user' },
+    { id: 'reopened', text: 'Reopened', n: 3, promptId: 'p3', on: 'working' },
+  ])
+  expect(ledger.closed).toEqual([
+    { id: 'closed-two', text: 'Second closed', n: 2, promptId: 'p2', status: 'dropped', closedN: 4, closedPromptId: 'p4', closedFinalId: 'f4' },
+    { id: 'closed-one', text: 'First closed', n: 1, promptId: 'p1', status: 'done', closedN: 4, closedPromptId: 'p4', closedFinalId: 'f4' },
+    { id: 'closed-earlier', text: 'Earlier close', n: 3, promptId: 'p3', status: 'done', closedN: 3, closedPromptId: 'p3', closedFinalId: 'f3' },
+  ])
+  expect(ledger.compactions).toEqual(input.compactions)
+  expect(ledger.titles).toEqual(input.titles)
+})

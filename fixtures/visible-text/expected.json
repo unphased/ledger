@@ -1,63 +1,125 @@
 {
-  "v": 1,
-  "session": {
-    "id": "transcript",
-    "harness": "claude",
-    "transcript": "fixtures/visible-text/transcript.jsonl",
-    "title": "Last title"
-  },
-  "exchanges": [
-    {
-      "n": 1,
-      "promptId": "p1",
-      "finalId": "a1",
-      "prompt": "Adjacent inline examples",
-      "gist": "",
-      "thread": "",
-      "pending": true,
-      "finalLast": "a  b"
+    "anomalies": [
+        {
+            "detail": "Answer in #1\u00b71 has no ledger trailer.",
+            "kind": "answer-without-trailer",
+            "n": 1
+        },
+        {
+            "detail": "Answer in #2\u00b71 has no ledger trailer.",
+            "kind": "answer-without-trailer",
+            "n": 2
+        },
+        {
+            "detail": "Answer in #3\u00b71 has no ledger trailer.",
+            "kind": "answer-without-trailer",
+            "n": 3
+        }
+    ],
+    "compactions": [],
+    "exchanges": [
+        {
+            "finalId": "a1",
+            "finalLast": "a  b",
+            "gist": "",
+            "n": 1,
+            "pending": true,
+            "prompt": "Adjacent inline examples",
+            "promptId": "p1",
+            "thread": "",
+            "turns": [
+                {
+                    "finalId": "a1",
+                    "finalLast": "a  b",
+                    "k": 1,
+                    "startId": "p1",
+                    "trigger": "you"
+                }
+            ]
+        },
+        {
+            "finalId": "a2",
+            "finalLast": "x<!-- ledger a\r -->y z",
+            "gist": "",
+            "n": 2,
+            "pending": true,
+            "prompt": "Malformed example before valid inline comment",
+            "promptId": "p2",
+            "thread": "",
+            "turns": [
+                {
+                    "finalId": "a2",
+                    "finalLast": "x<!-- ledger a\r -->y z",
+                    "k": 1,
+                    "startId": "p2",
+                    "trigger": "you"
+                }
+            ]
+        },
+        {
+            "finalId": "a3",
+            "finalLast": "```",
+            "gist": "",
+            "n": 3,
+            "pending": true,
+            "prompt": "Quoted and fenced examples alone",
+            "promptId": "p3",
+            "thread": "",
+            "turns": [
+                {
+                    "finalId": "a3",
+                    "finalLast": "```",
+                    "k": 1,
+                    "startId": "p3",
+                    "trigger": "you"
+                }
+            ]
+        },
+        {
+            "finalId": "a4",
+            "gist": "",
+            "n": 4,
+            "pending": false,
+            "prompt": "An empty annotation still counts",
+            "promptId": "p4",
+            "thread": "",
+            "turns": [
+                {
+                    "finalId": "a4",
+                    "k": 1,
+                    "startId": "p4",
+                    "trigger": "you"
+                }
+            ]
+        },
+        {
+            "finalId": "a5",
+            "finalLast": "Visible final line",
+            "gist": "",
+            "n": 5,
+            "pending": false,
+            "prompt": "First present empty fields win",
+            "promptId": "p5",
+            "thread": "",
+            "turns": [
+                {
+                    "finalId": "a5",
+                    "finalLast": "Visible final line",
+                    "gist": "",
+                    "k": 1,
+                    "startId": "p5",
+                    "trigger": "you"
+                }
+            ]
+        }
+    ],
+    "items": [],
+    "session": {
+        "harness": "claude",
+        "id": "transcript",
+        "title": "Last title",
+        "transcript": "fixtures/visible-text/transcript.jsonl"
     },
-    {
-      "n": 2,
-      "promptId": "p2",
-      "finalId": "a2",
-      "prompt": "Malformed example before valid inline comment",
-      "gist": "",
-      "thread": "",
-      "pending": true,
-      "finalLast": "x<!-- ledger a\r -->y z"
-    },
-    {
-      "n": 3,
-      "promptId": "p3",
-      "finalId": "a3",
-      "prompt": "Quoted and fenced examples alone",
-      "gist": "",
-      "thread": "",
-      "pending": true,
-      "finalLast": "```"
-    },
-    {
-      "n": 4,
-      "promptId": "p4",
-      "finalId": "a4",
-      "prompt": "An empty annotation still counts",
-      "gist": "",
-      "thread": "",
-      "pending": false
-    },
-    {
-      "n": 5,
-      "promptId": "p5",
-      "finalId": "a5",
-      "prompt": "First present empty fields win",
-      "gist": "",
-      "thread": "",
-      "pending": false,
-      "finalLast": "Visible final line"
-    }
-  ],
-  "items": [],
-  "compactions": [],
-  "titles": []
+    "titles": [],
+    "v": 1
 }

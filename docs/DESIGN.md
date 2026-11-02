@@ -25,8 +25,8 @@ flowchart LR
   S[skill + CLI] <--> E
 ```
 
-- The **engine** owns all the logic and all the content. It reads transcripts
-  itself and never needs aghist.
+- **Engine: Rust only.** It owns replay and content, reads transcripts itself,
+  and never needs aghist. The Claude plugin handles presentation and UI state.
 - **Frontends** handle layout only. Each harness gets a thin one; the Claude
   pane is the default for most users.
 - Integration levels, from least to most effort:
@@ -204,52 +204,6 @@ empty amendments exit 2 without writing.
 - **Pi extension:** a status widget at minimum, and an overlay panel if
   `ctx.ui.custom({ overlay: true })` holds up.
 
-## Stages
-
-Each stage is a tracer: it runs end to end before the next starts.
-
-```mermaid
-flowchart LR
-  S0[0 fixtures] --> S1[1 Rust show --json] --> S2[2 exchange · brief · amend · watch]
-  S2 --> S3[3 Claude pane on watch<br/>shadow, then switch, drop jq]
-  S3 --> S4[4 skill · init · brief hook]
-  S4 --> S5[5 board] --> S6[6 Pi] --> S7[7 publish]
-```
-
-0. **Fixtures.** Language-neutral fixtures (`fixtures/<case>/transcript.jsonl`,
-   an optional `log.jsonl`, and `expected.json`). The TS engine runs them.
-   Every dogfood tweak to replay starts as a new fixture.
-1. **Rust core** passes the same fixtures.
-2. **The rest of the CLI:** `exchange`, `brief`, `amend` and `watch`.
-3. **The Claude pane** runs on `watch`. At first it runs both engines and shows
-   a toast when they disagree; then it switches over, and the TS replay and jq
-   go.
-4. **Skill and capture:** the skill, `init`, and the brief hook. This is the
-   extensionless setup.
-5. **The board.**
-6. **The Pi frontend**, plus a Pi transcript reader.
-7. **Publish:**
-   - rename the repo;
-   - MIT/Apache licence;
-   - CI on macOS, Linux and Windows, plus release binaries;
-   - README with a demo;
-   - audit the history first.
-
-## First version (dogfood cut)
-
-Only what relieves the current pain: context from before a compaction, and the
-brief. Everything else above is the target, not yet built.
-
-| Built now | Deferred |
-| --- | --- |
-| fixtures generated from the TS engine; Rust passes them; parity script over real sessions | `watch`, notify, byte offsets, snapshot cache |
-| `show [--json]`, `exchange`, `brief`, append-only `amend`, taking a transcript path only | session-id lookup, log header, `init` |
-| the pane runs `show --json` each turn instead of jq + the TS replay, and falls back to the old path if the binary fails | shadow toasts (fixtures plus parity do that job) |
-| a click on an exchange gone from the transcript shows `exchange` text inline | the board, Pi, the skill (the mod's `ledger` tool gains an `exchange` action meanwhile) |
-| change receipts and automatic post-compaction brief through a settings command hook; `brief` also available for manual pulls | Windows CI, publishing |
-
-The log stays at today's `<state>/ledger/<sid>.jsonl`, with no header.
-
 ## Trust: laziness and noise
 
 - **Make lazy moves visible instead of policing them.** Every change to an item
@@ -277,7 +231,6 @@ The log stays at today's `<state>/ledger/<sid>.jsonl`, with no header.
   rule. `show` and `brief` list the existing tags, and the board merges them
   by name across sessions into swimlanes. AI does the grouping and manual
   edits stay possible; regrouping with an axis prompt is the power tool.
-  Tested by dogfooding after stage 3.
 - **Model calls** (backfill, regrouping) go through a configured command
   (`claude -p --model haiku`), so the engine never holds credentials. aghist
   can show them as their own agent type.

@@ -19,7 +19,9 @@ profile reconciler in `~/util/pi/claude/ensure-profile.sh` manages those links.
 
 ## Standalone CLI
 
-Build/install the Rust replay engine (no jq needed at runtime):
+Install the Rust replay engine and keep Cargo's bin directory (usually
+`~/.cargo/bin`) on `PATH`; the Claude plugin discovers `agent-ledger` there.
+Set `AGENT_LEDGER_BIN` to override the command when it is installed elsewhere.
 
 ```sh
 make install
@@ -100,11 +102,7 @@ Filesystem acknowledgment and stdout cannot be one atomic transaction.
 Receipts describe recorded state, not instructions; fix mismatches in the next
 trailer. `show --json` includes rejected-event `anomalies` when present.
 
-## First version
-
-`make install` installs `agent-ledger` into Cargo's bin directory; keep that
-on PATH (normally `~/.cargo/bin`). Set `AGENT_LEDGER_BIN` to a binary path to
-override the default `agent-ledger` command.
+## Claude plugin
 
 The Claude mod loads the pane and band with `show --json`. Clicking an exchange
 toggles its full Markdown inline; `jump` scrolls to its transcript response when
@@ -116,7 +114,11 @@ tool also accepts `action: "exchange", n: 1`. Mermaid fences render inline when
 diagrams cache in `<cache>/agent-ledger/diagrams/`, where `<cache>` is
 `$XDG_CACHE_HOME`, otherwise `~/.cache` (`%LOCALAPPDATA%` on Windows).
 With the settings hook installed, `brief` restores ledger context after compaction. The band quietly
-counts items completed or dropped this turn.
+counts working, completed, or dropped item transitions this turn. Open rows use
+`○` agent, `◐` working, and `↩` waiting on you. Expand an open item to archive
+it with `✓ done` or `✗ drop`; these append user-attributed Rust amendments.
+The `ledger` tool's `show` and `amend` actions also use the CLI (amends are
+attributed to the agent).
 On terminal, GFM tables in inline exchanges are laid out to the pane width and
 Mermaid uses PNG images. Desktop and other non-terminal surfaces keep tables in
 native Markdown, use SVG diagrams, and leave row labels unclipped. SVG markup
@@ -124,20 +126,24 @@ above the surface's 131,072-character limit falls back to its code fence, as do
 render/read failures. `agent-ledger diagram --format svg|png` reads Mermaid from
 stdin and prints JSON with `path`, `width`, and `height`; PNG remains the default.
 
-If the binary is missing, fails, or returns an invalid snapshot, the mod falls
-back to its existing jq + TypeScript engine and labels the band `legacy engine`.
-Archived exchange text and the compaction brief require a working binary.
-
-`make fixtures` regenerates synthetic snapshots from the TS engine using jq,
-including the plugin-local test bundle required by Claude's import sandbox.
-To compare local transcripts without copying them:
-
-```sh
-node --experimental-strip-types scripts/parity.mjs path/to/session.jsonl
-```
+If the binary is missing, fails, or returns an invalid snapshot, the pane shows
+`agent-ledger unavailable: <reason> (make install)`; there is no fallback engine.
 
 Run all Rust and plugin checks from this directory with:
 
 ```sh
 make test
+```
+
+Fixture snapshots are Rust goldens. When an intentional Rust replay change
+updates them, regenerate and review the complete diff before accepting it:
+
+```sh
+set -e
+for dir in fixtures/*; do
+  [ -f "$dir/transcript.jsonl" ] || continue
+  cargo run --quiet -- show "$dir/transcript.jsonl" --json --log "$dir/log.jsonl" \
+    | python3 -m json.tool > "$dir/expected.json"
+done
+git diff -- fixtures
 ```

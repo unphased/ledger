@@ -1,55 +1,93 @@
 {
-  "v": 1,
-  "session": {
-    "id": "transcript",
-    "harness": "claude",
-    "transcript": "fixtures/replay-basics/transcript.jsonl"
-  },
-  "exchanges": [
-    {
-      "n": 1,
-      "promptId": "p1",
-      "finalId": "a2",
-      "prompt": "First request",
-      "gist": "",
-      "thread": "",
-      "pending": true,
-      "finalLast": "Final answer"
+    "anomalies": [
+        {
+            "detail": "Answer in #1\u00b71 has no ledger trailer.",
+            "kind": "answer-without-trailer",
+            "n": 1
+        },
+        {
+            "detail": "Answer in #2\u00b71 has no ledger trailer.",
+            "kind": "answer-without-trailer",
+            "n": 2
+        }
+    ],
+    "compactions": [
+        {
+            "n": 1,
+            "postTokens": 14000,
+            "preTokens": 427000,
+            "trigger": "auto"
+        },
+        {
+            "n": 2,
+            "postTokens": 9000,
+            "preTokens": 128000,
+            "trigger": "manual"
+        }
+    ],
+    "exchanges": [
+        {
+            "finalId": "a2",
+            "finalLast": "Final answer",
+            "gist": "",
+            "n": 1,
+            "pending": true,
+            "prompt": "First request",
+            "promptId": "p1",
+            "thread": "",
+            "turns": [
+                {
+                    "finalId": "a2",
+                    "finalLast": "Final answer",
+                    "k": 1,
+                    "startId": "p1",
+                    "trigger": "you"
+                }
+            ]
+        },
+        {
+            "finalId": "a3",
+            "finalLast": "Second final answer",
+            "gist": "",
+            "n": 2,
+            "pending": true,
+            "prompt": "Follow-up",
+            "promptId": "p2",
+            "thread": "",
+            "turns": [
+                {
+                    "finalId": "a3",
+                    "finalLast": "Second final answer",
+                    "k": 1,
+                    "startId": "p2",
+                    "trigger": "you"
+                }
+            ]
+        },
+        {
+            "finalId": null,
+            "gist": "",
+            "n": 3,
+            "pending": true,
+            "prompt": "Still pending",
+            "promptId": "p3",
+            "thread": "",
+            "turns": [
+                {
+                    "finalId": null,
+                    "k": 1,
+                    "startId": "p3",
+                    "trigger": "you"
+                }
+            ]
+        }
+    ],
+    "items": [],
+    "session": {
+        "harness": "claude",
+        "id": "transcript",
+        "transcript": "fixtures/replay-basics/transcript.jsonl"
     },
-    {
-      "n": 2,
-      "promptId": "p2",
-      "finalId": "a3",
-      "prompt": "Follow-up",
-      "gist": "",
-      "thread": "",
-      "pending": true,
-      "finalLast": "Second final answer"
-    },
-    {
-      "n": 3,
-      "promptId": "p3",
-      "finalId": null,
-      "prompt": "Still pending",
-      "gist": "",
-      "thread": "",
-      "pending": true
-    }
-  ],
-  "items": [],
-  "compactions": [
-    {
-      "n": 1,
-      "trigger": "auto",
-      "preTokens": 427000,
-      "postTokens": 14000
-    },
-    {
-      "n": 2,
-      "trigger": "manual",
-      "preTokens": 128000,
-      "postTokens": 9000
-    }
-  ],
-  "titles": []
+    "titles": [],
+    "v": 1
 }

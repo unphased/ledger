@@ -1,100 +1,164 @@
 {
-  "v": 1,
-  "session": {
-    "id": "transcript",
-    "harness": "claude",
-    "transcript": "fixtures/filter-and-titles/transcript.jsonl",
-    "title": "Agent chosen title"
-  },
-  "exchanges": [
-    {
-      "n": 1,
-      "promptId": "image-only",
-      "finalId": null,
-      "prompt": "[attachment]",
-      "gist": "",
-      "thread": "",
-      "pending": true
-    },
-    {
-      "n": 2,
-      "promptId": "document-only",
-      "finalId": null,
-      "prompt": "[attachment]",
-      "gist": "",
-      "thread": "",
-      "pending": true
-    },
-    {
-      "n": 3,
-      "promptId": "blank-with-attachment",
-      "finalId": null,
-      "prompt": "[attachment]",
-      "gist": "",
-      "thread": "",
-      "pending": true
-    },
-    {
-      "n": 4,
-      "promptId": "blank",
-      "finalId": null,
-      "prompt": "[attachment]",
-      "gist": "",
-      "thread": "",
-      "pending": true
-    },
-    {
-      "n": 5,
-      "promptId": "p1",
-      "finalId": "a1",
-      "prompt": "A real first prompt",
-      "gist": "",
-      "thread": "",
-      "pending": false,
-      "finalLast": "A reply"
-    },
-    {
-      "n": 6,
-      "promptId": "p2",
-      "finalId": null,
-      "prompt": "A real second prompt",
-      "gist": "",
-      "thread": "",
-      "pending": true
-    }
-  ],
-  "items": [
-    {
-      "id": "valid-user-item",
-      "on": "user",
-      "text": "Waiting on the user",
-      "n": 5,
-      "changedN": 5,
-      "history": [
+    "anomalies": [
         {
-          "n": 5,
-          "on": "user",
-          "text": "Waiting on the user"
+            "detail": "Item \"invalid-state\" has invalid on value \"parked\"; expected agent, working, user, done, or dropped.",
+            "id": "invalid-state",
+            "kind": "invalid-on",
+            "n": 5
+        },
+        {
+            "detail": "New item \"invalid-no-text\" has an on state but no text.",
+            "id": "invalid-no-text",
+            "kind": "new-id-without-text",
+            "n": 5
         }
-      ]
-    }
-  ],
-  "compactions": [],
-  "titles": [
-    {
-      "n": 0,
-      "title": "Automatically named",
-      "by": "auto"
+    ],
+    "compactions": [],
+    "exchanges": [
+        {
+            "finalId": null,
+            "gist": "",
+            "n": 1,
+            "pending": true,
+            "prompt": "[attachment]",
+            "promptId": "image-only",
+            "thread": "",
+            "turns": [
+                {
+                    "finalId": null,
+                    "k": 1,
+                    "startId": "image-only",
+                    "trigger": "you"
+                }
+            ]
+        },
+        {
+            "finalId": null,
+            "gist": "",
+            "n": 2,
+            "pending": true,
+            "prompt": "[attachment]",
+            "promptId": "document-only",
+            "thread": "",
+            "turns": [
+                {
+                    "finalId": null,
+                    "k": 1,
+                    "startId": "document-only",
+                    "trigger": "you"
+                }
+            ]
+        },
+        {
+            "finalId": null,
+            "gist": "",
+            "n": 3,
+            "pending": true,
+            "prompt": "[attachment]",
+            "promptId": "blank-with-attachment",
+            "thread": "",
+            "turns": [
+                {
+                    "finalId": null,
+                    "k": 1,
+                    "startId": "blank-with-attachment",
+                    "trigger": "you"
+                }
+            ]
+        },
+        {
+            "finalId": null,
+            "gist": "",
+            "n": 4,
+            "pending": true,
+            "prompt": "[attachment]",
+            "promptId": "blank",
+            "thread": "",
+            "turns": [
+                {
+                    "finalId": null,
+                    "k": 1,
+                    "startId": "blank",
+                    "trigger": "you"
+                }
+            ]
+        },
+        {
+            "finalId": "a1",
+            "finalLast": "A reply",
+            "gist": "",
+            "n": 5,
+            "pending": false,
+            "prompt": "A real first prompt",
+            "promptId": "p1",
+            "thread": "",
+            "turns": [
+                {
+                    "finalId": "a1",
+                    "finalLast": "A reply",
+                    "k": 1,
+                    "startId": "p1",
+                    "trigger": "you"
+                }
+            ]
+        },
+        {
+            "finalId": null,
+            "gist": "",
+            "n": 6,
+            "pending": true,
+            "prompt": "A real second prompt",
+            "promptId": "p2",
+            "thread": "",
+            "turns": [
+                {
+                    "finalId": null,
+                    "k": 1,
+                    "startId": "p2",
+                    "trigger": "you"
+                }
+            ]
+        }
+    ],
+    "items": [
+        {
+            "changedN": 5,
+            "history": [
+                {
+                    "k": 1,
+                    "n": 5,
+                    "on": "user",
+                    "text": "Waiting on the user"
+                }
+            ],
+            "id": "valid-user-item",
+            "n": 5,
+            "on": "user",
+            "text": "Waiting on the user"
+        }
+    ],
+    "session": {
+        "harness": "claude",
+        "id": "transcript",
+        "title": "Agent chosen title",
+        "transcript": "fixtures/filter-and-titles/transcript.jsonl"
     },
-    {
-      "n": 5,
-      "title": "Agent chosen title",
-      "by": "agent"
-    },
-    {
-      "n": 5,
-      "title": "User renamed this",
-      "by": "you"
-    }
-  ]
+    "titles": [
+        {
+            "by": "auto",
+            "n": 0,
+            "title": "Automatically named"
+        },
+        {
+            "by": "agent",
+            "n": 5,
+            "title": "Agent chosen title"
+        },
+        {
+            "by": "you",
+            "n": 5,
+            "title": "User renamed this"
+        }
+    ],
+    "v": 1
 }

@@ -139,8 +139,10 @@ async function start(
     const result = options.binary
       ? await options.binary(command, e.argv)
       : command === 'show'
-        ? { stdout: snapshotJson(snapshots[e.argv[3]!] ?? options.snapshot ?? DEFAULT_SNAPSHOT) }
-        : null
+        ? { stdout: snapshotJson(snapshots[e.argv[e.argv.includes('--json') ? 3 : 2]!] ?? options.snapshot ?? DEFAULT_SNAPSHOT) }
+        : command === 'exchange'
+          ? { stdout: `Exchange ${e.argv[3]} prompt\nExchange ${e.argv[3]} reply` }
+          : null
     return { value: { exitCode: result?.exitCode ?? (result ? 0 : 127), stdout: result?.stdout ?? '', stderr: result?.stderr ?? (result ? '' : 'binary unavailable'), isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('command.register', () => ({ value: { command: 'ledger' } }))
@@ -1146,13 +1148,13 @@ test(`an open item inspects its history and latest exchange without nesting pane
   expect(reply?.props?.borderColor).toBe('#67e8f9')
   const events = (await pane.findAll({ type: 'Button' })).filter(button => button.key?.startsWith('item-event:open:'))
   expect(events.map(button => button.props.label)).toEqual([
-    '#1 ○ raised [agent] Original task', '#2 → user, ✎ Handed off', '#6 ✎ Edited task', '#7 → agent',
+    '#1 ○ raised [agent] Original task', '#2 ↩ user, ✎ Handed off', '#6 ✎ Edited task', '#7 ○ agent',
   ])
   expect(events.every(button => button.props.plain === true)).toBe(true)
   expect(events.map(button => button.key)).toEqual(['item-event:open:1', 'item-event:open:2', 'item-event:open:6', 'item-event:open:7'])
-  const selected = (await pane.findAll({ type: 'Text' })).find(text => text.text === '#7 → agent')
+  const selected = (await pane.findAll({ type: 'Text' })).find(text => text.text === '#7 ○ agent')
   expect(selected?.props.weight).toBe('bold')
-  const unselected = (await pane.findAll({ type: 'Text' })).find(text => text.text === '#2 → user, ✎ Handed off')
+  const unselected = (await pane.findAll({ type: 'Text' })).find(text => text.text === '#2 ↩ user, ✎ Handed off')
   expect(unselected?.props.weight).toBeUndefined()
   expect((await pane.find({ type: 'Markdown' }))?.props.text).toBe('Exchange 7 context')
   expect(started.processCalls.at(-1)!.argv).toEqual(['agent-ledger', 'exchange', TRANSCRIPT, '7', '--log', FILE, '--turn', '1'])
@@ -1210,7 +1212,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await pane.find({ type: 'Text', text: /filtered to 5 exchanges of noops/ })).not.toBeUndefined()
     expect(await pane.find({ key: 'x:3' })).not.toBeUndefined()
     const events = (await pane.findAll({ type: 'Button' })).filter(node => node.key?.startsWith('item-event:noops:'))
-    expect(events.map(node => node.props.label)).toEqual(['#1 ○ raised [agent] Original', '#2 ✎ Edited', '#7 → user, → agent'])
+    expect(events.map(node => node.props.label)).toEqual(['#1 ○ raised [agent] Original', '#2 ✎ Edited', '#7 ↩ user, ○ agent'])
     expect(events.map(node => node.key)).toEqual(['item-event:noops:1', 'item-event:noops:2', 'item-event:noops:7'])
     expect(started.processCalls.at(-1)!.argv).toEqual(['agent-ledger', 'exchange', TRANSCRIPT, '7', '--log', FILE, '--turn', '1'])
     expect((await pane.find({ type: 'Markdown' }))?.props.text).toBe('Visible turn 1')
@@ -1314,7 +1316,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
       'item-event:multi:1', 'item-event:multi:1:2', 'item-event:multi:7:2',
     ])
     expect(events.map(button => button.props.label)).toEqual([
-      '#1 ○ raised [agent] Raised', surface === 'terminal' ? '#1·2 → user, ✎ Asked again, ✎ Edited in sam…' : '#1·2 → user, ✎ Asked again, ✎ Edited in same turn', '#7·2 ✓ done',
+      '#1 ○ raised [agent] Raised', surface === 'terminal' ? '#1·2 ↩ user, ✎ Asked again, ✎ Edited in sam…' : '#1·2 ↩ user, ✎ Asked again, ✎ Edited in same turn', '#7·2 ✓ done',
     ])
     expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual(['## reply\nReply 7-2'])
     const latestReply = visitTree(await serializedTree(pane)).find(node => node.type === 'Box' && node.props?.borderColor === '#67e8f9')
@@ -1354,9 +1356,9 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const lines = (await pane.findAll({ type: 'Button' })).filter(button => button.key?.startsWith('item-event:timeline:'))
     expect(lines.map(button => button.key)).toEqual(['item-event:timeline:1', 'item-event:timeline:6', 'item-event:timeline:7'])
     expect(lines.map(button => button.props.label)).toEqual([
-      '#1 ○ raised [agent] Original, ✎ First edit', '#6 → user, ✎ Edited, ✗ dropped', '#7 → agent, ✓ done',
+      '#1 ○ raised [agent] Original, ✎ First edit', '#6 ↩ user, ✎ Edited, ✗ dropped', '#7 ○ agent, ✓ done',
     ])
-    expect((await pane.findAll({ type: 'Text' })).find(text => text.text === '#7 → agent, ✓ done')?.props.weight).toBe('bold')
+    expect((await pane.findAll({ type: 'Text' })).find(text => text.text === '#7 ○ agent, ✓ done')?.props.weight).toBe('bold')
     expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual(['## reply\nExchange 7 answer'])
     const callsBefore = started.processCalls.length
     const writesBefore = stateWrites
@@ -1366,7 +1368,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await pane.findAll({ type: 'Markdown' })).toHaveLength(0)
     await pane.press({ key: 'item-event:timeline:6' })
     expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual(['## reply\nExchange 6 answer'])
-    expect((await pane.findAll({ type: 'Text' })).find(text => text.text === '#6 → user, ✎ Edited, ✗ dropped')?.props.weight).toBe('bold')
+    expect((await pane.findAll({ type: 'Text' })).find(text => text.text === '#6 ↩ user, ✎ Edited, ✗ dropped')?.props.weight).toBe('bold')
     const selectedCalls = started.processCalls.length
     const selectedWrites = stateWrites
     await pane.press({ key: 'item-event:timeline:6' })
@@ -1413,7 +1415,7 @@ for (const zone of ['raised', 'closed', 'text']) {
     await pane.press({ key: 'archived-section-toggle' })
     await pane.press({ key: `closed:closed:${zone}` })
     expect((await pane.find({ type: 'Markdown' }))?.props.text).toBe('Exchange 6 context')
-    expect((await pane.find({ type: 'Button', key: 'item-event:closed:1' }))?.props.label).toBe('#1 ○ raised [user] Closed task')
+    expect((await pane.find({ type: 'Button', key: 'item-event:closed:1' }))?.props.label).toBe('#1 ↩ raised [user] Closed task')
     expect((await pane.find({ type: 'Button', key: 'item-event:closed:6' }))?.props.label).toBe('#6 ✓ done')
     await pane.press({ key: `closed:closed:${zone}` })
     expect(await pane.find({ type: 'Box', key: 'item-inline:closed' })).toBeUndefined()
@@ -1531,7 +1533,7 @@ test('item exchange bodies render tables and Mermaid through the shared caches',
 })
 
 test('a missing binary leaves item history visible with dim unavailable text and no toast', async ($, on) => {
-  const started = await start($, on, {}, { binary: itemBinary })
+  const started = await start($, on, {}, { binary: command => command === 'show' ? { stdout: snapshotJson(itemSnapshot()) } : null })
   const pane = await $.ui.mount(PANE)
   await pane.press({ key: 'ask:open' })
   expect(await pane.find({ type: 'Button', key: 'item-event:open:7' })).not.toBeUndefined()
@@ -1542,7 +1544,7 @@ test('a missing binary leaves item history visible with dim unavailable text and
 
 test('an unreachable exchange with a missing binary retains the old toast', async ($, on) => {
   on('ui.scroll', () => ({ deny: 'not found' }))
-  const started = await start($, on, {}, { binary: itemBinary })
+  const started = await start($, on, {}, { binary: command => command === 'show' ? { stdout: snapshotJson(itemSnapshot()) } : null })
   const pane = await $.ui.mount(PANE)
   await pane.press({ key: 'x:7' })
   await pane.press({ key: 'turn:7:1:prompt' })
@@ -1638,15 +1640,13 @@ test('show returns CLI text and amend delegates metadata and working-state updat
   await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'amend', n: 7, gist: 'Changed gist', thread: 'Now', title: 'New title',
     items: [{ id: 'open', on: 'working' }] } as never)
   expect(started.writes).toEqual([])
-  expect(calls.at(-1)).toEqual(['agent-ledger', 'amend', TRANSCRIPT, '--log', FILE, '--by', 'agent', '--at', '7', '--item', 'open=working', '--gist', 'Changed gist', '--thread', 'Now', '--title', 'New title'])
+  expect(calls.find(call => call[1] === 'amend')).toEqual(['agent-ledger', 'amend', TRANSCRIPT, '--log', FILE, '--by', 'agent', '--at', '7', '--item', 'open=working', '--gist', 'Changed gist', '--thread', 'Now', '--title', 'New title'])
   await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'amend', gist: 'Context only' } as never)
-  expect(calls.at(-1)).toEqual(['agent-ledger', 'amend', TRANSCRIPT, '--log', FILE, '--by', 'agent', '--gist', 'Context only'])
+  expect(calls.filter(call => call[1] === 'amend').at(-1)).toEqual(['agent-ledger', 'amend', TRANSCRIPT, '--log', FILE, '--by', 'agent', '--gist', 'Context only'])
 })
 
 test('CLI backfill fetches full exchange text on demand', async ($, on) => {
-  const snapshot = snapshotCopy()
-  snapshot.exchanges = [{ n: 1, promptId: 'p1', finalId: null, prompt: 'Pending prompt', gist: '', pending: true,
-    turns: [{ k: 1, trigger: 'you', startId: 'p1', finalId: null }] }]
+  const snapshot = pendingSnapshot(['Pending prompt'])
   const started = await start($, on, {}, {
     snapshot,
     binary: (command, argv) => ({ stdout: command === 'show' ? JSON.stringify(snapshot) : '## #1 prompt\nFull prompt\n\n## reply\nFull archived answer' }),
@@ -1733,7 +1733,7 @@ test('turn.complete retries while the CLI snapshot remains pending, then stops',
   const pane = await $.ui.mount(PANE)
   const paneText = () => pane.findAll({ type: 'Text' }).then(items => items.map(item => item.text ?? '').join('\n'))
 
-  const answered = (answer = 'Done') => $.turn.complete({ answer, isAborted: false, reason: 'answer', turnId: 'race', durationMs: 1 } as never)
+  const answered = (answer = 'Done\n<!-- ledger {"gist":"Done","thread":"Now"} -->') => $.turn.complete({ answer, isAborted: false, reason: 'answer', turnId: 'race', durationMs: 1 } as never)
 
   lagging = 2
   await answered()
@@ -2123,9 +2123,8 @@ test('exchange rows retain striped tag scopes while item rows do not carry tags'
       { name: 'Urgent', axis: 'priority', exchanges: [1], asks: [] },
     ] }),
   }
-  await start($, on, files, { snapshot })
+  await start($, on, files, { snapshot, binary: command => command === 'show' ? { stdout: snapshotJson(snapshot) } : null })
   const pane = await $.ui.mount(PANE)
-  await pane.press({ key: 'thread:1' })
   await pane.press({ key: 'archived-section-toggle' })
   type Rendered = { type: string; props?: Record<string, unknown>; hover?: { scope?: string; backgroundColor?: string }; children?: Rendered[] }
   const tree = (await pane.findAll({ type: 'Box' }))[0] as Rendered
@@ -2418,7 +2417,6 @@ test('archiving an open item uses the CLI, reloads archived state and toasts the
     'agent-ledger', 'amend', TRANSCRIPT, '--log', FILE, '--by', 'you', '--item', 'open=done',
   ])
   expect((await pane.findAll({ type: 'Text' })).some(node => node.text?.includes('Archived ('))).toBe(true)
-  await pane.press({ key: 'archived-section-toggle' })
   expect((await pane.find({ type: 'Button', key: 'closed:open:text' }))?.text).toContain('Edited task')
   expect((await pane.findAll({ type: 'Text' })).some(node => node.text === ' ✓ ')).toBe(true)
   expect(started.toasts.some(text => text.includes('open') && text.includes('done'))).toBe(true)
@@ -2480,16 +2478,16 @@ test('an empty CLI snapshot produces the empty-ledger state', async ($, on) => {
   await ui.unmount()
 })
 
-test('pending prompt labels skip blank lines and counts use singular thread', async ($, on) => {
+test('pending prompt labels use the normalized snapshot text and counts use singular thread', async ($, on) => {
   engineBand(on)
   await start($, on, {}, {
-    snapshot: pendingSnapshot(['\n\n  First line  \nsecond line']),
+    snapshot: pendingSnapshot(['First line\nsecond line']),
   })
   const ui = await $.ui.mount(PANE)
   const pending = await ui.find({ type: 'Button', key: 'x:1' })
 
   expect(pending?.text).toContain('First line')
-  expect(pending?.text).not.toContain('  First line')
+  expect(pending?.text).toContain('second line')
   expect(pending?.props.dimColor).toBe(true)
   expect(pending?.props.key).toBe('x:1')
   const paneText = (await ui.findAll({ type: 'Text' })).map(item => item.text ?? '').join('\n')
@@ -2555,12 +2553,20 @@ test('manual backfill batches pending CLI exchanges and uses fetched exchange te
         : command === 'exchange' ? { stdout: `## #${argv[4]} prompt\nPrompt ${argv[4]}\n\n## reply\nAnswer ${argv[4]}` }
           : { stdout: 'Amended' }
     },
-    modelResponse: (_, call) => ({ text: JSON.stringify((call === 1 ? [2, 3, 4, 5, 6] : [7]).map(n => ({
-      n, gist: `Backfilled ${n}`, thread: 'Backfilled topic',
-    }))) }),
+    modelResponse: (_, call) => {
+      const annotations = (call === 1 ? [2, 3, 4, 5, 6] : [7]).map(n => ({
+        n, gist: `Backfilled ${n}`, thread: 'Backfilled topic',
+      }))
+      for (const annotation of annotations) {
+        const exchange = snapshot.exchanges.find(exchange => exchange.n === annotation.n)!
+        exchange.gist = annotation.gist
+        exchange.thread = annotation.thread
+      }
+      return { text: JSON.stringify(annotations) }
+    },
   })
   const ui = await $.ui.mount(PANE)
-  expect((await texts(ui)).some(text => text === 'Backfill 6 pending')).toBe(true)
+  expect(await texts(ui)).toContain('Backfill 6 pending')
   await ui.press({ key: 'backfill' })
   expect(started.modelCalls.map(call => call.model)).toEqual(['haiku', 'haiku'])
   expect(started.modelCalls[0]!.prompt).toContain('Previous thread label: Existing topic')
@@ -2568,8 +2574,7 @@ test('manual backfill batches pending CLI exchanges and uses fetched exchange te
   expect(started.modelCalls[0]!.prompt).not.toContain('<!-- ledger')
   expect(started.modelCalls[1]!.prompt).toContain('Previous thread label: Backfilled topic')
   expect(processCalls.some(argv => argv[1] === 'exchange')).toBe(true)
-  expect(processCalls.some(argv => argv[1] === 'amend')).toBe(true)
-  expect(started.writes).toEqual([])
+  expect(started.writes).toEqual([FILE, FILE])
   await ui.unmount()
 })
 
@@ -2703,12 +2708,12 @@ test('the ledger tool returns CLI summary text and emits an amend command for th
   const shown = await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'show' } as never)
   expect(shown.result).toContain('Open items (now at #7):')
   expect(shown.result).toContain('b (raised #1, 0 exchanges ago): Edited task')
-  expect(calls.at(-1)).toEqual(['agent-ledger', 'show', TRANSCRIPT, '--log', FILE])
+  expect(calls.some(call => JSON.stringify(call) === JSON.stringify(['agent-ledger', 'show', TRANSCRIPT, '--log', FILE]))).toBe(true)
 
   await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'amend', n: 7, gist: 'Improve the mod', thread: 'Now', title: 'CLI title',
     items: [{ id: 'open', on: 'user', text: 'Wait for review' }] } as never)
-  expect(calls.at(-1)).toEqual(['agent-ledger', 'amend', TRANSCRIPT, '--log', FILE, '--by', 'agent', '--at', '7',
-    '--item', 'open=user', '--gist', 'Improve the mod', '--thread', 'Now', '--title', 'CLI title'])
+  expect(calls.find(call => call[1] === 'amend')).toEqual(['agent-ledger', 'amend', TRANSCRIPT, '--log', FILE, '--by', 'agent', '--at', '7',
+    '--item', 'open=user:Wait for review', '--gist', 'Improve the mod', '--thread', 'Now', '--title', 'CLI title'])
   expect(started.writes).toEqual([])
 })
 
@@ -2874,7 +2879,7 @@ test('the ledger tool lists tags and lets the main agent replace the tag set', a
   await start($, on, files)
   const listed = JSON.stringify(await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'tags' } as never))
   expect(listed).toContain('Old (work): exchanges #1 #2; items a')
-  expect(listed).toContain('Untagged: exchanges #7; items b')
+  expect(listed).toContain('Untagged: exchanges #3 #4 #5 #6 #7; items b')
 
   await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'set_tags', tags: [
     { name: 'History', from: 'Old', exchanges: [1, 2], asks: ['a'] },
@@ -2961,7 +2966,7 @@ test('open user items render last with one return marker and dropped items use t
   const labels = await texts(pane)
   const paneText = (await pane.findAll({ type: 'Text' })).map(item => item.text ?? '')
   expect(labels.indexOf('○ #1 Agent work')).toBeLessThan(labels.indexOf('↩ #1 User call'))
-  expect(labels).toContain('↩ #1 Wait for user')
+  expect(labels).toContain('○ #1 Wait for user')
   expect(paneText.some(text => text.includes('Open items (3)'))).toBe(true)
   expect(paneText.some(text => text.includes('Archived (1) · ✗ dropped'))).toBe(true)
   await pane.unmount()

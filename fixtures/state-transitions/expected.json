@@ -1,163 +1,245 @@
 {
-  "v": 1,
-  "session": {
-    "id": "transcript",
-    "harness": "claude",
-    "transcript": "fixtures/state-transitions/transcript.jsonl"
-  },
-  "exchanges": [
-    {
-      "n": 1,
-      "promptId": "p1",
-      "finalId": "a1",
-      "prompt": "Begin work",
-      "gist": "",
-      "thread": "",
-      "pending": false
-    },
-    {
-      "n": 2,
-      "promptId": "p2",
-      "finalId": "a2",
-      "prompt": "Wait and clarify",
-      "gist": "",
-      "thread": "",
-      "pending": false
-    },
-    {
-      "n": 3,
-      "promptId": "p3",
-      "finalId": "a3",
-      "prompt": "Complete and reopen",
-      "gist": "",
-      "thread": "",
-      "pending": false
-    },
-    {
-      "n": 4,
-      "promptId": "p4",
-      "finalId": "a4",
-      "prompt": "Reopen alpha",
-      "gist": "",
-      "thread": "",
-      "pending": false
-    },
-    {
-      "n": 5,
-      "promptId": "p5",
-      "finalId": "a5",
-      "prompt": "Close alpha again",
-      "gist": "",
-      "thread": "",
-      "pending": false
-    },
-    {
-      "n": 6,
-      "promptId": "p6",
-      "finalId": "a6",
-      "prompt": "Reopen for another try",
-      "gist": "",
-      "thread": "",
-      "pending": false
-    },
-    {
-      "n": 7,
-      "promptId": "p7",
-      "finalId": "a7",
-      "prompt": "Finish alpha",
-      "gist": "",
-      "thread": "",
-      "pending": false
-    }
-  ],
-  "items": [
-    {
-      "id": "alpha",
-      "on": "done",
-      "text": "Waiting on final choice",
-      "n": 1,
-      "changedN": 7,
-      "history": [
+    "anomalies": [
         {
-          "n": 1,
-          "on": "agent",
-          "text": "Build alpha"
+            "detail": "Item \"ignored-invalid-state\" has invalid on value \"parked\"; expected agent, working, user, done, or dropped.",
+            "id": "ignored-invalid-state",
+            "kind": "invalid-on",
+            "n": 2
         },
         {
-          "n": 2,
-          "on": "user",
-          "text": "Waiting for alpha choice"
-        },
-        {
-          "n": 3,
-          "on": "done",
-          "text": "Alpha initially complete"
-        },
-        {
-          "n": 4,
-          "on": "agent",
-          "text": "Alpha reopened"
-        },
-        {
-          "n": 5,
-          "on": "dropped",
-          "text": "Alpha declined"
-        },
-        {
-          "n": 6,
-          "on": "user",
-          "text": "Waiting on final choice"
-        },
-        {
-          "n": 7,
-          "on": "done"
+            "detail": "New item \"ignored-new\" has an on state but no text.",
+            "id": "ignored-new",
+            "kind": "new-id-without-text",
+            "n": 2
         }
-      ]
-    },
-    {
-      "id": "beta",
-      "on": "done",
-      "text": "Beta confirmed",
-      "n": 1,
-      "changedN": 2,
-      "history": [
+    ],
+    "compactions": [],
+    "exchanges": [
         {
-          "n": 1,
-          "on": "user",
-          "text": "Ask about beta"
+            "finalId": "a1",
+            "gist": "",
+            "n": 1,
+            "pending": false,
+            "prompt": "Begin work",
+            "promptId": "p1",
+            "thread": "",
+            "turns": [
+                {
+                    "finalId": "a1",
+                    "k": 1,
+                    "startId": "p1",
+                    "trigger": "you"
+                }
+            ]
         },
         {
-          "n": 2,
-          "on": "done",
-          "text": "Beta confirmed"
+            "finalId": "a2",
+            "gist": "",
+            "n": 2,
+            "pending": false,
+            "prompt": "Wait and clarify",
+            "promptId": "p2",
+            "thread": "",
+            "turns": [
+                {
+                    "finalId": "a2",
+                    "k": 1,
+                    "startId": "p2",
+                    "trigger": "you"
+                }
+            ]
+        },
+        {
+            "finalId": "a3",
+            "gist": "",
+            "n": 3,
+            "pending": false,
+            "prompt": "Complete and reopen",
+            "promptId": "p3",
+            "thread": "",
+            "turns": [
+                {
+                    "finalId": "a3",
+                    "k": 1,
+                    "startId": "p3",
+                    "trigger": "you"
+                }
+            ]
+        },
+        {
+            "finalId": "a4",
+            "gist": "",
+            "n": 4,
+            "pending": false,
+            "prompt": "Reopen alpha",
+            "promptId": "p4",
+            "thread": "",
+            "turns": [
+                {
+                    "finalId": "a4",
+                    "k": 1,
+                    "startId": "p4",
+                    "trigger": "you"
+                }
+            ]
+        },
+        {
+            "finalId": "a5",
+            "gist": "",
+            "n": 5,
+            "pending": false,
+            "prompt": "Close alpha again",
+            "promptId": "p5",
+            "thread": "",
+            "turns": [
+                {
+                    "finalId": "a5",
+                    "k": 1,
+                    "startId": "p5",
+                    "trigger": "you"
+                }
+            ]
+        },
+        {
+            "finalId": "a6",
+            "gist": "",
+            "n": 6,
+            "pending": false,
+            "prompt": "Reopen for another try",
+            "promptId": "p6",
+            "thread": "",
+            "turns": [
+                {
+                    "finalId": "a6",
+                    "k": 1,
+                    "startId": "p6",
+                    "trigger": "you"
+                }
+            ]
+        },
+        {
+            "finalId": "a7",
+            "gist": "",
+            "n": 7,
+            "pending": false,
+            "prompt": "Finish alpha",
+            "promptId": "p7",
+            "thread": "",
+            "turns": [
+                {
+                    "finalId": "a7",
+                    "k": 1,
+                    "startId": "p7",
+                    "trigger": "you"
+                }
+            ]
         }
-      ]
-    },
-    {
-      "id": "gamma",
-      "on": "dropped",
-      "text": "Gamma declined",
-      "n": 1,
-      "changedN": 4,
-      "history": [
+    ],
+    "items": [
         {
-          "n": 1,
-          "on": "agent",
-          "text": "Check gamma"
+            "changedN": 7,
+            "history": [
+                {
+                    "k": 1,
+                    "n": 1,
+                    "on": "agent",
+                    "text": "Build alpha"
+                },
+                {
+                    "k": 1,
+                    "n": 2,
+                    "on": "user",
+                    "text": "Waiting for alpha choice"
+                },
+                {
+                    "k": 1,
+                    "n": 3,
+                    "on": "done",
+                    "text": "Alpha initially complete"
+                },
+                {
+                    "k": 1,
+                    "n": 4,
+                    "on": "agent",
+                    "text": "Alpha reopened"
+                },
+                {
+                    "k": 1,
+                    "n": 5,
+                    "on": "dropped",
+                    "text": "Alpha declined"
+                },
+                {
+                    "k": 1,
+                    "n": 6,
+                    "on": "user",
+                    "text": "Waiting on final choice"
+                },
+                {
+                    "k": 1,
+                    "n": 7,
+                    "on": "done"
+                }
+            ],
+            "id": "alpha",
+            "n": 1,
+            "on": "done",
+            "text": "Waiting on final choice"
         },
         {
-          "n": 3,
-          "on": "agent",
-          "text": "Gamma resumed"
+            "changedN": 2,
+            "history": [
+                {
+                    "k": 1,
+                    "n": 1,
+                    "on": "user",
+                    "text": "Ask about beta"
+                },
+                {
+                    "k": 1,
+                    "n": 2,
+                    "on": "done",
+                    "text": "Beta confirmed"
+                }
+            ],
+            "id": "beta",
+            "n": 1,
+            "on": "done",
+            "text": "Beta confirmed"
         },
         {
-          "n": 4,
-          "on": "dropped",
-          "text": "Gamma declined"
+            "changedN": 4,
+            "history": [
+                {
+                    "k": 1,
+                    "n": 1,
+                    "on": "agent",
+                    "text": "Check gamma"
+                },
+                {
+                    "k": 1,
+                    "n": 3,
+                    "on": "agent",
+                    "text": "Gamma resumed"
+                },
+                {
+                    "k": 1,
+                    "n": 4,
+                    "on": "dropped",
+                    "text": "Gamma declined"
+                }
+            ],
+            "id": "gamma",
+            "n": 1,
+            "on": "dropped",
+            "text": "Gamma declined"
         }
-      ]
-    }
-  ],
-  "compactions": [],
-  "titles": []
+    ],
+    "session": {
+        "harness": "claude",
+        "id": "transcript",
+        "transcript": "fixtures/state-transitions/transcript.jsonl"
+    },
+    "titles": [],
+    "v": 1
 }

@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, TextHoverProps } from 'claude-code'
 
 import type { Annotation, ClosedAsk, Exchange, Item, Ledger, SnapshotItem, Thread, Turn } from '../types'
-import { buildAutoTagPrompt, buildBackfillPrompt, buildTagPrompt, filterLedger, fromSnapshot, toSnapshot, replaceTags, ledgerPath, mergeAutoTags, mergeTags, parseFilteredRows, parseLedger, parseTagDocument, selectUntaggedItems, stripLedgerTrailer, tagColor, tagScope, tagsPath, transcriptPath, TRANSCRIPT_FILTER, validateAutoTagOutput, validateBackfillOutput, validateTagOutput } from './ledger'
+import { buildAutoTagPrompt, buildBackfillPrompt, buildTagPrompt, filterLedger, fromSnapshot, replaceTags, ledgerPath, mergeAutoTags, mergeTags, parseTagDocument, selectUntaggedItems, stripLedgerTrailer, tagColor, tagScope, tagsPath, transcriptPath, validateAutoTagOutput, validateBackfillOutput, validateTagOutput } from './ledger'
 import type { ReviewedItems, SemanticTag, TagInput } from './ledger'
 export { stripLedgerTrailer } from './ledger'
 
@@ -29,7 +29,7 @@ let tagRunning = false
 let tagProgress: string | null = null
 let questionHint = false
 let autoTagEnabled = false
-let legacyReason: string | null = null
+let unavailableReason: string | null = null
 let changeSummary = ''
 type Part = 'prompt' | 'reply'
 type TurnPart = Part | `input:${number}`
@@ -66,7 +66,7 @@ const itemSelections = new Map<string, { n: number; k: number }>()
 let landing: { target: string; origin: string; n: number; k: number } | null = null
 let panePressVersion = 0
 
-// Old snapshots and the jq fallback have just one turn.
+// Older snapshots have just one turn.
 const turnsOf = (exchange: Exchange): Turn[] => exchange.turns ?? [{
   k: 1, trigger: 'you' as const, startId: exchange.promptId, finalId: exchange.finalId,
   ...(exchange.gist ? { gist: exchange.gist } : {}),
@@ -98,8 +98,8 @@ const itemTimeline = (item: SnapshotItem) => {
   const lines: { n: number; k: number; changes: string[] }[] = []
   visibleItemEvents(item.history).forEach((event, index) => {
     const changes = index === 0
-      ? [`○ raised${event.on ? ` [${event.on}]` : ''}${event.text ? ` ${event.text}` : ''}`]
-      : [...(event.on ? [`${CLOSED_STATUS_GLYPHS[event.on] ?? '→'} ${event.on}`] : []),
+      ? [`${event.on ? STATE_GLYPHS[event.on] : '○'} raised${event.on ? ` [${event.on}]` : ''}${event.text ? ` ${event.text}` : ''}`]
+      : [...(event.on ? [`${STATE_GLYPHS[event.on]} ${event.on}`] : []),
         ...(event.text !== undefined ? [`✎ ${event.text}`] : [])]
     const previous = lines.at(-1)
     const k = event.k ?? 1
@@ -126,7 +126,6 @@ const tableCache = new Map<string, TableLine[] | null>()
 const tableRunning = new Set<string>()
 
 type ToolInput = Omit<Annotation, 'items' | 'asks' | 'updates'> & { items?: Item[]; action?: 'show' | 'brief' | 'exchange' | 'amend' | 'tags' | 'set_tags'; n?: number; tags?: TagInput[] }
-type FileLine = Annotation & { v: number; n: number; prompt_id: string; final_id?: string | null }
 
 async function pathsFor($: EngineInterface) {
   const [ledgerDir, xdgStateHome, home, sessionId] = await Promise.all([
@@ -200,21 +199,6 @@ async function exchangeText($: EngineInterface, n: number, k?: number, part?: Pa
     ...(k === undefined ? [] : ['--turn', String(k)]), ...(part ? ['--part', part] : [])])
 }
 
-/** Kept intact as the fallback, and for amend's original per-exchange annotations. */
-async function legacyLedger($: EngineInterface, ledgerFile: string, transcript: string, originalText?: string) {
-  const [text, result] = await Promise.all([
-    originalText ?? readFile($, ledgerFile),
-    $.process.run(['jq', '-c', TRANSCRIPT_FILTER, transcript], { timeoutMs: 30_000 }).catch(() => null),
-  ])
-  if (originalText !== undefined && (!result || result.exitCode !== 0 || result.isStdoutTruncated)) {
-    throw new Error('Cannot safely replay the original annotations with jq.')
-  }
-  const rows = parseFilteredRows(result?.stdout ?? '')
-  const parsed = parseLedger(text, rows)
-  parsed.items = toSnapshot(parsed, rows, '', transcript).items
-  return parsed
-}
-
 /** Regular loads use only the CLI snapshot and the separate tags file. */
 async function load($: EngineInterface) {
   const version = ++loadVersion
@@ -226,11 +210,13 @@ async function load($: EngineInterface) {
     parsed = fromSnapshot(JSON.parse(await runLedger($, ['show', '--json', transcript, '--log', ledgerFile])))
   } catch (error) {
     reason = error instanceof Error ? error.message : String(error)
-    parsed = await legacyLedger($, ledgerFile, transcript)
+    if (version !== loadVersion) return false
+    unavailableReason = reason
+    $.ui.invalidate('ui.render')
+    return false
   }
   if (version !== loadVersion) return false
-  if (reason !== null && reason !== legacyReason) $.ui.log(`ledger · legacy engine: ${reason}`, { to: 'debug' })
-  legacyReason = reason
+  unavailableReason = null
   const exchanges = parsed.threads.flatMap(thread => thread.exchanges)
   const asks = [...parsed.open, ...parsed.closed]
   const tagDocument = parseTagDocument(tagsText, exchanges.map(exchange => exchange.n), asks.map(ask => ask.id))
@@ -280,7 +266,7 @@ async function backfill($: EngineInterface) {
           n: exchange.n,
           prompt: exchange.prompt,
           // A snapshot has no full reply; fetch archived prompt + reply only on demand.
-          finalText: legacyReason === null ? await exchangeText($, exchange.n) : exchange.finalText,
+          finalText: await exchangeText($, exchange.n),
         }))), previousThread),
         effort: 'low',
       })
@@ -834,9 +820,12 @@ async function toggleTurn($: EngineInterface, n: number, k: number, part: TurnPa
   $.ui.invalidate('ui.render')
 }
 
+const STATE_GLYPHS: Record<SnapshotItem['on'], string> = {
+  agent: '○', working: '◐', user: '↩', done: '✓', dropped: '✗',
+}
 const CLOSED_STATUS_GLYPHS: Record<string, string> = {
-  done: '✓',
-  dropped: '✗',
+  done: STATE_GLYPHS.done,
+  dropped: STATE_GLYPHS.dropped,
 }
 
 export function closedAskStatusGlyph(status: string) {
@@ -872,34 +861,6 @@ async function applyLoadedTitle($: EngineInterface) {
   await renameTitle($, title)
 }
 
-function annotationForFile(annotation: Annotation): Annotation {
-  const { items = [], ...rest } = annotation
-  const storedItems = items.filter(item => item.on)
-  const textUpdates = items.flatMap(item => !item.on && typeof item.text === 'string' ? [{ id: item.id, text: item.text }] : [])
-  return {
-    ...rest,
-    ...(storedItems.length > 0 ? { items: storedItems } : {}),
-    ...(textUpdates.length > 0 ? { updates: [...(rest.updates ?? []), ...textUpdates] } : {}),
-  }
-}
-
-function replaceLine(text: string, line: FileLine) {
-  const rows = text.split('\n')
-  if (rows[rows.length - 1] === '') rows.pop()
-  let found = -1
-  for (let i = 0; i < rows.length; i++) {
-    try {
-      const value = JSON.parse(rows[i]!) as { prompt_id?: unknown }
-      if (value.prompt_id === line.prompt_id) found = i
-    } catch {
-      // Preserve foreign and torn lines.
-    }
-  }
-  if (found >= 0) rows[found] = JSON.stringify(line)
-  else rows.push(JSON.stringify(line))
-  return `${rows.join('\n')}\n`
-}
-
 function showTags(tags: readonly SemanticTag[], exchangeNs: readonly number[], askIds: readonly string[]) {
   const taggedNs = new Set(tags.flatMap(tag => tag.exchanges))
   const taggedAsks = new Set(tags.flatMap(tag => tag.asks))
@@ -907,19 +868,6 @@ function showTags(tags: readonly SemanticTag[], exchangeNs: readonly number[], a
     ...tags.map(tag => `- ${tag.name} (${tag.axis}): exchanges ${tag.exchanges.map(n => `#${n}`).join(' ') || '-'}; items ${tag.asks.join(' ') || '-'}`),
     `Untagged: exchanges ${exchangeNs.filter(n => !taggedNs.has(n)).map(n => `#${n}`).join(' ') || '-'}; items ${askIds.filter(id => !taggedAsks.has(id)).join(' ') || '-'}`,
   ].join('\n')
-}
-
-function showLedger(l: Ledger) {
-  const exchanges = l.threads.flatMap(thread => thread.exchanges)
-  const rows = exchanges.map(exchange =>
-    `#${exchange.n} ${exchange.promptId || '(no transcript id)'}${exchange.pending ? ` · pending: ${exchange.promptText ?? ''}` : exchange.gist ? ` · ${exchange.gist}` : ''}${exchange.thread ? ` · ${exchange.thread}` : ''}`,
-  )
-  if (l.title) rows.unshift(`Title: ${l.title}`)
-  // Raised/settled exchange numbers let a review judge each ask's age without re-deriving it.
-  const now = exchanges.length ? exchanges[exchanges.length - 1]!.n : 0
-  if (l.open.length) rows.push(`Open items (now at #${now}):`, ...l.open.map(ask => `- ${ask.on === 'user' ? '↩ ' : ''}${ask.id} (raised #${ask.n}, ${now - ask.n} exchanges ago): ${ask.text}`))
-  if (l.closed.length) rows.push('Closed items:', ...l.closed.map(ask => `- ${ask.id} (raised #${ask.n}, ${ask.status} #${ask.closedN}): ${ask.text}`))
-  return rows.join('\n') || 'No exchanges yet.'
 }
 
 export const register: Register = on => {
@@ -935,7 +883,7 @@ export const register: Register = on => {
     autoTagEnabled = false
     currentLedger = null
     searchVersion++
-    legacyReason = null
+    unavailableReason = null
     changeSummary = ''
     turnText.clear()
     turnRequests.clear()
@@ -960,12 +908,12 @@ export const register: Register = on => {
           type: 'object',
           properties: {
             action: { type: 'string', enum: ['show', 'brief', 'exchange', 'amend', 'tags', 'set_tags'] },
-            n: { type: 'integer', minimum: 1, description: 'Exchange number; required for exchange and amend.' },
+            n: { type: 'integer', minimum: 1, description: 'Exchange number; required for exchange, optional amendment point (latest by default).' },
             gist: { type: 'string' },
             thread: { type: 'string' },
             items: { type: 'array', items: { type: 'object', properties: {
               id: { type: 'string' },
-              on: { type: 'string', enum: ['agent', 'user', 'done', 'dropped'] },
+              on: { type: 'string', enum: ['agent', 'working', 'user', 'done', 'dropped'] },
               text: { type: 'string' },
             }, required: ['id', 'on'] } },
             title: { type: 'string' },
@@ -1012,12 +960,12 @@ export const register: Register = on => {
   on('tool.call', { tool: 'mcp__ledger__ledger' }, async ($, e) => {
     if (e.agentId !== undefined) return { deny: 'The ledger tool is for the main session.' }
     const input = e as unknown as ToolInput
-    if (input.action === 'brief') {
+    if (input.action === 'brief' || input.action === 'show') {
       try {
         const [transcript, path] = await Promise.all([transcriptFile($), pathFor($)])
-        return { result: await runLedger($, ['brief', transcript, '--log', path]) }
+        return { result: await runLedger($, [input.action, transcript, '--log', path]) }
       } catch (error) {
-        return { isError: true, result: `agent-ledger brief failed: ${error instanceof Error ? error.message : String(error)}` }
+        return { isError: true, result: `agent-ledger ${input.action} failed: ${error instanceof Error ? error.message : String(error)}` }
       }
     }
     if (input.action === 'exchange') {
@@ -1028,9 +976,24 @@ export const register: Register = on => {
         return { isError: true, result: `agent-ledger exchange failed: ${error instanceof Error ? error.message : String(error)}` }
       }
     }
+    if (input.action === 'amend') {
+      try {
+        const [transcript, path] = await Promise.all([transcriptFile($), pathFor($)])
+        const args = ['amend', transcript, '--log', path, '--by', 'agent']
+        if (input.n !== undefined) args.push('--at', String(input.n))
+        for (const item of input.items ?? []) args.push('--item', `${item.id}=${item.on}${item.text === undefined ? '' : `:${item.text}`}`)
+        for (const field of ['gist', 'thread', 'title'] as const) {
+          if (input[field] !== undefined) args.push(`--${field}`, input[field]!)
+        }
+        const result = await runLedger($, args)
+        await load($)
+        return { result }
+      } catch (error) {
+        return { isError: true, result: `agent-ledger amend failed: ${error instanceof Error ? error.message : String(error)}` }
+      }
+    }
     await load($)
     const current = currentLedger
-    if (input.action === 'show') return { result: current ? showLedger(current) : 'No exchanges yet.' }
     if ((input.action === 'tags' || input.action === 'set_tags') && current) {
       const exchangeNs = current.threads.flatMap(thread => thread.exchanges).map(exchange => exchange.n)
       const askIds = [...current.open, ...current.closed].map(ask => ask.id)
@@ -1045,38 +1008,7 @@ export const register: Register = on => {
       }
       return { result: showTags(document.tags, exchangeNs, askIds) }
     }
-    if (input.action !== 'amend' || typeof input.n !== 'number' || !current) {
-      return { result: 'Use action show, exchange with n, tags or set_tags, or amend an exchange by n.' }
-    }
-    const exchange = current.threads.flatMap(thread => thread.exchanges).find(item => item.n === input.n)
-    if (!exchange || !exchange.promptId) return { result: `No exchange #${input.n} with a transcript id.` }
-    const path = await pathFor($)
-    // Snapshots omit original annotations (notably title and backfill provenance).
-    // Read once, fail closed, and replay that same text before an explicit write.
-    let text: string
-    let original = current
-    try {
-      text = await readFile($, path, true)
-      if (legacyReason === null) original = await legacyLedger($, path, await transcriptFile($), text)
-    } catch (error) {
-      return { isError: true, result: String(error) }
-    }
-    const originalExchange = original.threads.flatMap(thread => thread.exchanges).find(item => item.promptId === exchange.promptId)
-    if (!originalExchange) return { isError: true, result: 'Cannot find the original exchange; no amendment written.' }
-    const annotation = { ...(originalExchange.annotation ?? {}) }
-    for (const field of ['gist', 'thread', 'items', 'title'] as const) {
-      if (input[field] !== undefined) Object.assign(annotation, { [field]: input[field] })
-    }
-    const line: FileLine = {
-      v: 1,
-      n: exchange.n,
-      prompt_id: exchange.promptId,
-      ...(exchange.finalId ? { final_id: exchange.finalId } : {}),
-      ...annotationForFile(annotation),
-    }
-    await $.fs.write(path, replaceLine(text, line))
-    await load($)
-    return { result: JSON.stringify(line) }
+    return { result: 'Use action show, brief, exchange with n, tags, set_tags, or amend.' }
   })
 
   // Any press in the pane clears pinned tag highlights; hovering never does.
@@ -1126,7 +1058,8 @@ export const register: Register = on => {
       !items.some(item => item.history.some(event => event.n === latest.n && event.on === 'user'))
     const done = items.filter(item => item.history.some(event => event.n === latest?.n && event.on === 'done')).length
     const dropped = items.filter(item => item.history.some(event => event.n === latest?.n && event.on === 'dropped')).length
-    changeSummary = done || dropped ? ` · ${[done ? `✓${done}` : '', dropped ? `✗${dropped}` : ''].filter(Boolean).join(' ')} this turn` : ''
+    const working = items.filter(item => item.history.some(event => event.n === latest?.n && event.on === 'working')).length
+    changeSummary = done || dropped || working ? ` · ${[working ? `◐${working}` : '', done ? `✓${done}` : '', dropped ? `✗${dropped}` : ''].filter(Boolean).join(' ')} this turn` : ''
     await applyLoadedTitle($)
     await runAutoTag($)
     return result
@@ -1172,11 +1105,15 @@ export const register: Register = on => {
     const pins = await read($, pinned)
     // Shown, not merely open: a pane tabbed behind another still reads "open", which brings it forward.
     const paneUp = (await $.ui.panes()).some(pane => pane.id === PANE && pane.isShown)
+    const counts = [
+      ['◐', l.open.filter(item => item.on === 'working').length],
+      ['↩', l.open.filter(item => item.on === 'user').length],
+    ].filter(([, count]) => count).map(([glyph, count]) => `${glyph}${count}`).join(' ')
     const row = (
       <Box>
         <Text dimColor>
-          ledger · {l.count} exchanges · {threadCount} · {l.open.length} open
-          {backfillProgress ? ` · backfilling ${backfillProgress.done}/${backfillProgress.total}` : ''}{tagProgress ? ` · ${tagProgress}` : ''}{questionHint ? ' · untracked question?' : ''}{changeSummary}{legacyReason !== null ? ' · legacy engine' : ''}{' '}
+          ledger · {l.count} exchanges · {threadCount} · {l.open.length} open{counts ? ` · ${counts}` : ''}
+          {backfillProgress ? ` · backfilling ${backfillProgress.done}/${backfillProgress.total}` : ''}{tagProgress ? ` · ${tagProgress}` : ''}{questionHint ? ' · untracked question?' : ''}{changeSummary}{' '}
         </Text>
         <Button
           key="open"
@@ -1229,6 +1166,7 @@ export const register: Register = on => {
     const diagramFormat = terminal ? 'png' : 'svg'
     const Input = 'Input' in elements ? elements.Input : undefined
     const l = currentLedger
+    if (unavailableReason !== null) return <Text dimColor>{`agent-ledger unavailable: ${unavailableReason} (make install)`}</Text>
     if (!l) return <Text dimColor>No ledger yet for this session.</Text>
     // This atom is unshaped: reading it cannot migrate or write state during render.
     const flipped = await read($, toggled)
@@ -1259,7 +1197,8 @@ export const register: Register = on => {
       if (inspectedIds.includes(item.id)) closedLimit = Math.max(closedLimit, Math.ceil((sortedClosed.length - index) / ARCHIVED_PAGE) * ARCHIVED_PAGE)
     }
     const visibleClosed = query ? sortedClosed : sortedClosed.slice(-closedLimit)
-    const sortedOpen = [...v.open].sort((a, b) => Number(a.on === 'user') - Number(b.on === 'user') || a.n - b.n)
+    const openOrder = { agent: 0, working: 1, user: 2 }
+    const sortedOpen = [...v.open].sort((a, b) => openOrder[a.on] - openOrder[b.on] || a.n - b.n)
     const closedCols = {
       raised: Math.max(0, ...l.closed.map(ask => `${ask.n}`.length)),
       closed: Math.max(0, ...l.closed.map(ask => `${ask.closedN}`.length)),
@@ -1271,7 +1210,8 @@ export const register: Register = on => {
       ...statuses.filter(status => !Object.hasOwn(CLOSED_STATUS_GLYPHS, status)),
     ]
     const openLegend = [
-      v.open.some(ask => ask.on === 'agent') ? '○ on agent' : '',
+      v.open.some(ask => ask.on === 'agent') ? '○ agent' : '',
+      v.open.some(ask => ask.on === 'working') ? '◐ working' : '',
       v.open.some(ask => ask.on === 'user') ? '↩ waits on you' : '',
     ].filter(Boolean).join(' ')
     const width = e.props.bodyColumns > 0 ? e.props.bodyColumns : 40
@@ -1486,6 +1426,21 @@ export const register: Register = on => {
       return (
         <Box key={`item-inline:${id}`} flexDirection="column" borderStyle="double" borderDimColor hover={{ backgroundColor: ITEM_BLOCK_HOVER }}>
           {header}
+          {(item.on === 'agent' || item.on === 'working' || item.on === 'user') && <Box flexDirection="row" columnGap={1}>
+            {(['done', 'dropped'] as const).map(state => <Button
+              key={`item-archive-${state === 'done' ? 'done' : 'drop'}:${id}`}
+              label={state === 'done' ? '✓ done' : '✗ drop'}
+              onPress={async () => {
+                try {
+                  const [transcript, path] = await Promise.all([transcriptFile($), pathFor($)])
+                  await runLedger($, ['amend', transcript, '--log', path, '--by', 'you', '--item', `${id}=${state}`])
+                  await load($)
+                  $.ui.toast(`archived ${id} as ${state}`)
+                } catch (error) {
+                  $.ui.toast(error instanceof Error ? error.message : String(error))
+                }
+              }} />)}
+          </Box>}
           {lines.map((line, index) => {
             const label = rowLabel(`#${line.n}${line.k > 1 ? `·${line.k}` : ''} ${line.changes.join(', ')}`.replace(/[\r\n\t]+/g, ' '), Math.max(1, innerWidth - 14))
             const key = `item-event:${id}:${line.n}${line.k > 1 ? `:${line.k}` : ''}`
@@ -1868,7 +1823,7 @@ export const register: Register = on => {
           const key = `ask:${ask.id}`
           const jump = singleJump(ask.id)
           const marked = landingFor(ask.id)
-          const glyph = `${marked ? '➜ ' : ''}${ask.on === 'user' ? '↩ ' : ''}○ `
+          const glyph = `${marked ? '➜ ' : ''}${STATE_GLYPHS[ask.on]} `
           const label = `${jump ? '' : glyph}#${ask.n} ${ask.text}`
           const onPress = () => inspectItem($, ask.id)
           const columns = inspectedIds.includes(ask.id) ? innerWidth : width

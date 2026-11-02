@@ -1,86 +1,125 @@
 {
-  "v": 1,
-  "session": {
-    "id": "transcript",
-    "harness": "claude",
-    "transcript": "fixtures/annotation-precedence/transcript.jsonl",
-    "title": "Current title"
-  },
-  "exchanges": [
-    {
-      "n": 1,
-      "promptId": "p1",
-      "finalId": "a1",
-      "prompt": "First question",
-      "gist": "Latest file annotation",
-      "thread": "",
-      "pending": false,
-      "finalLast": "Trailer answer"
-    },
-    {
-      "n": 2,
-      "promptId": "p2",
-      "finalId": "a2",
-      "prompt": "Backfilled question",
-      "gist": "Live summary",
-      "thread": "Live topic",
-      "pending": false,
-      "finalLast": "Current answer"
-    },
-    {
-      "n": 3,
-      "promptId": "p3",
-      "finalId": "a3",
-      "prompt": "Carry the thread",
-      "gist": "File summary only",
-      "thread": "Live topic",
-      "pending": false,
-      "finalLast": "No annotation here"
-    },
-    {
-      "n": 4,
-      "promptId": "p4",
-      "finalId": null,
-      "prompt": "Remain pending",
-      "gist": "",
-      "thread": "Live topic",
-      "pending": true
-    }
-  ],
-  "items": [
-    {
-      "id": "old",
-      "on": "done",
-      "text": "Earlier ask",
-      "n": 2,
-      "changedN": 2,
-      "history": [
+    "compactions": [],
+    "exchanges": [
         {
-          "n": 2,
-          "on": "agent",
-          "text": "Earlier ask"
+            "finalId": "a1",
+            "finalLast": "Trailer answer",
+            "gist": "Latest file annotation",
+            "n": 1,
+            "pending": false,
+            "prompt": "First question",
+            "promptId": "p1",
+            "thread": "",
+            "turns": [
+                {
+                    "finalId": "a1",
+                    "finalLast": "Trailer answer",
+                    "gist": "trailer loses",
+                    "k": 1,
+                    "startId": "p1",
+                    "trigger": "you"
+                }
+            ]
         },
         {
-          "n": 2,
-          "on": "done"
-        }
-      ]
-    },
-    {
-      "id": "keep",
-      "on": "agent",
-      "text": "Preserve this ask",
-      "n": 2,
-      "changedN": 2,
-      "history": [
+            "finalId": "a2",
+            "finalLast": "Current answer",
+            "gist": "Live summary",
+            "n": 2,
+            "pending": false,
+            "prompt": "Backfilled question",
+            "promptId": "p2",
+            "thread": "Live topic",
+            "turns": [
+                {
+                    "finalId": "a2",
+                    "finalLast": "Current answer",
+                    "gist": "Live summary",
+                    "k": 1,
+                    "startId": "p2",
+                    "trigger": "you"
+                }
+            ]
+        },
         {
-          "n": 2,
-          "on": "agent",
-          "text": "Preserve this ask"
+            "finalId": "a3",
+            "finalLast": "No annotation here",
+            "gist": "File summary only",
+            "n": 3,
+            "pending": false,
+            "prompt": "Carry the thread",
+            "promptId": "p3",
+            "thread": "Live topic",
+            "turns": [
+                {
+                    "finalId": "a3",
+                    "finalLast": "No annotation here",
+                    "k": 1,
+                    "startId": "p3",
+                    "trigger": "you"
+                }
+            ]
+        },
+        {
+            "finalId": null,
+            "gist": "",
+            "n": 4,
+            "pending": true,
+            "prompt": "Remain pending",
+            "promptId": "p4",
+            "thread": "Live topic",
+            "turns": [
+                {
+                    "finalId": null,
+                    "k": 1,
+                    "startId": "p4",
+                    "trigger": "you"
+                }
+            ]
         }
-      ]
-    }
-  ],
-  "compactions": [],
-  "titles": []
+    ],
+    "items": [
+        {
+            "changedN": 2,
+            "history": [
+                {
+                    "n": 2,
+                    "on": "agent",
+                    "text": "Earlier ask"
+                },
+                {
+                    "k": 1,
+                    "n": 2,
+                    "on": "done"
+                }
+            ],
+            "id": "old",
+            "n": 2,
+            "on": "done",
+            "text": "Earlier ask"
+        },
+        {
+            "changedN": 2,
+            "history": [
+                {
+                    "k": 1,
+                    "n": 2,
+                    "on": "agent",
+                    "text": "Preserve this ask"
+                }
+            ],
+            "id": "keep",
+            "n": 2,
+            "on": "agent",
+            "text": "Preserve this ask"
+        }
+    ],
+    "session": {
+        "harness": "claude",
+        "id": "transcript",
+        "title": "Current title",
+        "transcript": "fixtures/annotation-precedence/transcript.jsonl"
+    },
+    "titles": [],
+    "v": 1
 }

@@ -105,7 +105,7 @@ export type Ledger = {
   titles: TitleChange[]
   open: OpenAsk[]
   closed: ClosedAsk[]
-  /** Normalized item history (also available for the legacy engine). */
+  /** Normalized item history from the Rust snapshot. */
   items?: SnapshotItem[]
 }
 

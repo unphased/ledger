@@ -1,126 +1,166 @@
 {
-  "v": 1,
-  "session": {
-    "id": "transcript",
-    "harness": "claude",
-    "transcript": "fixtures/kitchen-sink/transcript.jsonl",
-    "title": "Final plan"
-  },
-  "exchanges": [
-    {
-      "n": 1,
-      "promptId": "p1",
-      "finalId": "a2",
-      "prompt": "Plan the project",
-      "gist": "Plan agreed",
-      "thread": "Build",
-      "pending": false,
-      "finalLast": "Ready?"
-    },
-    {
-      "n": 2,
-      "promptId": "p2",
-      "finalId": "a3",
-      "prompt": "Continue",
-      "gist": "Resume project",
-      "thread": "Build",
-      "pending": false,
-      "finalLast": "Continue now?"
-    },
-    {
-      "n": 3,
-      "promptId": "p3",
-      "finalId": null,
-      "prompt": "[attachment]",
-      "gist": "",
-      "thread": "Build",
-      "pending": true
-    }
-  ],
-  "items": [
-    {
-      "id": "legacy",
-      "on": "agent",
-      "text": "Legacy still pending",
-      "n": 1,
-      "changedN": 2,
-      "history": [
+    "compactions": [
         {
-          "n": 1,
-          "on": "agent",
-          "text": "Legacy follow up"
-        },
-        {
-          "n": 2,
-          "text": "Legacy still pending"
+            "n": 1,
+            "postTokens": 1000,
+            "preTokens": 50000,
+            "trigger": "manual"
         }
-      ]
-    },
-    {
-      "id": "build",
-      "on": "user",
-      "text": "Approve build",
-      "n": 1,
-      "changedN": 2,
-      "history": [
+    ],
+    "exchanges": [
         {
-          "n": 1,
-          "on": "agent",
-          "text": "Build project"
+            "finalId": "a1",
+            "finalLast": "More visible text",
+            "gist": "Plan agreed",
+            "n": 1,
+            "pending": false,
+            "prompt": "Plan the project",
+            "promptId": "p1",
+            "thread": "Build",
+            "turns": [
+                {
+                    "finalId": "a1",
+                    "finalLast": "More visible text",
+                    "gist": "Plan agreed",
+                    "k": 1,
+                    "startId": "p1",
+                    "trigger": "you"
+                },
+                {
+                    "finalId": "a2",
+                    "finalLast": "Ready?",
+                    "gist": "Not the gist",
+                    "k": 2,
+                    "startId": "interrupt",
+                    "trigger": "interrupt"
+                }
+            ]
         },
         {
-          "n": 1,
-          "on": "done"
+            "finalId": "a3",
+            "finalLast": "Continue now?",
+            "gist": "Resume project",
+            "n": 2,
+            "pending": false,
+            "prompt": "Continue",
+            "promptId": "p2",
+            "thread": "Build",
+            "turns": [
+                {
+                    "finalId": "a3",
+                    "finalLast": "Continue now?",
+                    "k": 1,
+                    "startId": "p2",
+                    "trigger": "you"
+                }
+            ]
         },
         {
-          "n": 2,
-          "on": "user",
-          "text": "Approve build"
+            "finalId": null,
+            "gist": "",
+            "n": 3,
+            "pending": true,
+            "prompt": "[attachment]",
+            "promptId": "p3",
+            "thread": "Build",
+            "turns": [
+                {
+                    "finalId": null,
+                    "k": 1,
+                    "startId": "p3",
+                    "trigger": "you"
+                }
+            ]
         }
-      ]
-    },
-    {
-      "id": "choice",
-      "on": "done",
-      "text": "Choose color",
-      "n": 1,
-      "changedN": 2,
-      "history": [
+    ],
+    "items": [
         {
-          "n": 1,
-          "on": "user",
-          "text": "Choose color"
+            "changedN": 2,
+            "history": [
+                {
+                    "n": 1,
+                    "on": "agent",
+                    "text": "Legacy follow up"
+                },
+                {
+                    "n": 2,
+                    "text": "Legacy still pending"
+                }
+            ],
+            "id": "legacy",
+            "n": 1,
+            "on": "agent",
+            "text": "Legacy still pending"
         },
         {
-          "n": 2,
-          "on": "done"
+            "changedN": 2,
+            "history": [
+                {
+                    "k": 1,
+                    "n": 1,
+                    "on": "agent",
+                    "text": "Build project"
+                },
+                {
+                    "k": 2,
+                    "n": 1,
+                    "on": "done"
+                },
+                {
+                    "k": 1,
+                    "n": 2,
+                    "on": "user",
+                    "text": "Approve build"
+                }
+            ],
+            "id": "build",
+            "n": 1,
+            "on": "user",
+            "text": "Approve build"
+        },
+        {
+            "changedN": 2,
+            "history": [
+                {
+                    "k": 1,
+                    "n": 1,
+                    "on": "user",
+                    "text": "Choose color"
+                },
+                {
+                    "k": 1,
+                    "n": 2,
+                    "on": "done"
+                }
+            ],
+            "id": "choice",
+            "n": 1,
+            "on": "done",
+            "text": "Choose color"
         }
-      ]
-    }
-  ],
-  "compactions": [
-    {
-      "n": 1,
-      "trigger": "manual",
-      "preTokens": 50000,
-      "postTokens": 1000
-    }
-  ],
-  "titles": [
-    {
-      "n": 0,
-      "title": "Automatic title",
-      "by": "auto"
+    ],
+    "session": {
+        "harness": "claude",
+        "id": "transcript",
+        "title": "Final plan",
+        "transcript": "fixtures/kitchen-sink/transcript.jsonl"
     },
-    {
-      "n": 1,
-      "title": "Project plan",
-      "by": "you"
-    },
-    {
-      "n": 2,
-      "title": "Manual title",
-      "by": "you"
-    }
-  ]
+    "titles": [
+        {
+            "by": "auto",
+            "n": 0,
+            "title": "Automatic title"
+        },
+        {
+            "by": "you",
+            "n": 1,
+            "title": "Project plan"
+        },
+        {
+            "by": "you",
+            "n": 2,
+            "title": "Manual title"
+        }
+    ],
+    "v": 1
 }

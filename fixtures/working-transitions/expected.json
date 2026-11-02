@@ -1,108 +1,146 @@
 {
-  "v": 1,
-  "session": {
-    "id": "transcript",
-    "harness": "claude",
-    "transcript": "fixtures/working-transitions/transcript.jsonl"
-  },
-  "exchanges": [
-    {
-      "n": 1,
-      "promptId": "p1",
-      "finalId": "a1",
-      "prompt": "Start work",
-      "gist": "",
-      "thread": "",
-      "pending": false,
-      "finalLast": "Started"
-    },
-    {
-      "n": 2,
-      "promptId": "p2",
-      "finalId": "a2",
-      "prompt": "Update",
-      "gist": "",
-      "thread": "",
-      "pending": false,
-      "finalLast": "Updated"
-    },
-    {
-      "n": 3,
-      "promptId": "p3",
-      "finalId": "a3",
-      "prompt": "Resume",
-      "gist": "",
-      "thread": "",
-      "pending": false,
-      "finalLast": "Resumed"
-    }
-  ],
-  "items": [
-    {
-      "id": "task",
-      "on": "working",
-      "text": "Do the work",
-      "n": 1,
-      "changedN": 3,
-      "history": [
+    "compactions": [],
+    "exchanges": [
         {
-          "n": 1,
-          "on": "agent",
-          "text": "Do the work"
+            "finalId": "a1",
+            "finalLast": "Started",
+            "gist": "",
+            "n": 1,
+            "pending": false,
+            "prompt": "Start work",
+            "promptId": "p1",
+            "thread": "",
+            "turns": [
+                {
+                    "finalId": "a1",
+                    "finalLast": "Started",
+                    "k": 1,
+                    "startId": "p1",
+                    "trigger": "you"
+                }
+            ]
         },
         {
-          "n": 1,
-          "on": "working"
+            "finalId": "a2",
+            "finalLast": "Updated",
+            "gist": "",
+            "n": 2,
+            "pending": false,
+            "prompt": "Update",
+            "promptId": "p2",
+            "thread": "",
+            "turns": [
+                {
+                    "finalId": "a2",
+                    "finalLast": "Updated",
+                    "k": 1,
+                    "startId": "p2",
+                    "trigger": "you"
+                }
+            ]
         },
         {
-          "n": 2,
-          "on": "user"
-        },
-        {
-          "n": 3,
-          "on": "working"
+            "finalId": "a3",
+            "finalLast": "Resumed",
+            "gist": "",
+            "n": 3,
+            "pending": false,
+            "prompt": "Resume",
+            "promptId": "p3",
+            "thread": "",
+            "turns": [
+                {
+                    "finalId": "a3",
+                    "finalLast": "Resumed",
+                    "k": 1,
+                    "startId": "p3",
+                    "trigger": "you"
+                }
+            ]
         }
-      ]
-    },
-    {
-      "id": "job",
-      "on": "working",
-      "text": "Background job",
-      "n": 1,
-      "changedN": 3,
-      "history": [
+    ],
+    "items": [
         {
-          "n": 1,
-          "on": "working",
-          "text": "Background job"
+            "changedN": 3,
+            "history": [
+                {
+                    "k": 1,
+                    "n": 1,
+                    "on": "agent",
+                    "text": "Do the work"
+                },
+                {
+                    "k": 1,
+                    "n": 1,
+                    "on": "working"
+                },
+                {
+                    "k": 1,
+                    "n": 2,
+                    "on": "user"
+                },
+                {
+                    "k": 1,
+                    "n": 3,
+                    "on": "working"
+                }
+            ],
+            "id": "task",
+            "n": 1,
+            "on": "working",
+            "text": "Do the work"
         },
         {
-          "n": 2,
-          "on": "agent"
-        },
-        {
-          "n": 2,
-          "on": "working"
-        },
-        {
-          "n": 2,
-          "on": "done"
-        },
-        {
-          "n": 3,
-          "on": "working"
-        },
-        {
-          "n": 3,
-          "on": "dropped"
-        },
-        {
-          "n": 3,
-          "on": "working"
+            "changedN": 3,
+            "history": [
+                {
+                    "k": 1,
+                    "n": 1,
+                    "on": "working",
+                    "text": "Background job"
+                },
+                {
+                    "k": 1,
+                    "n": 2,
+                    "on": "agent"
+                },
+                {
+                    "k": 1,
+                    "n": 2,
+                    "on": "working"
+                },
+                {
+                    "k": 1,
+                    "n": 2,
+                    "on": "done"
+                },
+                {
+                    "k": 1,
+                    "n": 3,
+                    "on": "working"
+                },
+                {
+                    "k": 1,
+                    "n": 3,
+                    "on": "dropped"
+                },
+                {
+                    "k": 1,
+                    "n": 3,
+                    "on": "working"
+                }
+            ],
+            "id": "job",
+            "n": 1,
+            "on": "working",
+            "text": "Background job"
         }
-      ]
-    }
-  ],
-  "compactions": [],
-  "titles": []
+    ],
+    "session": {
+        "harness": "claude",
+        "id": "transcript",
+        "transcript": "fixtures/working-transitions/transcript.jsonl"
+    },
+    "titles": [],
+    "v": 1
 }
