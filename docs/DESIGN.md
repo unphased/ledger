@@ -159,6 +159,21 @@ flowchart LR
    - README with a demo;
    - audit the history first.
 
+## First version (dogfood cut)
+
+Only what relieves the current pain: context from before a compaction, and the
+brief. Everything else above is the target, not yet built.
+
+| Built now | Deferred |
+| --- | --- |
+| fixtures generated from the TS engine; Rust passes them; parity script over real sessions | `watch`, notify, byte offsets, snapshot cache |
+| `show [--json]`, `exchange`, `brief`, taking a transcript path only | session-id lookup, log header, `amend` (the mod's TS amend stays), `init` |
+| the pane runs `show --json` each turn instead of jq + the TS replay, and falls back to the old path if the binary fails | shadow toasts (fixtures plus parity do that job) |
+| a click on an exchange gone from the transcript shows `exchange` text inline | the board, Pi, the skill (the mod's `ledger` tool gains an `exchange` action meanwhile) |
+| `brief` on `SessionStart` compact/resume | Windows CI, publishing |
+
+The log stays at today's `<state>/ledger/<sid>.jsonl`, with no header.
+
 ## Trust: laziness and noise
 
 - **Make lazy moves visible instead of policing them.** Every change to an item
