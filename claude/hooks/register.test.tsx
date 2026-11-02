@@ -221,7 +221,7 @@ const hoverButtons = async (pane: { findAll: (query: { type: string }) => Promis
   type Node = { type: string; props?: { key?: string }; hover?: TextHoverProps; children?: Node[] }
   const root = (await pane.findAll({ type: 'Box' }))[0] as Node
   const visit = (node: Node): Node[] => [node, ...(node.children ?? []).flatMap(visit)]
-  return visit(root).filter(node => node.type === 'Button').map(node => ({ key: node.props?.key, hover: node.hover }))
+  return visit(root).filter(node => node.type === 'Button').map(node => ({ key: node.props?.key, hover: node.hover, children: node.children }))
 }
 const openReply = async (pane: { press: (input: { key: string }) => Promise<unknown> }, n: number, k = 1) => {
   await pane.press({ key: `x:${n}` })
@@ -1685,7 +1685,14 @@ for (const surface of ['terminal', 'desktop'] as const) {
     for (const [key, color] of Object.entries(colors)) {
       const button = buttons.find(button => button.key === key)
       expect(button).not.toBeUndefined()
-      expect(button?.hover?.color).toBe(hoverTint(color))
+      const group = button?.hover?.scope?.startsWith('item:')
+      const tint = group ? button?.children?.[0]?.hover : button?.hover
+      expect(tint?.color).toBe(hoverTint(color))
+      if (group) {
+        expect(button?.hover?.color).toBeUndefined()
+        expect(button?.children?.[0]?.type).toBe('Text')
+        expect(tint?.scope).toBe(`row:${key}`)
+      }
     }
     // Native/control buttons must not acquire row tinting.
     for (const key of ['expand-all', 'collapse-all', 'tag-auto', 'item-close:open', 'item-jump:open']) {
@@ -1694,25 +1701,44 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await pane.unmount()
   })
 
-  test(`tagged row text and buttons share one softened tint across slices on ${surface}`, async ($, on) => {
-    const tags = [0, 1, 2].map(color => ({ name: `Tag${color}`, axis: `axis${color}`, exchanges: [7], asks: [], color }))
-    await start($, on, { [FILE]: LEDGER, [TAG_FILE]: JSON.stringify({ tags }) })
+  test(`group hovers carry only backgrounds and row tint is a direct Text child of its Button on ${surface}`, async ($, on) => {
+    const tags = [0, 1, 2].map(color => ({ name: `Tag${color}`, axis: `axis${color}`, exchanges: [6, 7], asks: [], color }))
+    await start($, on, { [TAG_FILE]: JSON.stringify({ tags }) }, { binary: () => ({ stdout: JSON.stringify(binarySnapshot(ITEM_LEDGER)) }) })
     const pane = await $.ui.mount({ ...PANE, surface, props: { ...PANE.props, bodyColumns: 61 } })
-    type Node = { type: string; props?: { key?: string }; hover?: TextHoverProps; children?: Node[] }
+    await pane.press({ key: 'closed-section-toggle' })
+    type Node = { type: string; props?: { key?: string; color?: string }; hover?: TextHoverProps; children?: Node[] }
     const visit = (node: Node): Node[] => [node, ...(node.children ?? []).flatMap(visit)]
     const tree = (await pane.findAll({ type: 'Box' }))[0] as Node
-    const segments = visit(tree).filter(node => node.props?.key?.startsWith('tag-member:') && node.props.key.endsWith(':exchange:7'))
-    expect(segments).toHaveLength(3)
-    const expected = hoverTint(tagColor(2).fg)
-    for (const [index, segment] of segments.entries()) {
-      expect(segment.hover?.backgroundColor).toBe(tagColor(index).bg)
-      const slices = visit(segment).filter(node => node.type === 'Text')
-      if (surface === 'terminal') expect(slices.length).toBeGreaterThan(0)
-      for (const slice of slices) expect(slice.hover?.color).toBe(expected)
+    const groups = visit(tree).filter(node => /^(tag|item):/.test(node.hover?.scope ?? ''))
+    expect(groups.length).toBeGreaterThan(10)
+    for (const node of groups) {
+      expect(node.hover?.color).toBeUndefined()
+      expect(node.props?.color).toBeUndefined()
+      expect(Object.keys(node.hover ?? {}).every(key => key === 'scope' || key === 'backgroundColor')).toBe(true)
     }
-    const buttons = (await hoverButtons(pane)).filter(button => button.key === 'x:7' || button.key?.startsWith('x:7:segment:'))
-    expect(buttons).toHaveLength(surface === 'terminal' ? 3 : 1)
-    for (const button of buttons) expect(button.hover?.color).toBe(expected)
+    for (const n of [6, 7]) {
+      const segments = visit(tree).filter(node => node.props?.key?.startsWith('tag-member:') && node.props.key.endsWith(`:exchange:${n}`))
+      expect(segments).toHaveLength(3)
+      for (const [index, segment] of segments.entries()) expect(segment.hover?.backgroundColor).toBe(tagColor(index).bg)
+      const buttons = (await hoverButtons(pane)).filter(button => button.key === `x:${n}` || button.key?.startsWith(`x:${n}:segment:`))
+      expect(buttons).toHaveLength(surface === 'terminal' ? 3 : 1)
+      for (const [index, button] of buttons.entries()) {
+        const tagIndex = surface === 'terminal' ? index : 2
+        expect(button.hover).toEqual({ scope: `tag:Tag${tagIndex}`, backgroundColor: tagColor(tagIndex).bg })
+        // Text directly in Button can heat its scope; Text nested in Text only follows.
+        expect(button.children?.[0]?.type).toBe('Text')
+        expect(button.children?.[0]?.hover).toEqual({ scope: `row:${button.key}`, color: hoverTint(tagColor(tagIndex).fg) })
+        for (const child of visit(button.children![0]!)) {
+          if (child.hover?.color) expect(child.hover.scope?.startsWith('row:')).toBe(true)
+        }
+      }
+    }
+    for (const key of ['ask:open', 'closed:closed:raised', 'closed:closed:closed', 'closed:closed:text']) {
+      const button = (await hoverButtons(pane)).find(node => node.key === key)!
+      expect(button.hover).toEqual({ scope: key === 'ask:open' ? 'item:open' : 'item:closed', backgroundColor: '#30263f' })
+      expect(button.children?.[0]?.type).toBe('Text')
+      expect(button.children?.[0]?.hover).toEqual({ scope: `row:${key}`, color: hoverTint('#c4b5fd') })
+    }
     await pane.unmount()
   })
 
@@ -1774,7 +1800,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
         expect(scopes[0]!.props?.key).not.toBeUndefined()
         expect(scopes[0]!.hover!.backgroundColor).toBe('#30263f')
         expect(paths.find(path => path.at(-1)?.props?.key === key)!.at(-1)!.hover)
-          .toEqual({ scope: `item:${id}`, backgroundColor: '#30263f', color: hoverTint('#c4b5fd') })
+          .toEqual({ scope: `item:${id}`, backgroundColor: '#30263f' })
       }
     }
     for (const [n, ids] of [
@@ -1800,10 +1826,14 @@ for (const surface of ['terminal', 'desktop'] as const) {
       for (const [index, button] of buttons.entries()) {
         const tagged = n === 1 || n === 7
         const tagIndex = surface === 'desktop' && n === 7 ? 1 : index
-        const color = hoverTint(tagged ? tagColor(n === 7 ? 1 : 0).fg : '#c0c6dc')
-        expect(button.hover?.color).toBe(color)
-        if (tagged) expect(button.hover).toEqual({ scope: tagIndex === 0 ? 'tag:Build' : 'tag:Urgent', backgroundColor: tagColor(tagIndex).bg, color })
-        else if (ids.length) expect(button.hover).toEqual({ scope: `item:${ids.at(-1)}`, backgroundColor: '#30263f', color })
+        const color = hoverTint(tagged ? tagColor(tagIndex).fg : '#c0c6dc')
+        if (tagged || ids.length) {
+          expect(button.hover?.color).toBeUndefined()
+          expect(button.children?.[0]?.type).toBe('Text')
+          expect(button.children?.[0]?.hover).toEqual({ scope: `row:${button.key}`, color })
+        } else expect(button.hover?.color).toBe(color)
+        if (tagged) expect(button.hover).toEqual({ scope: tagIndex === 0 ? 'tag:Build' : 'tag:Urgent', backgroundColor: tagColor(tagIndex).bg })
+        else if (ids.length) expect(button.hover).toEqual({ scope: `item:${ids.at(-1)}`, backgroundColor: '#30263f' })
         else expect(button.hover?.scope?.startsWith('row:')).toBe(true)
       }
     }
