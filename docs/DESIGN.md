@@ -34,37 +34,37 @@ flowchart LR
   | Level | What the harness needs |
   | --- | --- |
   | Capture only | the instruction in `AGENTS.md` / `CLAUDE.md` (`agent-ledger init`) |
-  | Reminder | a plain prompt hook running `agent-ledger remind` |
+  | Brief | a plain session-start hook running `agent-ledger brief` |
   | Frontend | a mod or extension that spawns `agent-ledger watch` |
 
-## The loop: the ledger is the agent's scratchpad
+## The loop: write by trailer, read on demand
 
-The agent writes items through trailers and reads them back through the
-reminder. Without the read, item state lives only in the agent's context and
-drifts. That shows up as ids forgotten after a compaction, and decisions the
-user made on the board that never reach the agent.
+The agent writes items through trailers. Its context already holds its own
+recent trailers, so between compactions nothing needs injecting. State is lost
+only at a compaction or a resume, so that is when the ledger is handed back.
 
 ```mermaid
 sequenceDiagram
-  participant U as user
   participant H as harness
   participant A as agent
   participant L as agent-ledger
-  U->>H: prompt
-  H->>L: remind
-  L-->>H: open items (ids · on · text)
-  H->>A: prompt + reminder
-  A->>H: reply + trailer
-  H->>L: (transcript append; watch picks it up)
-  U->>L: board: drop / reassign item
+  A->>H: reply + trailer (every turn)
+  Note over H: compaction or resume
+  H->>L: brief
+  L-->>H: title · thread · all open items · last 10 gists
+  H->>A: brief as context, once
+  A->>L: skill: show / exchange n, when needed
 ```
 
-- **The reminder** is injected with each user prompt, and only when items are
-  open. It's one line per item, capped at 12 plus a count for the rest. That
-  costs about 100–200 tokens per turn, and it is the only way board decisions
-  reach the agent.
-- **The skill** handles anything deeper: reading earlier exchanges (including
-  ones before a compaction), amending, and auditing.
+- **The brief** is injected once, through the harness's session-start context
+  after a compaction or a resume. Claude: `SessionStart` with source `compact`
+  or `resume`, `additionalContext`. It works from a mod or from a plain
+  settings hook, so the setup with no extension gets it too.
+- **The skill** handles the rest: `show`, `exchange <n>` (text from before a
+  compaction) and auditing.
+- **Board decisions** (later) are handed to the agent as a one-off delta on the
+  next prompt, and only when the user changed something outside a trailer.
+  Never on a schedule.
 
 ## Skill
 
@@ -87,7 +87,7 @@ header.
 | --- | --- |
 | `show <s> [--json]` | open items and recent exchanges; `--json` gives the snapshot ([JSON.md](JSON.md)) |
 | `exchange <s> <n>` | the full prompt and final reply of exchange n, before compactions too |
-| `remind <s>` | reminder text; empty when nothing is open |
+| `brief <s>` | the state handed over after a compaction or resume: title, thread, all open items, last 10 gists |
 | `amend <s> …` | append item or exchange corrections to the log |
 | `watch <s>` | NDJSON: one full snapshot per change |
 | `init [--agents-md \| --claude-md]` | write the instruction for setups with no extension |
@@ -134,9 +134,9 @@ Each stage is a tracer: it runs end to end before the next starts.
 
 ```mermaid
 flowchart LR
-  S0[0 fixtures] --> S1[1 Rust show --json] --> S2[2 exchange · remind · amend · watch]
+  S0[0 fixtures] --> S1[1 Rust show --json] --> S2[2 exchange · brief · amend · watch]
   S2 --> S3[3 Claude pane on watch<br/>shadow, then switch, drop jq]
-  S3 --> S4[4 skill · init · remind hook]
+  S3 --> S4[4 skill · init · brief hook]
   S4 --> S5[5 board] --> S6[6 Pi] --> S7[7 publish]
 ```
 
@@ -144,11 +144,11 @@ flowchart LR
    an optional `log.jsonl`, and `expected.json`). The TS engine runs them.
    Every dogfood tweak to replay starts as a new fixture.
 1. **Rust core** passes the same fixtures.
-2. **The rest of the CLI:** `exchange`, `remind`, `amend` and `watch`.
+2. **The rest of the CLI:** `exchange`, `brief`, `amend` and `watch`.
 3. **The Claude pane** runs on `watch`. At first it runs both engines and shows
    a toast when they disagree; then it switches over, and the TS replay and jq
    go.
-4. **Skill and capture:** the skill, `init`, and the remind hook. This is the
+4. **Skill and capture:** the skill, `init`, and the brief hook. This is the
    extensionless setup.
 5. **The board.**
 6. **The Pi frontend**, plus a Pi transcript reader.
@@ -171,9 +171,9 @@ flowchart LR
 - **Musings aren't items.** A rhetorical aside or "i dunno" thought gets a gist
   only. It becomes an item when it turns into an ask or a decision. Over-capture
   costs little, since dropping an item is one click.
-- **The reminder is for reference.** Its framing is "open items, for
-  reference", not "do these". Otherwise the agent fixates on old items when
-  the user has moved on.
+- **The brief is for reference.** Its framing is "for reference, not
+  instructions", so the agent doesn't fixate on old items when the user has
+  moved on.
 
 ## Open hypotheses
 
