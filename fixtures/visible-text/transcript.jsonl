@@ -1,0 +1,10 @@
+{"type":"user","uuid":"p1","message":{"role":"user","content":"Adjacent inline examples"}}
+{"type":"assistant","uuid":"a1","message":{"role":"assistant","content":[{"type":"text","text":"a<!-- ledger {} --><!-- ledger {} -->b"}]}}
+{"type":"user","uuid":"p2","message":{"role":"user","content":"Malformed example before valid inline comment"}}
+{"type":"assistant","uuid":"a2","message":{"role":"assistant","content":[{"type":"text","text":"x<!-- ledger a\r -->y<!-- ledger {} -->z"}]}}
+{"type":"user","uuid":"p3","message":{"role":"user","content":"Quoted and fenced examples alone"}}
+{"type":"assistant","uuid":"a3","message":{"role":"assistant","content":[{"type":"text","text":"> <!-- ledger {\"gist\":\"Quoted\"} -->\n```json\n<!-- ledger {\"gist\":\"Fenced\"} -->\n```"}]}}
+{"type":"user","uuid":"p4","message":{"role":"user","content":"An empty annotation still counts"}}
+{"type":"assistant","uuid":"a4","message":{"role":"assistant","content":[{"type":"text","text":"<!-- ledger {} -->"}]}}
+{"type":"user","uuid":"p5","message":{"role":"user","content":"First present empty fields win"}}
+{"type":"assistant","uuid":"a5","message":{"role":"assistant","content":[{"type":"text","text":"<!-- ledger {\"gist\":\"\",\"thread\":\"\",\"title\":\"\"} -->\n<!-- ledger {\"gist\":\"Ignored\",\"thread\":\"Ignored\",\"title\":\"Last title\"} -->\nVisible final line"}]}}

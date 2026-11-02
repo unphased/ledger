@@ -16,7 +16,32 @@ Claude profiles load the plugin by linking its `claude/` directory into
 `<profile>/skills/ledger` and enabling `ledger@skills-dir`. The shared Claude
 profile reconciler in `~/util/pi/claude/ensure-profile.sh` manages those links.
 
-Run all plugin checks from this directory with:
+## Standalone CLI
+
+Build/install the Rust replay engine (no jq needed at runtime):
+
+```sh
+make install
+agent-ledger show path/to/session.jsonl --json
+agent-ledger show path/to/session.jsonl
+agent-ledger exchange path/to/session.jsonl 1
+agent-ledger brief path/to/session.jsonl
+```
+
+All commands accept `--log PATH`; otherwise they use the session-log directory
+above and the transcript's file stem. `exchange` returns full, unclipped text.
+`brief` always prints restored context: title/thread, all open items (user first),
+and the last 10 exchanges. It is for compaction/resume, not per-turn injection.
+The Claude mod still uses its existing TS replay until the frontend switch.
+
+`make fixtures` regenerates synthetic snapshots from the TS engine using jq.
+To compare local transcripts without copying them:
+
+```sh
+node --experimental-strip-types scripts/parity.mjs path/to/session.jsonl
+```
+
+Run all Rust and plugin checks from this directory with:
 
 ```sh
 make test

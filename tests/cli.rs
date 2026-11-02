@@ -13,11 +13,13 @@ struct Session {
 }
 impl Session {
     fn new(rows: Vec<Value>) -> Self {
-        let dir = std::env::temp_dir().join(format!(
-            "agent-ledger-test-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join(format!(
+                "agent-ledger-test-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
         fs::create_dir_all(&dir).unwrap();
         let transcript = dir.join("session.jsonl");
         fs::write(

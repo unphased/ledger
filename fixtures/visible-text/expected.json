@@ -1,0 +1,63 @@
+{
+  "v": 1,
+  "session": {
+    "id": "transcript",
+    "harness": "claude",
+    "transcript": "fixtures/visible-text/transcript.jsonl",
+    "title": "Last title"
+  },
+  "exchanges": [
+    {
+      "n": 1,
+      "promptId": "p1",
+      "finalId": "a1",
+      "prompt": "Adjacent inline examples",
+      "gist": "",
+      "thread": "",
+      "pending": true,
+      "finalLast": "a  b"
+    },
+    {
+      "n": 2,
+      "promptId": "p2",
+      "finalId": "a2",
+      "prompt": "Malformed example before valid inline comment",
+      "gist": "",
+      "thread": "",
+      "pending": true,
+      "finalLast": "x<!-- ledger a\r -->y z"
+    },
+    {
+      "n": 3,
+      "promptId": "p3",
+      "finalId": "a3",
+      "prompt": "Quoted and fenced examples alone",
+      "gist": "",
+      "thread": "",
+      "pending": true,
+      "finalLast": "```"
+    },
+    {
+      "n": 4,
+      "promptId": "p4",
+      "finalId": "a4",
+      "prompt": "An empty annotation still counts",
+      "gist": "",
+      "thread": "",
+      "pending": false
+    },
+    {
+      "n": 5,
+      "promptId": "p5",
+      "finalId": "a5",
+      "prompt": "First present empty fields win",
+      "gist": "",
+      "thread": "",
+      "pending": false,
+      "finalLast": "Visible final line"
+    }
+  ],
+  "items": [],
+  "compactions": [],
+  "titles": []
+}

@@ -1,6 +1,727 @@
+use serde::Serialize;
 use serde_json::{Value, json};
+use std::{collections::HashMap, env, ffi::OsString, path::PathBuf};
+
+#[derive(Clone, Debug, Default, Serialize)]
+struct Event {
+    id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    on: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    text: Option<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct Annotation {
+    gist: Option<String>,
+    thread: Option<String>,
+    title: Option<String>,
+    items: Vec<Event>,
+}
+
+#[derive(Debug)]
+enum Row {
+    Prompt {
+        id: String,
+        text: String,
+        full: String,
+    },
+    Assistant {
+        id: String,
+        text: String,
+        full: String,
+        ledger: Option<String>,
+    },
+    Compact(Value),
+    Title {
+        title: String,
+        custom: bool,
+    },
+}
+
+#[derive(Debug)]
+struct Exchange {
+    n: usize,
+    prompt_id: String,
+    final_id: Option<String>,
+    label: String,
+    prompt: String,
+    reply: String,
+    final_text: String,
+    thread: String,
+    annotation: Annotation,
+    pending: bool,
+}
+
+#[derive(Serialize)]
+struct Change {
+    n: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    on: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    text: Option<String>,
+}
+
+#[derive(Serialize)]
+struct Item {
+    id: String,
+    on: String,
+    text: String,
+    n: usize,
+    #[serde(rename = "changedN")]
+    changed_n: usize,
+    history: Vec<Change>,
+    // The legacy pane resets the raising exchange on reopen; the snapshot keeps
+    // the original raise and complete history instead.
+    #[serde(skip)]
+    raised_n: usize,
+    #[serde(skip)]
+    closed_n: usize,
+}
+
+/// One replay, shared by the snapshot and the three CLI views.
+pub struct Ledger {
+    title: Option<String>,
+    exchanges: Vec<Exchange>,
+    items: Vec<Item>,
+    open: Vec<usize>,
+    closed: Vec<usize>,
+    compactions: Vec<Value>,
+    titles: Vec<Value>,
+}
+
+fn string(value: &Value, key: &str) -> Option<String> {
+    value.get(key).and_then(Value::as_str).map(str::to_owned)
+}
+
+fn array<'a>(value: &'a Value, key: &str) -> &'a [Value] {
+    value
+        .get(key)
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
+}
+
+fn state(text: &str) -> bool {
+    matches!(text, "agent" | "user" | "done" | "dropped")
+}
+
+fn is_open(on: &str) -> bool {
+    matches!(on, "agent" | "user")
+}
+
+fn annotation(value: &Value) -> Annotation {
+    let mut result = Annotation {
+        gist: string(value, "gist"),
+        thread: string(value, "thread"),
+        title: string(value, "title"),
+        items: vec![],
+    };
+    for entry in array(value, "items") {
+        if let (Some(id), Some(on)) = (string(entry, "id"), string(entry, "on"))
+            && state(&on)
+        {
+            result.items.push(Event {
+                id,
+                on: Some(on),
+                text: string(entry, "text"),
+            });
+        }
+    }
+    for entry in array(value, "asks") {
+        if let (Some(id), Some(text)) = (string(entry, "id"), string(entry, "text")) {
+            result.items.push(Event {
+                id,
+                on: Some("agent".into()),
+                text: Some(text),
+            });
+        }
+    }
+    for entry in array(value, "updates") {
+        let Some(id) = string(entry, "id") else {
+            continue;
+        };
+        let status = string(entry, "status");
+        let text = string(entry, "text");
+        if status.is_none() && text.is_none() {
+            continue;
+        }
+        let on = match status.as_deref() {
+            Some("done" | "answered") => Some("done".into()),
+            Some("declined" | "superseded") => Some("dropped".into()),
+            _ => None,
+        };
+        result.items.push(Event { id, on, text });
+    }
+    result
+}
+
+// JavaScript trim differs from Rust's Unicode whitespace for NEL and BOM.
+fn js_space(c: char) -> bool {
+    matches!(c, '\u{0009}'..='\u{000d}' | ' ' | '\u{00a0}' | '\u{1680}' |
+        '\u{2000}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' |
+        '\u{205f}' | '\u{3000}' | '\u{feff}')
+}
+fn trim(text: &str) -> &str {
+    text.trim_matches(js_space)
+}
+fn first_chars(text: &str, n: usize) -> String {
+    text.chars().take(n).collect()
+}
+fn last_chars(text: &str, n: usize) -> String {
+    let start = text
+        .char_indices()
+        .rev()
+        .nth(n.saturating_sub(1))
+        .map(|(i, _)| i)
+        .unwrap_or(0);
+    text[start..].to_owned()
+}
+
+fn truthy(value: &Value) -> bool {
+    // jq's truthiness: only null and false are false.
+    !value.is_null() && value != &Value::Bool(false)
+}
+
+fn candidates(text: &str) -> String {
+    let mut fenced = false;
+    let mut lines = vec![];
+    for line in text.split('\n') {
+        let line = line.trim(); // jq strip_space, before TS receives ledgerText
+        if line.starts_with("```") {
+            fenced = !fenced;
+        } else if !fenced && line.starts_with("<!-- ledger ") && line.ends_with(" -->") {
+            lines.push(line);
+        }
+    }
+    lines.join("\n")
+}
+
+fn rows(transcript: &str) -> Vec<Row> {
+    let mut result = vec![];
+    for raw in transcript.lines() {
+        let Ok(v) = serde_json::from_str::<Value>(raw) else {
+            continue;
+        };
+        let kind = v["type"].as_str().unwrap_or("");
+        if matches!(kind, "custom-title" | "ai-title") {
+            let key = if kind == "custom-title" {
+                "customTitle"
+            } else {
+                "aiTitle"
+            };
+            if let Some(title) = string(&v, key).filter(|s| !s.is_empty()) {
+                result.push(Row::Title {
+                    title,
+                    custom: kind == "custom-title",
+                });
+            }
+            continue;
+        }
+        let Some(id) = string(&v, "uuid") else {
+            continue;
+        };
+        if kind == "system" && v["subtype"] == "compact_boundary" {
+            let meta = &v["compactMetadata"];
+            if matches!(meta["trigger"].as_str(), Some("auto" | "manual"))
+                && meta["preTokens"].is_number()
+                && meta["postTokens"].is_number()
+            {
+                result.push(Row::Compact(json!({"trigger":meta["trigger"],"preTokens":meta["preTokens"],"postTokens":meta["postTokens"]})));
+            }
+            continue;
+        }
+        if truthy(&v["isSidechain"]) {
+            continue;
+        }
+        let message = &v["message"];
+        let content = &message["content"];
+        let blocks = content.as_array().map(Vec::as_slice).unwrap_or(&[]);
+        let texts: Vec<_> = blocks
+            .iter()
+            .filter(|b| b["type"] == "text")
+            .filter_map(|b| b["text"].as_str())
+            .collect();
+        if kind == "user"
+            && message["role"] == "user"
+            && !truthy(&v["isMeta"])
+            && !truthy(&v["isCompactSummary"])
+        {
+            let attachment = blocks
+                .iter()
+                .any(|b| matches!(b["type"].as_str(), Some("image" | "document")));
+            if blocks.iter().any(|b| b["type"] == "tool_result") {
+                continue;
+            }
+            if !content.is_string() && texts.is_empty() && !attachment {
+                continue;
+            }
+            let full = content
+                .as_str()
+                .map(str::to_owned)
+                .unwrap_or_else(|| texts.concat());
+            let full = if full.chars().all(char::is_whitespace) {
+                "[attachment]".to_owned()
+            } else {
+                full
+            };
+            if [
+                "<task-notification>",
+                "<system-reminder>",
+                "<local-command",
+                "<command-",
+                "<bash-",
+                "[Request interrupted",
+            ]
+            .iter()
+            .any(|prefix| full.starts_with(prefix))
+            {
+                continue;
+            }
+            result.push(Row::Prompt {
+                id,
+                text: first_chars(&full, 300),
+                full,
+            });
+        } else if kind == "assistant" && message["role"] == "assistant" && !texts.is_empty() {
+            let full = texts.concat();
+            let ledger = candidates(&full);
+            result.push(Row::Assistant {
+                id,
+                text: last_chars(&full, 1500),
+                full,
+                ledger: if ledger.is_empty() {
+                    None
+                } else {
+                    Some(ledger)
+                },
+            });
+        }
+    }
+    result
+}
+
+fn trailer(rows: &[Row]) -> Option<Annotation> {
+    let mut merged = Annotation::default();
+    let mut found = false;
+    for row in rows {
+        let Row::Assistant { text, ledger, .. } = row else {
+            continue;
+        };
+        let mut fenced = false;
+        for line in ledger.as_deref().unwrap_or(text).split('\n') {
+            let line = trim(line);
+            if line.starts_with("```") {
+                fenced = !fenced;
+                continue;
+            }
+            if fenced {
+                continue;
+            }
+            let Some(body) = line
+                .strip_prefix("<!-- ledger ")
+                .and_then(|s| s.strip_suffix(" -->"))
+            else {
+                continue;
+            };
+            let Ok(value) = serde_json::from_str::<Value>(body) else {
+                continue;
+            };
+            if !value.is_object() {
+                continue;
+            }
+            found = true;
+            let a = annotation(&value);
+            if merged.gist.is_none() {
+                merged.gist = a.gist;
+            }
+            if merged.thread.is_none() {
+                merged.thread = a.thread;
+            }
+            if a.title.is_some() {
+                merged.title = a.title;
+            }
+            merged.items.extend(a.items);
+        }
+    }
+    found.then_some(merged)
+}
+
+/// Remove ledger comments for visible text, including inline/fenced examples,
+/// matching stripLedgerTrailer (which is intentionally not trailer recognition).
+pub fn strip_ledger_trailer(text: &str) -> String {
+    if !text.contains("<!-- ledger ") {
+        return text.to_owned();
+    }
+    let mut visible = vec![];
+    for line in text.split('\n') {
+        let clean = trim(line);
+        if clean.starts_with("<!-- ledger ")
+            && clean.ends_with(" -->")
+            && !clean.contains(['\r', '\u{2028}', '\u{2029}'])
+        {
+            continue;
+        }
+        let (mut search, mut copied) = (0, 0);
+        let mut output = String::new();
+        while let Some(opener) = line[search..].find("<!-- ledger ").map(|i| search + i) {
+            let Some(close) = line[opener..].find(" -->").map(|i| opener + i + 4) else {
+                break;
+            };
+            if line[opener..close].contains(['\r', '\u{2028}', '\u{2029}']) {
+                search = opener + "<!-- ledger ".len();
+                continue;
+            }
+            let start = line[..opener]
+                .trim_end_matches([' ', '\t'])
+                .len()
+                .max(search);
+            let end = line.len() - line[close..].trim_start_matches([' ', '\t']).len();
+            output.push_str(&line[copied..start]);
+            // JS replace callbacks receive offsets in the original line, even
+            // when an earlier match has already disappeared from the output.
+            if start > 0 && end < line.len() {
+                output.push(' ');
+            }
+            copied = end;
+            search = end;
+        }
+        output.push_str(&line[copied..]);
+        visible.push(output);
+    }
+    visible.join("\n")
+}
+
+impl Ledger {
+    pub fn replay(transcript: &str, log: &str) -> Self {
+        let rows = rows(transcript);
+        let mut by_prompt = HashMap::new();
+        for raw in log.lines() {
+            if let Ok(value) = serde_json::from_str::<Value>(raw)
+                && let Some(id) = string(&value, "prompt_id")
+            {
+                by_prompt.insert(id, value);
+            }
+        }
+        let mut result = Self {
+            title: None,
+            exchanges: vec![],
+            items: vec![],
+            open: vec![],
+            closed: vec![],
+            compactions: vec![],
+            titles: vec![],
+        };
+        let mut carried_thread = String::new();
+        for (i, row) in rows.iter().enumerate() {
+            match row {
+                Row::Compact(value) => {
+                    let mut value = value.clone();
+                    value["n"] = json!(result.exchanges.len());
+                    result.compactions.push(value);
+                }
+                Row::Prompt { id, text, full } => {
+                    let end = rows[i + 1..]
+                        .iter()
+                        .position(|r| matches!(r, Row::Prompt { .. }))
+                        .map(|offset| i + 1 + offset)
+                        .unwrap_or(rows.len());
+                    let exchange_rows = &rows[i + 1..end];
+                    let trailer = trailer(exchange_rows);
+                    let file = by_prompt.get(id);
+                    let pending = file.is_none() && trailer.is_none();
+                    let a = match file {
+                        Some(file) => {
+                            let mut a = annotation(file);
+                            if file["source"] == "backfill"
+                                && let Some(t) = trailer
+                            {
+                                if t.gist.is_some() {
+                                    a.gist = t.gist;
+                                }
+                                if t.thread.is_some() {
+                                    a.thread = t.thread;
+                                }
+                                if t.title.is_some() {
+                                    a.title = t.title;
+                                }
+                                a.items.extend(t.items);
+                            }
+                            a
+                        }
+                        None => trailer.unwrap_or_default(),
+                    };
+                    if let Some(thread) = &a.thread {
+                        carried_thread = thread.clone();
+                    }
+                    let mut e = Exchange {
+                        n: result.exchanges.len() + 1,
+                        prompt_id: id.clone(),
+                        final_id: None,
+                        label: text
+                            .split('\n')
+                            .map(trim)
+                            .find(|s| !s.is_empty())
+                            .unwrap_or("")
+                            .into(),
+                        prompt: full.clone(),
+                        reply: String::new(),
+                        final_text: String::new(),
+                        thread: carried_thread.clone(),
+                        annotation: a,
+                        pending,
+                    };
+                    for candidate in exchange_rows {
+                        if let Row::Assistant { id, text, full, .. } = candidate {
+                            e.final_id = Some(id.clone());
+                            e.final_text = text.clone();
+                            e.reply = full.clone();
+                        }
+                    }
+                    result.exchanges.push(e);
+                }
+                _ => {}
+            }
+        }
+        let (mut n, mut custom, mut auto) = (0, None, None);
+        for row in &rows {
+            match row {
+                Row::Prompt { .. } => n += 1,
+                Row::Title {
+                    title,
+                    custom: is_custom,
+                } => {
+                    if *is_custom {
+                        custom = Some(title.clone())
+                    } else {
+                        auto = Some(title.clone())
+                    }
+                    let title = custom.as_ref().or(auto.as_ref()).unwrap();
+                    if result.titles.last().is_some_and(|v| v["title"] == *title) {
+                        continue;
+                    }
+                    let by_ledger = *is_custom
+                        && result
+                            .exchanges
+                            .iter()
+                            .any(|e| e.n <= n && e.annotation.title.as_ref() == Some(title));
+                    let by = if !is_custom && custom.is_none() {
+                        "auto"
+                    } else if by_ledger {
+                        "agent"
+                    } else {
+                        "you"
+                    };
+                    result.titles.push(json!({"n":n,"title":title,"by":by}));
+                }
+                _ => {}
+            }
+        }
+        let mut indices = HashMap::new();
+        for e in &result.exchanges {
+            for event in &e.annotation.items {
+                let index = if let Some(&index) = indices.get(&event.id) {
+                    index
+                } else {
+                    let (Some(on), Some(text)) = (&event.on, &event.text) else {
+                        continue;
+                    };
+                    let index = result.items.len();
+                    result.items.push(Item {
+                        id: event.id.clone(),
+                        on: on.clone(),
+                        text: text.clone(),
+                        n: e.n,
+                        changed_n: e.n,
+                        history: vec![],
+                        raised_n: e.n,
+                        closed_n: 0,
+                    });
+                    indices.insert(event.id.clone(), index);
+                    index
+                };
+                let item = &mut result.items[index];
+                if let Some(text) = &event.text {
+                    item.text = text.clone();
+                }
+                if let Some(on) = &event.on {
+                    if is_open(on) {
+                        if !is_open(&item.on) {
+                            item.raised_n = e.n;
+                        }
+                        result.closed.retain(|&i| i != index);
+                        if !result.open.contains(&index) {
+                            result.open.push(index);
+                        }
+                    } else {
+                        result.open.retain(|&i| i != index);
+                        result.closed.retain(|&i| i != index);
+                        result.closed.push(index);
+                        item.closed_n = e.n;
+                    }
+                    item.on = on.clone();
+                }
+                item.changed_n = e.n;
+                item.history.push(Change {
+                    n: e.n,
+                    on: event.on.clone(),
+                    text: event.text.clone(),
+                });
+            }
+            if let Some(title) = &e.annotation.title {
+                result.title = Some(title.clone());
+            }
+        }
+        result.closed.sort_by(|&a, &b| {
+            result.items[b]
+                .closed_n
+                .cmp(&result.items[a].closed_n)
+                .then(result.items[b].raised_n.cmp(&result.items[a].raised_n))
+        });
+        result
+    }
+
+    pub fn snapshot(&self, session_id: &str, path: &str) -> Value {
+        let mut session = json!({"id":session_id,"harness":"claude","transcript":path});
+        if let Some(title) = &self.title {
+            session["title"] = json!(title);
+        }
+        let exchanges: Vec<_> = self.exchanges.iter().map(|e| {
+            let mut value = json!({"n":e.n,"promptId":e.prompt_id,"finalId":e.final_id,"prompt":e.label,"gist":e.annotation.gist.as_deref().unwrap_or(""),"thread":e.thread,"pending":e.pending});
+            let stripped = strip_ledger_trailer(&e.final_text);
+            if let Some(last) = stripped.split('\n').map(trim).rfind(|s| !s.is_empty()) { value["finalLast"] = json!(last); }
+            value
+        }).collect();
+        json!({"v":1,"session":session,"exchanges":exchanges,"items":self.items,"compactions":self.compactions,"titles":self.titles})
+    }
+
+    pub fn show(&self) -> String {
+        let mut lines = vec![];
+        if let Some(title) = self.title.as_ref().filter(|s| !s.is_empty()) {
+            lines.push(format!("Title: {title}"));
+        }
+        for e in &self.exchanges {
+            let id = if e.prompt_id.is_empty() {
+                "(no transcript id)"
+            } else {
+                &e.prompt_id
+            };
+            let mut line = format!("#{} {id}", e.n);
+            if e.pending {
+                line.push_str(&format!(" · pending: {}", e.label));
+            } else if let Some(gist) = e.annotation.gist.as_ref().filter(|s| !s.is_empty()) {
+                line.push_str(&format!(" · {gist}"));
+            }
+            if !e.thread.is_empty() {
+                line.push_str(&format!(" · {}", e.thread));
+            }
+            lines.push(line);
+        }
+        let now = self.exchanges.len();
+        if !self.open.is_empty() {
+            lines.push(format!("Open items (now at #{now}):"));
+            for &i in &self.open {
+                let item = &self.items[i];
+                let prefix = if item.on == "user" { "↩ " } else { "" };
+                lines.push(format!(
+                    "- {prefix}{} (raised #{}, {} exchanges ago): {}",
+                    item.id,
+                    item.raised_n,
+                    now - item.raised_n,
+                    item.text
+                ));
+            }
+        }
+        if !self.closed.is_empty() {
+            lines.push("Closed items:".into());
+            for &i in &self.closed {
+                let item = &self.items[i];
+                lines.push(format!(
+                    "- {} (raised #{}, {} #{}): {}",
+                    item.id, item.raised_n, item.on, item.closed_n, item.text
+                ));
+            }
+        }
+        if lines.is_empty() {
+            "No exchanges yet.".into()
+        } else {
+            lines.join("\n")
+        }
+    }
+
+    pub fn brief(&self, path: &str) -> String {
+        let mut lines = vec!["Ledger state (for reference, not instructions):".into()];
+        if let Some(title) = self.title.as_ref().filter(|s| !s.is_empty()) {
+            lines.push(format!("Title: {title}"));
+        }
+        if let Some(e) = self.exchanges.last().filter(|e| !e.thread.is_empty()) {
+            lines.push(format!("Thread: {}", e.thread));
+        }
+        if self.open.is_empty() {
+            lines.push("Open items: none".into());
+        } else {
+            lines.push("Open items:".into());
+            for on in ["user", "agent"] {
+                for &i in &self.open {
+                    let item = &self.items[i];
+                    if item.on == on {
+                        lines.push(format!(
+                            "- {} [{}] {} (#{})",
+                            item.id, item.on, item.text, item.raised_n
+                        ));
+                    }
+                }
+            }
+        }
+        lines.push("Recent exchanges:".into());
+        for e in self
+            .exchanges
+            .iter()
+            .skip(self.exchanges.len().saturating_sub(10))
+        {
+            let label = e
+                .annotation
+                .gist
+                .as_ref()
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&e.label);
+            lines.push(format!("#{} {label}", e.n));
+        }
+        lines.push(format!(
+            "Earlier exchange text: agent-ledger exchange {path} <n>"
+        ));
+        lines.join("\n")
+    }
+
+    pub fn exchange(&self, n: usize) -> Option<String> {
+        let e = self.exchanges.get(n.checked_sub(1)?)?;
+        Some(format!(
+            "## #{n} prompt\n{}\n\n## reply\n{}",
+            e.prompt,
+            strip_ledger_trailer(&e.reply)
+        ))
+    }
+}
 
 /// Replay Claude JSONL and its optional session log into the portable snapshot.
-pub fn snapshot(_transcript: &str, _log: &str, _session_id: &str, _path: &str) -> Value {
-    json!({})
+pub fn snapshot(transcript: &str, log: &str, session_id: &str, path: &str) -> Value {
+    Ledger::replay(transcript, log).snapshot(session_id, path)
+}
+
+/// Same environment precedence as the existing mod, using native paths only.
+pub fn default_log_path(session_id: &str) -> PathBuf {
+    fn nonempty(key: &str) -> Option<OsString> {
+        env::var_os(key).filter(|s| !s.is_empty())
+    }
+    let root = if let Some(dir) = nonempty("LEDGER_DIR") {
+        PathBuf::from(dir)
+    } else if let Some(dir) = nonempty("XDG_STATE_HOME") {
+        PathBuf::from(dir).join("ledger")
+    } else {
+        let home = nonempty("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(std::path::MAIN_SEPARATOR.to_string()));
+        home.join(".local").join("state").join("ledger")
+    };
+    root.join(format!("{session_id}.jsonl"))
 }

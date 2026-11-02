@@ -38,11 +38,6 @@ function firstDifference(expected, actual, path = '$') {
   return null
 }
 
-function short(value) {
-  const text = JSON.stringify(value)
-  return text.length > 180 ? `${text.slice(0, 177)}...` : text
-}
-
 function main(transcripts) {
   if (transcripts.length === 0) {
     console.error('usage: node scripts/parity.mjs <transcript.jsonl> [...]')
@@ -66,7 +61,7 @@ function main(transcripts) {
     const rustSnapshot = JSON.parse(rustOutput)
     const difference = firstDifference(tsSnapshot, rustSnapshot)
     if (difference) {
-      console.error(`${transcriptPath}: ${difference.path}: TypeScript ${short(difference.expected)} != Rust ${short(difference.actual)}`)
+      console.error(`${transcriptPath}: ${difference.path}`)
       process.exitCode = 1
     } else {
       console.log(`ok ${transcriptPath}`)
