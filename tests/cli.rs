@@ -40,6 +40,7 @@ impl Session {
             .env_remove("LEDGER_DIR")
             .env("HOME", &self.dir)
             .env_remove("XDG_STATE_HOME")
+            .env("XDG_CACHE_HOME", self.dir.join("cache"))
             .output()
             .unwrap()
     }
@@ -170,4 +171,145 @@ fn log_override_default_precedence_and_show_format() {
         .output()
         .unwrap();
     assert!(!stdout(out).contains("File gist"));
+}
+
+impl Session {
+    fn fixture() -> Self {
+        let s = Self::new(vec![]);
+        fs::copy(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("fixtures/replay-basics/transcript.jsonl"),
+            &s.transcript,
+        )
+        .unwrap();
+        s
+    }
+    fn append(&self, rows: Vec<Value>) {
+        use std::io::Write;
+        let mut file = fs::OpenOptions::new()
+            .append(true)
+            .open(&self.transcript)
+            .unwrap();
+        for row in rows {
+            writeln!(file, "\n{row}").unwrap();
+        }
+    }
+    fn event(&self, n: usize, annotation: Value) {
+        self.append(vec![
+            prompt(&format!("new-p{n}"), "Next"),
+            reply(
+                &format!("new-a{n}"),
+                &format!("<!-- ledger {annotation} -->"),
+            ),
+        ]);
+    }
+    fn hook(&self, input: &str, debug: bool) -> Output {
+        use std::{io::Write, process::Stdio};
+        let mut child = Command::new(env!("CARGO_BIN_EXE_agent-ledger"))
+            .args(["hook", "claude-prompt"])
+            .env("HOME", &self.dir)
+            .env("XDG_CACHE_HOME", self.dir.join("cache"))
+            .env_remove("LEDGER_DIR")
+            .env_remove("XDG_STATE_HOME")
+            .env_remove("AGENT_LEDGER_DEBUG")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // Debug is tested separately, so all normal calls exercise the quiet path.
+        assert!(!debug);
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        child.wait_with_output().unwrap()
+    }
+}
+
+#[test]
+fn delta_sequence_baseline_changes_anomalies_and_compaction() {
+    let s = Session::fixture();
+    let state = s.dir.join("delivered.json");
+    let args = ["--state", state.to_str().unwrap()];
+    assert_eq!(stdout(s.run("delta", &args)), "");
+    let baseline: Value = serde_json::from_slice(&fs::read(&state).unwrap()).unwrap();
+    assert_eq!(baseline["lastN"], 3);
+    assert_eq!(baseline["compactions"], 2);
+    assert_eq!(stdout(s.run("delta", &args)), "");
+    s.event(4, json!({"items":[{"id":"task","on":"agent","text":"Do the work"},{"id":"wait","on":"user","text":"Decide"}]}));
+    let out = stdout(s.run("delta", &args));
+    assert!(out.starts_with("Ledger receipt since #3 (how your trailers were recorded; fix mismatches in your next trailer):\n"), "{out}");
+    assert!(out.contains("+ task [agent] Do the work\n"));
+    assert!(out.contains("+ wait [user] Decide\n"));
+    assert!(out.contains("Open 2 (↩1). Drill down: ledger show | brief | exchange <n>"));
+    s.event(5, json!({"items":[{"id":"task","on":"done"},{"id":"wait","on":"agent"},{"id":"oops","on":"bogus"}]}));
+    let out = stdout(s.run("delta", &args));
+    assert!(out.contains("✓ task   → wait [agent]"), "{out}");
+    assert!(out.contains("! #5:"), "{out}");
+    assert_eq!(stdout(s.run("delta", &args)), "");
+    s.event(6, json!({"items":[{"id":"wait","on":"agent","text":"Clarified work"},{"id":"task","on":"dropped"}]}));
+    let out = stdout(s.run("delta", &args));
+    assert!(out.contains("✎ wait Clarified work"), "{out}");
+    assert!(out.contains("✗ task"), "{out}");
+    s.append(vec![json!({"type":"system","subtype":"compact_boundary","uuid":"new-c","compactMetadata":{"trigger":"auto","preTokens":1000,"postTokens":100}})]);
+    assert_eq!(stdout(s.run("delta", &args)), stdout(s.run("brief", &[])));
+    assert_eq!(stdout(s.run("delta", &args)), "");
+}
+
+#[test]
+fn delta_dry_run_never_writes_and_corrupt_state_is_a_fresh_baseline() {
+    let s = Session::fixture();
+    let state = s.dir.join("delivered.json");
+    let path = state.to_str().unwrap();
+    assert_eq!(stdout(s.run("delta", &["--state", path, "--dry-run"])), "");
+    assert!(!state.exists());
+    assert_eq!(stdout(s.run("delta", &["--state", path])), "");
+    let before = fs::read(&state).unwrap();
+    s.event(
+        4,
+        json!({"items":[{"id":"new","on":"agent","text":"Work"}]}),
+    );
+    let dry = stdout(s.run("delta", &["--state", path, "--dry-run"]));
+    assert!(dry.contains("+ new"));
+    assert_eq!(fs::read(&state).unwrap(), before);
+    assert_eq!(stdout(s.run("delta", &["--state", path])), dry);
+    for corrupt in ["garbage", "{}", "{\"lastN\":0}"] {
+        fs::write(&state, corrupt).unwrap();
+        assert_eq!(stdout(s.run("delta", &["--state", path])), "");
+        let baseline: Value = serde_json::from_slice(&fs::read(&state).unwrap()).unwrap();
+        assert_eq!(baseline["items"]["new"]["text"], "Work");
+    }
+}
+
+#[test]
+fn hook_delivers_valid_json_only_on_change_and_fails_open() {
+    let s = Session::fixture();
+    let input = json!({"transcript_path":s.transcript,"session_id":"session"}).to_string();
+    assert_eq!(stdout(s.hook(&input, false)), "");
+    let state = s.dir.join("cache/agent-ledger/session.delivered.json");
+    assert!(state.exists());
+    s.event(
+        4,
+        json!({"items":[{"id":"hooked","on":"agent","text":"Track this"}]}),
+    );
+    let out: Value = serde_json::from_str(&stdout(s.hook(&input, false))).unwrap();
+    assert_eq!(
+        out["hookSpecificOutput"]["hookEventName"],
+        "UserPromptSubmit"
+    );
+    assert!(
+        out["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap()
+            .contains("+ hooked [agent] Track this")
+    );
+    assert_eq!(stdout(s.hook(&input, false)), "");
+    for bad in ["garbage", "{}", "{\"transcript_path\":\"/nonexistent\"}"] {
+        let out = s.hook(bad, false);
+        assert!(out.stderr.is_empty());
+        assert_eq!(stdout(out), "");
+    }
 }

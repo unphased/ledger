@@ -619,6 +619,13 @@ test('raw transcript parsing preserves every outside-fence trailer before clippi
 // Generated from fixtures/*/expected.json; freshness is checked by the Node smoke test.
 const snapshotFixtures = Object.entries(snapshots) as unknown as [string, Snapshot][]
 
+test('fromSnapshot ignores anomaly metadata', async () => {
+  const snapshot = snapshotFixtures[0]![1]
+  const withAnomalies = { ...snapshot, anomalies: [{ kind: 'malformed-trailer', detail: 'ignored metadata' }] }
+
+  expect(fromSnapshot(withAnomalies)).toEqual(fromSnapshot(snapshot))
+})
+
 for (const [name, snapshot] of snapshotFixtures) {
   test(`fromSnapshot restores pane state and round-trips ${name}`, async () => {
     const ledger = fromSnapshot(snapshot) as ReturnType<typeof parseLedger>
