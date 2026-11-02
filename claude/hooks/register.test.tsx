@@ -807,13 +807,42 @@ for (const surface of ['terminal', 'desktop'] as const) {
       'ask:agent-old', 'ask:agent-new', 'ask:user-old', 'ask:user-new',
     ])
     const headings = (await pane.findAll({ type: 'Text' })).map(node => node.text)
-      .filter(text => text === 'Threads' || text === 'Open items')
-    expect(headings).toEqual(['Threads', 'Open items'])
+      .filter(text => text === 'Threads' || text?.startsWith('Open items ('))
+    expect(headings).toEqual(['Threads', 'Open items (4)'])
     const shown = await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'show' } as never)
     expect(String(shown.result).indexOf('closed-new')).toBeLessThan(String(shown.result).indexOf('closed-tie'))
     expect(JSON.stringify(snapshot)).toBe(original)
     await pane.unmount()
   })
+
+  for (const state of ['agent', 'user', 'both'] as const) {
+    test(`${surface} Open items counts and legends reflect ${state} states with one blank row after Closed`, async ($, on) => {
+      const snapshot = binarySnapshot(ITEM_LEDGER)
+      const open = snapshot.items.find(item => item.id === 'open')!
+      if (state === 'user') open.on = 'user'
+      if (state === 'both') snapshot.items.push({ ...open, id: 'waiting', on: 'user',
+        history: [{ n: 7, k: 1, on: 'user', text: 'Wait on user' }] })
+      await start($, on, {}, { binary: () => ({ stdout: JSON.stringify(snapshot) }) })
+      const pane = await $.ui.mount({ ...PANE, surface })
+      for (const expanded of [false, true]) {
+        if (expanded) await pane.press({ key: 'closed-section-toggle' })
+        expect((await pane.find({ type: 'Text', text: `Open items (${state === 'both' ? 2 : 1})` }))?.props.weight).toBe('bold')
+        const legend = ` · ${state === 'agent' ? '○ on agent' : state === 'user' ? '↩ waits on you' : '○ on agent ↩ waits on you'}`
+        expect((await pane.find({ type: 'Text', text: legend }))?.props.dimColor).toBe(true)
+        type Node = { type: string; props?: { key?: string }; children?: (Node | string)[] }
+        const root = (await pane.findAll({ type: 'Box' }))[0] as Node
+        const children = root.children as Node[]
+        const index = children.findIndex(node => node.props?.key === 'open-items-header')
+        expect(index).toBeGreaterThan(1)
+        expect(children[index - 1]?.type).toBe('Text')
+        expect(children[index - 1]?.children).toEqual([' '])
+        const previous = children[index - 2]!
+        const keys = (node: Node): (string | undefined)[] => [node.props?.key, ...(node.children ?? []).flatMap(child => typeof child === 'string' ? [] : keys(child))]
+        expect(keys(previous)).toContain(expanded ? 'closed-section-collapse' : 'closed-section-toggle')
+      }
+      await pane.unmount()
+    })
+  }
 
   test(`${surface} preserves a turn panel across reload and hidden search, then clears a vanished turn`, async ($, on) => {
     let snapshot = binarySnapshot()
