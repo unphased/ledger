@@ -1058,6 +1058,64 @@ test(`item exchanges switch text, remember selection, and a denied jump toasts o
 }
 
 for (const surface of ['terminal', 'desktop'] as const) {
+  test(`${surface} item timelines omit no-op state/text events and select the last visible turn`, async ($, on) => {
+    const snapshot = binarySnapshot()
+    snapshot.exchanges.at(-1)!.turns.push({ k: 2, trigger: 'notification', startId: 'later', finalId: 'later-reply' })
+    snapshot.items = [{ id: 'noops', n: 1, changedN: 7, on: 'agent', text: 'Edited', history: [
+      { n: 1, k: 1, on: 'agent', text: 'Original' },
+      { n: 2, k: 1, on: 'agent', text: 'Edited' },
+      { n: 3, k: 1, on: 'agent', text: 'Edited' },
+      { n: 6, k: 1, text: 'Edited' },
+      { n: 7, k: 1, on: 'user', text: 'Edited' },
+      { n: 7, k: 1, on: 'agent', text: 'Edited' },
+      { n: 7, k: 2, on: 'agent', text: 'Edited' },
+    ] }]
+    const original = JSON.stringify(snapshot)
+    const started = await start($, on, {}, { binary: (command, argv) => ({ stdout: command === 'show'
+      ? JSON.stringify(snapshot) : `Visible turn ${argv[argv.indexOf('--turn') + 1]}` }) })
+    const pane = await $.ui.mount({ ...PANE, surface })
+    await pane.press({ key: 'ask:noops' })
+    const events = (await pane.findAll({ type: 'Button' })).filter(node => node.key?.startsWith('item-event:noops:'))
+    expect(events.map(node => node.props.label)).toEqual(['#1 ○ raised [agent] Original', '#2 ✎ Edited', '#7 → user, → agent'])
+    expect(events.map(node => node.key)).toEqual(['item-event:noops:1', 'item-event:noops:2', 'item-event:noops:7'])
+    expect(started.processCalls.at(-1)!.argv).toEqual(['agent-ledger', 'exchange', TRANSCRIPT, '7', '--log', FILE, '--turn', '1'])
+    expect((await pane.find({ type: 'Markdown' }))?.props.text).toBe('Visible turn 1')
+    expect(JSON.stringify(snapshot)).toBe(original)
+    await pane.unmount()
+  })
+
+  test(`${surface} turn and inspector prompt panels omit notification sections but retain human inputs and replies`, async ($, on) => {
+    const snapshot = inputSnapshot()
+    const human = 'Human followup\n## Ordinary heading\nHuman detail'
+    const notification = '<task-notification>\n## Internal heading\nPrivate notification noise\n</task-notification>'
+    snapshot.exchanges.at(-1)!.turns[0]!.inputs = [
+      { uuid: 'human', kind: 'you', text: human }, { uuid: 'notification', kind: 'notification', text: notification },
+      { uuid: 'more-human', kind: 'you', text: 'More human input' },
+    ]
+    snapshot.items = [{ id: 'noise', n: 7, changedN: 7, on: 'agent', text: 'Inspect prompt', history: [{ n: 7, k: 1, on: 'agent', text: 'Inspect prompt' }] }]
+    const prompt = `Prompt body\n\n## #7·1 you (mid-turn)\n${human}\n\n## #7·1 notification (mid-turn)\n${notification}\n\n## #7·1 you (mid-turn)\nMore human input`
+    const reply = '## reply\nReply body\n## #7·1 notification (mid-turn)\nAssistant literal, not an input'
+    await start($, on, {}, { binary: (command, argv) => ({ stdout: command === 'show' ? JSON.stringify(snapshot)
+      : argv.includes('--part') ? prompt : `## #7 prompt\n${prompt}\n\n${reply}` }) })
+    const pane = await $.ui.mount({ ...PANE, surface })
+    await pane.press({ key: 'x:7' })
+    await pane.press({ key: 'turn:7:1:prompt' })
+    await pane.press({ key: 'ask:noise' })
+    const bodies = (await pane.findAll({ type: 'Markdown' })).map(node => String(node.props.text))
+    expect(bodies).toHaveLength(3)
+    for (const body of bodies.slice(0, 2)) {
+      expect(body).toContain('Prompt body')
+      expect(body).toContain(human)
+      expect(body).toContain('More human input')
+      expect(body).not.toContain('notification (mid-turn)')
+      expect(body).not.toContain('<task-notification>')
+      expect(body).not.toContain('Private notification noise')
+      expect(body).not.toContain('Internal heading')
+    }
+    expect(bodies[2]).toBe(reply)
+    await pane.unmount()
+  })
+
   test(`item history separates same-exchange turns and fetches the selected turn on ${surface}`, async ($, on) => {
     const snapshot = binarySnapshot()
     snapshot.exchanges[0]!.turns.push({ k: 2, trigger: 'notification', startId: 'p1-2', finalId: 'f1-2' })
