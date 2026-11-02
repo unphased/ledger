@@ -365,6 +365,48 @@ test('change band counts latest-exchange history closures, omits zeros, and uses
   await band.unmount()
 })
 
+test('turn.complete retries while the transcript has not caught up with the answer, then stops', async ($, on) => {
+  engineBand(on)
+  const sleeps: number[] = []
+  on('clock.sleep', (_, e) => {
+    sleeps.push(e.ms)
+    return { value: undefined }
+  })
+  const finished = binarySnapshot()
+  const behind = binarySnapshot()
+  Object.assign(behind.exchanges.at(-1)!, { pending: true, finalId: null, gist: '' })
+  let lagging = 0
+  await start($, on, {}, {
+    binary: command => command === 'show' ? { stdout: JSON.stringify(lagging-- > 0 ? behind : finished) } : null,
+  })
+  const pane = await $.ui.mount(PANE)
+  const paneText = () => pane.findAll({ type: 'Text' }).then(items => items.map(item => item.text ?? '').join('\n'))
+
+  const answered = (answer: string) => $.turn.complete({ answer, isAborted: false, reason: 'answer', turnId: 'race', durationMs: 1 } as never)
+  const withTrailer = 'Done.\n<!-- ledger {"gist":"Done"} -->'
+
+  lagging = 2
+  await answered(withTrailer)
+  expect(sleeps.length).toBe(2)
+  expect(await paneText()).not.toContain('not yet in ledger')
+
+  lagging = 99
+  sleeps.length = 0
+  await answered(withTrailer)
+  expect(sleeps.length).toBeGreaterThan(0)
+  expect(sleeps.reduce((sum, ms) => sum + ms, 0)).toBeLessThanOrEqual(2500)
+
+  lagging = 99
+  sleeps.length = 0
+  await answered('A reply without a trailer.')
+  expect(sleeps.length).toBe(0)
+
+  sleeps.length = 0
+  await $.turn.complete({ answer: withTrailer, isAborted: true, reason: 'aborted', turnId: 'aborted', durationMs: 1 } as never)
+  expect(sleeps.length).toBe(0)
+  await pane.unmount()
+})
+
 const texts = async (ui: { findAll: (q: { type: string }) => Promise<{ text?: string }[]> }) =>
   (await ui.findAll({ type: 'Button' })).map(b => b.text ?? '')
 
