@@ -159,6 +159,22 @@ flowchart LR
    - README with a demo;
    - audit the history first.
 
+## Trust: laziness and noise
+
+- **Make lazy moves visible instead of policing them.** Every change to an item
+  is kept in `history`. The band shows what the agent closed or dropped this
+  turn ("agent dropped 1, closed 3"), so a quiet closure or a scope-shrinking
+  rewrite is one glance away.
+- **No self-review loops.** An agent that cut corners would review its own work
+  the same way. An independent check is an optional cheap-model audit,
+  triggered by the user, that reads items against their exchanges.
+- **Musings aren't items.** A rhetorical aside or "i dunno" thought gets a gist
+  only. It becomes an item when it turns into an ask or a decision. Over-capture
+  costs little, since dropping an item is one click.
+- **The reminder is for reference.** Its framing is "open items, for
+  reference", not "do these". Otherwise the agent fixates on old items when
+  the user has moved on.
+
 ## Open hypotheses
 
 - **Tags generalise thread.** `thread` already works: the agent writes it, it
