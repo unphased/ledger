@@ -373,9 +373,10 @@ const isOpen = (l: Ledger, thread: Thread, flipped: number[]) =>
   (thread === l.threads[l.threads.length - 1]!) !== flipped.includes(thread.exchanges[0]!.n)
 
 async function reveal($: EngineInterface, n: number, messageId: string, fallbackId?: string) {
-  let moved = await $.ui.scroll({ to: { requestId: messageId }, block: 'start' })
-  if (moved.deny && fallbackId && fallbackId !== messageId) moved = await $.ui.scroll({ to: { requestId: fallbackId }, block: 'start' })
-  if (moved.deny) $.ui.toast(`#${n} is not in the transcript (${moved.deny})`)
+  const first = await $.ui.scroll({ to: { requestId: messageId }, block: 'start' })
+  if (!first.deny) return
+  const fallback = fallbackId && fallbackId !== messageId ? await $.ui.scroll({ to: { requestId: fallbackId }, block: 'start' }) : first
+  if (fallback.deny) $.ui.toast(`#${n} is not in the transcript (${first.deny}${fallback !== first ? `; fallback: ${fallback.deny}` : ''})`)
 }
 
 const CLOSED_STATUS_GLYPHS: Record<string, string> = {
@@ -574,9 +575,11 @@ export const register: Register = on => {
   })
 
   // Any press in the pane clears pinned tag highlights; hovering never does.
+  // The press handler runs first: a transcript scroll is honoured only while it answers the person's input.
   on('ui.press', async ($, e, next) => {
+    const result = await next(e)
     if (e.plugin === 'ledger' && e.component === 'Pane' && (await read($, pinned)).length > 0) await update($, pinned, () => [])
-    return next(e)
+    return result
   })
 
   on('turn.complete', async ($, e, next) => {
@@ -806,7 +809,7 @@ export const register: Register = on => {
         {v.open.map(ask => {
           const key = `ask:${ask.id}`
           const label = `○ #${ask.n} ${ask.text}`
-          const onPress = () => void reveal($, ask.n, ask.promptId)
+          const onPress = () => reveal($, ask.n, ask.promptId)
           const item = row(key, label, onPress)
           return tagged(item, 'ask', ask.id, tag => tag.asks.includes(ask.id), label, false, [
             { key, start: 0, end: width, onPress },
@@ -836,7 +839,7 @@ export const register: Register = on => {
                 plain
                 label={`${ask.n}`.padStart(closedCols.raised)}
                 dimColor
-                onPress={() => void reveal($, targets.raised.n, targets.raised.promptId)}
+                onPress={() => reveal($, targets.raised.n, targets.raised.promptId)}
               />
               <Text dimColor>{` ${closedAskStatusGlyph(ask.status)} `}</Text>
               <Button
@@ -844,21 +847,21 @@ export const register: Register = on => {
                 plain
                 label={`${ask.closedN}`.padStart(closedCols.closed)}
                 dimColor
-                onPress={() => void reveal($, targets.closed.n, targets.closed.promptId, ask.closedPromptId)}
+                onPress={() => reveal($, targets.closed.n, targets.closed.promptId, ask.closedPromptId)}
               />
               <Button
                 key={`closed:${ask.id}:text`}
                 plain
                 label={clip(` ${ask.text}`, Math.max(0, width - prefix))}
                 dimColor
-                onPress={() => void reveal($, targets.closed.n, targets.closed.promptId, ask.closedPromptId)}
+                onPress={() => reveal($, targets.closed.n, targets.closed.promptId, ask.closedPromptId)}
               />
             </Box>
           )
           return tagged(item, 'ask', ask.id, tag => tag.asks.includes(ask.id), closedLabel, true, [
-            { key: `closed:${ask.id}:raised`, start: 0, end: closedCols.raised, onPress: () => void reveal($, targets.raised.n, targets.raised.promptId) },
-            { key: `closed:${ask.id}:closed`, start: closedCols.raised + 3, end: closedCols.raised + 3 + closedCols.closed, onPress: () => void reveal($, targets.closed.n, targets.closed.promptId, ask.closedPromptId) },
-            { key: `closed:${ask.id}:text`, start: prefix, end: width, onPress: () => void reveal($, targets.closed.n, targets.closed.promptId, ask.closedPromptId) },
+            { key: `closed:${ask.id}:raised`, start: 0, end: closedCols.raised, onPress: () => reveal($, targets.raised.n, targets.raised.promptId) },
+            { key: `closed:${ask.id}:closed`, start: closedCols.raised + 3, end: closedCols.raised + 3 + closedCols.closed, onPress: () => reveal($, targets.closed.n, targets.closed.promptId, ask.closedPromptId) },
+            { key: `closed:${ask.id}:text`, start: prefix, end: width, onPress: () => reveal($, targets.closed.n, targets.closed.promptId, ask.closedPromptId) },
           ])
         })}
         <Text> </Text>
@@ -902,7 +905,7 @@ export const register: Register = on => {
               const label = exchange.pending ? exchange.promptText ?? '' : exchange.gist
               const key = `x:${exchange.n}`
               const rowLabel = `   #${exchange.n} ${label}`
-              const onPress = () => void reveal($, exchange.n, exchangeRevealId(exchange), exchange.promptId)
+              const onPress = () => reveal($, exchange.n, exchangeRevealId(exchange), exchange.promptId)
               const item = row(key, rowLabel, onPress, exchange.pending)
               return [
                 tagged(item, 'exchange', `${exchange.n}`, tag => tag.exchanges.includes(exchange.n), rowLabel, exchange.pending === true, [
