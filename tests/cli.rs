@@ -242,6 +242,36 @@ fn exchange_renders_mid_turn_inputs_before_each_reply_and_prompt_part_includes_o
 }
 
 #[test]
+fn exchange_folds_companion_text_into_the_full_and_prompt_only_views() {
+    let image = "[Image: source: /images/23.png]";
+    let skill = format!(
+        "Base directory for this skill: /skills/example\n{}",
+        "🦀".repeat(350)
+    );
+    let mut p = prompt("p1", "Question");
+    p["promptId"] = json!("request-1");
+    let s = Session::new(vec![
+        p,
+        json!({"type":"user","uuid":"c1","isMeta":true,"turnCompanion":true,"promptId":"request-1","message":{"role":"user","content":[{"type":"text","text":image}]}}),
+        json!({"type":"user","uuid":"c2","turnCompanion":true,"promptId":"request-1","message":{"role":"user","content":skill}}),
+        reply("a1", "Answer\n<!-- ledger {} -->"),
+    ]);
+    let folded = format!("Question\n{image}\n{skill}");
+    assert_eq!(
+        stdout(s.run("exchange", &["1", "--turn", "1", "--part", "prompt"])),
+        format!("{folded}\n")
+    );
+    assert_eq!(
+        stdout(s.run("exchange", &["1"])),
+        format!("## #1 prompt\n{folded}\n\n## reply\nAnswer\n")
+    );
+    assert_eq!(
+        stdout(s.run("exchange", &["1", "--turn", "1", "--part", "reply"])),
+        "Answer\n"
+    );
+}
+
+#[test]
 fn exchange_part_requires_a_turn_and_a_valid_part() {
     let s = Session::new(vec![prompt("p1", "Question"), reply("a1", "Answer")]);
 

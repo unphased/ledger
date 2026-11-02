@@ -20,6 +20,115 @@ fn queued(id: &str, text: &str, mode: &str, origin: Value) -> Value {
     json!({"type":"attachment","uuid":id,"attachment":{"type":"queued_command","prompt":text,"commandMode":mode,"origin":origin}})
 }
 
+fn companion(id: &str, text: &str) -> Value {
+    json!({"type":"user","uuid":id,"isMeta":true,"turnCompanion":true,"promptId":"request-1","message":{"role":"user","content":[{"type":"text","text":text}]}})
+}
+
+#[test]
+fn image_companion_keeps_answer_in_the_prompt_turn() {
+    let mut p = prompt("p1", "Question");
+    p["promptId"] = json!("request-1");
+    let s = snapshot(
+        vec![
+            p,
+            companion("c1", "[Image: source: /images/23.png]"),
+            reply("a1", "Answer"),
+        ],
+        "",
+    );
+    assert_eq!(s["exchanges"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        s["exchanges"][0]["turns"],
+        json!([{"k":1,"trigger":"you","startId":"p1","finalId":"a1","finalLast":"Answer"}])
+    );
+    assert_eq!(s["exchanges"][0]["finalId"], "a1");
+    assert!(s.get("anomalies").is_none());
+}
+
+#[test]
+fn two_companions_including_skill_context_do_not_split_the_turn() {
+    let s = snapshot(
+        vec![
+            prompt("p1", "Question"),
+            companion("c1", "Base directory for this skill: /skills/example"),
+            companion("c2", "[Image: original 2200x1544, displayed at 2000x1404.]"),
+            reply("a1", "Answer"),
+        ],
+        "",
+    );
+    let turns = s["exchanges"][0]["turns"].as_array().unwrap();
+    assert_eq!(turns.len(), 1);
+    assert_eq!(turns[0]["finalId"], "a1");
+}
+
+#[test]
+fn image_companion_then_notification_still_has_two_turns() {
+    let s = snapshot(
+        vec![
+            prompt("p1", "Question"),
+            companion("c1", "[Image: source: /images/23.png]"),
+            reply("a1", "Answer\n<!-- ledger {} -->"),
+            prompt("n1", "<task-notification>Done"),
+            reply("a2", "Noted"),
+        ],
+        "",
+    );
+    assert_eq!(
+        s["exchanges"][0]["turns"],
+        json!([
+            {"k":1,"trigger":"you","startId":"p1","finalId":"a1","finalLast":"Answer"},
+            {"k":2,"trigger":"notification","startId":"n1","finalId":"a2","finalLast":"Noted"}
+        ])
+    );
+}
+
+#[test]
+fn meta_image_fallback_requires_the_current_prompts_request_id() {
+    let mut p = prompt("p1", "Question");
+    p["promptId"] = json!("request-1");
+    for request in [Some("request-1"), Some("another-request"), None] {
+        let mut image = companion("c1", "[Image: source: /images/23.png]");
+        image.as_object_mut().unwrap().remove("turnCompanion");
+        image["promptId"] = json!(request);
+        let s = snapshot(vec![p.clone(), image, reply("a1", "Answer")], "");
+        let turns = s["exchanges"][0]["turns"].as_array().unwrap();
+        assert_eq!(
+            turns.len(),
+            if request == Some("request-1") { 1 } else { 2 }
+        );
+    }
+}
+
+#[test]
+fn explicit_companion_without_meta_flag_never_starts_an_exchange() {
+    let mut image = companion("c1", "[Image: source: /images/23.png]");
+    image.as_object_mut().unwrap().remove("isMeta");
+    let s = snapshot(
+        vec![prompt("p1", "Question"), image, reply("a1", "Answer")],
+        "",
+    );
+    assert_eq!(s["exchanges"].as_array().unwrap().len(), 1);
+    assert_eq!(s["exchanges"][0]["turns"][0]["finalId"], "a1");
+}
+
+#[test]
+fn matching_request_id_does_not_fold_genuine_system_context() {
+    let mut p = prompt("p1", "Question");
+    p["promptId"] = json!("request-1");
+    let mut meta = prompt(
+        "m1",
+        "Claude Code sent this note after the person ran /ledger",
+    );
+    meta["isMeta"] = json!(true);
+    meta["promptId"] = json!("request-1");
+    let s = snapshot(
+        vec![p, reply("a1", "Answer"), meta, reply("a2", "Noted")],
+        "",
+    );
+    assert_eq!(s["exchanges"][0]["turns"].as_array().unwrap().len(), 2);
+    assert_eq!(s["exchanges"][0]["turns"][1]["trigger"], "other");
+}
+
 #[test]
 fn human_queued_command_is_verbatim_input_not_a_prompt_boundary() {
     let text = format!("  Mid-turn question?\n{}\n", "🦀".repeat(350));
