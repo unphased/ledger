@@ -2705,7 +2705,7 @@ test('open user items render last with a return marker and dropped items use the
   expect(labels.indexOf('○ #1 Agent work')).toBeLessThan(labels.indexOf('↩ ○ #1 User call'))
   expect(labels).toContain('○ #1 Wait for user')
   expect(labels).not.toContain('↩ ○ #1 Wait for user')
-  expect(paneText).toContain('Open items')
+  expect(paneText).toContain('Open items (3)')
   expect(labels).toContain('▶ Closed (1)')
   expect(paneText).toContain(' · ✗ dropped')
   await pane.unmount()
