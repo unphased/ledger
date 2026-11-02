@@ -89,7 +89,9 @@ override the default `agent-ledger` command.
 
 The Claude mod loads the pane and band with `show --json`. Clicking an exchange
 toggles its full Markdown inline; `jump` scrolls to its transcript response when
-available. Item rows scroll first, expanding inline if unavailable. The `ledger`
+available. Item rows open an inline inspector with full-width prompt/reply panels.
+Its timeline has one line per exchange (omitted for single-exchange histories);
+the bold line is selected, and `jump` targets that exchange. The `ledger`
 tool also accepts `action: "exchange", n: 1`. Mermaid fences render inline when
 `mmdc` is available; set `AGENT_LEDGER_MMDC` to override its path. Rendered
 diagrams cache in `<cache>/agent-ledger/diagrams/`, where `<cache>` is

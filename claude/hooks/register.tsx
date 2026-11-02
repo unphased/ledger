@@ -30,15 +30,13 @@ let autoTagEnabled = false
 let legacyReason: string | null = null
 let changeSummary = ''
 let expandedText: { n: number; text: string } | null = null
-/** A muted panel behind inline exchange text, matching the dark tag palette. */
-const INLINE_BACKGROUND = '#262637'
 /** aghist's turn colours, dimmed: purple for the user's prompt, cyan for the reply. */
 const PROMPT_BACKGROUND = '#3a2a52'
 const REPLY_BACKGROUND = '#1d3d47'
 let revealVersion = 0
 let inspectVersion = 0
 let inspectedText: { n: number; text: string | null } | null = null
-const itemEventIndices = new Map<string, number>()
+const itemExchangeNs = new Map<string, number>()
 const mermaidCache = new Map<string, { path: string; width: number; height: number; source?: string } | null>()
 const mermaidRunning = new Set<string>()
 type TableCell = { text: string; bold?: boolean; italic?: boolean; code?: boolean }
@@ -664,13 +662,15 @@ async function closeInspector($: EngineInterface) {
   await update($, inspected, () => null)
 }
 
-async function inspectItem($: EngineInterface, id: string, index?: number) {
-  if (index === undefined && await read($, inspected) === id) return closeInspector($)
+async function inspectItem($: EngineInterface, id: string, selectedN?: number) {
+  const openId = await read($, inspected)
+  if (selectedN === undefined && openId === id) return closeInspector($)
   const item = currentLedger?.items?.find(item => item.id === id)
   if (!item?.history.length) return
-  const selected = Math.min(index ?? itemEventIndices.get(id) ?? item.history.length - 1, item.history.length - 1)
-  itemEventIndices.set(id, selected)
-  const n = item.history[selected]!.n
+  const requested = selectedN ?? itemExchangeNs.get(id)
+  const n = item.history.some(event => event.n === requested) ? requested! : item.history.at(-1)!.n
+  if (selectedN !== undefined && openId === id && itemExchangeNs.get(id) === n) return
+  itemExchangeNs.set(id, n)
   const version = ++inspectVersion
   inspectedText = null
   await update($, inspected, () => id)
@@ -819,7 +819,7 @@ export const register: Register = on => {
     changeSummary = ''
     expandedText = null
     revealVersion++
-    itemEventIndices.clear()
+    itemExchangeNs.clear()
     await closeInspector($)
     await update($, expanded, () => null)
     await update($, interactive, () => isTopInteractive)
@@ -1159,29 +1159,41 @@ export const register: Register = on => {
       if (inspectedId !== id) return null
       const item = l.items?.find(item => item.id === id)
       if (!item?.history.length) return null
-      const selected = itemEventIndices.get(id) ?? item.history.length - 1
-      const event = item.history[selected]
-      if (!event) return null
-      const text = inspectedText?.n === event.n ? inspectedText.text : null
+      const lines: { n: number; changes: string[] }[] = []
+      item.history.forEach((event, index) => {
+        const changes = index === 0
+          ? [`○ raised${event.on ? ` [${event.on}]` : ''}${event.text ? ` ${event.text}` : ''}`]
+          : [
+            ...(event.on ? [`${CLOSED_STATUS_GLYPHS[event.on] ?? '→'} ${event.on}`] : []),
+            ...(event.text !== undefined ? [`✎ ${event.text}`] : []),
+          ]
+        const previous = lines.at(-1)
+        if (previous?.n === event.n) previous.changes.push(...changes)
+        else lines.push({ n: event.n, changes })
+      })
+      const remembered = itemExchangeNs.get(id)
+      const selectedN = lines.some(line => line.n === remembered) ? remembered! : lines.at(-1)!.n
+      const text = inspectedText?.n === selectedN ? inspectedText.text : null
       return (
-        <Box key={`item-inline:${id}`} flexDirection="column" backgroundColor={INLINE_BACKGROUND} paddingX={1}>
-          <Box flexDirection="row" columnGap={1}>
-            <Button key={`item-close:${id}`} label="close" onPress={() => closeInspector($)} />
-            <Button key={`item-jump:${id}`} label="jump" onPress={async () => {
-              const exchange = l.threads.flatMap(thread => thread.exchanges).find(exchange => exchange.n === event.n)
-              if (!exchange || !await scrollTo($, event.n, exchangeRevealId(exchange), exchange.promptId)) {
-                $.ui.toast(`#${event.n} is no longer in the transcript (before a compaction)`)
-              }
-            }} />
+        <Box key={`item-inline:${id}`} flexDirection="column">
+          <Box flexDirection="column" paddingX={1}>
+            <Box flexDirection="row" columnGap={1}>
+              <Button key={`item-close:${id}`} label="close" onPress={() => closeInspector($)} />
+              <Button key={`item-jump:${id}`} label="jump" onPress={async () => {
+                const exchange = l.threads.flatMap(thread => thread.exchanges).find(exchange => exchange.n === selectedN)
+                if (!exchange || !await scrollTo($, selectedN, exchangeRevealId(exchange), exchange.promptId)) {
+                  $.ui.toast(`#${selectedN} is no longer in the transcript (before a compaction)`)
+                }
+              }} />
+            </Box>
+            {lines.length > 1 && lines.map(line => {
+              const label = `#${line.n} ${line.changes.join(', ')}`
+              return <Button key={`item-event:${id}:${line.n}`} plain label={label}
+                onPress={() => inspectItem($, id, line.n)}>
+                <Text weight={line.n === selectedN ? 'bold' : undefined}>{label}</Text>
+              </Button>
+            })}
           </Box>
-          {item.history.map((event, index) => {
-            const what = index === 0 ? `○ raised${event.on ? ` [${event.on}]` : ''}${event.text ? ` ${event.text}` : ''}`
-              : event.on ? `${CLOSED_STATUS_GLYPHS[event.on] ? `${CLOSED_STATUS_GLYPHS[event.on]} ` : ''}→ ${event.on}`
-              : `✎ ${event.text ?? ''}`
-            return <Button key={`item-event:${id}:${index}`} plain
-              label={`${index === selected ? '▸ ' : ''}#${event.n} ${what}`}
-              onPress={() => inspectItem($, id, index)} />
-          })}
           {text !== null
             ? turnPanels(text, `item-inline:${id}`, () => itemVersion === inspectVersion && inspectedText?.text === text)
             : <Text dimColor>{inspectedText ? 'exchange text unavailable' : 'loading exchange…'}</Text>}

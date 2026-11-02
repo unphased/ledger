@@ -577,13 +577,13 @@ test(`an open item inspects its history and latest exchange without nesting pane
   expect(reply?.props.paddingX).toBe(1)
   const events = (await pane.findAll({ type: 'Button' })).filter(button => button.key?.startsWith('item-event:open:'))
   expect(events.map(button => button.props.label)).toEqual([
-    '#1 ○ raised [agent] Original task', '#2 → user', '#6 ✎ Edited task', '#7 → agent',
+    '#1 ○ raised [agent] Original task', '#2 → user, ✎ Handed off', '#6 ✎ Edited task', '#7 → agent',
   ])
   expect(events.every(button => button.props.plain === true)).toBe(true)
   expect(events.map(button => button.key)).toEqual(['item-event:open:1', 'item-event:open:2', 'item-event:open:6', 'item-event:open:7'])
   const selected = (await pane.findAll({ type: 'Text' })).find(text => text.text === '#7 → agent')
   expect(selected?.props.weight).toBe('bold')
-  const unselected = (await pane.findAll({ type: 'Text' })).find(text => text.text === '#2 → user')
+  const unselected = (await pane.findAll({ type: 'Text' })).find(text => text.text === '#2 → user, ✎ Handed off')
   expect(unselected?.props.weight).toBeUndefined()
   expect((await pane.find({ type: 'Markdown' }))?.props.text).toBe('Exchange 7 context')
   expect(started.processCalls.at(-1)!.argv).toEqual(['agent-ledger', 'exchange', TRANSCRIPT, '7', '--log', FILE])
@@ -620,7 +620,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const snapshot = binarySnapshot()
     snapshot.items = [{ id: 'timeline', n: 1, changedN: 7, on: 'done', text: 'Edited', history: [
       { n: 1, on: 'agent', text: 'Original' }, { n: 1, text: 'First edit' },
-      { n: 6, on: 'user' }, { n: 6, text: 'Edited' }, { n: 6, on: 'dropped' },
+      { n: 6, on: 'user', text: 'Edited' }, { n: 6, on: 'dropped' },
       { n: 7, on: 'agent' }, { n: 7, on: 'done' },
     ] }]
     const started = await start($, on, {}, { binary: (command, argv) => ({ stdout: command === 'show'
