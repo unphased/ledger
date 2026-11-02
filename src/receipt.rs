@@ -23,6 +23,8 @@ struct Delivered {
     compactions: usize,
     items: BTreeMap<String, Item>,
     anomalies: Vec<String>,
+    #[serde(default)]
+    amend_count: Option<usize>,
 }
 
 /// Prepare once, print once, then atomically acknowledge the delivered snapshot.
@@ -49,6 +51,7 @@ pub fn deliver(
             format!("{key}:{count}")
         })
         .collect();
+    let amendments = ledger.amends();
     let current = Delivered {
         last_n: snapshot["exchanges"].as_array().unwrap().len(),
         compactions: snapshot["compactions"].as_array().unwrap().len(),
@@ -65,6 +68,7 @@ pub fn deliver(
             })
             .collect(),
         anomalies: keys,
+        amend_count: Some(amendments.len()),
     };
     let previous: Option<Delivered> = match fs::read(state_path) {
         Ok(bytes) => serde_json::from_slice(&bytes).ok(),
@@ -73,6 +77,8 @@ pub fn deliver(
     };
     let mut lines = vec![];
     if let Some(previous) = previous {
+        let amend_cursor = previous.amend_count.unwrap_or(0).min(amendments.len());
+        let metadata = amendment_metadata(&amendments[amend_cursor..]);
         let old_anomalies: HashSet<_> = previous.anomalies.iter().collect();
         let new_anomalies: Vec<_> = anomalies
             .iter()
@@ -82,6 +88,7 @@ pub fn deliver(
             .collect();
         if current.compactions > previous.compactions {
             lines.push(ledger.brief(transcript));
+            lines.extend(metadata);
             lines.extend(new_anomalies);
         } else {
             let mut states = String::new();
@@ -89,15 +96,36 @@ pub fn deliver(
                 let id = item["id"].as_str().unwrap();
                 let now = &current.items[id];
                 match previous.items.get(id) {
-                    None => lines.push(format!("+ {id} [{}] {}", now.on, now.text)),
+                    None => {
+                        let suffix = if history_by_you(item, None) {
+                            " (by you)"
+                        } else {
+                            ""
+                        };
+                        lines.push(format!("+ {id} [{}] {}{suffix}", now.on, now.text));
+                    }
                     Some(old) if old.on != now.on => {
+                        let changed_by_you = history_by_you(item, Some("on"));
+                        let archived_by_you =
+                            matches!(now.on.as_str(), "done" | "dropped") && changed_by_you;
                         let mut change = match now.on.as_str() {
                             "done" => format!("✓ {id}"),
                             "dropped" => format!("✗ {id}"),
                             _ => format!("→ {id} [{}]", now.on),
                         };
                         if old.text != now.text {
-                            change.push_str(&format!(" {}", now.text));
+                            let text_by_you = history_by_you(item, Some("text"));
+                            if text_by_you != changed_by_you {
+                                let suffix = if text_by_you { " (by you)" } else { "" };
+                                lines.push(format!("✎ {id} {}{suffix}", now.text));
+                            } else {
+                                change.push_str(&format!(" {}", now.text));
+                            }
+                        }
+                        if archived_by_you {
+                            change.push_str(" (archived by you)");
+                        } else if changed_by_you {
+                            change.push_str(" (by you)");
                         }
                         if !states.is_empty() && states.width() + 3 + change.width() > 100 {
                             lines.push(std::mem::take(&mut states));
@@ -107,13 +135,21 @@ pub fn deliver(
                         }
                         states.push_str(&change);
                     }
-                    Some(old) if old.text != now.text => lines.push(format!("✎ {id} {}", now.text)),
+                    Some(old) if old.text != now.text => {
+                        let suffix = if history_by_you(item, Some("text")) {
+                            " (by you)"
+                        } else {
+                            ""
+                        };
+                        lines.push(format!("✎ {id} {}{suffix}", now.text));
+                    }
                     _ => {}
                 }
             }
             if !states.is_empty() {
                 lines.push(states);
             }
+            lines.extend(metadata);
             lines.extend(new_anomalies);
             if !lines.is_empty() {
                 lines.insert(0, format!("Ledger receipt since #{} (how your trailers were recorded; fix mismatches in your next trailer):", previous.last_n));
@@ -141,6 +177,36 @@ pub fn deliver(
         pending.commit(state_path)?;
     }
     Ok(())
+}
+
+fn amendment_metadata(amendments: &[Value]) -> Vec<String> {
+    let mut lines = Vec::new();
+    for amendment in amendments {
+        if amendment["by"] != "you" {
+            continue;
+        }
+        let Some(n) = amendment["at"]["n"].as_u64() else {
+            continue;
+        };
+        for field in ["gist", "thread", "title"] {
+            if let Some(text) = amendment[field].as_str() {
+                lines.push(format!("✎ #{n} {field} (by you): {text}"));
+            }
+        }
+    }
+    lines
+}
+
+fn history_by_you(item: &Value, field: Option<&str>) -> bool {
+    item["history"]
+        .as_array()
+        .and_then(|history| {
+            history
+                .iter()
+                .rev()
+                .find(|event| field.is_none_or(|field| event.get(field).is_some()))
+        })
+        .is_some_and(|event| event["by"] == "you")
 }
 
 fn private_options() -> OpenOptions {

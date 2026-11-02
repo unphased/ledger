@@ -60,6 +60,8 @@ stateDiagram-v2
 | `items` | every event, applied in order |
 | `title` | the last one wins |
 
+Items can also change through `agent-ledger amend` events recorded by the user.
+
 ## v1 compatibility
 
 v1 used `asks` and `updates[].status`. Readers map them like this:

@@ -6,6 +6,8 @@ use std::{collections::HashMap, env, ffi::OsString, path::PathBuf};
 struct Event {
     id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    by: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     k: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     on: Option<String>,
@@ -119,6 +121,8 @@ struct Exchange {
 struct Change {
     n: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
+    by: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     k: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     on: Option<String>,
@@ -158,6 +162,7 @@ pub struct Ledger {
     closed: Vec<usize>,
     compactions: Vec<Value>,
     titles: Vec<Value>,
+    amends: Vec<Value>,
 }
 
 fn string(value: &Value, key: &str) -> Option<String> {
@@ -217,6 +222,7 @@ fn annotation(value: &Value) -> Annotation {
         {
             result.items.push(Event {
                 id,
+                by: None,
                 k: None,
                 on: Some(on),
                 text: string(entry, "text"),
@@ -227,6 +233,7 @@ fn annotation(value: &Value) -> Annotation {
         if let (Some(id), Some(text)) = (string(entry, "id"), string(entry, "text")) {
             result.items.push(Event {
                 id,
+                by: None,
                 k: None,
                 on: Some("agent".into()),
                 text: Some(text),
@@ -249,6 +256,7 @@ fn annotation(value: &Value) -> Annotation {
         };
         result.items.push(Event {
             id,
+            by: None,
             k: None,
             on,
             text,
@@ -565,10 +573,16 @@ impl Ledger {
     pub fn replay(transcript: &str, log: &str) -> Self {
         let rows = rows(transcript);
         let mut by_prompt = HashMap::new();
+        let mut amends = vec![];
         for raw in log.lines() {
-            if let Ok(value) = serde_json::from_str::<Value>(raw)
-                && let Some(id) = string(&value, "prompt_id")
-            {
+            let Ok(value) = serde_json::from_str::<Value>(raw) else {
+                continue;
+            };
+            if value["v"] == 2 && value["kind"] == "amend" {
+                if matches!(value["by"].as_str(), Some("you" | "agent")) {
+                    amends.push(value);
+                }
+            } else if let Some(id) = string(&value, "prompt_id") {
                 by_prompt.insert(id, value);
             }
         }
@@ -580,6 +594,7 @@ impl Ledger {
             closed: vec![],
             compactions: vec![],
             titles: vec![],
+            amends,
         };
         let mut carried_thread = String::new();
         for (i, row) in rows.iter().enumerate() {
@@ -605,6 +620,7 @@ impl Ledger {
                     let mut turns = vec![];
                     let mut merged = Annotation::default();
                     let mut found_trailer = false;
+                    let mut last_title_k = 0;
                     let mut diagnostics = vec![];
                     for start in i..end {
                         let Row::Prompt {
@@ -647,6 +663,9 @@ impl Ledger {
                         let gist = own_trailer.as_ref().and_then(|a| a.gist.clone());
                         if let Some(mut a) = legacy_trailer {
                             found_trailer = true;
+                            if a.title.is_some() {
+                                last_title_k = k;
+                            }
                             for event in &mut a.items {
                                 event.k = Some(k);
                             }
@@ -671,8 +690,11 @@ impl Ledger {
                         });
                     }
                     let trailer = found_trailer.then_some(merged);
-                    let pending = file.is_none() && trailer.is_none();
-                    let a = match file {
+                    let mut pending = file.is_none() && trailer.is_none();
+                    if file.is_some_and(|f| f["source"] != "backfill") {
+                        last_title_k = 0;
+                    }
+                    let mut a = match file {
                         Some(file) => {
                             let mut a = annotation(file);
                             if file["source"] == "backfill"
@@ -694,6 +716,62 @@ impl Ledger {
                         }
                         None => trailer.unwrap_or_default(),
                     };
+                    // Legacy annotations still replace trailers. Amend events are
+                    // layered afterward at their turn, never used as replacements.
+                    let mut overlays: Vec<_> = result
+                        .amends
+                        .iter()
+                        .filter(|value| {
+                            value["at"]["n"].as_u64() == Some(n as u64)
+                                && value["at"]["k"]
+                                    .as_u64()
+                                    .is_some_and(|k| k > 0 && k <= turns.len() as u64)
+                        })
+                        .collect();
+                    overlays.sort_by_key(|value| value["at"]["k"].as_u64().unwrap());
+                    for value in overlays {
+                        pending = false;
+                        let k = value["at"]["k"].as_u64().unwrap() as usize;
+                        if let Some(gist) = string(value, "gist") {
+                            a.gist = Some(gist);
+                        }
+                        if let Some(thread) = string(value, "thread") {
+                            a.thread = Some(thread);
+                        }
+                        if let Some(title) = string(value, "title") {
+                            result
+                                .titles
+                                .push(json!({"n":n,"k":k,"title":title,"by":value["by"]}));
+                            if k >= last_title_k {
+                                a.title = Some(title);
+                            }
+                        }
+                        for entry in array(value, "items") {
+                            let Some(id) = string(entry, "id") else {
+                                continue;
+                            };
+                            let on = string(entry, "on");
+                            if entry.get("on").is_some()
+                                && on.as_deref().is_none_or(|on| !state(on))
+                            {
+                                continue;
+                            }
+                            let text = string(entry, "text");
+                            if on.is_none() && text.is_none() {
+                                continue;
+                            }
+                            a.items.push(Event {
+                                id,
+                                k: Some(k),
+                                by: string(value, "by"),
+                                on,
+                                text,
+                            });
+                        }
+                    }
+                    // Stable sorting keeps all trailer events before file-ordered
+                    // amends at the same point; legacy events without k stay first.
+                    a.items.sort_by_key(|event| event.k.unwrap_or(0));
                     diagnostics.extend(a.diagnostics.iter().cloned());
                     let anomalies = diagnostics
                         .into_iter()
@@ -727,6 +805,18 @@ impl Ledger {
                 _ => {}
             }
         }
+        result.amends.retain(|value| {
+            value["at"]["n"]
+                .as_u64()
+                .and_then(|n| n.checked_sub(1))
+                .and_then(|n| result.exchanges.get(n as usize))
+                .is_some_and(|e| {
+                    value["at"]["k"]
+                        .as_u64()
+                        .is_some_and(|k| k > 0 && k <= e.turns.len() as u64)
+                })
+        });
+        let amend_titles = std::mem::take(&mut result.titles);
         let (mut n, mut custom, mut auto) = (0, None, None);
         for row in &rows {
             match row {
@@ -761,6 +851,10 @@ impl Ledger {
                 _ => {}
             }
         }
+        result.titles.extend(amend_titles);
+        result
+            .titles
+            .sort_by_key(|v| (v["n"].as_u64().unwrap_or(0), v["k"].as_u64().unwrap_or(0)));
         let mut indices = HashMap::new();
         for e in &mut result.exchanges {
             for event in &e.annotation.items {
@@ -817,6 +911,7 @@ impl Ledger {
                 item.changed_n = e.n;
                 item.history.push(Change {
                     n: e.n,
+                    by: event.by.clone(),
                     k: event.k,
                     on: event.on.clone(),
                     text: event.text.clone(),
@@ -833,6 +928,11 @@ impl Ledger {
                 .then(result.items[b].raised_n.cmp(&result.items[a].raised_n))
         });
         result
+    }
+
+    /// Accepted amend records in log order, for receipt acknowledgment.
+    pub fn amends(&self) -> &[Value] {
+        &self.amends
     }
 
     pub fn snapshot(&self, session_id: &str, path: &str) -> Value {

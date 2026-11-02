@@ -59,9 +59,11 @@ there's no diffing.
   `n` is the exchange that raised the item and `changedN` the one that last
   changed it. Reopening keeps the original raising exchange and position.
   `history` retains every accepted normalized event, including text-only edits.
-  Trailer-originated events carry `k`, the one-based turn number within `n`;
-  log-file annotation events have no `k`. When backfill annotations merge with
-  live trailers, only the trailer events carry `k`.
+  Trailer-originated events carry `k`, the one-based turn number within `n`.
+  Append-only `amend` events also carry `k` and `by: "you" | "agent"`;
+  `by` is omitted for trailer events (implicitly the agent). Legacy log-file
+  annotation events have no `k` or `by`, including backfill annotations.
+  The pane calls `done` and `dropped` items **archived**.
 - **`anomalies`** is omitted when replay found none. Each entry has the one-based
   exchange number `n`, a `kind`, a human-readable `detail`, and an optional item
   `id`. Kinds are `malformed-trailer` (own-line, outside fences, invalid JSON),

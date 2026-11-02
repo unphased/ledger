@@ -104,22 +104,14 @@ fn assert_rfc3339_utc(ts: &str) {
     assert!(bytes[17..19].iter().all(u8::is_ascii_digit));
     assert!(ts[19..].ends_with('Z'), "timestamp is not UTC: {ts}");
     assert!(
-        ts[19..ts.len() - 1].is_empty_or_fraction(),
+        ts.len() == 20
+            || (ts.as_bytes()[19] == b'.'
+                && ts.len() > 21
+                && ts.as_bytes()[20..ts.len() - 1]
+                    .iter()
+                    .all(u8::is_ascii_digit)),
         "invalid fractional seconds: {ts}"
     );
-}
-
-trait FractionalSeconds {
-    fn is_empty_or_fraction(&self) -> bool;
-}
-
-impl FractionalSeconds for str {
-    fn is_empty_or_fraction(&self) -> bool {
-        self.is_empty()
-            || (self.starts_with('.')
-                && self.len() > 1
-                && self[1..].bytes().all(|b| b.is_ascii_digit()))
-    }
 }
 
 fn one_exchange_with_turns() -> Vec<Value> {
@@ -565,4 +557,164 @@ fn delta_reports_by_you_metadata_changes_with_a_numbered_receipt_then_goes_quiet
         stdout(s.run("delta", &["--log", log_path, "--state", state_path])),
         ""
     );
+}
+
+#[test]
+fn legacy_receipt_state_does_not_swallow_new_metadata_amends() {
+    let s = Session::new(one_exchange_with_turns());
+    let log = s.dir.join("log.jsonl");
+    let state = s.dir.join("state.json");
+    let args = [
+        "--log",
+        log.to_str().unwrap(),
+        "--state",
+        state.to_str().unwrap(),
+    ];
+    stdout(s.run("delta", &args));
+    let mut delivered: Value = serde_json::from_slice(&fs::read(&state).unwrap()).unwrap();
+    delivered.as_object_mut().unwrap().remove("amendCount");
+    fs::write(&state, delivered.to_string()).unwrap();
+    stdout(s.run(
+        "amend",
+        &["--log", log.to_str().unwrap(), "--gist", "New gist"],
+    ));
+    let receipt = stdout(s.run("delta", &args));
+    assert!(
+        receipt.contains("✎ #1 gist (by you): New gist"),
+        "{receipt}"
+    );
+    assert_eq!(stdout(s.run("delta", &args)), "");
+}
+
+#[test]
+fn receipt_attributes_state_and_text_independently() {
+    let s = Session::new(vec![
+        prompt("p1", "Question"),
+        reply(
+            "a1",
+            &trailer(json!({
+                "items":[{"id":"task","on":"agent","text":"Old"}]
+            })),
+        ),
+    ]);
+    let log = s.dir.join("log.jsonl");
+    let state = s.dir.join("state.json");
+    let args = [
+        "--log",
+        log.to_str().unwrap(),
+        "--state",
+        state.to_str().unwrap(),
+    ];
+    stdout(s.run("delta", &args));
+    stdout(s.run(
+        "amend",
+        &["--log", log.to_str().unwrap(), "--item", "task=agent:New"],
+    ));
+    stdout(s.run(
+        "amend",
+        &[
+            "--log",
+            log.to_str().unwrap(),
+            "--by",
+            "agent",
+            "--item",
+            "task=done",
+        ],
+    ));
+    let receipt = stdout(s.run("delta", &args));
+    assert!(receipt.contains("✎ task New (by you)"), "{receipt}");
+    assert!(receipt.contains("✓ task"), "{receipt}");
+    assert!(!receipt.contains("archived by you"), "{receipt}");
+    stdout(s.run(
+        "amend",
+        &[
+            "--log",
+            log.to_str().unwrap(),
+            "--by",
+            "agent",
+            "--item",
+            "task=done:Agent text",
+        ],
+    ));
+    stdout(s.run(
+        "amend",
+        &["--log", log.to_str().unwrap(), "--item", "task=agent"],
+    ));
+    let receipt = stdout(s.run("delta", &args));
+    assert!(receipt.contains("→ task [agent] (by you)"), "{receipt}");
+    assert!(receipt.contains("✎ task Agent text\n"), "{receipt}");
+    assert!(!receipt.contains("Agent text (by you)"), "{receipt}");
+}
+
+#[test]
+fn default_log_path_and_repeated_cli_amends_keep_history_and_state_receipt_suffix() {
+    let s = Session::new(vec![
+        prompt("p1", "Question"),
+        reply(
+            "a1",
+            &trailer(json!({
+                "items":[{"id":"task","on":"user","text":"Old"}]
+            })),
+        ),
+    ]);
+    let state = s.dir.join("state.json");
+    let delta = ["--state", state.to_str().unwrap()];
+    stdout(s.run("delta", &delta));
+    stdout(s.run("amend", &["--item", "task=agent"]));
+    let receipt = stdout(s.run("delta", &delta));
+    assert!(receipt.contains("→ task [agent] (by you)"), "{receipt}");
+    let log = s.dir.join(".local/state/ledger/session.jsonl");
+    let prefix = fs::read(&log).unwrap();
+    stdout(s.run("amend", &["--item", "task=agent:New: with colon"]));
+    let bytes = fs::read(&log).unwrap();
+    assert!(bytes.starts_with(&prefix));
+    assert_eq!(
+        bytes
+            .split(|&b| b == b'\n')
+            .filter(|l| !l.is_empty())
+            .count(),
+        2
+    );
+    let snapshot: Value = serde_json::from_str(&stdout(s.run("show", &["--json"]))).unwrap();
+    let history = snapshot["items"][0]["history"].as_array().unwrap();
+    assert_eq!(history.len(), 3);
+    assert_eq!(history[1]["by"], "you");
+    assert_eq!(history[2]["by"], "you");
+    assert_eq!(history[2]["text"], "New: with colon");
+    assert!(stdout(s.run("delta", &delta)).contains("✎ task New: with colon (by you)"));
+}
+
+#[test]
+fn validation_is_atomic_for_every_invalid_field_and_historical_unknown_id() {
+    let s = Session::new(vec![
+        prompt("p1", "First"),
+        reply("a1", &trailer(json!({}))),
+        prompt("p2", "Second"),
+        reply(
+            "a2",
+            &trailer(json!({
+                "items":[{"id":"future","on":"agent","text":"Later"}]
+            })),
+        ),
+    ]);
+    let log = s.dir.join("log.jsonl");
+    let prefix = b"{\"prompt_id\":\"unrelated\"}\n";
+    fs::write(&log, prefix).unwrap();
+    let cases: &[&[&str]] = &[
+        &["--at", "0", "--gist", "No"],
+        &["--at", "1·0", "--gist", "No"],
+        &["--at", "1·2", "--gist", "No"],
+        &["--at", "1·x", "--gist", "No"],
+        &["--by", "other", "--gist", "No"],
+        &["--at", "1", "--item", "future=done"],
+        &["--item", "new=agent:Valid first", "--item", "missing=done"],
+        &["--item", "=agent:Empty id"],
+    ];
+    for case in cases {
+        let mut args = vec!["--log", log.to_str().unwrap()];
+        args.extend_from_slice(case);
+        let out = s.run("amend", &args);
+        assert_eq!(out.status.code(), Some(2), "{case:?}");
+        assert_eq!(fs::read(&log).unwrap(), prefix, "{case:?}");
+    }
 }

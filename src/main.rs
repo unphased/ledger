@@ -7,12 +7,13 @@ use std::{
     path::PathBuf,
 };
 
+mod amend;
 mod cache;
 mod diagram;
 mod receipt;
 mod table;
 
-const USAGE: &str = "usage: agent-ledger show <transcript> [--json] [--log PATH]\n       agent-ledger exchange <transcript> <n> [--turn k] [--part prompt|reply] [--log PATH]\n       agent-ledger brief <transcript> [--log PATH]\n       agent-ledger delta <transcript> [--log PATH] [--state PATH] [--dry-run]\n       agent-ledger hook claude-prompt\n       agent-ledger table --width N < table.md\n       agent-ledger diagram [--background CSS] [--theme THEME]";
+const USAGE: &str = "usage: agent-ledger show <transcript> [--json] [--log PATH]\n       agent-ledger exchange <transcript> <n> [--turn k] [--part prompt|reply] [--log PATH]\n       agent-ledger brief <transcript> [--log PATH]\n       agent-ledger delta <transcript> [--log PATH] [--state PATH] [--dry-run]\n       agent-ledger amend <transcript> [--log PATH] [--by you|agent] [--at N[·K]] [--item id=on[:text]]… [--gist TEXT] [--thread TEXT] [--title TEXT]\n       agent-ledger hook claude-prompt\n       agent-ledger table --width N < table.md\n       agent-ledger diagram [--background CSS] [--theme THEME]";
 
 fn run() -> Result<(), String> {
     let mut args = env::args_os().skip(1);
@@ -190,6 +191,13 @@ fn claude_session_hook() -> Result<(), String> {
 }
 
 fn main() {
+    if env::args_os().nth(1).as_deref() == Some(OsStr::new("amend")) {
+        if let Err(error) = amend::run() {
+            eprintln!("agent-ledger: {error}");
+            std::process::exit(2);
+        }
+        return;
+    }
     if env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("hook")) {
         if let Err(error) = hook() {
             if env::var_os("AGENT_LEDGER_DEBUG").is_some() {

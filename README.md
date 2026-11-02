@@ -5,11 +5,12 @@ Design for the standalone engine and frontends: [docs/DESIGN.md](docs/DESIGN.md)
 
 The `claude/` plugin keeps a compact, per-session ledger beside the transcript.
 Each session has a `<session-id>.jsonl` file under `$LEDGER_DIR`, else
-`$XDG_STATE_HOME/ledger/`, else `$HOME/.local/state/ledger/`. It contains one
-JSON object per exchange, including its version, exchange number, prompt UUID,
-and any recorded annotation (gist, thread, asks, updates, or title). The file is
-append/update-oriented; the latest line for a prompt takes precedence. Transcript
-trailers are the fallback when an exchange has no ledger line. The trailer
+`$XDG_STATE_HOME/ledger/`, else `$HOME/.local/state/ledger/`. It contains legacy
+per-exchange annotations (gist, thread, items, or title) and attributed v2 amend
+events, one JSON object per line. Rust `amend` only appends; legacy per-prompt
+annotations still take
+precedence over that exchange's transcript trailers. V2 amendments are layered
+at their exchange/turn after its trailers. The trailer
 instruction is [`claude/INSTRUCTION.md`](claude/INSTRUCTION.md).
 
 Claude profiles load the plugin by linking its `claude/` directory into
@@ -26,12 +27,30 @@ agent-ledger show path/to/session.jsonl --json
 agent-ledger show path/to/session.jsonl
 agent-ledger exchange path/to/session.jsonl 1
 agent-ledger brief path/to/session.jsonl
+agent-ledger amend path/to/session.jsonl --item rust-amend=dropped
 ```
 
 Transcript commands accept `--log PATH`; otherwise they use the session-log directory
 above and the transcript's file stem. `exchange` returns full, unclipped text.
 `brief` always prints restored context: title/thread, all open items (user first),
 and the last 10 exchanges. It is for compaction/resume, not per-turn injection.
+
+### Append-only corrections
+
+```sh
+agent-ledger amend <transcript> [--log PATH] [--by you|agent] [--at N[·K]] \
+  [--item id=on[:text]]… [--gist TEXT] [--thread TEXT] [--title TEXT]
+```
+
+One attributed v2 JSON line is appended in one write; earlier log bytes are
+unchanged. `--by` defaults to `you`, and `--at` to the latest exchange's last
+turn (`--at N` uses exchange N's last turn). Repeat `--item` to change several
+items together. States are `agent`, `user`, `done`, and `dropped`; the pane calls
+`done`/`dropped` **archived**. New ids require text. Gist/thread replace the
+selected exchange's fields; title sets the session title at that point. Supply
+at least one item or metadata field. Invalid amendments exit 2 without writing.
+The next `delta` receipt attributes user changes with `(by you)` or
+`(archived by you)`.
 
 ### Desktop instruction (Claude Code)
 

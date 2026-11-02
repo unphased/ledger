@@ -142,7 +142,7 @@ header.
 | `hook claude-prompt` | fail-open settings hook: stdin hook JSON, stdout additionalContext only on change |
 | `hook claude-session` | desktop-only SessionStart instruction, fail-open and skipped when supplied by the shim |
 | `diagram [--format svg\|png]` | Mermaid stdin to cached file plus JSON path/dimensions; default PNG |
-| `amend <s> …` | append item or exchange corrections to the log |
+| `amend <s> [--log PATH] [--by you\|agent] [--at N[·K]] --item id=on[:text] … [--gist TEXT] [--thread TEXT] [--title TEXT]` | append one attributed correction event |
 | `watch <s>` | NDJSON: one full snapshot per change |
 | `init [--agents-md \| --claude-md]` | write the instruction for setups with no extension |
 | `board` | the TUI |
@@ -174,8 +174,24 @@ its stdout.
   Windows.
 - **Existing files** are read as they are. A file with no header is Claude's;
   its transcript is resolved once and the header is written.
-- **Precedence.** A legacy per-exchange line replaces that exchange's trailer,
-  as it does today. New amend lines are layered over the replay in order.
+- **Precedence.** A legacy per-exchange line still replaces that exchange's
+  trailer. `amend` never rewrites it: one v2 event is appended with `O_APPEND`
+  in a single write. Events are layered after all trailers of `at: {n, k}`,
+  in file order at the same point. `by` defaults to `you` (or explicitly
+  `agent`); item history retains this attribution, unlike implicit-agent
+  trailer events. `at` defaults to the latest exchange and its last turn;
+  `--at N` uses that exchange's last turn. Gist/thread replace that exchange's
+  fields; title sets the session title at that point. User changes reach the
+  agent through the next receipt. The pane calls done/dropped **archived**.
+
+```mermaid
+flowchart LR
+  T["turn n·k trailers"] --> A["amends at n·k, file order"] --> N[next turn]
+```
+
+Replay follows turn order, so later-turn trailers can change an amended item
+again. Unknown item ids require text; invalid states, out-of-range points, and
+empty amendments exit 2 without writing.
 
 ## Frontends
 
@@ -227,7 +243,7 @@ brief. Everything else above is the target, not yet built.
 | Built now | Deferred |
 | --- | --- |
 | fixtures generated from the TS engine; Rust passes them; parity script over real sessions | `watch`, notify, byte offsets, snapshot cache |
-| `show [--json]`, `exchange`, `brief`, taking a transcript path only | session-id lookup, log header, `amend` (the mod's TS amend stays), `init` |
+| `show [--json]`, `exchange`, `brief`, append-only `amend`, taking a transcript path only | session-id lookup, log header, `init` |
 | the pane runs `show --json` each turn instead of jq + the TS replay, and falls back to the old path if the binary fails | shadow toasts (fixtures plus parity do that job) |
 | a click on an exchange gone from the transcript shows `exchange` text inline | the board, Pi, the skill (the mod's `ledger` tool gains an `exchange` action meanwhile) |
 | change receipts and automatic post-compaction brief through a settings command hook; `brief` also available for manual pulls | Windows CI, publishing |
