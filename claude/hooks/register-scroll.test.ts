@@ -1,35 +1,29 @@
 import { expect, test } from 'claude-code/testing'
 import type { EngineInterface, On } from 'claude-code'
-import type { TranscriptRow } from './ledger'
-
-import { parseLedger, toSnapshot } from './ledger'
+import type { Snapshot } from '../types'
 import { register } from './register'
 
 const TRANSCRIPT = '/cfg/projects/-work-demo/s1.jsonl'
-const ROWS: TranscriptRow[] = [
-  { uuid: 'p1', kind: 'prompt', text: 'Question one' },
-  { uuid: 'f1', kind: 'assistant', text: 'Answer one' },
-  { uuid: 'p2', kind: 'prompt', text: 'Question two' },
-  { uuid: 'f2', kind: 'assistant', text: 'Answer two' },
-]
 type SnapshotOptions = { exchanges?: number; items?: number; turns?: boolean }
 const snapshot = (gist = 'First', { exchanges: exchangeCount = 2, items: itemCount = 2, turns = true }: SnapshotOptions = {}) => {
-  const rows = ROWS.slice(0, exchangeCount * 2)
-  const ledger = Array.from({ length: exchangeCount }, (_, index) => {
-    const n = index + 1
-    return JSON.stringify({
-      v: 1, n, prompt_id: `p${n}`, final_id: `f${n}`, gist: `${gist} ${n}`, thread: 'Test',
-      ...(n <= itemCount ? { items: [{ id: `item-${n}`, on: 'agent', text: `Task ${n}` }] } : {}),
-    })
-  }).join('\n')
-  const value = JSON.parse(JSON.stringify(toSnapshot(parseLedger(ledger, rows), rows, 's1', TRANSCRIPT))) as {
-    exchanges: { n: number; promptId: string; finalId: string | null; gist: string; turns?: unknown[] }[]
-  }
-  for (const exchange of value.exchanges) {
-    if (turns) exchange.turns = [{
-      k: 1, trigger: 'you', startId: `p${exchange.n}`, finalId: `f${exchange.n}`, gist: `${gist} reply ${exchange.n}`,
-    }]
-    else exchange.gist = ''
+  const value: Snapshot = {
+    v: 1,
+    session: { id: 's1', harness: 'claude', transcript: TRANSCRIPT },
+    exchanges: Array.from({ length: exchangeCount }, (_, index) => {
+      const n = index + 1
+      return {
+        n, promptId: `p${n}`, finalId: `f${n}`, prompt: `Question ${n}`,
+        gist: turns ? `${gist} reply ${n}` : '', thread: 'Test', pending: false,
+        ...(turns ? { turns: [{ k: 1, trigger: 'you' as const, startId: `p${n}`, finalId: `f${n}`, gist: `${gist} reply ${n}` }] } : {}),
+      }
+    }),
+    items: Array.from({ length: Math.min(itemCount, exchangeCount) }, (_, index) => {
+      const n = index + 1
+      return { id: `item-${n}`, on: 'agent' as const, text: `Task ${n}`, n, changedN: n,
+        history: [{ n, k: 1, on: 'agent' as const, text: `Task ${n}` }] }
+    }),
+    compactions: [],
+    titles: [],
   }
   return JSON.stringify(value)
 }

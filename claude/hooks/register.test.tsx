@@ -2,8 +2,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { EngineInterface, On, SessionStartInput, TextHoverProps } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 
-import type { SnapshotItem } from '../types'
-import { parseLedger, toSnapshot, TRANSCRIPT_FILTER, type TranscriptRow } from './ledger'
+import type { Snapshot, SnapshotItem } from '../types'
 import { closedAskRevealTargets, closedAskStatusGlyph, exchangeRevealId, HOVER_TINT_STRENGTH, hoverTint, scrollTo } from './register'
 import { tagColor } from './ledger'
 
@@ -12,17 +11,38 @@ const FILE = '/h/.local/state/ledger/s1.jsonl'
 const TAG_FILE = '/h/.local/state/ledger/s1.tags.json'
 const CONFIG = '/cfg'
 const TRANSCRIPT = `${CONFIG}/projects/-work-demo/s1.jsonl`
-const line = (o: object) => JSON.stringify({ v: 1, ...o })
-const LEDGER = [
-  line({ n: 1, prompt_id: 'p1', gist: 'Kickoff', thread: 'Old', asks: [{ id: 'a', text: 'Clean worktrees' }] }),
-  line({ n: 2, prompt_id: 'p2', gist: 'More old', thread: 'Old' }),
-  line({ n: 6, prompt_id: 'p6', final_id: 'f6', gist: 'Design the ledger', thread: 'Now', title: 'Ledger work' }),
-  line({ n: 7, prompt_id: 'p7', final_id: 'f7', gist: 'Build the mod', thread: 'Now', asks: [{ id: 'b', text: 'Ship it' }] }),
-].join('\n')
-const DEFAULT_ROWS: TranscriptRow[] = Array.from({ length: 7 }, (_, i) => [
-  { uuid: `p${i + 1}`, kind: 'prompt' as const, text: `Prompt ${i + 1}` },
-  { uuid: `f${i + 1}`, kind: 'assistant' as const, text: `Answer ${i + 1}` },
-]).flat()
+const DEFAULT_SNAPSHOT: Snapshot = {
+  v: 1,
+  session: { id: 's1', harness: 'claude', transcript: TRANSCRIPT, title: 'Ledger work' },
+  exchanges: [
+    { n: 1, promptId: 'p1', finalId: 'f1', prompt: 'Prompt 1', gist: 'Kickoff', thread: 'Old', pending: false, turns: [{ k: 1, trigger: 'you', startId: 'p1', finalId: 'f1', gist: 'Kickoff' }] },
+    { n: 2, promptId: 'p2', finalId: 'f2', prompt: 'Prompt 2', gist: 'More old', thread: 'Old', pending: false, turns: [{ k: 1, trigger: 'you', startId: 'p2', finalId: 'f2', gist: 'More old' }] },
+    { n: 3, promptId: 'p3', finalId: 'f3', prompt: 'Prompt 3', gist: '', thread: 'Old', pending: false, turns: [{ k: 1, trigger: 'you', startId: 'p3', finalId: 'f3' }] },
+    { n: 4, promptId: 'p4', finalId: 'f4', prompt: 'Prompt 4', gist: '', thread: 'Old', pending: false, turns: [{ k: 1, trigger: 'you', startId: 'p4', finalId: 'f4' }] },
+    { n: 5, promptId: 'p5', finalId: 'f5', prompt: 'Prompt 5', gist: '', thread: 'Old', pending: false, turns: [{ k: 1, trigger: 'you', startId: 'p5', finalId: 'f5' }] },
+    { n: 6, promptId: 'p6', finalId: 'f6', prompt: 'Prompt 6', gist: 'Design the ledger', thread: 'Now', pending: false, turns: [{ k: 1, trigger: 'you', startId: 'p6', finalId: 'f6', gist: 'Design the ledger' }] },
+    { n: 7, promptId: 'p7', finalId: 'f7', prompt: 'Prompt 7', gist: 'Build the mod', thread: 'Now', pending: false, turns: [{ k: 1, trigger: 'you', startId: 'p7', finalId: 'f7', gist: 'Build the mod' }] },
+  ],
+  items: [
+    { id: 'a', on: 'agent', text: 'Clean worktrees', n: 1, changedN: 1, history: [{ n: 1, k: 1, on: 'agent', text: 'Clean worktrees' }] },
+    { id: 'b', on: 'agent', text: 'Ship it', n: 7, changedN: 7, history: [{ n: 7, k: 1, on: 'agent', text: 'Ship it' }] },
+  ],
+  compactions: [],
+  titles: [{ n: 6, title: 'Ledger work', by: 'agent' }],
+}
+const snapshotCopy = (snapshot: Snapshot = DEFAULT_SNAPSHOT): Snapshot => structuredClone(snapshot)
+const snapshotJson = (snapshot: Snapshot = DEFAULT_SNAPSHOT) => JSON.stringify(snapshotCopy(snapshot))
+const pendingSnapshot = (prompts: string[]): Snapshot => {
+  const snapshot = snapshotCopy()
+  snapshot.exchanges = prompts.map((prompt, index) => {
+    const n = index + 1
+    return { n, promptId: `p${n}`, finalId: null, prompt, gist: '', pending: true,
+      turns: [{ k: 1, trigger: 'you', startId: `p${n}`, finalId: null }] }
+  })
+  snapshot.items = []
+  snapshot.compactions = []
+  return snapshot
+}
 
 const BAND = {
   plugin: 'ledger',
@@ -54,21 +74,17 @@ const PANE = {
   },
 } as const
 
-const stdout = (rows: TranscriptRow[]) => rows.map(row => JSON.stringify(row)).join('\n')
-
-type BinaryResult = { stdout: string; exitCode?: number } | null
+type BinaryResult = { stdout: string; stderr?: string; exitCode?: number } | null
 
 type StartOptions = {
-  rows?: TranscriptRow[]
+  snapshot?: Snapshot
   binary?: (command: string, argv: readonly string[]) => BinaryResult | Promise<BinaryResult>
   binaryPath?: string
   env?: Record<string, string>
-  jqExitCode?: number
-  annotationReadError?: string
-  transcripts?: Record<string, TranscriptRow[]>
+  snapshots?: Record<string, Snapshot>
   projectDirs?: string[]
   interactive?: boolean
-  onTurnComplete?: (transcripts: Record<string, TranscriptRow[]>) => void
+  onTurnComplete?: (snapshots: Record<string, Snapshot>) => void
   renameError?: string
   modelResponse?: (request: { model: string; prompt: string }, call: number) => { text: string } | { error: string } | Promise<{ text: string } | { error: string }>
 }
@@ -86,29 +102,23 @@ async function start(
   files: Record<string, string>,
   options: StartOptions = {},
 ) {
-  const transcripts = options.transcripts ?? (options.rows ? { [TRANSCRIPT]: options.rows } : { [TRANSCRIPT]: DEFAULT_ROWS })
+  const snapshots = options.snapshots ?? { [TRANSCRIPT]: options.snapshot ?? snapshotCopy() }
   const processCalls: { argv: readonly string[]; init?: { timeoutMs?: number; stdin?: string } }[] = []
   const writes: string[] = []
   const modelCalls: { model: string; prompt: string }[] = []
   const renameCalls: { command: string; args: string }[] = []
   const toasts: string[] = []
-  const logs: { text: string; to: string }[] = []
-  let sessionMessagesCalls = 0
-  let annotationReads = 0
+
 
   mock.env(on, { HOME: '/h', CLAUDE_CONFIG_DIR: CONFIG, ...(options.binaryPath ? { AGENT_LEDGER_BIN: options.binaryPath } : {}), ...options.env })
   on('session.id', () => ({ value: 's1' }))
   on('session.cwd', () => ({ value: '/work/demo' }))
   on('fs.read', (_, e) => {
-    if (e.path === FILE) {
-      annotationReads++
-      if (options.annotationReadError) throw new Error(options.annotationReadError)
-    }
     if (e.path.endsWith('/INSTRUCTION.md')) return { value: '## Session ledger\nInstruction text from the plugin file.' }
     const text = files[e.path]
     return text === undefined ? { deny: 'missing' } : { value: text }
   })
-  on('fs.exists', (_, e) => ({ value: Object.hasOwn(transcripts, e.path) || Object.hasOwn(files, e.path) }))
+  on('fs.exists', (_, e) => ({ value: Object.hasOwn(snapshots, e.path) || Object.hasOwn(files, e.path) }))
   on('fs.list', () => ({ value: (options.projectDirs ?? []).map(name => ({ name, kind: 'dir', size: 0, mtimeMs: 0, isLink: false })) }))
   on('model.complete', async (_, e) => {
     const request = { model: e.model, prompt: e.prompt }
@@ -122,19 +132,16 @@ async function start(
     toasts.push(e.text)
     return { value: undefined }
   })
-  on('ui.log', (_, e) => {
-    logs.push({ text: e.text, to: e.to })
-    return { value: undefined }
-  })
+  on('ui.log', () => ({ value: undefined }))
   on('process.run', async (_, e) => {
     processCalls.push({ argv: e.argv, init: e.init })
-    if (e.argv[0] !== 'jq') {
-      const result = await options.binary?.(e.argv[1]!, e.argv)
-      return { value: { exitCode: result?.exitCode ?? (result ? 0 : 127), stdout: result?.stdout ?? '', stderr: 'binary unavailable', isStdoutTruncated: false, isStderrTruncated: false } }
-    }
-    const path = e.argv[3]
-    const rows = path ? transcripts[path] : undefined
-    return { value: { exitCode: options.jqExitCode ?? (rows ? 0 : 2), stdout: rows ? stdout(rows) : '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    const command = e.argv[1]!
+    const result = options.binary
+      ? await options.binary(command, e.argv)
+      : command === 'show'
+        ? { stdout: snapshotJson(snapshots[e.argv[3]!] ?? options.snapshot ?? DEFAULT_SNAPSHOT) }
+        : null
+    return { value: { exitCode: result?.exitCode ?? (result ? 0 : 127), stdout: result?.stdout ?? '', stderr: result?.stderr ?? (result ? '' : 'binary unavailable'), isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('command.register', () => ({ value: { command: 'ledger' } }))
   on('command.run', { command: 'rename' }, (_, e) => {
@@ -143,10 +150,7 @@ async function start(
     return e.origin.kind === 'plugin' ? { value: { text: 'Renamed.' } } : { text: 'Renamed.' }
   })
   on('tool.register', () => ({ value: { tool: 'mcp__ledger__ledger' } }))
-  on('session.messages', () => {
-    sessionMessagesCalls++
-    return { value: [] as never }
-  })
+  on('session.messages', () => ({ value: [] as never }))
   on('fs.write', (_, e) => {
     writes.push(e.path)
     files[e.path] = e.text
@@ -155,7 +159,7 @@ async function start(
   on('prompt.compose', () => ({ sections: [] }))
   on('prompt.context', (_, e) => ({ blocks: e.blocks }))
   on('turn.complete', (_, e) => {
-    options.onTurnComplete?.(transcripts)
+    options.onTurnComplete?.(snapshots)
     return { text: e.answer }
   })
   const panes = new Map<string, string>()
@@ -174,34 +178,16 @@ async function start(
     surface: 'terminal',
     isInteractive: options.interactive ?? true,
   })
-  return { transcripts, processCalls, writes, modelCalls, renameCalls, toasts, logs, panes, get annotationReads() { return annotationReads }, get sessionMessagesCalls() { return sessionMessagesCalls } }
+  return { snapshots, processCalls, writes, modelCalls, renameCalls, toasts, panes }
 }
 
-const binarySnapshot = (text = LEDGER, rows = DEFAULT_ROWS) => {
-  const snapshot = toSnapshot(parseLedger(text, rows), rows, 's1', TRANSCRIPT)
-  return {
-    ...snapshot,
-    items: snapshot.items.map(item => ({ ...item, history: item.history.map(event => ({ ...event, k: 1 })) as SnapshotItem['history'] })),
-    exchanges: snapshot.exchanges.map(exchange => ({
-      ...exchange,
-      // toSnapshot models the legacy one-prompt/one-reply format; CLI fixtures include turns.
-      turns: [{
-        k: 1,
-        trigger: 'you',
-        startId: exchange.promptId,
-        finalId: exchange.finalId,
-        ...(exchange.gist ? { gist: exchange.gist } : {}),
-        ...(exchange.finalLast ? { finalLast: exchange.finalLast } : {}),
-      }],
-    })),
-  }
-}
+const binarySnapshot = () => snapshotCopy()
 const inputSnapshot = () => {
   const snapshot = binarySnapshot()
   const exchange = snapshot.exchanges.at(-1)!
   return { ...snapshot, exchanges: snapshot.exchanges.map(e => e === exchange ? {
     ...e, turns: [
-      { ...exchange.turns[0]!, inputs: [
+      { ...exchange.turns![0]!, inputs: [
         { uuid: 'input-a', kind: 'you', text: 'First mid-turn input with a long first line\n\n  verbatim second line  \n' },
         { uuid: 'notice', kind: 'notification', text: 'Background notification' },
         { uuid: 'input-b', kind: 'you', text: 'Second input\nAnother line' },
@@ -213,7 +199,7 @@ const inputSnapshot = () => {
         { uuid: 'input-d', kind: 'you', text: 'Input without a reply' },
       ] },
     ],
-  } : { ...e, turns: e.turns.map(turn => ({ ...turn, inputs: [] as { uuid: string; kind: string; text: string }[] })) }) }
+  } : { ...e, turns: e.turns!.map(turn => ({ ...turn, inputs: [] as { uuid: string; kind: string; text: string }[] })) }) }
 }
 const completeTurn = ($: Engine) => $.turn.complete({ answer: 'Done', isAborted: false, reason: 'answer', turnId: 'binary-turn', durationMs: 1 } as never)
 const openPane = ($: Engine) => $.command.run({ command: 'ledger', args: '' } as never)
@@ -250,25 +236,17 @@ test('load prefers the configured binary snapshot and keeps tags keyed by n and 
   await band.unmount()
 })
 
-for (const failure of ['exit', 'missing', 'json', 'shape'] as const) {
-  test(`load falls back to jq on binary ${failure} with a dim band and debug reason`, async ($, on) => {
-    engineBand(on)
-    const started = await start($, on, { [FILE]: LEDGER }, {
-      binary: () => {
-        if (failure === 'missing') throw new Error('ENOENT')
-        return { exitCode: failure === 'exit' ? 1 : 0, stdout: failure === 'shape' ? '{}' : 'not json' }
-      },
-    })
-    expect(started.processCalls.map(call => call.argv[0])).toEqual(['agent-ledger', 'jq'])
-    const band = await $.ui.mount(BAND)
-    const legacy = (await band.findAll({ type: 'Text' })).find(item => item.text?.includes(' · legacy engine'))
-    expect(legacy?.props.dimColor).toBe(true)
-    expect(started.logs).toHaveLength(1)
-    expect(started.logs[0]!.to).toBe('debug')
-    expect(started.logs[0]!.text).toContain('legacy engine')
-    await band.unmount()
-  })
-}
+test('a failed snapshot load shows one unavailable pane row and never falls back to jq', async ($, on) => {
+  const started = await start($, on, {}, { binary: () => ({ exitCode: 127, stderr: 'not installed', stdout: '' }) })
+  const pane = await $.ui.mount(PANE)
+  const rows = (await pane.findAll({ type: 'Text' })).filter(item => item.text?.includes('agent-ledger unavailable'))
+  expect(rows).toHaveLength(1)
+  expect(rows[0]?.text).toContain('not installed')
+  expect(rows[0]?.text).toContain('(make install)')
+  expect(rows[0]?.props.dimColor).toBe(true)
+  expect(started.processCalls.some(call => call.argv[0] === 'jq')).toBe(false)
+  await pane.unmount()
+})
 
 for (const surface of ['terminal', 'desktop'] as const) {
   test(`${surface} exchange rows reveal turn children without fetching text and clip only on terminal`, async ($, on) => {
@@ -394,7 +372,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     for (const key of ['7:1:input:0', '7:1:input:2']) await pane.press({ key: `turn:${key}` })
     expect(started.processCalls.filter(call => call.argv[1] === 'exchange')).toHaveLength(0)
     expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual([])
-    const inputBody = snapshot.exchanges.at(-1)!.turns[0]!.inputs[0]!.text
+    const inputBody = snapshot.exchanges.at(-1)!.turns![0]!.inputs[0]!.text
     const inputText = (await pane.findAll({ type: 'Text' })).find(node => node.text === inputBody)
     expect(inputText?.props.color).toBe('#d8b4fe')
     expect((await pane.find({ key: 'turn-panel:7:1:input:0' }))?.props.backgroundColor).toBeUndefined()
@@ -430,7 +408,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await pane.find({ key: 'turn-panel:7:1:input:0' })).toBeUndefined()
     await $.ui.input({ plugin: 'ledger', key: 'search', text: '' })
     for (const i of [0, 2]) expect(await pane.find({ key: `turn-panel:7:1:input:${i}` })).not.toBeUndefined()
-    const inputs = snapshot.exchanges.at(-1)!.turns[0]!.inputs
+    const inputs = snapshot.exchanges.at(-1)!.turns![0]!.inputs
     const vanished = inputs.pop()!
     await completeTurn($)
     expect(await pane.find({ key: 'turn-panel:7:1:input:0' })).not.toBeUndefined()
@@ -766,22 +744,23 @@ for (const outcome of ['primary', 'fallback', 'throw-fallback', 'denied', 'throw
   })
 }
 
-const ITEM_LEDGER = [
-  line({ n: 1, prompt_id: 'p1', items: [
-    { id: 'open', on: 'agent', text: 'Original task' },
-    { id: 'closed', on: 'user', text: 'Closed task' },
-    { id: 'dropped', on: 'agent', text: 'Dropped task' },
-  ] }),
-  line({ n: 2, prompt_id: 'p2', items: [{ id: 'open', on: 'user', text: 'Handed off' }] }),
-  line({ n: 6, prompt_id: 'p6', final_id: 'f6',
-    items: [{ id: 'closed', on: 'done' }], updates: [{ id: 'open', text: 'Edited task' }],
-  }),
-  line({ n: 7, prompt_id: 'p7', final_id: 'f7', items: [
-    { id: 'open', on: 'agent' }, { id: 'dropped', on: 'dropped' },
-  ] }),
-].join('\n')
+const itemSnapshot = () => {
+  const snapshot = snapshotCopy()
+  snapshot.items = [
+    { id: 'open', on: 'agent', text: 'Edited task', n: 1, changedN: 7, history: [
+      { n: 1, k: 1, on: 'agent', text: 'Original task' }, { n: 2, k: 1, on: 'user', text: 'Handed off' },
+      { n: 6, k: 1, text: 'Edited task' }, { n: 7, k: 1, on: 'agent' },
+    ] },
+    { id: 'closed', on: 'done', text: 'Closed task', n: 1, changedN: 6, history: [
+      { n: 1, k: 1, on: 'user', text: 'Closed task' }, { n: 6, k: 1, on: 'done' },
+    ] },
+    { id: 'dropped', on: 'dropped', text: 'Dropped task', n: 1, changedN: 7, history: [
+      { n: 1, k: 1, on: 'agent', text: 'Dropped task' }, { n: 7, k: 1, on: 'dropped' },
+    ] },
+  ]
+  return snapshot
+}
 
-/** Observe scroll notifications; successful imperative moves use scrollTo's tests above. */
 function itemScrollSpy(on: On) {
   const calls: unknown[] = []
   on('ui.scroll', (_, e) => {
@@ -792,7 +771,7 @@ function itemScrollSpy(on: On) {
 }
 
 const itemBinary = (command: string, argv: readonly string[]) => ({ stdout: command === 'show'
-  ? JSON.stringify(binarySnapshot(ITEM_LEDGER)) : `Exchange ${argv[3]} context` })
+  ? snapshotJson(itemSnapshot()) : `Exchange ${argv[3]} context` })
 
 for (const surface of ['terminal', 'desktop'] as const) {
   test(`${surface} each effective turn item event gets its own indented dim row and ID link`, async ($, on) => {
@@ -851,11 +830,13 @@ for (const surface of ['terminal', 'desktop'] as const) {
   })
 
   test(`${surface} item focus filters by the union of inspected raw history exchanges`, async ($, on) => {
-    const ledger = Array.from({ length: 7 }, (_, index) => {
+    const snapshot = snapshotCopy()
+    snapshot.exchanges = Array.from({ length: 7 }, (_, index) => {
       const n = index + 1
-      return line({ n, prompt_id: `p${n}`, gist: `Exchange ${n}`, thread: n <= 3 ? 'Alpha' : 'Beta' })
-    }).join('\n')
-    const snapshot = binarySnapshot(ledger)
+      return { n, promptId: `p${n}`, finalId: `f${n}`, prompt: `Prompt ${n}`, gist: `Exchange ${n}`,
+        thread: n <= 3 ? 'Alpha' : 'Beta', pending: false,
+        turns: [{ k: 1, trigger: 'you', startId: `p${n}`, finalId: `f${n}`, gist: `Exchange ${n}` }] }
+    })
     snapshot.items = [
       { id: 'focus-a', n: 2, changedN: 2, on: 'agent', text: 'A', history: [{ n: 2, k: 1, on: 'agent', text: 'A' }] },
       { id: 'focus-b', n: 6, changedN: 6, on: 'agent', text: 'B', history: [{ n: 6, k: 1, on: 'agent', text: 'B' }] },
@@ -912,22 +893,16 @@ for (const surface of ['terminal', 'desktop'] as const) {
 
 for (const surface of ['terminal', 'desktop'] as const) {
   test(`pane sections and items run from oldest to newest with user work last on ${surface}`, async ($, on) => {
-    const ledger = [
-      line({ n: 1, prompt_id: 'p1', items: [
-        { id: 'user-old', on: 'user', text: 'Old user' },
-        { id: 'agent-old', on: 'agent', text: 'Old agent' },
-        { id: 'closed-old', on: 'agent', text: 'Old closure' },
-      ] }),
-      line({ n: 2, prompt_id: 'p2', items: [{ id: 'closed-tie', on: 'agent', text: 'Later raise' }] }),
-      line({ n: 6, prompt_id: 'p6', items: [
-        { id: 'user-new', on: 'user', text: 'New user' },
-        { id: 'agent-new', on: 'agent', text: 'New agent' },
-        { id: 'closed-new', on: 'agent', text: 'New closure' },
-        { id: 'closed-old', on: 'done' }, { id: 'closed-tie', on: 'done' },
-      ] }),
-      line({ n: 7, prompt_id: 'p7', items: [{ id: 'closed-new', on: 'dropped' }] }),
-    ].join('\n')
-    const snapshot = binarySnapshot(ledger)
+    const snapshot = snapshotCopy()
+    snapshot.items = [
+      { id: 'user-old', on: 'user', text: 'Old user', n: 1, changedN: 1, history: [{ n: 1, k: 1, on: 'user', text: 'Old user' }] },
+      { id: 'agent-old', on: 'agent', text: 'Old agent', n: 1, changedN: 1, history: [{ n: 1, k: 1, on: 'agent', text: 'Old agent' }] },
+      { id: 'closed-old', on: 'done', text: 'Old closure', n: 1, changedN: 6, history: [{ n: 1, k: 1, on: 'agent', text: 'Old closure' }, { n: 6, k: 1, on: 'done' }] },
+      { id: 'closed-tie', on: 'done', text: 'Later raise', n: 2, changedN: 6, history: [{ n: 2, k: 1, on: 'agent', text: 'Later raise' }, { n: 6, k: 1, on: 'done' }] },
+      { id: 'user-new', on: 'user', text: 'New user', n: 6, changedN: 6, history: [{ n: 6, k: 1, on: 'user', text: 'New user' }] },
+      { id: 'agent-new', on: 'agent', text: 'New agent', n: 6, changedN: 6, history: [{ n: 6, k: 1, on: 'agent', text: 'New agent' }] },
+      { id: 'closed-new', on: 'dropped', text: 'New closure', n: 6, changedN: 7, history: [{ n: 6, k: 1, on: 'agent', text: 'New closure' }, { n: 7, k: 1, on: 'dropped' }] },
+    ]
     // Deliberately unsorted input: the pane owns its ordering, not the CLI.
     snapshot.items.reverse()
     const original = JSON.stringify(snapshot)
@@ -952,33 +927,34 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await pane.unmount()
   })
 
-  for (const state of ['agent', 'user', 'both'] as const) {
-    test(`${surface} Open items counts and legends reflect ${state} states with one blank row after Archived`, async ($, on) => {
-      const snapshot = binarySnapshot(ITEM_LEDGER)
+  for (const state of ['agent', 'working', 'user', 'mixed'] as const) {
+    test(`${surface} Open legend and item glyphs reflect present ${state} states`, async ($, on) => {
+      const snapshot = itemSnapshot()
       const open = snapshot.items.find(item => item.id === 'open')!
-      if (state === 'user') open.on = 'user'
-      if (state === 'both') snapshot.items.push({ ...open, id: 'waiting', on: 'user',
+      if (state !== 'agent') open.on = state === 'mixed' ? 'agent' : state
+      if (state === 'working') open.history.at(-1)!.on = 'working'
+      if (state === 'user') open.history.at(-1)!.on = 'user'
+      if (state === 'mixed') snapshot.items.push({ ...open, id: 'waiting', on: 'user', text: 'Wait on user',
         history: [{ n: 7, k: 1, on: 'user', text: 'Wait on user' }] })
       await start($, on, {}, { binary: () => ({ stdout: JSON.stringify(snapshot) }) })
       const pane = await $.ui.mount({ ...PANE, surface })
-      for (const expanded of [false, true]) {
-        if (expanded) await pane.press({ key: 'archived-section-toggle' })
-        const header = visitTree(await serializedTree(pane)).find(node => node.type === 'Text' && textContent(node).startsWith('── Open items'))!
-        expect(textContent(header)).toContain(`Open items (${state === 'both' ? 2 : 1})`)
-        expect(header.props?.weight).toBe('bold')
-        const legend = ` · ${state === 'agent' ? '○ on agent' : state === 'user' ? '↩ waits on you' : '○ on agent ↩ waits on you'}`
-        expect(textContent(header)).toContain(legend.slice(3))
-        type Node = { type: string; props?: { key?: string }; children?: (Node | string)[] }
-        const root = (await pane.findAll({ type: 'Box' }))[0] as Node
-        const children = root.children as Node[]
-        const index = children.findIndex(node => node.props?.key === 'open-items-header')
-        expect(index).toBeGreaterThan(1)
-        expect(children[index - 1]?.type).toBe('Text')
-        expect(children[index - 1]?.children).toEqual([' '])
-        const previous = children[index - 2]!
-        const keys = (node: Node): (string | undefined)[] => [node.props?.key, ...(node.children ?? []).flatMap(child => typeof child === 'string' ? [] : keys(child))]
-        expect(keys(previous)).toContain(expanded ? 'archived-section-collapse' : 'archived-section-toggle')
-      }
+      const header = visitTree(await serializedTree(pane)).find(node => node.type === 'Text' && textContent(node).startsWith('── Open items'))!
+      const count = state === 'mixed' ? 2 : 1
+      expect(textContent(header)).toContain(`Open items (${count})`)
+      expect(header.props?.weight).toBe('bold')
+      const glyphs = state === 'agent' ? ['○'] : state === 'working' ? ['◐'] : state === 'user' ? ['↩'] : ['○', '↩']
+      const legend = textContent(header)
+      for (const glyph of ['○', '◐', '↩']) expect(legend.includes(glyph)).toBe(glyphs.includes(glyph))
+      const itemButton = await pane.find({ type: 'Button', key: 'ask:open' })
+      expect(itemButton?.text?.startsWith(`${glyphs[0]} #1`) || itemButton?.text?.startsWith(`↩ #1`)).toBe(true)
+      expect((itemButton?.text?.match(/[○◐↩]/g) ?? [])).toHaveLength(1)
+      type Node = { type: string; props?: { key?: string }; children?: (Node | string)[] }
+      const root = (await pane.findAll({ type: 'Box' }))[0] as Node
+      const children = root.children as Node[]
+      const index = children.findIndex(node => node.props?.key === 'open-items-header')
+      expect(index).toBeGreaterThan(1)
+      expect(children[index - 1]?.type).toBe('Text')
+      expect(children[index - 1]?.children).toEqual([' '])
       await pane.unmount()
     })
   }
@@ -1009,7 +985,9 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await completeTurn($)
     expect(await pane.find({ type: 'Box', key: 'turn-panel:7:1:reply' })).toBeUndefined()
 
-    snapshot = binarySnapshot('', DEFAULT_ROWS.slice(0, 12))
+    snapshot = snapshotCopy()
+    snapshot.exchanges = snapshot.exchanges.slice(0, 3)
+    snapshot.items = []
     await completeTurn($)
     expect(await pane.find({ type: 'Button', key: 'x:7' })).toBeUndefined()
     snapshot = binarySnapshot()
@@ -1023,7 +1001,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     test(`${surface} open ${view} suppresses transcript following`, async ($, on) => {
       const scrolls: unknown[] = []
       on('ui.scroll', (_, event) => { scrolls.push(event); return {} })
-      let snapshot = binarySnapshot(ITEM_LEDGER)
+      let snapshot = itemSnapshot()
       await start($, on, {}, { binary: command => command === 'show'
         ? { stdout: JSON.stringify(snapshot) } : { stdout: 'Reply body' },
         onTurnComplete: () => { snapshot.exchanges.at(-1)!.gist = `Changed ${view}` },
@@ -1040,7 +1018,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
   }
 
   test(`${surface} clears only a vanished item event preview and keeps surviving inspectors`, async ($, on) => {
-    let snapshot = binarySnapshot(ITEM_LEDGER)
+    let snapshot = itemSnapshot()
     await start($, on, {}, { binary: (command, argv) => ({ stdout: command === 'show'
       ? JSON.stringify(snapshot) : `Exchange ${argv[3]} context` }) })
     const pane = await $.ui.mount({ ...PANE, surface })
@@ -1058,7 +1036,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await pane.find({ type: 'Box', key: 'item-inline:open' })).not.toBeUndefined()
     expect(await pane.find({ type: 'Box', key: 'item-inline:closed' })).not.toBeUndefined()
     expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual(['Exchange 6 context', 'Exchange 6 context'])
-    snapshot = binarySnapshot(ITEM_LEDGER)
+    snapshot = itemSnapshot()
     await completeTurn($)
     expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual(['Exchange 6 context', 'Exchange 6 context'])
     snapshot.items = snapshot.items.filter(item => item.id !== 'open')
@@ -1069,8 +1047,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
 
   test(`${surface} keeps multiple panels sticky and clears only a vanished turn key`, async ($, on) => {
     let snapshot = binarySnapshot()
-    const extra = { k: 2, trigger: 'notification', startId: 'notice', finalId: 'later-reply', gist: 'Later gist' }
-    snapshot.exchanges.at(-1)!.turns.push(extra)
+    const extra = { k: 2, trigger: 'notification' as const, startId: 'notice', finalId: 'later-reply', gist: 'Later gist' }
+    snapshot.exchanges.at(-1)!.turns!.push(extra)
     const started = await start($, on, {}, { binary: (command, argv) => ({ stdout: command === 'show'
       ? JSON.stringify(snapshot) : `body ${argv.at(-1)} ${argv[argv.indexOf('--turn') + 1]}` }) })
     const pane = await $.ui.mount({ ...PANE, surface })
@@ -1082,10 +1060,10 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await pane.findAll({ type: 'Markdown' })).toHaveLength(2)
     expect((await pane.findAll({ type: 'Text' })).some(node => node.text === 'body prompt 1' && node.props.color === '#d8b4fe')).toBe(true)
     expect(started.processCalls.filter(call => call.argv[1] === 'exchange')).toHaveLength(3)
-    snapshot.exchanges.at(-1)!.turns.pop()
+    snapshot.exchanges.at(-1)!.turns!.pop()
     await completeTurn($)
     expect(await pane.findAll({ type: 'Markdown' })).toHaveLength(1)
-    snapshot.exchanges.at(-1)!.turns.push(extra)
+    snapshot.exchanges.at(-1)!.turns!.push(extra)
     await completeTurn($)
     expect(await pane.find({ key: 'turn-panel:7:2:reply' })).toBeUndefined()
     expect(await pane.findAll({ type: 'Markdown' })).toHaveLength(1)
@@ -1128,7 +1106,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const oneStarted = new Promise<void>(resolve => { startedOne = resolve })
     const twoStarted = new Promise<void>(resolve => { startedTwo = resolve })
     const snapshot = binarySnapshot()
-    snapshot.exchanges.at(-1)!.turns.push({ k: 2, trigger: 'notification', startId: 'p7-2', finalId: 'f7-2', gist: 'Second turn' })
+    snapshot.exchanges.at(-1)!.turns!.push({ k: 2, trigger: 'notification', startId: 'p7-2', finalId: 'f7-2', gist: 'Second turn' })
     await start($, on, {}, { binary: async (command, argv) => {
       if (command === 'show') return { stdout: JSON.stringify(snapshot) }
       const k = argv[argv.indexOf('--turn') + 1]
@@ -1214,7 +1192,7 @@ test(`item timeline events preview independently and collapse from the item head
 for (const surface of ['terminal', 'desktop'] as const) {
   test(`${surface} item timelines omit no-op state/text events and select the last visible turn`, async ($, on) => {
     const snapshot = binarySnapshot()
-    snapshot.exchanges.at(-1)!.turns.push({ k: 2, trigger: 'notification', startId: 'later', finalId: 'later-reply' })
+    snapshot.exchanges.at(-1)!.turns!.push({ k: 2, trigger: 'notification', startId: 'later', finalId: 'later-reply' })
     snapshot.items = [{ id: 'noops', n: 1, changedN: 7, on: 'agent', text: 'Edited', history: [
       { n: 1, k: 1, on: 'agent', text: 'Original' },
       { n: 2, k: 1, on: 'agent', text: 'Edited' },
@@ -1283,7 +1261,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const snapshot = inputSnapshot()
     const human = 'Human followup\n## Ordinary heading\nHuman detail'
     const notification = '<task-notification>\n## Internal heading\n## #123 Overview\nPrivate notification noise\n</task-notification>'
-    snapshot.exchanges.at(-1)!.turns[0]!.inputs = [
+    snapshot.exchanges.at(-1)!.turns![0]!.inputs = [
       { uuid: 'human', kind: 'you', text: human }, { uuid: 'notification', kind: 'notification', text: notification },
       { uuid: 'more-human', kind: 'you', text: 'More human input' },
     ]
@@ -1315,8 +1293,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
 
   test(`item history separates same-exchange turns and fetches the selected turn on ${surface}`, async ($, on) => {
     const snapshot = binarySnapshot()
-    snapshot.exchanges[0]!.turns.push({ k: 2, trigger: 'notification', startId: 'p1-2', finalId: 'f1-2' })
-    snapshot.exchanges[6]!.turns.push({ k: 2, trigger: 'you', startId: 'p7-2', finalId: 'f7-2' })
+    snapshot.exchanges[0]!.turns!.push({ k: 2, trigger: 'notification', startId: 'p1-2', finalId: 'f1-2' })
+    snapshot.exchanges[6]!.turns!.push({ k: 2, trigger: 'you', startId: 'p7-2', finalId: 'f7-2' })
     snapshot.items = [{ id: 'multi', on: 'done', text: 'Resolved', n: 1, changedN: 7, history: [
       { n: 1, k: 1, on: 'agent', text: 'Raised' },
       { n: 1, k: 2, on: 'user', text: 'Asked again' },
@@ -1553,7 +1531,7 @@ test('item exchange bodies render tables and Mermaid through the shared caches',
 })
 
 test('a missing binary leaves item history visible with dim unavailable text and no toast', async ($, on) => {
-  const started = await start($, on, { [FILE]: ITEM_LEDGER })
+  const started = await start($, on, {}, { binary: itemBinary })
   const pane = await $.ui.mount(PANE)
   await pane.press({ key: 'ask:open' })
   expect(await pane.find({ type: 'Button', key: 'item-event:open:7' })).not.toBeUndefined()
@@ -1564,7 +1542,7 @@ test('a missing binary leaves item history visible with dim unavailable text and
 
 test('an unreachable exchange with a missing binary retains the old toast', async ($, on) => {
   on('ui.scroll', () => ({ deny: 'not found' }))
-  const started = await start($, on, { [FILE]: LEDGER })
+  const started = await start($, on, {}, { binary: itemBinary })
   const pane = await $.ui.mount(PANE)
   await pane.press({ key: 'x:7' })
   await pane.press({ key: 'turn:7:1:prompt' })
@@ -1645,40 +1623,33 @@ test('item inspection stays under the row during search and is cleared when filt
   await pane.unmount()
 })
 
-test('binary-backed amend preserves original title and items', async ($, on) => {
-  const files = { [FILE]: line({ n: 7, prompt_id: 'p7', final_id: 'f7', gist: 'Original', title: 'Original title', items: [{ id: 'keep', on: 'agent', text: 'Keep me' }] }) }
-  const started = await start($, on, files, { binary: () => ({ stdout: JSON.stringify(binarySnapshot()) }) })
-  await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'amend', n: 7, gist: 'Changed' } as never)
-  expect(JSON.parse(files[FILE]!).title).toBe('Original title')
-  expect(JSON.parse(files[FILE]!).items).toEqual([{ id: 'keep', on: 'agent', text: 'Keep me' }])
-  expect(started.writes).toEqual([FILE])
-  expect(started.annotationReads).toBe(1)
-})
-
-test('binary-backed amend refuses an unreadable annotation file without changing any lines', async ($, on) => {
-  const files = { [FILE]: LEDGER }
-  const started = await start($, on, files, { annotationReadError: 'EACCES', binary: () => ({ stdout: JSON.stringify(binarySnapshot()) }) })
-  const result = await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'amend', n: 7, gist: 'Changed' } as never)
-  expect(result.isError).toBe(true)
-  expect(files[FILE]).toBe(LEDGER)
+test('show returns CLI text and amend delegates metadata and working-state updates to the CLI', async ($, on) => {
+  const calls: string[][] = []
+  const snapshot = itemSnapshot()
+  const started = await start($, on, {}, { binary: (command, argv) => {
+    calls.push([...argv])
+    return command === 'show' && argv.includes('--json') ? { stdout: JSON.stringify(snapshot) }
+      : command === 'show' ? { stdout: 'Open items: open (raised #1): Edited task' }
+        : { stdout: 'Amended #7 item open' }
+  } })
+  const shown = await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'show' } as never)
+  expect(shown.result).toBe('Open items: open (raised #1): Edited task')
+  expect(calls.at(-1)).toEqual(['agent-ledger', 'show', TRANSCRIPT, '--log', FILE])
+  await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'amend', n: 7, gist: 'Changed gist', thread: 'Now', title: 'New title',
+    items: [{ id: 'open', on: 'working' }] } as never)
   expect(started.writes).toEqual([])
+  expect(calls.at(-1)).toEqual(['agent-ledger', 'amend', TRANSCRIPT, '--log', FILE, '--by', 'agent', '--at', '7', '--item', 'open=working', '--gist', 'Changed gist', '--thread', 'Now', '--title', 'New title'])
+  await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'amend', gist: 'Context only' } as never)
+  expect(calls.at(-1)).toEqual(['agent-ledger', 'amend', TRANSCRIPT, '--log', FILE, '--by', 'agent', '--gist', 'Context only'])
 })
 
-test('binary-backed amend fails closed when original replay is unavailable', async ($, on) => {
-  const files = { [FILE]: LEDGER }
-  const started = await start($, on, files, { jqExitCode: 2, binary: () => ({ stdout: JSON.stringify(binarySnapshot()) }) })
-  const result = await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'amend', n: 7, gist: 'Changed' } as never)
-  expect(result.isError).toBe(true)
-  expect(files[FILE]).toBe(LEDGER)
-  expect(started.writes).toEqual([])
-})
-
-test('binary-backed backfill fetches full exchange text on demand', async ($, on) => {
-  const rows: TranscriptRow[] = [{ uuid: 'p1', kind: 'prompt', text: 'Pending prompt' }]
-  const snapshot = binarySnapshot('', rows)
+test('CLI backfill fetches full exchange text on demand', async ($, on) => {
+  const snapshot = snapshotCopy()
+  snapshot.exchanges = [{ n: 1, promptId: 'p1', finalId: null, prompt: 'Pending prompt', gist: '', pending: true,
+    turns: [{ k: 1, trigger: 'you', startId: 'p1', finalId: null }] }]
   const started = await start($, on, {}, {
-    rows,
-    binary: command => ({ stdout: command === 'show' ? JSON.stringify(snapshot) : '## #1 prompt\nFull prompt\n\n## reply\nFull archived answer' }),
+    snapshot,
+    binary: (command, argv) => ({ stdout: command === 'show' ? JSON.stringify(snapshot) : '## #1 prompt\nFull prompt\n\n## reply\nFull archived answer' }),
     modelResponse: () => ({ text: '[{"n":1,"gist":"Recovered","thread":"Archive"}]' }),
   })
   const pane = await $.ui.mount(PANE)
@@ -1745,7 +1716,7 @@ test('change band counts latest-exchange history closures, omits zeros, and uses
   await band.unmount()
 })
 
-test('turn.complete retries while the transcript has not caught up with the answer, then stops', async ($, on) => {
+test('turn.complete retries while the CLI snapshot remains pending, then stops', async ($, on) => {
   engineBand(on)
   const sleeps: number[] = []
   on('clock.sleep', (_, e) => {
@@ -1762,27 +1733,26 @@ test('turn.complete retries while the transcript has not caught up with the answ
   const pane = await $.ui.mount(PANE)
   const paneText = () => pane.findAll({ type: 'Text' }).then(items => items.map(item => item.text ?? '').join('\n'))
 
-  const answered = (answer: string) => $.turn.complete({ answer, isAborted: false, reason: 'answer', turnId: 'race', durationMs: 1 } as never)
-  const withTrailer = 'Done.\n<!-- ledger {"gist":"Done"} -->'
+  const answered = (answer = 'Done') => $.turn.complete({ answer, isAborted: false, reason: 'answer', turnId: 'race', durationMs: 1 } as never)
 
   lagging = 2
-  await answered(withTrailer)
+  await answered()
   expect(sleeps.length).toBe(2)
   expect(await paneText()).not.toContain('not yet in ledger')
 
   lagging = 99
   sleeps.length = 0
-  await answered(withTrailer)
+  await answered()
   expect(sleeps.length).toBeGreaterThan(0)
   expect(sleeps.reduce((sum, ms) => sum + ms, 0)).toBeLessThanOrEqual(2500)
 
-  lagging = 99
+  lagging = 0
   sleeps.length = 0
-  await answered('A reply without a trailer.')
+  await answered()
   expect(sleeps.length).toBe(0)
 
   sleeps.length = 0
-  await $.turn.complete({ answer: withTrailer, isAborted: true, reason: 'aborted', turnId: 'aborted', durationMs: 1 } as never)
+  await $.turn.complete({ answer: 'Done', isAborted: true, reason: 'aborted', turnId: 'aborted', durationMs: 1 } as never)
   expect(sleeps.length).toBe(0)
   await pane.unmount()
 })
@@ -1793,7 +1763,6 @@ const texts = async (ui: { findAll: (q: { type: string }) => Promise<{ text?: st
 test('tag axis input calls Haiku, writes tags, and draws band chips with removal controls', async ($, on) => {
   engineBand(on)
   const files: Record<string, string> = {
-    [FILE]: line({ n: 1, prompt_id: 'p1', gist: 'Implement chips', thread: 'Build', asks: [{ id: 'a', text: 'Add tests' }] }),
     [TAG_FILE]: JSON.stringify({ auto: false, tags: [], reviewed: { exchanges: [1], asks: ['a'] } }),
   }
   const started = await start($, on, files, {
@@ -1832,7 +1801,6 @@ test('tag axis input calls Haiku, writes tags, and draws band chips with removal
 
 test('a free-form tagging instruction adds members to an existing tag without replacing its axis', async ($, on) => {
   const files: Record<string, string> = {
-    [FILE]: line({ n: 1, prompt_id: 'p1', gist: 'Existing cleanup work', thread: 'Maintenance' }),
     [TAG_FILE]: JSON.stringify({ auto: false, tags: [
       { name: 'Cleanup', axis: 'maintenance', exchanges: [1], asks: [] },
     ], reviewed: { exchanges: [1], asks: [] } }),
@@ -1853,7 +1821,7 @@ test('a free-form tagging instruction adds members to an existing tag without re
 })
 
 test('tagging failure toast includes the model failure reason', async ($, on) => {
-  const started = await start($, on, { [FILE]: LEDGER }, {
+  const started = await start($, on, {}, {
     modelResponse: () => ({ error: 'tag-provider-error' }),
   })
   const pane = await $.ui.mount(PANE)
@@ -1865,8 +1833,9 @@ test('tagging failure toast includes the model failure reason', async ($, on) =>
 
 test('auto toggle persists and runs once immediately even below the turn threshold', async ($, on) => {
   const files: Record<string, string> = {}
+  const snapshot = pendingSnapshot(['One request'])
   const started = await start($, on, files, {
-    rows: [{ uuid: 'p1', kind: 'prompt', text: 'One request' }],
+    snapshot,
     modelResponse: () => ({ text: '[{"name":"Small","exchanges":[1],"asks":[]}]' }),
   })
   const pane = await $.ui.mount(PANE)
@@ -1886,16 +1855,13 @@ test('auto toggle persists and runs once immediately even below the turn thresho
 
 test('turn.complete auto-tags five untagged exchanges and asks in one Haiku call', async ($, on) => {
   const files: Record<string, string> = {
-    [FILE]: line({ n: 1, prompt_id: 'p1', gist: 'First topic', asks: [{ id: 'todo', text: 'Add tests' }] }),
     [TAG_FILE]: JSON.stringify({ auto: true, tags: [] }),
   }
-  const rows: TranscriptRow[] = Array.from({ length: 4 }, (_, index) => ({
-    uuid: `p${index + 1}`,
-    kind: 'prompt',
-    text: `Prompt ${index + 1}`,
-  }))
+  const snapshot = pendingSnapshot(Array.from({ length: 4 }, (_, index) => `Prompt ${index + 1}`))
+  snapshot.items = [{ id: 'todo', on: 'agent', text: 'Add tests', n: 1, changedN: 1,
+    history: [{ n: 1, k: 1, on: 'agent', text: 'Add tests' }] }]
   const started = await start($, on, files, {
-    rows,
+    snapshot,
     modelResponse: () => ({ text: '[{"name":"Topic","exchanges":[1,2,3],"asks":["todo"]}]' }),
   })
 
@@ -1915,12 +1881,8 @@ test('turn.complete counts five only unreviewed items for automatic tagging', as
     tags: [],
     reviewed: { exchanges: [1], asks: [] },
   }) }
-  const rows: TranscriptRow[] = Array.from({ length: 5 }, (_, index) => ({
-    uuid: `p${index + 1}`,
-    kind: 'prompt',
-    text: `Prompt ${index + 1}`,
-  }))
-  const started = await start($, on, files, { rows })
+  const snapshot = pendingSnapshot(Array.from({ length: 5 }, (_, index) => `Prompt ${index + 1}`))
+  const started = await start($, on, files, { snapshot })
 
   await $.turn.complete({ answer: 'Finished', isAborted: false, reason: 'answer', turnId: 'small-turn', durationMs: 1 } as never)
 
@@ -1929,17 +1891,13 @@ test('turn.complete counts five only unreviewed items for automatic tagging', as
 })
 
 test('auto-tag reviews stragglers and sends newer items beyond forty reviewed exchanges', async ($, on) => {
-  const rows: TranscriptRow[] = Array.from({ length: 45 }, (_, index) => ({
-    uuid: `p${index + 1}`,
-    kind: 'prompt',
-    text: `Prompt ${index + 1}`,
-  }))
+  const snapshot = pendingSnapshot(Array.from({ length: 45 }, (_, index) => `Prompt ${index + 1}`))
   const files: Record<string, string> = { [TAG_FILE]: JSON.stringify({
     auto: true,
     tags: [],
     reviewed: { exchanges: Array.from({ length: 40 }, (_, index) => index + 1), asks: [] },
   }) }
-  const started = await start($, on, files, { rows, modelResponse: () => ({ text: '[]' }) })
+  const started = await start($, on, files, { snapshot, modelResponse: () => ({ text: '[]' }) })
   const turn = (turnId: string) => $.turn.complete({ answer: 'Finished', isAborted: false, reason: 'answer', turnId, durationMs: 1 } as never)
 
   await turn('review-stragglers')
@@ -1953,18 +1911,14 @@ test('auto-tag reviews stragglers and sends newer items beyond forty reviewed ex
 })
 
 test('auto-tag clears reviewed items when it creates a new tag name', async ($, on) => {
-  const rows: TranscriptRow[] = Array.from({ length: 6 }, (_, index) => ({
-    uuid: `p${index + 1}`,
-    kind: 'prompt',
-    text: `Prompt ${index + 1}`,
-  }))
+  const snapshot = pendingSnapshot(Array.from({ length: 6 }, (_, index) => `Prompt ${index + 1}`))
   const files: Record<string, string> = { [TAG_FILE]: JSON.stringify({
     auto: true,
     tags: [],
     reviewed: { exchanges: [1], asks: [] },
   }) }
   const started = await start($, on, files, {
-    rows,
+    snapshot,
     modelResponse: () => ({ text: '[{"name":"Fresh","exchanges":[2],"asks":[]}]' }),
   })
 
@@ -1977,7 +1931,6 @@ test('auto-tag clears reviewed items when it creates a new tag name', async ($, 
 test('reviewed items survive auto-toggle and tag removal writes', async ($, on) => {
   engineBand(on)
   const files: Record<string, string> = {
-    [FILE]: LEDGER,
     [TAG_FILE]: JSON.stringify({
       auto: true,
       tags: [{ name: 'Keep', axis: 'work', exchanges: [1], asks: [] }],
@@ -2006,8 +1959,8 @@ test('hoverTint blends every RGB channel toward the dark background with one tun
 
 for (const surface of ['terminal', 'desktop'] as const) {
   test(`pane row pointer tints cover each row kind on ${surface}`, async ($, on) => {
-    const snapshot = binarySnapshot(ITEM_LEDGER)
-    snapshot.exchanges.at(-1)!.turns.push({
+    const snapshot = itemSnapshot()
+    snapshot.exchanges.at(-1)!.turns!.push({
       k: 2, trigger: 'notification', startId: 'p7-tool', finalId: 'f7-tool', gist: 'Notification',
     })
     await start($, on, {}, { binary: command => command === 'show'
@@ -2047,7 +2000,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
 
   test(`tag groups keep backgrounds, item groups use only inverse, and pointer tint stays row-local on ${surface}`, async ($, on) => {
     const tags = [0, 1, 2].map(color => ({ name: `Tag${color}`, axis: `axis${color}`, exchanges: [6, 7], asks: [], color }))
-    await start($, on, { [TAG_FILE]: JSON.stringify({ tags }) }, { binary: () => ({ stdout: JSON.stringify(binarySnapshot(ITEM_LEDGER)) }) })
+    await start($, on, { [TAG_FILE]: JSON.stringify({ tags }) }, { binary: () => ({ stdout: JSON.stringify(itemSnapshot()) }) })
     const pane = await $.ui.mount({ ...PANE, surface, props: { ...PANE.props, bodyColumns: 61 } })
     await pane.press({ key: 'archived-section-toggle' })
     type Node = { type: string; props?: { key?: string; color?: string }; hover?: TextHoverProps; children?: Node[] }
@@ -2091,7 +2044,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
 
   test(`per-row hover scopes stay bounded and distinct for long shared keys on ${surface}`, async ($, on) => {
     const prefix = 'shared-'.repeat(8)
-    const snapshot = binarySnapshot(ITEM_LEDGER)
+    const snapshot = itemSnapshot()
     const original = snapshot.items.find(item => item.id === 'open')!
     snapshot.items = ['one', 'two'].map(suffix => ({ ...original, id: `${prefix}${suffix}` }))
     await start($, on, {}, { binary: command => command === 'show'
@@ -2114,7 +2067,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
   })
 
   test(`item header scopes link exchanges without coloring previews on ${surface}`, async ($, on) => {
-    const snapshot = binarySnapshot(ITEM_LEDGER)
+    const snapshot = itemSnapshot()
     await start($, on, { [TAG_FILE]: JSON.stringify({ tags: [
       { name: 'Build', axis: 'work', exchanges: [1, 7], asks: ['open', 'closed'], color: 0 },
       { name: 'Urgent', axis: 'priority', exchanges: [7], asks: [], color: 1 },
@@ -2153,17 +2106,24 @@ for (const surface of ['terminal', 'desktop'] as const) {
 }
 
 test('exchange rows retain striped tag scopes while item rows do not carry tags', async ($, on) => {
+  const snapshot = snapshotCopy()
+  snapshot.exchanges = [
+    { n: 1, promptId: 'p1', finalId: 'f1', prompt: 'Implement chips', gist: 'Implement chips', thread: 'Build', pending: false,
+      turns: [{ k: 1, trigger: 'you', startId: 'p1', finalId: 'f1', gist: 'Implement chips' }] },
+    { n: 2, promptId: 'p2', finalId: 'f2', prompt: 'Finish tests', gist: 'Finish tests', thread: 'Build', pending: false,
+      turns: [{ k: 1, trigger: 'you', startId: 'p2', finalId: 'f2', gist: 'Finish tests' }] },
+  ]
+  snapshot.items = [
+    { id: 'a', on: 'agent', text: 'Add tests', n: 1, changedN: 1, history: [{ n: 1, k: 1, on: 'agent', text: 'Add tests' }] },
+    { id: 'closed', on: 'done', text: 'Finish tests', n: 1, changedN: 2, history: [{ n: 1, k: 1, on: 'agent', text: 'Finish tests' }, { n: 2, k: 1, on: 'done' }] },
+  ]
   const files = {
-    [FILE]: [
-      line({ n: 1, prompt_id: 'p1', gist: 'Implement chips', thread: 'Build', asks: [{ id: 'a', text: 'Add tests' }, { id: 'closed', text: 'Finish tests' }] }),
-      line({ n: 2, prompt_id: 'p2', updates: [{ id: 'closed', status: 'done' }] }),
-    ].join('\n'),
     [TAG_FILE]: JSON.stringify({ tags: [
       { name: 'Build', axis: 'work', exchanges: [1], asks: ['a', 'closed'] },
       { name: 'Urgent', axis: 'priority', exchanges: [1], asks: [] },
     ] }),
   }
-  await start($, on, files)
+  await start($, on, files, { snapshot })
   const pane = await $.ui.mount(PANE)
   await pane.press({ key: 'thread:1' })
   await pane.press({ key: 'archived-section-toggle' })
@@ -2218,8 +2178,9 @@ test('exchange rows retain striped tag scopes while item rows do not carry tags'
 
 for (const surface of ['terminal', 'desktop'] as const) {
 test(`the ${surface} pane lists open asks, collapses older threads and expands the latest`, async ($, on) => {
-  const started = await start($, on, { [FILE]: LEDGER })
-  expect(started.processCalls.find(call => call.argv[0] === 'jq')?.argv).toEqual(['jq', '-c', TRANSCRIPT_FILTER, TRANSCRIPT])
+  const started = await start($, on, {})
+  expect(started.processCalls[0]?.argv).toEqual(['agent-ledger', 'show', '--json', TRANSCRIPT, '--log', FILE])
+  expect(started.processCalls.some(call => call.argv[0] === 'jq')).toBe(false)
   const ui = await $.ui.mount({ ...PANE, surface })
 
   expect((await ui.find({ type: 'Text', text: /Ledger work/ }))?.text).toContain('Ledger work')
@@ -2239,13 +2200,7 @@ test(`the ${surface} pane lists open asks, collapses older threads and expands t
 }
 
 test('expand-all and collapse-all control every thread without changing Archived', async ($, on) => {
-  const files = { [FILE]: [
-    line({ n: 1, prompt_id: 'p1', gist: 'Kickoff', thread: 'Old', asks: [{ id: 'done', text: 'Closed ask' }] }),
-    line({ n: 2, prompt_id: 'p2', gist: 'More old', thread: 'Old', updates: [{ id: 'done', status: 'done' }] }),
-    line({ n: 6, prompt_id: 'p6', final_id: 'f6', gist: 'Design', thread: 'Now' }),
-    line({ n: 7, prompt_id: 'p7', final_id: 'f7', gist: 'Build', thread: 'Now' }),
-  ].join('\n') }
-  await start($, on, files)
+  await start($, on, {}, { binary: itemBinary })
   const ui = await $.ui.mount(PANE)
 
   expect((await ui.find({ type: 'Button', key: 'expand-all' }))?.props.hotkey).toBe('e')
@@ -2268,7 +2223,7 @@ test('expand-all and collapse-all control every thread without changing Archived
 })
 
 test('pressing a collapsed thread expands it', async ($, on) => {
-  await start($, on, { [FILE]: LEDGER })
+  await start($, on, {})
   const ui = await $.ui.mount(PANE)
 
   await ui.press({ key: 'thread:1' })
@@ -2280,12 +2235,16 @@ test('pressing a collapsed thread expands it', async ($, on) => {
 
 test('the pane lists closed asks dimmed oldest first under a collapsed header', async ($, on) => {
   const longText = 'Older ask '.repeat(8)
-  const files = { [FILE]: [
-    line({ n: 1, prompt_id: 'p1', asks: [{ id: 'older', text: longText }] }),
-    line({ n: 2, prompt_id: 'p2', asks: [{ id: 'newer', text: 'Newer ask' }] }),
-    line({ n: 3, prompt_id: 'p3', updates: [{ id: 'older', status: 'done' }, { id: 'newer', status: 'answered' }] }),
-  ].join('\n') }
-  await start($, on, files)
+  const snapshot = snapshotCopy()
+  snapshot.exchanges = [1, 2, 3].map(n => ({ n, promptId: `p${n}`, finalId: `f${n}`, prompt: `Prompt ${n}`,
+    gist: `Exchange ${n}`, pending: false, turns: [{ k: 1, trigger: 'you', startId: `p${n}`, finalId: `f${n}` }] }))
+  snapshot.items = [
+    { id: 'older', text: longText, on: 'done', n: 1, changedN: 3,
+      history: [{ n: 1, k: 1, on: 'agent', text: longText }, { n: 3, k: 1, on: 'done' }] },
+    { id: 'newer', text: 'Newer ask', on: 'done', n: 2, changedN: 3,
+      history: [{ n: 2, k: 1, on: 'agent', text: 'Newer ask' }, { n: 3, k: 1, on: 'done' }] },
+  ]
+  await start($, on, {}, { snapshot })
   const ui = await $.ui.mount(PANE)
 
   const header = await ui.find({ type: 'Button', key: 'archived-section-toggle' })
@@ -2330,13 +2289,12 @@ test('the pane lists closed asks dimmed oldest first under a collapsed header', 
 
 for (const surface of ['terminal', 'desktop'] as const) {
   test(`${surface} Archived pages newest items oldest-first, adds older pages, and resets on collapse`, async ($, on) => {
-    const rows: TranscriptRow[] = Array.from({ length: 60 }, (_, index) => [
-      { uuid: `p${index + 1}`, kind: 'prompt' as const, text: 'Prompt' },
-      { uuid: `f${index + 1}`, kind: 'assistant' as const, text: 'Reply' },
-    ]).flat()
-    const snapshot = binarySnapshot(rows.filter(row => row.kind === 'prompt').map((row, index) => line({
-      n: index + 1, prompt_id: row.uuid, gist: 'Archive work', thread: 'Archives',
-    })).join('\n'), rows)
+    const snapshot = snapshotCopy()
+    snapshot.exchanges = Array.from({ length: 60 }, (_, index) => {
+      const n = index + 1
+      return { n, promptId: `p${n}`, finalId: `f${n}`, prompt: 'Prompt', gist: 'Archive work', thread: 'Archives', pending: false,
+        turns: [{ k: 1, trigger: 'you', startId: `p${n}`, finalId: `f${n}`, gist: 'Archive work' }] }
+    })
     snapshot.items = Array.from({ length: 59 }, (_, index) => {
       const n = index + 1
       const id = `archived-${n}`
@@ -2381,8 +2339,104 @@ for (const surface of ['terminal', 'desktop'] as const) {
   })
 }
 
+test('working-state item timeline changes use the half-filled glyph', async ($, on) => {
+  const snapshot = snapshotCopy()
+  snapshot.items = [{ id: 'working', on: 'working', text: 'Active task', n: 6, changedN: 7,
+    history: [{ n: 6, k: 1, on: 'agent', text: 'Active task' }, { n: 7, k: 1, on: 'working' }] }]
+  await start($, on, {}, { snapshot })
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'ask:working' })
+  const labels = (await pane.findAll({ type: 'Text' })).map(node => node.text ?? '')
+  expect(labels.some(label => label.includes('◐ working'))).toBe(true)
+  await pane.unmount()
+})
+
 test('closed item glyphs cover done and dropped and retain a generic fallback', async () => {
   expect(['done', 'dropped', 'unknown'].map(closedAskStatusGlyph)).toEqual(['✓', '✗', 'u'])
+})
+
+test('the band reports working and user counts plus this-turn working transitions', async ($, on) => {
+  engineBand(on)
+  const snapshot = snapshotCopy()
+  snapshot.items = [
+    { id: 'working', on: 'working', text: 'Active work', n: 6, changedN: 7,
+      history: [{ n: 6, k: 1, on: 'agent', text: 'Active work' }, { n: 7, k: 1, on: 'working' }] },
+    { id: 'waiting', on: 'user', text: 'Need input', n: 7, changedN: 7,
+      history: [{ n: 7, k: 1, on: 'user', text: 'Need input' }] },
+  ]
+  const started = await start($, on, {}, { snapshot })
+  await completeTurn($)
+  const band = await $.ui.mount(BAND)
+  const bandText = () => band.findAll({ type: 'Text' }).then(nodes => nodes.map(node => node.text ?? '').join('\n'))
+  expect(await bandText()).toMatch(/◐\s*1/)
+  expect(await bandText()).toMatch(/↩\s*1/)
+  expect(await bandText()).toContain('this turn')
+  expect(await bandText()).toContain('◐')
+  expect(started.processCalls.some(call => call.argv[0] === 'jq')).toBe(false)
+  await band.unmount()
+})
+
+test('an expanded open item exposes non-plain done/drop archive controls only while open', async ($, on) => {
+  const snapshot = itemSnapshot()
+  await start($, on, {}, { binary: (command, argv) => ({ stdout: command === 'show' ? JSON.stringify(snapshot) : `Exchange ${argv[3]} context` }) })
+  const pane = await $.ui.mount(PANE)
+  for (const key of ['item-archive-done:open', 'item-archive-drop:open']) expect(await pane.find({ key })).toBeUndefined()
+  await pane.press({ key: 'ask:open' })
+  for (const [key, label] of [['item-archive-done:open', '✓ done'], ['item-archive-drop:open', '✗ drop']]) {
+    const button = await pane.find({ type: 'Button', key })
+    expect(button?.props.label).toBe(label)
+    expect(button?.props.plain).not.toBe(true)
+  }
+  await pane.press({ key: 'open-collapse-all' })
+  expect(await pane.find({ key: 'item-archive-done:open' })).toBeUndefined()
+  expect(await pane.find({ key: 'item-archive-drop:open' })).toBeUndefined()
+  await pane.press({ key: 'archived-section-toggle' })
+  await pane.press({ key: 'closed:closed:text' })
+  expect(await pane.find({ key: 'item-archive-done:closed' })).toBeUndefined()
+  expect(await pane.find({ key: 'item-archive-drop:closed' })).toBeUndefined()
+  await pane.unmount()
+})
+
+test('archiving an open item uses the CLI, reloads archived state and toasts the result', async ($, on) => {
+  const snapshot = itemSnapshot()
+  const calls: string[][] = []
+  const started = await start($, on, {}, { binary: (command, argv) => {
+    calls.push([...argv])
+    if (command === 'amend') {
+      const item = snapshot.items.find(item => item.id === 'open')!
+      item.on = 'done'
+      item.changedN = 7
+      item.history.push({ n: 7, k: 1, on: 'done' })
+      return { stdout: 'Archived open as done' }
+    }
+    return command === 'show' ? { stdout: JSON.stringify(snapshot) } : { stdout: `Exchange ${argv[3]} context` }
+  } })
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'ask:open' })
+  await pane.press({ key: 'item-archive-done:open' })
+  expect(calls.find(argv => argv[1] === 'amend')).toEqual([
+    'agent-ledger', 'amend', TRANSCRIPT, '--log', FILE, '--by', 'you', '--item', 'open=done',
+  ])
+  expect((await pane.findAll({ type: 'Text' })).some(node => node.text?.includes('Archived ('))).toBe(true)
+  await pane.press({ key: 'archived-section-toggle' })
+  expect((await pane.find({ type: 'Button', key: 'closed:open:text' }))?.text).toContain('Edited task')
+  expect((await pane.findAll({ type: 'Text' })).some(node => node.text === ' ✓ ')).toBe(true)
+  expect(started.toasts.some(text => text.includes('open') && text.includes('done'))).toBe(true)
+  expect(await pane.find({ key: 'item-archive-done:open' })).toBeUndefined()
+  await pane.unmount()
+})
+
+test('a failed archive amendment reports stderr and leaves the item open', async ($, on) => {
+  const snapshot = itemSnapshot()
+  const started = await start($, on, {}, { binary: (command) => command === 'amend'
+    ? { exitCode: 1, stderr: 'read-only log', stdout: '' } : { stdout: JSON.stringify(snapshot) } })
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'ask:open' })
+  await pane.press({ key: 'item-archive-drop:open' })
+  expect(started.toasts.some(text => text.includes('read-only log'))).toBe(true)
+  expect((await pane.find({ type: 'Button', key: 'ask:open' }))?.text).toContain('Edited task')
+  expect(await pane.find({ key: 'item-archive-drop:open' })).not.toBeUndefined()
+  await pane.unmount()
 })
 
 test('InfoNotice and notification rows strip ledger trailers before rendering', async ($, on) => {
@@ -2415,8 +2469,11 @@ test('InfoNotice and notification rows strip ledger trailers before rendering', 
   expect(notification).toBe('Task summary')
 })
 
-test('without a transcript or ledger file the pane says so', async ($, on) => {
-  await start($, on, {}, { transcripts: {} })
+test('an empty CLI snapshot produces the empty-ledger state', async ($, on) => {
+  const snapshot = snapshotCopy()
+  snapshot.exchanges = []
+  snapshot.items = []
+  await start($, on, {}, { snapshot })
   const ui = await $.ui.mount(PANE)
 
   expect((await ui.find({ type: 'Text', text: /No ledger yet/ }))?.text).toContain('No ledger yet')
@@ -2426,7 +2483,7 @@ test('without a transcript or ledger file the pane says so', async ($, on) => {
 test('pending prompt labels skip blank lines and counts use singular thread', async ($, on) => {
   engineBand(on)
   await start($, on, {}, {
-    rows: [{ uuid: 'pending-1', kind: 'prompt', text: '\n\n  First line  \nsecond line' }],
+    snapshot: pendingSnapshot(['\n\n  First line  \nsecond line']),
   })
   const ui = await $.ui.mount(PANE)
   const pending = await ui.find({ type: 'Button', key: 'x:1' })
@@ -2446,12 +2503,11 @@ test('pending prompt labels skip blank lines and counts use singular thread', as
 })
 
 test('compaction dividers appear after the exchange they follow', async ($, on) => {
-  await start($, on, {}, { rows: [
-    { uuid: 'p1', kind: 'prompt', text: 'First' },
-    { uuid: 'f1', kind: 'assistant', text: 'Answer' },
-    { uuid: 'c1', kind: 'compact', trigger: 'manual', preTokens: 427000, postTokens: 14000 },
-    { uuid: 'p2', kind: 'prompt', text: 'Second' },
-  ] })
+  const snapshot = snapshotCopy()
+  snapshot.exchanges = snapshot.exchanges.slice(0, 2)
+  snapshot.items = []
+  snapshot.compactions = [{ n: 1, trigger: 'manual', preTokens: 427000, postTokens: 14000 }]
+  await start($, on, {}, { snapshot })
   const ui = await $.ui.mount(PANE)
   const labels = (await ui.findAll({ type: 'Text' })).map(item => item.text ?? '')
 
@@ -2459,21 +2515,16 @@ test('compaction dividers appear after the exchange they follow', async ($, on) 
   await ui.unmount()
 })
 
-test('session renames appear as dividers after the exchange they follow, with who set them', async ($, on) => {
-  await start($, on, {}, { rows: [
-    { uuid: 'p1', kind: 'prompt', text: 'First' },
-    { uuid: 'f1', kind: 'assistant', text: 'Answer' },
-    { kind: 'title', title: 'Auto named', source: 'ai' },
-    { uuid: 'p2', kind: 'prompt', text: 'Second' },
-    { uuid: 'f2', kind: 'assistant', text: 'Answer\n<!-- ledger {"gist":"Two","thread":"T","title":"Ledger named"} -->' },
-    { kind: 'title', title: 'Ledger named', source: 'custom' },
-    // Claude re-appends the same title rows all session; only changes count, and a custom title outranks the auto one.
-    { kind: 'title', title: 'Auto named', source: 'ai' },
-    { kind: 'title', title: 'Ledger named', source: 'custom' },
-    { uuid: 'p3', kind: 'prompt', text: 'Third' },
-    { uuid: 'f3', kind: 'assistant', text: 'Answer' },
-    { kind: 'title', title: 'Hand named', source: 'custom' },
-  ] })
+test('session title changes render from CLI title history with their source', async ($, on) => {
+  const snapshot = snapshotCopy()
+  snapshot.exchanges = snapshot.exchanges.slice(0, 3)
+  snapshot.items = []
+  snapshot.titles = [
+    { n: 1, title: 'Auto named', by: 'auto' },
+    { n: 2, title: 'Ledger named', by: 'agent' },
+    { n: 3, title: 'Hand named', by: 'you' },
+  ]
+  await start($, on, {}, { snapshot })
   const ui = await $.ui.mount(PANE)
   await ui.press({ key: 'expand-all' })
   const labels = (await ui.findAll({ type: 'Text' })).map(item => item.text ?? '').filter(text => text.includes('✎'))
@@ -2486,36 +2537,39 @@ test('session renames appear as dividers after the exchange they follow, with wh
   await ui.unmount()
 })
 
-test('manual backfill batches pending exchanges and appends safe annotation lines', async ($, on) => {
-  const rows: TranscriptRow[] = []
-  for (let n = 1; n <= 7; n++) {
-    rows.push({ uuid: `p${n}`, kind: 'prompt', text: `Prompt ${n}` })
-    rows.push({ uuid: `f${n}`, kind: 'assistant', text: `Answer ${n}${n === 2 ? '\n<!-- ledger malformed -->' : ''}` })
-  }
-  const files = { [FILE]: line({ n: 1, prompt_id: 'p1', gist: 'Existing', thread: 'Existing topic' }) }
-  const started = await start($, on, files, {
-    rows,
+test('manual backfill batches pending CLI exchanges and uses fetched exchange text', async ($, on) => {
+  const snapshot = snapshotCopy()
+  snapshot.exchanges = Array.from({ length: 7 }, (_, index) => {
+    const n = index + 1
+    const finalId = n === 1 ? `f${n}` : null
+    return { n, promptId: `p${n}`, finalId, prompt: `Prompt ${n}`,
+      gist: n === 1 ? 'Existing' : '', thread: n === 1 ? 'Existing topic' : undefined, pending: n !== 1,
+      turns: [{ k: 1, trigger: 'you' as const, startId: `p${n}`, finalId, ...(n === 1 ? { gist: 'Existing' } : {}) }] }
+  })
+  const processCalls: string[][] = []
+  const started = await start($, on, {}, {
+    snapshot,
+    binary: (command, argv) => {
+      processCalls.push([...argv])
+      return command === 'show' ? { stdout: JSON.stringify(snapshot) }
+        : command === 'exchange' ? { stdout: `## #${argv[4]} prompt\nPrompt ${argv[4]}\n\n## reply\nAnswer ${argv[4]}` }
+          : { stdout: 'Amended' }
+    },
     modelResponse: (_, call) => ({ text: JSON.stringify((call === 1 ? [2, 3, 4, 5, 6] : [7]).map(n => ({
-      n,
-      gist: `Backfilled ${n}`,
-      thread: 'Backfilled topic',
+      n, gist: `Backfilled ${n}`, thread: 'Backfilled topic',
     }))) }),
   })
   const ui = await $.ui.mount(PANE)
   expect((await texts(ui)).some(text => text === 'Backfill 6 pending')).toBe(true)
   await ui.press({ key: 'backfill' })
-
   expect(started.modelCalls.map(call => call.model)).toEqual(['haiku', 'haiku'])
   expect(started.modelCalls[0]!.prompt).toContain('Previous thread label: Existing topic')
   expect(started.modelCalls[0]!.prompt).toContain('Prompt 2')
   expect(started.modelCalls[0]!.prompt).not.toContain('<!-- ledger')
   expect(started.modelCalls[1]!.prompt).toContain('Previous thread label: Backfilled topic')
-  const lines = files[FILE]!.trim().split('\n').map(text => JSON.parse(text) as Record<string, unknown>)
-  expect(lines).toHaveLength(7)
-  expect(lines.slice(1).map(({ n, prompt_id, gist, thread, source, asks, updates, title }) => [n, prompt_id, gist, thread, source, asks, updates, title])).toEqual(
-    [2, 3, 4, 5, 6, 7].map(n => [n, `p${n}`, `Backfilled ${n}`, 'Backfilled topic', 'backfill', undefined, undefined, undefined]),
-  )
-  expect(started.writes).toEqual([FILE, FILE])
+  expect(processCalls.some(argv => argv[1] === 'exchange')).toBe(true)
+  expect(processCalls.some(argv => argv[1] === 'amend')).toBe(true)
+  expect(started.writes).toEqual([])
   await ui.unmount()
 })
 
@@ -2526,7 +2580,7 @@ test('backfill progress appears in the band while completion is pending', async 
   const waiting = new Promise<void>(resolve => { finish = resolve })
   const modelStarted = new Promise<void>(resolve => { notifyStarted = resolve })
   const started = await start($, on, {}, {
-    rows: [{ uuid: 'p1', kind: 'prompt', text: 'Pending request' }],
+    snapshot: pendingSnapshot(['Pending request']),
     modelResponse: async () => {
       notifyStarted()
       await waiting
@@ -2546,20 +2600,15 @@ test('backfill progress appears in the band while completion is pending', async 
 })
 
 test('manual backfill skips exchanges completed while the model runs', async ($, on) => {
-  const transcripts: Record<string, TranscriptRow[]> = {
-    [TRANSCRIPT]: [
-      { uuid: 'p1', kind: 'prompt', text: 'Pending request' },
-      { uuid: 'f1', kind: 'assistant', text: 'Completed answer' },
-    ],
-  }
-  const completed = `Completed answer\n<!-- ledger ${JSON.stringify({ gist: 'Current answer', thread: 'Current topic', asks: [{ id: 'keep', text: 'Preserve ask' }] })} -->`
+  const snapshot = pendingSnapshot(['Pending request'])
   const started = await start($, on, {}, {
-    transcripts,
+    snapshot,
     modelResponse: () => {
-      transcripts[TRANSCRIPT] = [
-        transcripts[TRANSCRIPT]![0]!,
-        { uuid: 'f1', kind: 'assistant', text: completed },
-      ]
+      snapshot.exchanges[0]!.finalId = 'f1'
+      snapshot.exchanges[0]!.pending = false
+      snapshot.exchanges[0]!.gist = 'Current answer'
+      snapshot.items.push({ id: 'keep', on: 'agent', text: 'Preserve ask', n: 1, changedN: 1,
+        history: [{ n: 1, k: 1, on: 'agent', text: 'Preserve ask' }] })
       return { text: '[{"n":1,"gist":"Backfill summary","thread":"Backfill topic"}]' }
     },
   })
@@ -2567,18 +2616,14 @@ test('manual backfill skips exchanges completed while the model runs', async ($,
   await pane.press({ key: 'backfill' })
 
   expect(started.writes).toEqual([])
+  expect(started.processCalls.some(call => call.argv[1] === 'amend')).toBe(false)
   expect((await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'show' } as never)).result).toContain('Preserve ask')
   await pane.unmount()
 })
 
 test('invalid backfill output stops with an error toast', async ($, on) => {
-  const rows: TranscriptRow[] = Array.from({ length: 6 }, (_, index) => ({
-    uuid: `p${index + 1}`,
-    kind: 'prompt' as const,
-    text: `Pending request ${index + 1}`,
-  }))
   const started = await start($, on, {}, {
-    rows,
+    snapshot: pendingSnapshot(Array.from({ length: 6 }, (_, index) => `Pending request ${index + 1}`)),
     modelResponse: () => ({ text: 'not JSON' }),
   })
   const pane = await $.ui.mount(PANE)
@@ -2592,7 +2637,7 @@ test('invalid backfill output stops with an error toast', async ($, on) => {
 
 test('manual backfill stops and reports model failures', async ($, on) => {
   const started = await start($, on, {}, {
-    rows: [{ uuid: 'p1', kind: 'prompt', text: 'Pending request' }],
+    snapshot: pendingSnapshot(['Pending request']),
     modelResponse: () => ({ error: 'api-error' }),
   })
   const ui = await $.ui.mount(PANE)
@@ -2602,41 +2647,6 @@ test('manual backfill stops and reports model failures', async ($, on) => {
   expect(started.writes).toEqual([])
   expect(started.modelCalls).toHaveLength(1)
   await ui.unmount()
-})
-
-test('turn.complete reloads transcript trailers without appending them to the ledger file', async ($, on) => {
-  const trailer = '<!-- ledger {"gist":"Add regression tests","thread":"Testing","asks":[{"id":"add-tests","text":"Add tests"}],"updates":[{"id":"old-ask","status":"done"}],"title":"Testing"} -->'
-  const files: Record<string, string> = {
-    [FILE]: line({ n: 1, prompt_id: 'older-prompt', gist: 'Earlier request', thread: 'Earlier', asks: [{ id: 'add-tests', text: 'Different ask' }] }),
-  }
-  const rows: TranscriptRow[] = [
-    { uuid: 'older-prompt', kind: 'prompt', text: 'Older request' },
-    { uuid: 'older-reply', kind: 'assistant', text: 'Earlier answer' },
-    { uuid: 'prompt-uuid', kind: 'prompt', text: 'Please add tests' },
-    { uuid: 'reply-uuid', kind: 'assistant', text: 'Tests added' },
-  ]
-  const started = await start($, on, files, {
-    rows,
-    onTurnComplete: transcripts => {
-      transcripts[TRANSCRIPT] = [...rows.slice(0, -1), { uuid: 'reply-uuid', kind: 'assistant', text: `Tests added\n${trailer}` }]
-    },
-  })
-  const complete = (answer: string, agentId?: string) =>
-    $.turn.complete({ answer, isAborted: false, reason: 'answer', turnId: 't1', durationMs: 1, agentId } as never)
-
-  await complete(`Done.\n${trailer}`)
-  const ui = await $.ui.mount(PANE)
-  expect((await texts(ui)).some(text => text.includes('Add regression tests'))).toBe(true)
-  await ui.unmount()
-  const shown = await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'show' } as never)
-  expect(JSON.stringify(shown)).toContain('Add regression tests')
-  expect(files[FILE]).toBe(line({ n: 1, prompt_id: 'older-prompt', gist: 'Earlier request', thread: 'Earlier', asks: [{ id: 'add-tests', text: 'Different ask' }] }))
-  expect(started.writes).toEqual([])
-  expect(started.sessionMessagesCalls).toBe(0)
-
-  const before = files[FILE]
-  await complete('No trailer here.')
-  expect(files[FILE]).toBe(before)
 })
 
 test('assistant messages hide only the ledger trailer line', async ($, on) => {
@@ -2670,7 +2680,7 @@ test('prompt.compose adds the session section only for interactive non-teammate 
 })
 
 test('prompt.context carries no per-request ledger block', async ($, on) => {
-  await start($, on, { [FILE]: line({ n: 1, prompt_id: 'p1', gist: 'Start', thread: 'T', asks: [{ id: 'keep-id', text: 'Keep this open' }] }) })
+  await start($, on, {})
   const context = await $.prompt.context({ blocks: [] })
   expect(context.blocks.some(block => block.name.startsWith('ledger:'))).toBe(false)
 })
@@ -2681,89 +2691,68 @@ test('prompt.compose leaves the instruction to the launch shim when it supplied 
   expect(composed.sections.some(section => section.id === 'ledger:session-ledger')).toBe(false)
 })
 
-test('the ledger tool shows open asks and amends a matching exchange', async ($, on) => {
-  const files = { [FILE]: LEDGER }
-  await start($, on, files)
-
+test('the ledger tool returns CLI summary text and emits an amend command for the selected item', async ($, on) => {
+  const calls: string[][] = []
+  const snapshot = itemSnapshot()
+  const started = await start($, on, {}, { binary: (command, argv) => {
+    calls.push([...argv])
+    return command === 'show' && argv.includes('--json') ? { stdout: JSON.stringify(snapshot) }
+      : command === 'show' ? { stdout: 'Open items (now at #7):\nb (raised #1, 0 exchanges ago): Edited task' }
+        : { stdout: 'Amended #7' }
+  } })
   const shown = await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'show' } as never)
-  expect(JSON.stringify(shown)).toContain('b (raised #7, 0 exchanges ago): Ship it')
-  expect(JSON.stringify(shown)).toContain('Open items (now at #7):')
+  expect(shown.result).toContain('Open items (now at #7):')
+  expect(shown.result).toContain('b (raised #1, 0 exchanges ago): Edited task')
+  expect(calls.at(-1)).toEqual(['agent-ledger', 'show', TRANSCRIPT, '--log', FILE])
 
-  await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'amend', n: 7, gist: 'Improve the mod', items: [{ id: 'b', on: 'user', text: 'Wait for review' }] } as never)
-  const lines = files[FILE]!.trim().split('\n').map(text => JSON.parse(text) as Record<string, unknown>)
-  expect(lines[lines.length - 1]).toMatchObject({
-    n: 7,
-    prompt_id: 'p7',
-    final_id: 'f7',
-    gist: 'Improve the mod',
-    thread: 'Now',
-    items: [{ id: 'b', on: 'user', text: 'Wait for review' }],
-  })
+  await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'amend', n: 7, gist: 'Improve the mod', thread: 'Now', title: 'CLI title',
+    items: [{ id: 'open', on: 'user', text: 'Wait for review' }] } as never)
+  expect(calls.at(-1)).toEqual(['agent-ledger', 'amend', TRANSCRIPT, '--log', FILE, '--by', 'agent', '--at', '7',
+    '--item', 'open=user', '--gist', 'Improve the mod', '--thread', 'Now', '--title', 'CLI title'])
+  expect(started.writes).toEqual([])
 })
 
-test('amending an exchange preserves legacy text-only item updates', async ($, on) => {
-  const files = { [FILE]: line({
-    n: 1,
-    prompt_id: 'p1',
-    asks: [{ id: 'doc', text: 'Initial text' }],
-    updates: [{ id: 'doc', text: 'Rewritten text' }],
-  }) }
-  await start($, on, files, { rows: [
-    { uuid: 'p1', kind: 'prompt', text: 'Update the item' },
-    { uuid: 'f1', kind: 'assistant', text: 'Done' },
-  ] })
-
-  await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'amend', n: 1, gist: 'Keep legacy update' } as never)
-  const saved = JSON.parse(files[FILE]!) as Record<string, unknown>
-  expect(saved.updates).toEqual([{ id: 'doc', text: 'Rewritten text' }])
-  const shown = await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'show' } as never)
-  expect(JSON.stringify(shown)).toContain('Rewritten text')
-})
-
-test('/ledger reloads the latest transcript before opening its pane', async ($, on) => {
-  const first = [{ uuid: 'p1', kind: 'prompt' as const, text: 'Before reload' }]
-  const started = await start($, on, {}, { rows: first })
-  started.transcripts[TRANSCRIPT] = [...first, { uuid: 'p2', kind: 'prompt', text: 'Freshly loaded prompt' }]
+test('/ledger reloads the latest CLI snapshot before opening its pane', async ($, on) => {
+  const snapshot = pendingSnapshot(['Before reload'])
+  const started = await start($, on, {}, { snapshot })
+  started.snapshots[TRANSCRIPT]!.exchanges.push({ n: 2, promptId: 'p2', finalId: null, prompt: 'Freshly loaded prompt', gist: '', pending: true,
+    turns: [{ k: 1, trigger: 'you', startId: 'p2', finalId: null }] })
 
   await $.command.run({ command: 'ledger', args: '' } as never)
   const ui = await $.ui.mount(PANE)
   expect((await texts(ui)).some(text => text.includes('Freshly loaded prompt'))).toBe(true)
-  expect(started.processCalls.filter(call => call.argv[0] === 'jq')).toHaveLength(2)
+  expect(started.processCalls.filter(call => call.argv[1] === 'show' && call.argv.includes('--json'))).toHaveLength(2)
+  expect(started.processCalls.some(call => call.argv[0] === 'jq')).toBe(false)
   await ui.unmount()
 })
 
-test('transcript lookup falls back to a session file in another project directory', async ($, on) => {
+test('CLI snapshot lookup uses the session transcript in another project directory', async ($, on) => {
   const fallback = `${CONFIG}/projects/-old-work-dir/s1.jsonl`
+  const snapshot = pendingSnapshot(['Found through fallback'])
   const started = await start($, on, {}, {
-    transcripts: { [fallback]: [{ uuid: 'fallback-prompt', kind: 'prompt', text: 'Found through fallback' }] },
+    snapshots: { [fallback]: snapshot },
     projectDirs: ['-work-demo', '-old-work-dir'],
   })
-  const jq = started.processCalls.find(call => call.argv[0] === 'jq')!
-  expect(jq.argv[3]).toBe(fallback)
-  expect(jq.argv[2]).toBe(TRANSCRIPT_FILTER)
-
+  const show = started.processCalls.find(call => call.argv[1] === 'show')!
+  expect(show.argv).toEqual(['agent-ledger', 'show', '--json', fallback, '--log', FILE])
   const ui = await $.ui.mount(PANE)
   expect((await texts(ui)).some(text => text.includes('Found through fallback'))).toBe(true)
   await ui.unmount()
 })
 
 test('headless sessions do not compose the ledger section or rename the session', async ($, on) => {
-  const started = await start($, on, { [FILE]: LEDGER }, { interactive: false })
+  const started = await start($, on, {}, { interactive: false })
   expect(started.renameCalls).toEqual([])
   const result = await $.prompt.compose({ model: 'm', promptModel: 'm', surfaces: [], tools: [], outputStyle: null, traits: ['print'] })
   expect(result.sections.some(section => section.text.includes('## Session ledger'))).toBe(false)
 })
 
-test('the session title is applied after load and only again when it changes', async ($, on) => {
+test('the session title is applied after load and only again when CLI metadata changes', async ($, on) => {
   let title = 'Ledger work'
-  const started = await start($, on, { [FILE]: LEDGER }, {
-    onTurnComplete: transcripts => {
-      const rows = transcripts[TRANSCRIPT]!.filter(row => row.kind === 'title' || (row.uuid !== 'p8' && row.uuid !== 'f8'))
-      transcripts[TRANSCRIPT] = [...rows,
-        { uuid: 'p8', kind: 'prompt', text: 'Latest request' },
-        { uuid: 'f8', kind: 'assistant', text: `Latest answer\n<!-- ledger ${JSON.stringify({ title })} -->` },
-      ]
-    },
+  const snapshot = snapshotCopy()
+  const started = await start($, on, {}, {
+    snapshot,
+    onTurnComplete: snapshots => { snapshots[TRANSCRIPT]!.session.title = title },
   })
   const complete = () => $.turn.complete({ answer: 'Done', isAborted: false, reason: 'answer', turnId: 't1', durationMs: 1 } as never)
 
@@ -2785,7 +2774,7 @@ test('the session title is applied after load and only again when it changes', a
 })
 
 test('a rejected title is recorded and toasted only once', async ($, on) => {
-  const started = await start($, on, { [FILE]: LEDGER }, { renameError: 'rename refused' })
+  const started = await start($, on, {}, { renameError: 'rename refused' })
   const complete = () => $.turn.complete({ answer: 'Done', isAborted: false, reason: 'answer', turnId: 't1', durationMs: 1 } as never)
 
   await complete()
@@ -2801,7 +2790,7 @@ test('the band keeps what other mods draw above the prompt beneath it', async ($
     const { Text } = $.ui.resolve(e)
     return <Text>pasted thumbnails</Text>
   })
-  await start($, on, { [FILE]: LEDGER })
+  await start($, on, {})
   const band = await $.ui.mount(BAND)
   const bandText = (await band.findAll({ type: 'Text' })).map(item => item.text ?? '').join('\n')
 
@@ -2819,7 +2808,7 @@ test('exchange rows reveal the final response, asks the prompt, closed resolutio
 })
 
 test('search filters threads, exchanges and asks live, and clearing restores the full view', async ($, on) => {
-  await start($, on, { [FILE]: LEDGER })
+  await start($, on, {})
   const pane = await $.ui.mount(PANE)
   await $.ui.input({ plugin: 'ledger', key: 'search', text: 'build MOD' })
   let shown = await texts(pane)
@@ -2846,7 +2835,7 @@ test('search filters threads, exchanges and asks live, and clearing restores the
 })
 
 test('an active search shows a loud filter banner with a clear button that restores the view', async ($, on) => {
-  await start($, on, { [FILE]: LEDGER })
+  await start($, on, {})
   const pane = await $.ui.mount(PANE)
   expect(await pane.find({ type: 'Button', key: 'search-clear' })).toBeUndefined()
   await $.ui.input({ plugin: 'ledger', key: 'search', text: 'build' })
@@ -2861,29 +2850,31 @@ test('an active search shows a loud filter banner with a clear button that resto
   await pane.unmount()
 })
 
-test('the ledger tool shows closed asks with where they were raised and settled', async ($, on) => {
-  const files = { [FILE]: [
-    line({ n: 1, prompt_id: 'p1', gist: 'Kickoff', thread: 'T', asks: [{ id: 'a', text: 'Clean worktrees' }] }),
-    line({ n: 2, prompt_id: 'p2', gist: 'Cleaned', thread: 'T', updates: [{ id: 'a', status: 'done' }] }),
-  ].join('\n') }
-  await start($, on, files, { rows: [
-    { uuid: 'p1', kind: 'prompt', text: 'one' }, { uuid: 'f1', kind: 'assistant', text: 'a' },
-    { uuid: 'p2', kind: 'prompt', text: 'two' }, { uuid: 'f2', kind: 'assistant', text: 'b' },
-  ] })
-  const shown = JSON.stringify(await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'show' } as never))
-  expect(shown).toContain('Closed items:')
-  expect(shown).toContain('a (raised #1, done #2): Clean worktrees')
+test('the ledger tool returns CLI text containing closed item provenance', async ($, on) => {
+  const snapshot = snapshotCopy()
+  snapshot.items = [{ id: 'a', on: 'done', text: 'Clean worktrees', n: 1, changedN: 2,
+    history: [{ n: 1, k: 1, on: 'agent', text: 'Clean worktrees' }, { n: 2, k: 1, on: 'done' }] }]
+  const calls: string[][] = []
+  const started = await start($, on, {}, { snapshot, binary: (command, argv) => {
+    calls.push([...argv])
+    return command === 'show' && argv.includes('--json') ? { stdout: JSON.stringify(snapshot) }
+      : { stdout: 'Closed items:\na (raised #1, done #2): Clean worktrees' }
+  } })
+  const shown = await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'show' } as never)
+  expect(shown.result).toContain('Closed items:')
+  expect(shown.result).toContain('a (raised #1, done #2): Clean worktrees')
+  expect(calls.at(-1)).toEqual(['agent-ledger', 'show', TRANSCRIPT, '--log', FILE])
+  expect(started.writes).toEqual([])
 })
 
 test('the ledger tool lists tags and lets the main agent replace the tag set', async ($, on) => {
   const files: Record<string, string> = {
-    [FILE]: LEDGER,
     [TAG_FILE]: JSON.stringify({ auto: true, tags: [{ name: 'Old', axis: 'work', exchanges: [1, 2], asks: ['a'], color: 4 }], reviewed: { exchanges: [6], asks: [] } }),
   }
   await start($, on, files)
   const listed = JSON.stringify(await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'tags' } as never))
   expect(listed).toContain('Old (work): exchanges #1 #2; items a')
-  expect(listed).toContain('Untagged: exchanges #3 #4 #5 #6 #7; items b')
+  expect(listed).toContain('Untagged: exchanges #7; items b')
 
   await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'set_tags', tags: [
     { name: 'History', from: 'Old', exchanges: [1, 2], asks: ['a'] },
@@ -2900,7 +2891,6 @@ test('the ledger tool lists tags and lets the main agent replace the tag set', a
 test('clicking band chips pins tag highlights on the panel until a panel press clears them', async ($, on) => {
   engineBand(on)
   const files = {
-    [FILE]: LEDGER,
     [TAG_FILE]: JSON.stringify({ tags: [
       { name: 'Build', axis: 'work', exchanges: [7], asks: [], color: 0 },
       { name: 'Plan', axis: 'work', exchanges: [6, 7], asks: [], color: 1 },
@@ -2938,7 +2928,7 @@ test('clicking band chips pins tag highlights on the panel until a panel press c
 for (const surface of ['terminal', 'desktop'] as const) {
 test(`the ${surface} band button toggles the pane: open when hidden, hide when shown`, async ($, on) => {
   engineBand(on)
-  const started = await start($, on, { [FILE]: LEDGER })
+  const started = await start($, on, {})
   const band = await $.ui.mount({ ...BAND, surface })
   const label = async () => (await band.find({ type: 'Button', key: 'open' }))?.text
   expect(await label()).toBe('open')
@@ -2953,20 +2943,25 @@ test(`the ${surface} band button toggles the pane: open when hidden, hide when s
 
 }
 
-test('open user items render last with a return marker and dropped items use the cross glyph', async ($, on) => {
-  const rows: TranscriptRow[] = [
-    { uuid: 'p1', kind: 'prompt', text: 'First' },
-    { uuid: 'a1', kind: 'assistant', text: 'Reply\n<!-- ledger {"items":[{"id":"waiting","on":"user","text":"Wait for user"},{"id":"user-first","on":"user","text":"User call"},{"id":"agent","on":"agent","text":"Agent work"},{"id":"drop","on":"dropped","text":"Dropped work"}]} -->' },
-    { uuid: 'p2', kind: 'prompt', text: 'Second' },
-    { uuid: 'a2', kind: 'assistant', text: 'Reply\n<!-- ledger {"items":[{"id":"waiting","on":"agent"}]} -->' },
+test('open user items render last with one return marker and dropped items use the cross glyph', async ($, on) => {
+  const snapshot = snapshotCopy()
+  snapshot.exchanges = snapshot.exchanges.slice(0, 2)
+  snapshot.items = [
+    { id: 'waiting', on: 'agent', text: 'Wait for user', n: 1, changedN: 2, history: [
+      { n: 1, k: 1, on: 'user', text: 'Wait for user' }, { n: 2, k: 1, on: 'agent' },
+    ] },
+    { id: 'user-first', on: 'user', text: 'User call', n: 1, changedN: 1, history: [{ n: 1, k: 1, on: 'user', text: 'User call' }] },
+    { id: 'agent', on: 'agent', text: 'Agent work', n: 1, changedN: 1, history: [{ n: 1, k: 1, on: 'agent', text: 'Agent work' }] },
+    { id: 'drop', on: 'dropped', text: 'Dropped work', n: 1, changedN: 2, history: [
+      { n: 1, k: 1, on: 'agent', text: 'Dropped work' }, { n: 2, k: 1, on: 'dropped' },
+    ] },
   ]
-  await start($, on, {}, { rows })
+  await start($, on, {}, { snapshot })
   const pane = await $.ui.mount(PANE)
   const labels = await texts(pane)
   const paneText = (await pane.findAll({ type: 'Text' })).map(item => item.text ?? '')
-  expect(labels.indexOf('○ #1 Agent work')).toBeLessThan(labels.indexOf('↩ ○ #1 User call'))
-  expect(labels).toContain('○ #1 Wait for user')
-  expect(labels).not.toContain('↩ ○ #1 Wait for user')
+  expect(labels.indexOf('○ #1 Agent work')).toBeLessThan(labels.indexOf('↩ #1 User call'))
+  expect(labels).toContain('↩ #1 Wait for user')
   expect(paneText.some(text => text.includes('Open items (3)'))).toBe(true)
   expect(paneText.some(text => text.includes('Archived (1) · ✗ dropped'))).toBe(true)
   await pane.unmount()
@@ -2975,15 +2970,16 @@ test('open user items render last with a return marker and dropped items use the
 test('turn completion shows the dim untracked-question hint only without a user item', async ($, on) => {
   engineBand(on)
   let hasUserItem = false
+  const snapshot = pendingSnapshot(['Question'])
+  snapshot.exchanges[0]!.finalLast = 'Answer?'
   const started = await start($, on, {}, {
-    rows: [{ uuid: 'p1', kind: 'prompt', text: 'Question' }, { uuid: 'a1', kind: 'assistant', text: 'Answer?' }],
-    onTurnComplete: transcripts => {
-      transcripts[TRANSCRIPT] = [
-        { uuid: 'p1', kind: 'prompt', text: 'Question' },
-        { uuid: 'a1', kind: 'assistant', text: hasUserItem
-          ? 'Answer?\n<!-- ledger {"items":[{"id":"wait","on":"user","text":"Need your choice"}]} -->'
-          : 'Answer?\n<!-- ledger {"gist":"Answer","thread":"Topic"} -->' },
-      ]
+    snapshot,
+    onTurnComplete: snapshots => {
+      snapshots[TRANSCRIPT]!.exchanges[0]!.pending = false
+      snapshots[TRANSCRIPT]!.exchanges[0]!.finalId = 'f1'
+      snapshots[TRANSCRIPT]!.exchanges[0]!.gist = 'Answer'
+      snapshots[TRANSCRIPT]!.items = hasUserItem ? [{ id: 'wait', on: 'user', text: 'Need your choice', n: 1, changedN: 1,
+        history: [{ n: 1, k: 1, on: 'user', text: 'Need your choice' }] }] : []
     },
   })
   await $.turn.complete({ answer: 'Answer?', isAborted: false, reason: 'answer', turnId: 'lint-no-item', durationMs: 1 } as never)
@@ -3001,12 +2997,15 @@ test('turn completion shows the dim untracked-question hint only without a user 
 })
 
 const linkedGraphSnapshot = () => {
-  const ledger = [...LEDGER.split('\n'), line({ n: 8, prompt_id: 'p8', final_id: 'f8', gist: 'Bridge', thread: 'Now' })].join('\n')
-  const rows: TranscriptRow[] = Array.from({ length: 8 }, (_, i) => [
-    { uuid: `p${i + 1}`, kind: 'prompt' as const, text: `Prompt ${i + 1}` },
-    { uuid: `f${i + 1}`, kind: 'assistant' as const, text: `Answer ${i + 1}` },
-  ]).flat()
-  const snapshot = binarySnapshot(ledger, rows)
+  const snapshot = snapshotCopy()
+  snapshot.exchanges = Array.from({ length: 8 }, (_, index) => {
+    const n = index + 1
+    const gist = n === 1 ? 'Kickoff' : n === 2 ? 'More old' : n === 6 ? 'Design the ledger'
+      : n === 7 ? 'Build the mod' : n === 8 ? 'Bridge' : `Exchange ${n}`
+    return { n, promptId: `p${n}`, finalId: `f${n}`, prompt: `Prompt ${n}`, gist,
+      thread: n <= 2 ? 'Old' : 'Now', pending: false,
+      turns: [{ k: 1, trigger: 'you' as const, startId: `p${n}`, finalId: `f${n}`, gist }] }
+  })
   const exchange = (n: number) => snapshot.exchanges.find(item => item.n === n)!
   exchange(6).turns = [
     { k: 1, trigger: 'you', startId: 'p6', finalId: 'f6', gist: 'First six' },
@@ -3034,7 +3033,7 @@ const linkedGraphSnapshot = () => {
 
 for (const surface of ['terminal', 'desktop'] as const) {
 test(`section rules and expanded frames account for borders on ${surface}`, async ($, on) => {
-    const snapshot = binarySnapshot(ITEM_LEDGER)
+    const snapshot = itemSnapshot()
     const started = await start($, on, {}, { binary: (command, argv) => command === 'show'
       ? { stdout: JSON.stringify(snapshot) }
       : command === 'exchange' ? { stdout: '| A | B |\n| --- | --- |\n| value | value |' }
@@ -3074,7 +3073,7 @@ test(`section rules and expanded frames account for borders on ${surface}`, asyn
 
 for (const bodyColumns of [40, 80]) {
 test(`rule fillers clip in one row at ${bodyColumns} columns on ${surface}`, async ($, on) => {
-  await start($, on, {}, { binary: () => ({ stdout: JSON.stringify(binarySnapshot(ITEM_LEDGER)) }) })
+  await start($, on, {}, { binary: () => ({ stdout: JSON.stringify(itemSnapshot()) }) })
   const pane = await $.ui.mount({ ...PANE, surface, props: { ...PANE.props, bodyColumns } })
   const nodes = visitTree(await serializedTree(pane))
   for (const key of ['threads-header', 'archived-header', 'open-items-header']) {
@@ -3171,7 +3170,7 @@ test(`graph hover uses own sources and nested-only followers on ${surface}`, asy
 
 test(`tag stripes retain backgrounds and deduplicate item followers on ${surface}`, async ($, on) => {
   await start($, on, { [TAG_FILE]: JSON.stringify({ tags: [{ name: 'Build', axis: 'work', exchanges: [7], asks: ['open'], color: 0 }] }) },
-    { binary: () => ({ stdout: JSON.stringify(binarySnapshot(ITEM_LEDGER)) }) })
+    { binary: () => ({ stdout: JSON.stringify(itemSnapshot()) }) })
   const pane = await $.ui.mount({ ...PANE, surface })
   const nodes = visitTree(await serializedTree(pane))
   const segment = nodes.find(node => node.props?.key === 'tag-member:Build:exchange:7')!
