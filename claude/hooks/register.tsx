@@ -492,24 +492,28 @@ const compactLabel = (compact: Ledger['compactions'][number]) =>
 const isOpen = (l: Ledger, thread: Thread, flipped: number[]) =>
   (thread === l.threads[l.threads.length - 1]!) !== flipped.includes(thread.exchanges[0]!.n)
 
-async function reveal($: EngineInterface, n: number, messageId: string, fallbackId?: string) {
+export async function scrollTo($: { ui: Pick<EngineInterface['ui'], 'scroll'> }, _n: number, messageId: string, fallbackId?: string): Promise<boolean> {
+  const scroll = async (requestId: string) => {
+    try {
+      return !(await $.ui.scroll({ to: { requestId }, block: 'start' })).deny
+    } catch {
+      return false
+    }
+  }
+  return await scroll(messageId) || !!(fallbackId && fallbackId !== messageId && await scroll(fallbackId))
+}
+
+async function revealItem($: EngineInterface, n: number, messageId: string, fallbackId?: string) {
+  return await scrollTo($, n, messageId, fallbackId) || expandInline($, n)
+}
+
+async function expandInline($: EngineInterface, n: number) {
   const version = ++revealVersion
   if ((await read($, expanded)) === n && expandedText?.n === n) {
     expandedText = null
     await update($, expanded, () => null)
     return
   }
-  const scroll = async (requestId: string) => {
-    try {
-      return await $.ui.scroll({ to: { requestId }, block: 'start' })
-    } catch (error) {
-      return { deny: String(error) }
-    }
-  }
-  const first = await scroll(messageId)
-  if (!first.deny) return
-  const fallback = fallbackId && fallbackId !== messageId ? await scroll(fallbackId) : first
-  if (!fallback.deny) return
   try {
     const text = await exchangeText($, n)
     if (version !== revealVersion) return
@@ -520,7 +524,7 @@ async function reveal($: EngineInterface, n: number, messageId: string, fallback
     }
     await update($, expanded, () => n)
   } catch {
-    if (version === revealVersion) $.ui.toast(`#${n} is not in the transcript (${first.deny}${fallback !== first ? `; fallback: ${fallback.deny}` : ''})`)
+    if (version === revealVersion) $.ui.toast(`#${n} is not in the transcript (inline text unavailable)`)
   }
 }
 
@@ -1022,7 +1026,7 @@ export const register: Register = on => {
         {[...v.open.filter(ask => ask.on === 'user'), ...v.open.filter(ask => ask.on === 'agent')].map(ask => {
           const key = `ask:${ask.id}`
           const label = `${ask.on === 'user' ? '↩ ' : ''}○ #${ask.n} ${ask.text}`
-          const onPress = () => reveal($, ask.n, ask.promptId)
+          const onPress = () => revealItem($, ask.n, ask.promptId)
           const item = row(key, label, onPress)
           return tagged(item, 'ask', ask.id, tag => tag.asks.includes(ask.id), label, false, [
             { key, start: 0, end: width, onPress },
@@ -1052,7 +1056,7 @@ export const register: Register = on => {
                 plain
                 label={`${ask.n}`.padStart(closedCols.raised)}
                 dimColor
-                onPress={() => reveal($, targets.raised.n, targets.raised.promptId)}
+                onPress={() => revealItem($, targets.raised.n, targets.raised.promptId)}
               />
               <Text dimColor>{` ${closedAskStatusGlyph(ask.status)} `}</Text>
               <Button
@@ -1060,21 +1064,21 @@ export const register: Register = on => {
                 plain
                 label={`${ask.closedN}`.padStart(closedCols.closed)}
                 dimColor
-                onPress={() => reveal($, targets.closed.n, targets.closed.promptId, ask.closedPromptId)}
+                onPress={() => revealItem($, targets.closed.n, targets.closed.promptId, ask.closedPromptId)}
               />
               <Button
                 key={`closed:${ask.id}:text`}
                 plain
                 label={clip(` ${ask.text}`, Math.max(0, width - prefix))}
                 dimColor
-                onPress={() => reveal($, targets.closed.n, targets.closed.promptId, ask.closedPromptId)}
+                onPress={() => revealItem($, targets.closed.n, targets.closed.promptId, ask.closedPromptId)}
               />
             </Box>
           )
           return tagged(item, 'ask', ask.id, tag => tag.asks.includes(ask.id), closedLabel, true, [
-            { key: `closed:${ask.id}:raised`, start: 0, end: closedCols.raised, onPress: () => reveal($, targets.raised.n, targets.raised.promptId) },
-            { key: `closed:${ask.id}:closed`, start: closedCols.raised + 3, end: closedCols.raised + 3 + closedCols.closed, onPress: () => reveal($, targets.closed.n, targets.closed.promptId, ask.closedPromptId) },
-            { key: `closed:${ask.id}:text`, start: prefix, end: width, onPress: () => reveal($, targets.closed.n, targets.closed.promptId, ask.closedPromptId) },
+            { key: `closed:${ask.id}:raised`, start: 0, end: closedCols.raised, onPress: () => revealItem($, targets.raised.n, targets.raised.promptId) },
+            { key: `closed:${ask.id}:closed`, start: closedCols.raised + 3, end: closedCols.raised + 3 + closedCols.closed, onPress: () => revealItem($, targets.closed.n, targets.closed.promptId, ask.closedPromptId) },
+            { key: `closed:${ask.id}:text`, start: prefix, end: width, onPress: () => revealItem($, targets.closed.n, targets.closed.promptId, ask.closedPromptId) },
           ])
         })}
         <Text> </Text>
@@ -1118,7 +1122,7 @@ export const register: Register = on => {
               const label = exchange.pending ? exchange.promptText ?? '' : exchange.gist
               const key = `x:${exchange.n}`
               const rowLabel = `   #${exchange.n} ${label}`
-              const onPress = () => reveal($, exchange.n, exchangeRevealId(exchange), exchange.promptId)
+              const onPress = () => expandInline($, exchange.n)
               const item = row(key, rowLabel, onPress, exchange.pending)
               return [
                 tagged(item, 'exchange', `${exchange.n}`, tag => tag.exchanges.includes(exchange.n), rowLabel, exchange.pending === true, [
@@ -1126,11 +1130,18 @@ export const register: Register = on => {
                 ]),
                 ...(expandedN === exchange.n && inlineText !== null ? [
                   <Box key={`exchange-inline:${exchange.n}`} flexDirection="column" backgroundColor={INLINE_BACKGROUND} paddingX={1}>
-                    <Button key={`exchange-close:${exchange.n}`} label="close" onPress={async () => {
-                      revealVersion++
-                      expandedText = null
-                      await update($, expanded, () => null)
-                    }} />
+                    <Box flexDirection="row" columnGap={1}>
+                      <Button key={`exchange-close:${exchange.n}`} label="close" onPress={async () => {
+                        revealVersion++
+                        expandedText = null
+                        await update($, expanded, () => null)
+                      }} />
+                      <Button key={`exchange-jump:${exchange.n}`} label="jump" onPress={async () => {
+                        if (!await scrollTo($, exchange.n, exchangeRevealId(exchange), exchange.promptId)) {
+                          $.ui.toast(`#${exchange.n} is no longer in the transcript (before a compaction)`)
+                        }
+                      }} />
+                    </Box>
                     {(() => {
                       const chunks = splitMermaid(inlineText)
                       if (!chunks) return <Markdown text={inlineText} />

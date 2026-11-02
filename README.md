@@ -28,7 +28,7 @@ agent-ledger exchange path/to/session.jsonl 1
 agent-ledger brief path/to/session.jsonl
 ```
 
-All commands accept `--log PATH`; otherwise they use the session-log directory
+Transcript commands accept `--log PATH`; otherwise they use the session-log directory
 above and the transcript's file stem. `exchange` returns full, unclipped text.
 `brief` always prints restored context: title/thread, all open items (user first),
 and the last 10 exchanges. It is for compaction/resume, not per-turn injection.
@@ -39,8 +39,9 @@ and the last 10 exchanges. It is for compaction/resume, not per-turn injection.
 on PATH (normally `~/.cargo/bin`). Set `AGENT_LEDGER_BIN` to a binary path to
 override the default `agent-ledger` command.
 
-The Claude mod loads the pane and band with `show --json`. Exchanges that can
-no longer be scrolled to expand inline with full Markdown text; the `ledger`
+The Claude mod loads the pane and band with `show --json`. Clicking an exchange
+toggles its full Markdown inline; `jump` scrolls to its transcript response when
+available. Item rows scroll first, expanding inline if unavailable. The `ledger`
 tool also accepts `action: "exchange", n: 1`. Mermaid fences render inline when
 `mmdc` is available; set `AGENT_LEDGER_MMDC` to override its path. Rendered
 images cache in `<cache>/agent-ledger/diagrams/`, where `<cache>` is

@@ -1,9 +1,9 @@
 import { expect, mock, test } from 'claude-code/testing'
-import type { On, SessionStartInput } from 'claude-code'
+import type { EngineInterface, On, SessionStartInput } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 
 import { parseLedger, toSnapshot, TRANSCRIPT_FILTER, type TranscriptRow } from './ledger'
-import { closedAskRevealTargets, closedAskStatusGlyph, exchangeRevealId } from './register'
+import { closedAskRevealTargets, closedAskStatusGlyph, exchangeRevealId, scrollTo } from './register'
 import { tagColor } from './ledger'
 
 const FILE = '/h/.local/state/ledger/s1.jsonl'
@@ -325,47 +325,36 @@ test('a Mermaid result arriving after collapse is ignored', async ($, on) => {
   await pane.unmount()
 })
 
-test('exchange rows always toggle inline without scrolling; jump scrolls to the final response', async ($, on) => {
-  const targets: unknown[] = []
-  on('ui.scroll', (_, e) => { targets.push(e.to); return {} })
+test('exchange rows toggle inline; an unavailable jump toasts without closing', async ($, on) => {
   const started = await start($, on, {}, { binary: command => ({ stdout: command === 'show' ? JSON.stringify(binarySnapshot()) : 'Recent reply' }) })
   const pane = await $.ui.mount(PANE)
   await pane.press({ key: 'x:7' })
   expect((await pane.find({ type: 'Markdown' }))?.props.text).toBe('Recent reply')
-  expect(targets).toEqual([])
-  await pane.press({ key: 'exchange-jump:7' })
-  expect(targets).toEqual([{ requestId: 'f7' }])
-  expect((await pane.find({ type: 'Markdown' }))?.props.text).toBe('Recent reply')
   expect(started.toasts).toEqual([])
+  await pane.press({ key: 'exchange-jump:7' })
+  expect((await pane.find({ type: 'Markdown' }))?.props.text).toBe('Recent reply')
+  expect(started.toasts).toEqual(['#7 is no longer in the transcript (before a compaction)'])
   await pane.press({ key: 'x:7' })
   expect(await pane.findAll({ type: 'Markdown' })).toHaveLength(0)
-  expect(targets).toHaveLength(1)
   await pane.unmount()
 })
 
-for (const fallbackLands of [true, false]) {
-  test(`inline jump tries the prompt fallback (lands: ${fallbackLands})`, async ($, on) => {
-    const targets: unknown[] = []
-    on('ui.scroll', (_, e) => {
-      targets.push(e.to)
-      return fallbackLands && 'requestId' in e.to && e.to.requestId === 'p7' ? {} : { deny: 'not found' }
-    })
-    const started = await start($, on, {}, { binary: command => ({ stdout: command === 'show' ? JSON.stringify(binarySnapshot()) : 'Archived reply' }) })
-    const pane = await $.ui.mount(PANE)
-    await pane.press({ key: 'x:7' })
-    expect(targets).toEqual([])
-    await pane.press({ key: 'exchange-jump:7' })
-    expect(targets).toEqual([{ requestId: 'f7' }, { requestId: 'p7' }])
-    expect(started.toasts).toEqual(fallbackLands ? [] : ['#7 is no longer in the transcript (before a compaction)'])
-    expect((await pane.find({ type: 'Markdown' }))?.props.text).toBe('Archived reply')
-    await pane.unmount()
+// The kit has no imperative ui.scroll; successful moves are tested against
+// the same production helper with a narrow fake engine, not the notification hook.
+for (const outcome of ['primary', 'fallback', 'throw-fallback', 'denied', 'throws', 'duplicate'] as const) {
+  test(`transcript scroll navigation: ${outcome}`, async () => {
+    const calls: Parameters<EngineInterface['ui']['scroll']>[0][] = []
+    const engine = { ui: { scroll: async (args: Parameters<EngineInterface['ui']['scroll']>[0]) => {
+      calls.push(args)
+      if (outcome === 'throws' || (outcome === 'throw-fallback' && calls.length === 1)) throw new Error('unavailable')
+      return outcome === 'primary' || ((outcome === 'fallback' || outcome === 'throw-fallback') && calls.length === 2) ? {} : { deny: 'not found' }
+    } } }
+    expect(await scrollTo(engine, 7, 'f7', outcome === 'duplicate' ? 'f7' : 'p7')).toBe(outcome === 'primary' || outcome === 'fallback' || outcome === 'throw-fallback')
+    expect(calls).toEqual((outcome === 'primary' || outcome === 'duplicate' ? ['f7'] : ['f7', 'p7']).map(requestId => ({ to: { requestId }, block: 'start' })))
   })
 }
 
-for (const lands of [true, false]) {
-  test(`item rows scroll first and expand only on refusal (lands: ${lands})`, async ($, on) => {
-    const targets: unknown[] = []
-    on('ui.scroll', (_, e) => { targets.push(e.to); return lands ? {} : { deny: 'not found' } })
+test('open and closed item rows expand inline when scrolling is unavailable', async ($, on) => {
     const ledger = [
       line({ n: 1, prompt_id: 'p1', asks: [{ id: 'closed', text: 'Closed ask' }] }),
       line({ n: 6, prompt_id: 'p6', final_id: 'f6', updates: [{ id: 'closed', status: 'done' }] }),
@@ -374,21 +363,17 @@ for (const lands of [true, false]) {
     const started = await start($, on, {}, { binary: command => ({ stdout: command === 'show' ? JSON.stringify(binarySnapshot(ledger)) : 'Item context' }) })
     const pane = await $.ui.mount(PANE)
     await pane.press({ key: 'ask:open' })
-    expect(targets).toEqual([{ requestId: 'p7' }])
-    expect(await pane.findAll({ type: 'Markdown' })).toHaveLength(lands ? 0 : 1)
-    if (!lands) await pane.press({ key: 'exchange-close:7' })
+    expect(await pane.findAll({ type: 'Markdown' })).toHaveLength(1)
+    await pane.press({ key: 'exchange-close:7' })
     await pane.press({ key: 'closed-section-toggle' })
     await pane.press({ key: 'closed:closed:raised' })
-    expect(targets.at(-1)).toEqual({ requestId: 'p1' })
-    expect(await pane.findAll({ type: 'Markdown' })).toHaveLength(lands ? 0 : 1)
-    if (!lands) await pane.press({ key: 'exchange-close:1' })
+    expect(await pane.findAll({ type: 'Markdown' })).toHaveLength(1)
+    await pane.press({ key: 'exchange-close:1' })
     await pane.press({ key: 'closed:closed:closed' })
-    expect(targets.at(-1)).toEqual({ requestId: 'f6' })
-    expect(await pane.findAll({ type: 'Markdown' })).toHaveLength(lands ? 0 : 1)
-    expect(started.processCalls.filter(call => call.argv[1] === 'exchange')).toHaveLength(lands ? 0 : 3)
+    expect(await pane.findAll({ type: 'Markdown' })).toHaveLength(1)
+    expect(started.processCalls.filter(call => call.argv[1] === 'exchange').map(call => call.argv[3])).toEqual(['7', '1', '6'])
     await pane.unmount()
-  })
-}
+})
 
 test('an unreachable exchange with a missing binary retains the old toast', async ($, on) => {
   on('ui.scroll', () => ({ deny: 'not found' }))
