@@ -195,6 +195,25 @@ const binarySnapshot = (text = LEDGER, rows = DEFAULT_ROWS) => {
     })),
   }
 }
+const inputSnapshot = () => {
+  const snapshot = binarySnapshot()
+  const exchange = snapshot.exchanges.at(-1)!
+  return { ...snapshot, exchanges: snapshot.exchanges.map(e => e === exchange ? {
+    ...e, turns: [
+      { ...exchange.turns[0]!, inputs: [
+        { uuid: 'input-a', kind: 'you', text: 'First mid-turn input with a long first line\n\n  verbatim second line  \n' },
+        { uuid: 'notice', kind: 'notification', text: 'Background notification' },
+        { uuid: 'input-b', kind: 'you', text: 'Second input\nAnother line' },
+      ] },
+      { k: 2, trigger: 'notification', startId: 'notice-2', finalId: 'reply-2', gist: 'Later reply', inputs: [
+        { uuid: 'input-c', kind: 'you', text: 'Later-turn input' },
+      ] },
+      { k: 3, trigger: 'notification', startId: 'notice-3', finalId: null, inputs: [
+        { uuid: 'input-d', kind: 'you', text: 'Input without a reply' },
+      ] },
+    ],
+  } : { ...e, turns: e.turns.map(turn => ({ ...turn, inputs: [] as { uuid: string; kind: string; text: string }[] })) }) }
+}
 const completeTurn = ($: Engine) => $.turn.complete({ answer: 'Done', isAborted: false, reason: 'answer', turnId: 'binary-turn', durationMs: 1 } as never)
 const openPane = ($: Engine) => $.command.run({ command: 'ledger', args: '' } as never)
 // find(Button) omits hover; inspect serialized children of the root Box instead.
@@ -288,6 +307,76 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await pane.findAll({ type: 'Markdown' })).toHaveLength(0)
     await pane.press({ key: 'x:7' })
     expect(await pane.find({ type: 'Button', key: 'turn:7:1:prompt' })).toBeUndefined()
+    expect(started.processCalls.filter(call => call.argv[1] === 'exchange')).toHaveLength(0)
+    await pane.unmount()
+  })
+
+  test(`${surface} human input rows retain arrival order, skip notifications, and clip only on terminal`, async ($, on) => {
+    const started = await start($, on, {}, { binary: () => ({ stdout: JSON.stringify(inputSnapshot()) }) })
+    const pane = await $.ui.mount({ ...PANE, surface, props: { ...PANE.props, bodyColumns: 32 } })
+    await pane.press({ key: 'x:7' })
+    const rows = (await pane.findAll({ type: 'Button' })).filter(node => node.key?.startsWith('turn:7:'))
+    expect(rows.map(node => node.key)).toEqual([
+      'turn:7:1:prompt', 'turn:7:1:input:0', 'turn:7:1:input:2', 'turn:7:1:reply',
+      'turn:7:2:input:0', 'turn:7:2:reply', 'turn:7:3:input:0',
+    ])
+    const label = '      ↪ you  First mid-turn input with a long first line'
+    expect(rows[1]?.props.label).toBe(surface === 'terminal' ? `${label.slice(0, 31)}…` : label)
+    const buttons = await hoverButtons(pane)
+    expect(buttons.find(node => node.key === 'turn:7:1:input:0')?.hover)
+      .toEqual({ scope: 'row:turn:7:1:input:0', color: hoverTint('#d8b4fe') })
+    expect(started.processCalls.filter(call => call.argv[1] === 'exchange')).toHaveLength(0)
+    await pane.unmount()
+  })
+
+  test(`${surface} input panels use verbatim snapshot text, expand independently, and strip inputs from the prompt`, async ($, on) => {
+    const snapshot = inputSnapshot()
+    const started = await start($, on, {}, { binary: (command, argv) => ({ stdout: command === 'show'
+      ? JSON.stringify(snapshot) : argv.at(-1) === 'prompt' ? 'Prompt body\nwith --- inside a line\n\n---\nRepeated mid-turn input' : 'Reply body' }) })
+    const pane = await $.ui.mount({ ...PANE, surface })
+    await pane.press({ key: 'x:7' })
+    for (const key of ['7:1:input:0', '7:1:input:2']) await pane.press({ key: `turn:${key}` })
+    expect(started.processCalls.filter(call => call.argv[1] === 'exchange')).toHaveLength(0)
+    expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual(
+      snapshot.exchanges.at(-1)!.turns[0]!.inputs.filter(input => input.kind === 'you').map(input => input.text))
+    expect((await pane.find({ key: 'turn-panel:7:1:input:0' }))?.props.backgroundColor).toBe('#3a2a52')
+    await pane.press({ key: 'turn:7:1:prompt' })
+    await pane.press({ key: 'turn:7:1:reply' })
+    const bodies = (await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)
+    expect(bodies).toHaveLength(4)
+    expect(bodies[0]).toBe('Prompt body\nwith --- inside a line')
+    expect(bodies.some(text => String(text).includes('Repeated mid-turn input'))).toBe(false)
+    expect(started.processCalls.filter(call => call.argv[1] === 'exchange')).toHaveLength(2)
+    await pane.press({ key: 'turn-jump:7:1:input:0' })
+    expect(started.toasts).toEqual(['#7 is no longer in the transcript (before a compaction)'])
+    await pane.press({ key: 'turn:7:1:input:0' })
+    expect(await pane.find({ key: 'turn-panel:7:1:input:0' })).toBeUndefined()
+    for (const key of ['7:1:input:2', '7:1:prompt', '7:1:reply']) expect(await pane.find({ key: `turn-panel:${key}` })).not.toBeUndefined()
+    await pane.unmount()
+  })
+
+  test(`${surface} input panels stay sticky through reload, collapsed exchanges and search, and clear vanished inputs`, async ($, on) => {
+    const snapshot = inputSnapshot()
+    const started = await start($, on, {}, { binary: () => ({ stdout: JSON.stringify(snapshot) }) })
+    const pane = await $.ui.mount({ ...PANE, surface })
+    await pane.press({ key: 'x:7' })
+    for (const i of [0, 2]) await pane.press({ key: `turn:7:1:input:${i}` })
+    await openPane($)
+    await completeTurn($)
+    await pane.press({ key: 'x:7' })
+    await completeTurn($)
+    await pane.press({ key: 'x:7' })
+    await $.ui.input({ plugin: 'ledger', key: 'search', text: 'no matching exchange' })
+    expect(await pane.find({ key: 'turn-panel:7:1:input:0' })).toBeUndefined()
+    await $.ui.input({ plugin: 'ledger', key: 'search', text: '' })
+    for (const i of [0, 2]) expect(await pane.find({ key: `turn-panel:7:1:input:${i}` })).not.toBeUndefined()
+    const inputs = snapshot.exchanges.at(-1)!.turns[0]!.inputs
+    const vanished = inputs.pop()!
+    await completeTurn($)
+    expect(await pane.find({ key: 'turn-panel:7:1:input:0' })).not.toBeUndefined()
+    inputs.push(vanished)
+    await completeTurn($)
+    expect(await pane.find({ key: 'turn-panel:7:1:input:2' })).toBeUndefined()
     expect(started.processCalls.filter(call => call.argv[1] === 'exchange')).toHaveLength(0)
     await pane.unmount()
   })

@@ -241,6 +241,37 @@ for (const surface of ['terminal', 'desktop'] as const) {
     ])
   })
 
+  test(`input panels alone suppress following, survive reload, clean vanished keys and jump to their UUID on ${surface}`, async () => {
+    const h = await harness(surface)
+    const value = JSON.parse(snapshot())
+    value.exchanges[1].turns[0].inputs = [
+      { uuid: 'mid-turn-uuid', kind: 'you', text: 'Mid-turn input' },
+      { uuid: 'notice-uuid', kind: 'notification', text: 'Not a row' },
+    ]
+    h.setSnapshot(JSON.stringify(value))
+    await h.invoke('turn.complete', turn('answer'))
+    await h.setState('openExchanges', [2])
+    await h.press('turn:2:1:input:0')
+    await h.setState('openExchanges', [])
+    h.scrolls.length = 0
+    await h.invoke('ui.open', { id: 'ledger' })
+    value.exchanges[1].gist = 'Changed while input open'
+    h.setSnapshot(JSON.stringify(value))
+    await h.invoke('turn.complete', turn('answer'))
+    expect(h.scrolls).toEqual([])
+    expect(await h.state('openTurns')).toEqual(['2:1:input:0'])
+    await h.setState('openExchanges', [2])
+    await h.press('turn-jump:2:1:input:0')
+    expect(h.scrolls).toEqual([{ to: { requestId: 'mid-turn-uuid' }, block: 'start' }])
+    expect(h.processCalls.filter(argv => argv[1] === 'exchange')).toEqual([])
+    await h.setState('openExchanges', [])
+    value.exchanges[1].turns[0].inputs = []
+    h.setSnapshot(JSON.stringify(value))
+    await h.invoke('turn.complete', turn('answer'))
+    expect(await h.state('openTurns')).toEqual([])
+    expect(h.scrolls.at(-1)).toEqual({ to: 'end', in: 'ledger' })
+  })
+
   test(`turn jumps target the part's message UUID on ${surface}`, async () => {
     const h = await harness(surface)
     const value = JSON.parse(snapshot())
