@@ -218,7 +218,7 @@ const completeTurn = ($: Engine) => $.turn.complete({ answer: 'Done', isAborted:
 const openPane = ($: Engine) => $.command.run({ command: 'ledger', args: '' } as never)
 // find(Button) omits hover; inspect serialized children of the root Box instead.
 const hoverButtons = async (pane: { findAll: (query: { type: string }) => Promise<unknown[]> }) => {
-  type Node = { type: string; props?: { key?: string }; hover?: TextHoverProps; children?: Node[] }
+  type Node = { type: string; props?: { key?: string; bold?: boolean }; hover?: TextHoverProps; children?: Node[] }
   const root = (await pane.findAll({ type: 'Box' }))[0] as Node
   const visit = (node: Node): Node[] => [node, ...(node.children ?? []).flatMap(visit)]
   return visit(root).filter(node => node.type === 'Button').map(node => ({ key: node.props?.key, hover: node.hover, children: node.children }))
@@ -285,14 +285,17 @@ for (const surface of ['terminal', 'desktop'] as const) {
       expect(await pane.find({ key })).toBeUndefined()
     }
     const labels = [
-      ['turn:7:1:prompt', '      you  First prompt line'],
-      ['turn:7:1:reply', '      reply  First reply gist'],
-      ['turn:7:2:reply', '      ·2 notification  A very long later-turn gist that should clip on terminal'],
-      ['turn:7:3:reply', '      ·3 you  (items only)'],
+      ['7:1:prompt', '      you', 'First prompt line'],
+      ['7:1:reply', '      reply', 'First reply gist'],
+      ['7:2:reply', '      ·2 notification', 'A very long later-turn gist that should clip on terminal'],
+      ['7:3:reply', '      ·3 you', '(items only)'],
     ]
-    for (const [key, label] of labels) {
-      expect((await pane.find({ type: 'Button', key }))?.props.label).toBe(
-        surface === 'terminal' && label!.length > 26 ? `${label!.slice(0, 25)}…` : label)
+    for (const [key, label, text] of labels) {
+      const clippedLabel = surface === 'terminal' && label!.length > 16 ? `${label!.slice(0, 15)}…` : label!
+      expect((await pane.find({ type: 'Button', key: `turn:${key}` }))?.props.label).toBe(clippedLabel)
+      const remaining = Math.max(0, 26 - clippedLabel.length - 10) // [ jump ] and two field gaps
+      const clippedText = remaining === 0 ? '' : text!.length > remaining ? `${text!.slice(0, remaining - 1)}…` : text
+      expect((await pane.find({ type: 'Button', key: `turn-text:${key}` }))?.props.label).toBe(surface === 'terminal' ? clippedText : text)
     }
     expect(await pane.find({ type: 'Button', key: 'turn:7:4:reply' })).toBeUndefined()
     expect(await pane.find({ type: 'Button', key: 'turn:7:2:prompt' })).toBeUndefined()
@@ -320,12 +323,58 @@ for (const surface of ['terminal', 'desktop'] as const) {
       'turn:7:1:prompt', 'turn:7:1:input:0', 'turn:7:1:input:2', 'turn:7:1:reply',
       'turn:7:2:input:0', 'turn:7:2:reply', 'turn:7:3:input:0',
     ])
-    const label = '      ↪ you  First mid-turn input with a long first line'
-    expect(rows[1]?.props.label).toBe(surface === 'terminal' ? `${label.slice(0, 31)}…` : label)
+    expect(rows[1]?.props.label).toBe('      ↪ you')
+    const body = 'First mid-turn input with a long first line'
+    expect((await pane.find({ key: 'turn-text:7:1:input:0' }))?.props.label).toBe(surface === 'terminal' ? `${body.slice(0, 10)}…` : body)
     const buttons = await hoverButtons(pane)
-    expect(buttons.find(node => node.key === 'turn:7:1:input:0')?.hover)
+    expect(buttons.find(node => node.key === 'turn:7:1:input:0')?.children?.[0]?.hover)
       .toEqual({ scope: 'row:turn:7:1:input:0', color: hoverTint('#d8b4fe') })
     expect(started.processCalls.filter(call => call.argv[1] === 'exchange')).toHaveLength(0)
+    await pane.unmount()
+  })
+
+  test(`${surface} turn rows order bold label, bracketed jump, normal text and keep panels text-only`, async ($, on) => {
+    const started = await start($, on, {}, { binary: command => ({ stdout: command === 'show' ? JSON.stringify(inputSnapshot()) : 'Panel body' }) })
+    const pane = await $.ui.mount({ ...PANE, surface, props: { ...PANE.props, bodyColumns: 48 } })
+    await pane.press({ key: 'x:7' })
+    type Node = { type: string; props?: { key?: string; bold?: boolean; plain?: boolean; flexDirection?: string }; hover?: TextHoverProps; children?: Node[] }
+    const visit = (node: Node): Node[] => [node, ...(node.children ?? []).flatMap(visit)]
+    for (const [key, field, color] of [
+      ['7:1:prompt', 'you', '#d8b4fe'], ['7:1:reply', 'reply', '#67e8f9'],
+      ['7:2:reply', '·2 notification', '#99c9d4'], ['7:1:input:0', '↪ you', '#d8b4fe'],
+    ]) {
+      const tree = (await pane.findAll({ type: 'Box' }))[0] as Node
+      const row = visit(tree).find(node => node.props?.key === `turn-fields:${key}`)!
+      expect(row?.props?.flexDirection).toBe('row')
+      expect(row?.children?.map(node => node.props?.key)).toEqual([`turn:${key}`, `turn-jump:${key}`, `turn-text:${key}`])
+      const [label, jump, text] = row.children!
+      expect(label?.hover).toBeUndefined()
+      expect(label?.children?.[0]?.props?.bold).toBe(true)
+      expect((await pane.find({ type: 'Button', key: `turn:${key}` }))?.text).toBe(`      ${field}`)
+      expect(text?.children?.[0]?.props?.bold).not.toBe(true)
+      for (const toggle of [label, text]) {
+        expect(toggle?.type).toBe('Button')
+        expect(toggle?.props?.plain).toBe(true)
+        expect(toggle?.children?.[0]?.type).toBe('Text')
+        expect(toggle?.children?.[0]?.hover).toEqual({ scope: `row:turn:${key}`, color: hoverTint(color!) })
+      }
+      expect(jump?.type).toBe('Button')
+      expect(jump?.props?.plain).not.toBe(true)
+      await pane.press({ key: `turn-jump:${key}` })
+      expect(await pane.find({ key: `turn-panel:${key}` })).toBeUndefined()
+      await pane.press({ key: `turn:${key}` })
+      expect(await pane.find({ key: `turn-panel:${key}` })).not.toBeUndefined()
+      await pane.press({ key: `turn-jump:${key}` })
+      expect(await pane.find({ key: `turn-panel:${key}` })).not.toBeUndefined()
+      const expanded = (await pane.findAll({ type: 'Box' }))[0] as Node
+      const panel = visit(expanded).find(node => node.props?.key === `turn-panel:${key}`)!
+      expect(visit(panel).filter(node => node.type === 'Button')).toHaveLength(0)
+      await pane.press({ key: `turn-text:${key}` })
+      expect(await pane.find({ key: `turn-panel:${key}` })).toBeUndefined()
+    }
+    expect(started.toasts).toHaveLength(8)
+    await pane.press({ key: 'ask:b' })
+    expect((await pane.find({ key: 'item-jump:b' }))?.props.plain).not.toBe(true)
     await pane.unmount()
   })
 
@@ -1686,7 +1735,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
       const button = buttons.find(button => button.key === key)
       expect(button).not.toBeUndefined()
       const group = button?.hover?.scope?.startsWith('item:')
-      const tint = group ? button?.children?.[0]?.hover : button?.hover
+      const tint = group || key.startsWith('turn:') ? button?.children?.[0]?.hover : button?.hover
       expect(tint?.color).toBe(hoverTint(color))
       if (group) {
         expect(button?.hover?.color).toBeUndefined()
