@@ -1,6 +1,14 @@
 import { expect, test } from 'claude-code/testing'
 
-import { replaceTags, buildAutoTagPrompt, buildBackfillPrompt, buildTagPrompt, ledgerPath, mergeAutoTags, parseFilteredRows, parseLedger, parseModelOutput, parseTranscriptRows, mergeTags, parseTagDocument, selectUntaggedItems, stripLedgerTrailer, tagsPath, transcriptPath, tagColor, tagScope, validateAutoTagOutput, validateBackfillOutput, validateTagOutput } from './ledger'
+import { replaceTags, buildAutoTagPrompt, buildBackfillPrompt, buildTagPrompt, fromSnapshot, ledgerPath, mergeAutoTags, parseFilteredRows, parseLedger, parseModelOutput, parseTranscriptRows, mergeTags, parseTagDocument, selectUntaggedItems, stripLedgerTrailer, tagsPath, toSnapshot, transcriptPath, tagColor, tagScope, validateAutoTagOutput, validateBackfillOutput, validateTagOutput } from './ledger'
+import annotationPrecedence from '../../fixtures/annotation-precedence/expected.json'
+import filterAndTitles from '../../fixtures/filter-and-titles/expected.json'
+import kitchenSink from '../../fixtures/kitchen-sink/expected.json'
+import legacySettlement from '../../fixtures/legacy-settlement/expected.json'
+import replayBasics from '../../fixtures/replay-basics/expected.json'
+import stateTransitions from '../../fixtures/state-transitions/expected.json'
+import trailerMerging from '../../fixtures/trailer-merging/expected.json'
+import visibleText from '../../fixtures/visible-text/expected.json'
 
 const line = (o: object) => JSON.stringify({ v: 1, ...o })
 const row = (uuid: string, kind: 'prompt' | 'assistant', text: string) => ({ uuid, kind, text })
@@ -613,3 +621,134 @@ test('raw transcript parsing preserves every outside-fence trailer before clippi
   expect(exchange.gist).toBe('early')
   expect(exchange.thread).toBe('latest')
 })
+
+type SnapshotFixture = {
+  v: number
+  session: { id: string; harness: string; transcript: string; title?: string }
+  exchanges: {
+    n: number
+    promptId: string
+    finalId: string | null
+    prompt: string
+    gist: string
+    thread?: string
+    pending: boolean
+    finalLast?: string
+  }[]
+  items: {
+    id: string
+    on: 'agent' | 'user' | 'done' | 'dropped'
+    text: string
+    n: number
+    changedN: number
+    history: { n: number; on?: 'agent' | 'user' | 'done' | 'dropped'; text?: string }[]
+  }[]
+  compactions: { n: number; trigger: 'auto' | 'manual'; preTokens: number; postTokens: number }[]
+  titles: { n: number; title: string; by: 'auto' | 'agent' | 'you' }[]
+}
+
+const snapshotFixtures = [
+  ['annotation-precedence', annotationPrecedence],
+  ['filter-and-titles', filterAndTitles],
+  ['kitchen-sink', kitchenSink],
+  ['legacy-settlement', legacySettlement],
+  ['replay-basics', replayBasics],
+  ['state-transitions', stateTransitions],
+  ['trailer-merging', trailerMerging],
+  ['visible-text', visibleText],
+] as unknown as [string, SnapshotFixture][]
+
+for (const [name, snapshot] of snapshotFixtures) {
+  test(`fromSnapshot restores pane state and round-trips ${name}`, async () => {
+    const ledger = fromSnapshot(snapshot) as ReturnType<typeof parseLedger>
+    const exchanges = ledger.threads.flatMap(thread => thread.exchanges)
+
+    expect(ledger.title).toBe(snapshot.session.title ?? null)
+    expect([ledger.count, ledger.lastN]).toEqual([
+      snapshot.exchanges.length,
+      snapshot.exchanges.at(-1)?.n ?? 0,
+    ])
+
+    const expectedThreads: { label: string; exchanges: number[] }[] = []
+    for (const exchange of snapshot.exchanges) {
+      const label = exchange.pending ? '(not yet in ledger)' : exchange.thread ?? ''
+      const last = expectedThreads.at(-1)
+      if (last?.label === label) last.exchanges.push(exchange.n)
+      else expectedThreads.push({ label, exchanges: [exchange.n] })
+    }
+    expect(ledger.threads.map(thread => ({
+      label: thread.label,
+      exchanges: thread.exchanges.map(exchange => exchange.n),
+    }))).toEqual(expectedThreads)
+
+    expect(exchanges.map(exchange => [
+      exchange.n,
+      exchange.promptText,
+      exchange.promptId,
+      exchange.finalId,
+      exchange.gist,
+      exchange.thread,
+      exchange.pending,
+      exchange.finalLast,
+    ])).toEqual(snapshot.exchanges.map(exchange => [
+      exchange.n,
+      exchange.prompt,
+      exchange.promptId,
+      exchange.finalId,
+      exchange.gist,
+      exchange.thread,
+      exchange.pending,
+      exchange.finalLast,
+    ]))
+
+    const promptIdAt = (n: number) => snapshot.exchanges.find(exchange => exchange.n === n)!.promptId
+    const latestRaise = (item: SnapshotFixture['items'][number]) => {
+      let raised = item.history[0]!
+      let closed = false
+      for (const event of item.history) {
+        if (event.on === 'agent' || event.on === 'user') {
+          if (closed) raised = event
+          closed = false
+        } else if (event.on) closed = true
+      }
+      return raised
+    }
+    const expectedOpen = snapshot.items
+      .filter(item => item.on === 'agent' || item.on === 'user')
+      .map(item => ({
+        id: item.id,
+        text: item.text,
+        on: item.on as 'agent' | 'user',
+        n: latestRaise(item).n,
+        promptId: promptIdAt(latestRaise(item).n),
+      }))
+    expect(ledger.open).toEqual(expectedOpen)
+
+    const expectedClosed = snapshot.items
+      .filter(item => item.on === 'done' || item.on === 'dropped')
+      .map(item => {
+        const raised = latestRaise(item)
+        const closedN = item.history.filter(event => event.on === 'done' || event.on === 'dropped').at(-1)!.n
+        const closing = snapshot.exchanges.find(exchange => exchange.n === closedN)!
+        return {
+          id: item.id,
+          text: item.text,
+          n: raised.n,
+          promptId: promptIdAt(raised.n),
+          status: item.on as 'done' | 'dropped',
+          closedN,
+          closedPromptId: closing.promptId,
+          ...(closing.finalId ? { closedFinalId: closing.finalId } : {}),
+        }
+      })
+      .sort((a, b) => b.closedN - a.closedN || b.n - a.n)
+    expect(ledger.closed).toEqual(expectedClosed)
+
+    expect(ledger.compactions).toEqual(snapshot.compactions)
+    expect(ledger.titles).toEqual(snapshot.titles)
+    const exposedItems = (ledger as typeof ledger & { items?: unknown }).items
+    if (exposedItems !== undefined) expect(exposedItems).toEqual(snapshot.items)
+
+    expect(toSnapshot(ledger, [], snapshot.session.id, snapshot.session.transcript)).toEqual(snapshot)
+  })
+}

@@ -2,7 +2,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { On, SessionStartInput } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 
-import { TRANSCRIPT_FILTER, type TranscriptRow } from './ledger'
+import { parseLedger, toSnapshot, TRANSCRIPT_FILTER, type TranscriptRow } from './ledger'
 import { closedAskRevealTargets, closedAskStatusGlyph, exchangeRevealId } from './register'
 import { tagColor } from './ledger'
 
@@ -56,6 +56,8 @@ const stdout = (rows: TranscriptRow[]) => rows.map(row => JSON.stringify(row)).j
 
 type StartOptions = {
   rows?: TranscriptRow[]
+  binary?: (command: string, argv: readonly string[]) => { stdout: string; exitCode?: number } | null
+  binaryPath?: string
   transcripts?: Record<string, TranscriptRow[]>
   projectDirs?: string[]
   interactive?: boolean
@@ -83,9 +85,10 @@ async function start(
   const modelCalls: { model: string; prompt: string }[] = []
   const renameCalls: { command: string; args: string }[] = []
   const toasts: string[] = []
+  const logs: { text: string; to: string }[] = []
   let sessionMessagesCalls = 0
 
-  mock.env(on, { HOME: '/h', CLAUDE_CONFIG_DIR: CONFIG })
+  mock.env(on, { HOME: '/h', CLAUDE_CONFIG_DIR: CONFIG, ...(options.binaryPath ? { AGENT_LEDGER_BIN: options.binaryPath } : {}) })
   on('session.id', () => ({ value: 's1' }))
   on('session.cwd', () => ({ value: '/work/demo' }))
   on('fs.read', (_, e) => {
@@ -107,8 +110,16 @@ async function start(
     toasts.push(e.text)
     return { value: undefined }
   })
+  on('ui.log', (_, e) => {
+    logs.push({ text: e.text, to: e.to })
+    return { value: undefined }
+  })
   on('process.run', (_, e) => {
     processCalls.push({ argv: e.argv, init: e.init })
+    if (e.argv[0] !== 'jq') {
+      const result = options.binary?.(e.argv[1]!, e.argv)
+      return { value: { exitCode: result?.exitCode ?? (result ? 0 : 127), stdout: result?.stdout ?? '', stderr: 'binary unavailable', isStdoutTruncated: false, isStderrTruncated: false } }
+    }
     const path = e.argv[3]
     const rows = path ? transcripts[path] : undefined
     return { value: { exitCode: rows ? 0 : 2, stdout: rows ? stdout(rows) : '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
@@ -151,8 +162,145 @@ async function start(
     surface: 'terminal',
     isInteractive: options.interactive ?? true,
   })
-  return { transcripts, processCalls, writes, modelCalls, renameCalls, toasts, panes, get sessionMessagesCalls() { return sessionMessagesCalls } }
+  return { transcripts, processCalls, writes, modelCalls, renameCalls, toasts, logs, panes, get sessionMessagesCalls() { return sessionMessagesCalls } }
 }
+
+const binarySnapshot = (text = LEDGER, rows = DEFAULT_ROWS) => toSnapshot(parseLedger(text, rows), rows, 's1', TRANSCRIPT)
+const completeTurn = ($: Engine) => $.turn.complete({ answer: 'Done', isAborted: false, reason: 'answer', turnId: 'binary-turn', durationMs: 1 } as never)
+
+test('load prefers the configured binary snapshot and keeps tags keyed by n and id', async ($, on) => {
+  engineBand(on)
+  const started = await start($, on, { [TAG_FILE]: JSON.stringify({ tags: [{ name: 'Rust', axis: 'engine', exchanges: [7], asks: ['b'] }] }) }, {
+    binaryPath: '/opt/agent ledger',
+    binary: command => command === 'show' ? { stdout: JSON.stringify(binarySnapshot()) } : null,
+  })
+  expect(started.processCalls[0]!.argv).toEqual(['/opt/agent ledger', 'show', '--json', TRANSCRIPT, '--log', FILE])
+  expect(started.processCalls.some(call => call.argv[0] === 'jq')).toBe(false)
+  const pane = await $.ui.mount(PANE)
+  expect((await texts(pane)).some(text => text.includes('Build the mod'))).toBe(true)
+  expect((await pane.find({ type: 'Box', key: 'tag-member:Rust:exchange:7' })) !== undefined).toBe(true)
+  const band = await $.ui.mount(BAND)
+  expect((await band.findAll({ type: 'Text' })).some(item => item.text?.includes('legacy engine'))).toBe(false)
+  await pane.unmount()
+  await band.unmount()
+})
+
+for (const failure of ['exit', 'missing', 'json', 'shape'] as const) {
+  test(`load falls back to jq on binary ${failure} with a dim band and debug reason`, async ($, on) => {
+    engineBand(on)
+    const started = await start($, on, { [FILE]: LEDGER }, {
+      binary: () => {
+        if (failure === 'missing') throw new Error('ENOENT')
+        return { exitCode: failure === 'exit' ? 1 : 0, stdout: failure === 'shape' ? '{}' : 'not json' }
+      },
+    })
+    expect(started.processCalls.map(call => call.argv[0])).toEqual(['agent-ledger', 'jq'])
+    const band = await $.ui.mount(BAND)
+    const legacy = (await band.findAll({ type: 'Text' })).find(item => item.text?.includes(' · legacy engine'))
+    expect(legacy?.props.dimColor).toBe(true)
+    expect(started.logs).toHaveLength(1)
+    expect(started.logs[0]!.to).toBe('debug')
+    expect(started.logs[0]!.text).toContain('legacy engine')
+    await band.unmount()
+  })
+}
+
+test('an unreachable exchange expands Markdown inline, collapses on repeat, and has a close control', async ($, on) => {
+  // The test engine has no transcript scroll target; reveal must handle that refusal too.
+  on('ui.scroll', () => ({ deny: 'not found' }))
+  const started = await start($, on, {}, { binary: (command, argv) => ({ stdout: command === 'show'
+    ? JSON.stringify(binarySnapshot()) : `## Exchange ${argv[3]}\nFull archived reply` }) })
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'x:7' })
+  expect(started.processCalls.at(-1)!.argv).toEqual(['agent-ledger', 'exchange', TRANSCRIPT, '7', '--log', FILE])
+  expect((await pane.findAll({ type: 'Markdown' }))[0]?.props.text).toContain('Full archived reply')
+  expect(started.toasts).toEqual([])
+  await pane.press({ key: 'x:6' })
+  expect(await pane.findAll({ type: 'Markdown' })).toHaveLength(1)
+  expect((await pane.findAll({ type: 'Markdown' }))[0]?.props.text).toContain('Exchange 6')
+  await pane.press({ key: 'x:6' })
+  expect(await pane.findAll({ type: 'Markdown' })).toHaveLength(0)
+  await pane.press({ key: 'x:7' })
+  await pane.press({ key: 'exchange-close:7' })
+  expect(await pane.findAll({ type: 'Markdown' })).toHaveLength(0)
+  await pane.unmount()
+})
+
+test('an unreachable exchange with a missing binary retains the old toast', async ($, on) => {
+  on('ui.scroll', () => ({ deny: 'not found' }))
+  const started = await start($, on, { [FILE]: LEDGER })
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'x:7' })
+  expect(started.toasts[0]).toContain('#7 is not in the transcript')
+  expect(await pane.findAll({ type: 'Markdown' })).toHaveLength(0)
+  await pane.unmount()
+})
+
+test('the ledger exchange tool returns full CLI text and reports unavailable binaries as errors', async ($, on) => {
+  let available = true
+  const started = await start($, on, {}, { binary: command => {
+    if (command === 'show') return { stdout: JSON.stringify(binarySnapshot()) }
+    return available ? { stdout: 'Full prompt\nFull final reply\n' } : null
+  } })
+  const shown = await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'exchange', n: 2 } as never)
+  expect(shown.result).toBe('Full prompt\nFull final reply\n')
+  expect(started.processCalls.at(-1)!.argv).toEqual(['agent-ledger', 'exchange', TRANSCRIPT, '2', '--log', FILE])
+  const invalid = await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'exchange', n: 0 } as never)
+  expect(invalid.isError).toBe(true)
+  available = false
+  const failed = await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'exchange', n: 2 } as never)
+  expect(failed.isError).toBe(true)
+  expect(String(failed.result)).toContain('agent-ledger')
+})
+
+for (const source of ['compact', 'startup', 'resume'] as const) {
+  test(`SessionStart ${source} adds the brief only after compact and after next`, async ($, on) => {
+    let nextCalled = false
+    on('classic.SessionStart', () => { nextCalled = true; return { additionalContext: ['existing'], sessionTitle: 'preserved' } })
+    const started = await start($, on, {}, { binary: command => {
+      if (command === 'show') return { stdout: JSON.stringify(binarySnapshot()) }
+      expect(nextCalled).toBe(true)
+      return { stdout: 'Restored ledger brief\n' }
+    } })
+    const result = await $.classic.SessionStart({ source, model: 'test', transcript_path: TRANSCRIPT })
+    expect(result.additionalContext).toEqual(source === 'compact' ? ['existing', 'Restored ledger brief\n'] : ['existing'])
+    expect(result.sessionTitle).toBe('preserved')
+    expect(started.processCalls.filter(call => call.argv[1] === 'brief').map(call => call.argv)).toEqual(source === 'compact'
+      ? [['agent-ledger', 'brief', TRANSCRIPT, '--log', FILE]] : [])
+  })
+}
+
+test('compact preserves next context if the binary fails', async ($, on) => {
+  on('classic.SessionStart', () => ({ additionalContext: ['existing'] }))
+  await start($, on, {})
+  expect((await $.classic.SessionStart({ source: 'compact', model: 'test', transcript_path: TRANSCRIPT })).additionalContext).toEqual(['existing'])
+})
+
+test('change band counts latest-exchange history closures, omits zeros, and uses finalLast for questions', async ($, on) => {
+  engineBand(on)
+  const snapshot = binarySnapshot()
+  snapshot.exchanges.at(-1)!.finalLast = 'Need a choice?'
+  snapshot.items = [
+    { id: 'done', n: 1, changedN: 7, on: 'agent', text: 'Reopened', history: [{ n: 1, on: 'agent' }, { n: 7, on: 'done' }, { n: 7, on: 'agent' }] },
+    { id: 'dropped', n: 1, changedN: 7, on: 'dropped', text: 'Declined', history: [{ n: 1, on: 'agent' }, { n: 7, on: 'dropped' }] },
+    { id: 'old', n: 1, changedN: 6, on: 'done', text: 'Old', history: [{ n: 1, on: 'agent' }, { n: 6, on: 'done' }, { n: 7, text: 'Text-only edit' }] },
+  ]
+  await start($, on, {}, { binary: () => ({ stdout: JSON.stringify(snapshot) }) })
+  await completeTurn($)
+  const band = await $.ui.mount(BAND)
+  const text = () => band.findAll({ type: 'Text' }).then(items => items.map(item => item.text ?? '').join('\n'))
+  expect(await text()).toContain(' · ✓1 ✗1 this turn')
+  expect(await text()).toContain('untracked question?')
+  snapshot.items[0]!.history = [{ n: 1, on: 'agent' }, { n: 7, on: 'user' }, { n: 7, on: 'agent' }]
+  await completeTurn($)
+  expect(await text()).toContain(' · ✗1 this turn')
+  expect((await text()).includes('✓0')).toBe(false)
+  expect((await text()).includes('untracked question?')).toBe(false)
+  snapshot.items[1]!.history = [{ n: 1, on: 'agent' }]
+  await completeTurn($)
+  expect((await text()).includes('this turn')).toBe(false)
+  await band.unmount()
+})
 
 const texts = async (ui: { findAll: (q: { type: string }) => Promise<{ text?: string }[]> }) =>
   (await ui.findAll({ type: 'Button' })).map(b => b.text ?? '')
@@ -431,7 +579,7 @@ test('exchange and ask member rows carry striped hover scopes per matching tag',
 
 test('the pane lists open asks, collapses older threads and expands the latest', async ($, on) => {
   const started = await start($, on, { [FILE]: LEDGER })
-  expect(started.processCalls[0]?.argv).toEqual(['jq', '-c', TRANSCRIPT_FILTER, TRANSCRIPT])
+  expect(started.processCalls.find(call => call.argv[0] === 'jq')?.argv).toEqual(['jq', '-c', TRANSCRIPT_FILTER, TRANSCRIPT])
   const ui = await $.ui.mount(PANE)
 
   expect((await ui.find({ type: 'Text', text: /Ledger work/ }))?.text).toContain('Ledger work')
@@ -881,7 +1029,7 @@ test('/ledger reloads the latest transcript before opening its pane', async ($, 
   await $.command.run({ command: 'ledger', args: '' } as never)
   const ui = await $.ui.mount(PANE)
   expect((await texts(ui)).some(text => text.includes('Freshly loaded prompt'))).toBe(true)
-  expect(started.processCalls).toHaveLength(2)
+  expect(started.processCalls.filter(call => call.argv[0] === 'jq')).toHaveLength(2)
   await ui.unmount()
 })
 
@@ -891,9 +1039,9 @@ test('transcript lookup falls back to a session file in another project director
     transcripts: { [fallback]: [{ uuid: 'fallback-prompt', kind: 'prompt', text: 'Found through fallback' }] },
     projectDirs: ['-work-demo', '-old-work-dir'],
   })
-  expect(started.processCalls[0]!.argv[3]).toBe(fallback)
-  expect(started.processCalls[0]!.argv[0]).toBe('jq')
-  expect(started.processCalls[0]!.argv[2]).toBe(TRANSCRIPT_FILTER)
+  const jq = started.processCalls.find(call => call.argv[0] === 'jq')!
+  expect(jq.argv[3]).toBe(fallback)
+  expect(jq.argv[2]).toBe(TRANSCRIPT_FILTER)
 
   const ui = await $.ui.mount(PANE)
   expect((await texts(ui)).some(text => text.includes('Found through fallback'))).toBe(true)
