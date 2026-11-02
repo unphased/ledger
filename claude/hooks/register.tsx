@@ -59,16 +59,12 @@ const rowHover = (key: string, color = ROW_HOVER): TextHoverProps => {
   for (const character of key) hash = BigInt.asUintN(64, (hash ^ BigInt(character.codePointAt(0)!)) * 0x100000001b3n)
   return { scope: `row:${hash.toString(16)}`, color: hoverTint(color) }
 }
-const itemHover = (id: string): TextHoverProps => ({
-  scope: `item:${id}`, inverse: true,
-})
-const tagHover = (tag: SemanticTag): TextHoverProps => ({
-  scope: tagScope(tag.name), backgroundColor: tagColor(tag.color ?? 0).bg,
-})
 type ItemPreview = { n: number; k: number; text?: string | null }
 const itemPreviews = new Map<string, Map<string, ItemPreview>>()
 const eventKey = (n: number, k = 1) => `${n}:${k}`
 const itemSelections = new Map<string, { n: number; k: number }>()
+let landing: { target: string; origin: string; n: number; k: number } | null = null
+let panePressVersion = 0
 
 // Old snapshots and the jq fallback have just one turn.
 const turnsOf = (exchange: Exchange): Turn[] => exchange.turns ?? [{
@@ -945,6 +941,8 @@ export const register: Register = on => {
     turnRequests.clear()
     itemSelections.clear()
     itemPreviews.clear()
+    landing = null
+    panePressVersion++
     closedLimit = ARCHIVED_PAGE
     focusSignature = ''
     focusShowAll = false
@@ -1084,6 +1082,14 @@ export const register: Register = on => {
   // Any press in the pane clears pinned tag highlights; hovering never does.
   // The press handler runs first: a transcript scroll is honoured only while it answers the person's input.
   on('ui.press', async ($, e, next) => {
+    // Clear before the button runs, so a link can establish a fresh landing.
+    if (e.plugin === 'ledger' && e.component === 'Pane') {
+      panePressVersion++
+      if (landing) {
+        landing = null
+        $.ui.invalidate('ui.render')
+      }
+    }
     const result = await next(e)
     if (e.plugin === 'ledger' && e.component === 'Pane') {
       if ((await read($, pinned)).length > 0) await update($, pinned, () => [])
@@ -1200,7 +1206,9 @@ export const register: Register = on => {
                   onPress={() => void update($, pinned, list => list.includes(tag.name) ? list.filter(name => name !== tag.name) : [...list, tag.name])}
                 >
                   {pins.includes(tag.name) && <Text color={tagColor(tag.color ?? 0).fg} weight="bold">◆ </Text>}
-                  <Text color={tagColor(tag.color ?? 0).fg} weight={pins.includes(tag.name) ? 'bold' : undefined}>{tag.name}</Text>
+                  <Text color={tagColor(tag.color ?? 0).fg} weight={pins.includes(tag.name) ? 'bold' : undefined}>
+                    {e.surface === 'terminal' ? tag.asks.reduce<JSX.Element | string>((child, id) => <Text hover={{ scope: `item:${id}`, backgroundColor: tagColor(tag.color ?? 0).bg }}>{child}</Text>, tag.name) : tag.name}
+                  </Text>
                 </Button>
                 <Button key={`tag-remove:${encodeURIComponent(tag.name)}`} label=" ×" plain onPress={() => void removeTag($, tag.name)} />
               </Box>
@@ -1267,9 +1275,13 @@ export const register: Register = on => {
       v.open.some(ask => ask.on === 'user') ? '↩ waits on you' : '',
     ].filter(Boolean).join(' ')
     const width = e.props.bodyColumns > 0 ? e.props.bodyColumns : 40
-    // Reply borders and horizontal padding each consume two terminal columns.
-    const contentWidth = Math.max(1, width - 4)
+    // Outer exchange/item border (2), nested reply border (2), reply padding (2).
+    const innerWidth = Math.max(1, width - 2)
+    const contentWidth = Math.max(1, innerWidth - 4)
     const rowLabel = (text: string, columns = width) => terminal ? clip(text, columns) : text
+    const turnParts = (n: number, turn: Turn): TurnPart[] => [...(turn.k === 1 ? ['prompt' as const] : []),
+      ...(turn.inputs ?? []).flatMap((input, i) => input.kind === 'you' ? [`input:${i}` as const] : []),
+      ...(hasTrailer(l, n, turn) ? ['reply' as const] : [])]
     const turnItems = (n: number, k: number) => (l.items ?? []).flatMap(item => {
       const events = visibleItemEvents(item.history)
       let occurrence = 0
@@ -1282,7 +1294,8 @@ export const register: Register = on => {
         return [{ id: item.id, key, glyph, on: glyph === '→' ? event.on : undefined }]
       })
     })
-    const revealItem = async (id: string) => {
+    const revealItem = async (id: string, origin: string, n: number, k: number) => {
+      const version = panePressVersion
       const archived = [...l.closed].sort((a, b) => a.closedN - b.closedN || a.n - b.n)
       const index = archived.findIndex(item => item.id === id)
       if (index >= 0) {
@@ -1291,12 +1304,16 @@ export const register: Register = on => {
       }
       if (query) await searchItems($, '')
       if (!(await read($, inspected)).includes(id)) await inspectItem($, id)
-      try { await $.ui.scroll({ to: { key: index >= 0 ? `closed:${id}` : `ask:${id}` }, in: PANE, block: 'center' }) } catch { /* Pane no longer placed. */ }
+      if (version !== panePressVersion) return
+      const target = index >= 0 ? `closed:${id}` : `ask:${id}`
+      landing = { target, origin, n, k }
+      $.ui.invalidate('ui.render')
+      try { await $.ui.scroll({ to: { key: target }, in: PANE, block: 'center' }) } catch { /* Pane no longer placed. */ }
     }
     // A conservative terminal estimate. Diagrams/tables and missing text are unknown.
     const wrapped = (text: string, columns: number) => text.split(/\r?\n/).reduce((rows, line) => rows + Math.max(1, Math.ceil([...line].length / columns)), 0)
     const panelRows = (text: string | null | undefined, prompt: boolean) => text == null || /[^\x20-\x7e\r\n]/.test(text) ? Infinity
-      : !prompt && /```|^\s*\|/m.test(text) ? Infinity : wrapped(text, prompt ? Math.max(1, width - 2) : contentWidth) + (prompt ? 0 : 2)
+      : !prompt && /```|^\s*\|/m.test(text) ? Infinity : wrapped(text, prompt ? Math.max(1, innerWidth - 2) : contentWidth) + (prompt ? 0 : 2)
     let estimatedRows = 0
     let firstFocusRow: number | undefined
     let lastItemRow = 0
@@ -1306,10 +1323,9 @@ export const register: Register = on => {
       for (const exchange of thread.exchanges) {
         if (focus.has(exchange.n) && firstFocusRow === undefined) firstFocusRow = estimatedRows
         estimatedRows++
+        if (exchangeNs.includes(exchange.n)) estimatedRows += 2 // Outer border.
         if (exchangeNs.includes(exchange.n)) for (const turn of turnsOf(exchange)) {
-          const parts: TurnPart[] = [...(turn.k === 1 ? ['prompt' as const] : []),
-            ...(turn.inputs ?? []).flatMap((input, i) => input.kind === 'you' ? [`input:${i}` as const] : []),
-            ...(hasTrailer(l, exchange.n, turn) ? ['reply' as const] : [])]
+          const parts = turnParts(exchange.n, turn)
           estimatedRows += parts.length + turnItems(exchange.n, turn.k).length
           for (const part of parts) if (turnKeys.includes(`${exchange.n}:${turn.k}:${part}`)) {
             const input = part.startsWith('input:') ? turn.inputs?.[Number(part.split(':')[1])] : undefined
@@ -1323,7 +1339,8 @@ export const register: Register = on => {
       estimatedRows++
       if (!inspectedIds.includes(id)) return
       const item = l.items?.find(item => item.id === id)
-      estimatedRows += 1 + (item ? itemTimeline(item).length : 0)
+      const lines = item ? itemTimeline(item) : []
+      estimatedRows += 2 + (lines.length > 1 ? lines.length : 0) // Border, no standalone jump row.
       for (const preview of itemPreviews.get(id)?.values() ?? []) {
         if (preview.text == null) estimatedRows = Infinity
         else {
@@ -1357,6 +1374,47 @@ export const register: Register = on => {
       }
       flush()
     }
+    // Snapshot edges, not effective timeline changes: even a no-op can touch a turn.
+    const history = new Map((l.items ?? []).map(item => [item.id,
+      [...new Set(item.history.map(event => eventKey(event.n, event.k ?? 1)))]]))
+    const turnMembers = new Map<string, string[]>()
+    const exchangeMembers = new Map<number, string[]>()
+    for (const [id, turns] of history) {
+      for (const turn of turns) turnMembers.set(turn, [...(turnMembers.get(turn) ?? []), id])
+      for (const n of new Set(turns.map(turn => Number(turn.split(':')[0]))))
+        exchangeMembers.set(n, [...(exchangeMembers.get(n) ?? []), id])
+    }
+    type Follow = { scope: string; inverse?: true; underline?: true }
+    const follows = (strong: string[], subtle: string[] = []): Follow[] => {
+      const first = [...new Set(strong)]
+      const second = terminal ? [...new Set(subtle)].filter(scope => !first.includes(scope)).slice(0, Math.max(0, 12 - first.length)) : []
+      return [...first.map(scope => ({ scope, inverse: true as const })),
+        ...second.map(scope => ({ scope, underline: true as const }))]
+    }
+    const relatedTurns = (ids: string[]) => [...new Set(ids.flatMap(id => history.get(id) ?? []))]
+    const exchangeFollow = (n: number) => {
+      const ids = exchangeMembers.get(n) ?? []
+      const others = relatedTurns(ids).filter(turn => Number(turn.split(':')[0]) !== n)
+      return follows(exchangeNs.includes(n) ? [] : ids.map(id => `item:${id}`),
+        [...others.map(turn => `x:${turn.split(':')[0]}`), ...others.map(turn => `t:${turn}`)])
+    }
+    const turnFollow = (n: number, k: number) => {
+      const key = eventKey(n, k)
+      const ids = turnMembers.get(key) ?? []
+      return follows(ids.map(id => `item:${id}`), relatedTurns(ids).filter(turn => turn !== key).map(turn => `t:${turn}`))
+    }
+    const itemFollow = (id: string) => {
+      const turns = history.get(id) ?? []
+      return follows(terminal ? [...turns.map(turn => `x:${turn.split(':')[0]}`), ...turns.map(turn => `t:${turn}`)] : [],
+        turns.flatMap(turn => turnMembers.get(turn) ?? []).filter(other => other !== id).map(other => `item:${other}`))
+    }
+    // Always called inside an outer Text. Only that outer Text/its Button heats a row.
+    // The host guarantees nested follow-only Text on terminal, not desktop.
+    const followLabel = (label: string, subscriptions: Follow[]) => subscriptions.reduce<JSX.Element | string>(
+      (child, hover) => <Text hover={hover}>{child}</Text>, label)
+    const ruleFiller = () => <Box flexGrow={1} width={0} minWidth={0} height={1} overflow="hidden">
+      <Text>{terminal ? '─'.repeat(400) : ' '}</Text>
+    </Box>
     const exchangeBody = (text: string, key: string, isCurrent: () => boolean) => {
       const chunks = splitInline(text, terminal)
       if (!chunks) return <Markdown text={text} />
@@ -1395,39 +1453,55 @@ export const register: Register = on => {
         return <Image key={`${key}:diagram:${index}`} source={{ file: diagram.path, format: 'png' }} columns={columns} rows={rows} alt="diagram" />
       })
     }
+    const itemJump = (id: string, n: number, k: number, single = false) => (
+      <Button key={`item-jump:${id}${single ? '' : `:${n}${k > 1 ? `·${k}` : ''}`}`} label="jump" onPress={async () => {
+        const exchange = l.threads.flatMap(thread => thread.exchanges).find(exchange => exchange.n === n)
+        const turn = exchange && turnsOf(exchange).find(turn => turn.k === k)
+        if (!turn || !await scrollTo($, n, turn.finalId ?? turn.startId, turn.startId))
+          $.ui.toast(`#${n} is no longer in the transcript (before a compaction)`)
+      }} />
+    )
+    const singleJump = (id: string) => {
+      const turns = history.get(id)
+      if (!inspectedIds.includes(id) || turns?.length !== 1) return undefined
+      const [n, k] = turns[0]!.split(':').map(Number)
+      return itemJump(id, n!, k!, true)
+    }
+    const landingFor = (id: string) => landing?.target === `ask:${id}` || landing?.target === `closed:${id}`
+    const backButton = (id: string) => {
+      const link = landingFor(id) ? landing : null
+      return link && <Button key="link-back" plain label={`[ ← back to #${link.n}·${link.k} ]`} onPress={async () => {
+        landing = null
+        $.ui.invalidate('ui.render')
+        try { await $.ui.scroll({ to: { key: link.origin }, in: PANE, block: 'center' }) } catch { /* Pane no longer placed. */ }
+      }} />
+    }
     const itemInspector = (id: string, header: JSX.Element) => {
       if (!inspectedIds.includes(id)) return header
       const item = l.items?.find(item => item.id === id)
       if (!item?.history.length) return null
       const lines = itemTimeline(item)
-      const remembered = itemSelections.get(id)
-      const selected = lines.find(line => line.n === remembered?.n && line.k === remembered.k) ?? lines.at(-1)!
-      const { n: selectedN, k: selectedK } = selected
+      const single = history.get(id)?.length === 1
       const previews = itemPreviews.get(id)
       return (
-        <Box key={`item-inline:${id}`} flexDirection="column" hover={{ backgroundColor: ITEM_BLOCK_HOVER }}>
+        <Box key={`item-inline:${id}`} flexDirection="column" borderStyle="double" borderDimColor hover={{ backgroundColor: ITEM_BLOCK_HOVER }}>
           {header}
-          <Box key={`item-controls:${id}`} flexDirection="row" paddingX={1}>
-              <Button key={`item-jump:${id}`} label="jump" onPress={async () => {
-                const exchange = l.threads.flatMap(thread => thread.exchanges).find(exchange => exchange.n === selectedN)
-                const turn = exchange && turnsOf(exchange).find(turn => turn.k === selectedK)
-                if (!turn || !await scrollTo($, selectedN, turn.finalId ?? turn.startId, turn.startId)) {
-                  $.ui.toast(`#${selectedN} is no longer in the transcript (before a compaction)`)
-                }
-              }} />
-          </Box>
-          {lines.map(line => {
-            const label = rowLabel(`#${line.n}${line.k > 1 ? `·${line.k}` : ''} ${line.changes.join(', ')}`.replace(/[\r\n\t]+/g, ' '))
+          {lines.map((line, index) => {
+            const label = rowLabel(`#${line.n}${line.k > 1 ? `·${line.k}` : ''} ${line.changes.join(', ')}`.replace(/[\r\n\t]+/g, ' '), Math.max(1, innerWidth - 14))
             const key = `item-event:${id}:${line.n}${line.k > 1 ? `:${line.k}` : ''}`
             const preview = previews?.get(eventKey(line.n, line.k))
             const text = preview?.text
             const parts = text != null ? previewParts(text, line.k) : null
             const isCurrent = () => itemPreviews.get(id)?.get(eventKey(line.n, line.k)) === preview && preview?.text === text
             return <Box key={`${key}:block`} flexDirection="column">
-              <Button key={key} plain label={label} hover={rowHover(key, ITEM_HOVER)}
-                onPress={() => inspectItem($, id, line.n, line.k)}>
-                <Text wrap="truncate-end" weight={preview ? 'bold' : undefined}>{label}</Text>
-              </Button>
+              {!single && <Box key={`${key}:fields`} flexDirection="row" paddingLeft={2} columnGap={1}>
+                <Text>{index === lines.length - 1 ? '└ ' : '├ '}</Text>
+                {itemJump(id, line.n, line.k)}
+                <Button key={key} plain label={label} hover={rowHover(key, ITEM_HOVER)}
+                  onPress={() => inspectItem($, id, line.n, line.k)}>
+                  <Text wrap="truncate-end" weight={preview ? 'bold' : undefined}>{label}</Text>
+                </Button>
+              </Box>}
               {preview && <Box key={`${key}:preview`} flexDirection="column">
                 {parts ? <>
                   {parts.prompt !== null && <Box key={`${key}:prompt`} flexDirection="column" paddingX={1}>
@@ -1446,11 +1520,9 @@ export const register: Register = on => {
     }
     const pendingCount = l.threads.flatMap(thread => thread.exchanges).filter(exchange => exchange.pending).length
     const threadCount = `${l.threads.length} ${l.threads.length === 1 ? 'thread' : 'threads'}`
-    const itemLabel = (label: string, ids: string[]) => ids.reduce<JSX.Element | string>(
-      (child, id) => <Text hover={itemHover(id)}>{child}</Text>, label)
-    const row = (key: string, label: string, onPress: () => void, dim = false, hover = rowHover(key), color = ROW_HOVER, itemIds: string[] = []) => (
-      <Button key={key} plain label={rowLabel(label)} dimColor={dim || undefined} hover={hover} onPress={onPress}>
-        {!hover.scope?.startsWith('row:') ? <Text hover={rowHover(key, color)}>{itemLabel(rowLabel(label), itemIds)}</Text> : undefined}
+    const row = (key: string, label: string, onPress: () => void, dim = false, hover = rowHover(key), color = ROW_HOVER, subscriptions: Follow[] = [], columns = width, bold = false) => (
+      <Button key={key} plain label={rowLabel(label, columns)} dimColor={dim || undefined} hover={hover} onPress={onPress}>
+        {!hover.scope?.startsWith('row:') && <Text bold={bold || undefined} weight={bold ? 'bold' : undefined} hover={{ ...hover, color: hoverTint(color) }}>{followLabel(rowLabel(label, columns), subscriptions)}</Text>}
       </Button>
     )
     const tagged = (
@@ -1461,7 +1533,8 @@ export const register: Register = on => {
       label: string,
       dim: boolean,
       actions: { key: string; start: number; end: number; onPress: () => void }[],
-      itemIds: string[] = [],
+      subscriptions: Follow[] = [],
+      columns = width,
     ) => {
       const tags = currentTags.filter(member)
       if (tags.length === 0) return node
@@ -1476,22 +1549,28 @@ export const register: Register = on => {
           {child}
         </Box>
       ), node)
-      const text = clip(label, width).padEnd(width)
-      const segmentWidth = Math.floor(width / tags.length)
+      const text = clip(label, columns).padEnd(columns)
+      const segmentWidth = Math.floor(columns / tags.length)
       const actionParts = new Map<string, number>()
       // Lights a slice when the row's other tags are lit. Text nested in Text follows a scope
       // without heating it, so hovering a segment still lights only that segment's own tag.
-      const follow = (tag: SemanticTag, slice: string, key?: string, hover: TextHoverProps = { scope: tagScope(tag.name) }) => {
+      const follow = (tag: SemanticTag, slice: string, key?: string, hover: TextHoverProps = { scope: `x:${id}` }) => {
         const bg = tagColor(tag.color ?? 0).bg
+        const combined = new Map<string, TextHoverProps>(subscriptions.map(hover => [hover.scope, hover]))
+        for (const id of tag.asks) {
+          const scope = `item:${id}`
+          combined.set(scope, { ...combined.get(scope), scope, backgroundColor: bg })
+        }
+        const taggedItems = [...combined.values()].reduce<JSX.Element | string>((child, hover) => <Text hover={hover}>{child}</Text>, slice)
         const inner = tags.filter(other => other !== tag)
-          .reduce<JSX.Element | string>((child, other) => <Text hover={{ scope: tagScope(other.name), backgroundColor: bg }}>{child}</Text>, itemLabel(slice, itemIds))
+          .reduce<JSX.Element | string>((child, other) => <Text hover={{ scope: tagScope(other.name), backgroundColor: bg }}>{child}</Text>, taggedItems)
         return <Text key={key} dimColor={dim || undefined} hover={hover}>{inner}</Text>
       }
       return (
         <Box flexDirection="row">
           {tags.map((tag, index) => {
             const start = index * segmentWidth
-            const end = index === tags.length - 1 ? width : start + segmentWidth
+            const end = index === tags.length - 1 ? columns : start + segmentWidth
             const pieces = []
             let cursor = start
             for (const action of actions) {
@@ -1507,11 +1586,11 @@ export const register: Register = on => {
                   key={key}
                   plain
                   label={text.slice(actionStart, actionEnd)}
-                  hover={tagHover(tag)}
+                  hover={{ scope: `x:${id}` }}
                   dimColor={dim || undefined}
                   onPress={action.onPress}
                 >
-                  {follow(tag, text.slice(actionStart, actionEnd), undefined, rowHover(key, tagColor(tag.color ?? 0).fg))}
+                  {follow(tag, text.slice(actionStart, actionEnd), undefined, { scope: `x:${id}`, color: hoverTint(tagColor(tag.color ?? 0).fg) })}
                 </Button>,
               )
               cursor = actionEnd
@@ -1567,8 +1646,9 @@ export const register: Register = on => {
           <Text dimColor wrap="truncate-end">{`filtered to ${focus.size} ${focus.size === 1 ? 'exchange' : 'exchanges'} of ${inspectedIds.join(', ')} ·`}</Text>
           <Button key="focus-show-all" label="show all" onPress={() => { focusShowAll = true; $.ui.invalidate('ui.render') }} />
         </Box>}
-        <Box key="threads-header" flexDirection="row" columnGap={1}>
-          <Text weight="bold">Threads</Text>
+        <Box key="threads-header" flexDirection="row" flexWrap="nowrap" columnGap={1}>
+          <Text weight="bold" wrap="truncate-end">── Threads </Text>
+          {ruleFiller()}
           {query && <Text color="#f9e2af" weight="bold">{`(filtered: "${query}")`}</Text>}
           <Button
             key="expand-all"
@@ -1616,36 +1696,22 @@ export const register: Register = on => {
               }
               const label = exchange.pending ? exchange.promptText ?? '' : exchange.gist
               const key = `x:${exchange.n}`
+              const exchangeOpen = exchangeNs.includes(exchange.n)
+              const columns = exchangeOpen ? innerWidth : width
               const exchangeLabel = `   #${exchange.n} ${label}`
               const onPress = () => update($, openExchanges, list => list.includes(exchange.n)
                 ? list.filter(n => n !== exchange.n)
                 : currentLedger?.threads.some(thread => thread.exchanges.some(e => e.n === exchange.n)) ? [...list, exchange.n] : list)
-              const historyItems = (l.items ?? []).filter(item => item.history.some(event => event.n === exchange.n))
-              const nearestItem = historyItems.at(-1)
-              const nearestTag = currentTags.filter(tag => tag.exchanges.includes(exchange.n)).at(-1)
-              // Join the innermost existing group, rather than heating a new row scope.
-              const hover = nearestTag ? tagHover(nearestTag) : nearestItem ? itemHover(nearestItem.id) : rowHover(key)
-              const itemIds = historyItems.map(item => item.id)
-              const item = row(key, exchangeLabel, onPress, exchange.pending, hover, nearestTag ? tagColor(nearestTag.color ?? 0).fg : ROW_HOVER, itemIds)
-              const taggedRow = tagged(item, 'exchange', `${exchange.n}`, tag => tag.exchanges.includes(exchange.n), exchangeLabel, exchange.pending === true, [
-                { key, start: 0, end: width, onPress },
-              ], itemIds)
-              // Keep keyed tag scopes innermost, so exchange hover still heats its tags, not its items.
-              const highlighted = historyItems
-                .reduceRight((child, item) => (
-                  <Box key={`item-member:${encodeURIComponent(item.id)}:exchange:${exchange.n}`} flexDirection="column"
-                    hover={{ scope: `item:${item.id}` }}>
-                    {child}
-                  </Box>
-                ), taggedRow)
+              const subscriptions = exchangeFollow(exchange.n)
+              const item = row(key, exchangeLabel, onPress, exchange.pending, { scope: key }, ROW_HOVER, subscriptions, columns)
+              const highlighted = tagged(item, 'exchange', `${exchange.n}`, tag => tag.exchanges.includes(exchange.n), exchangeLabel, exchange.pending === true, [
+                { key, start: 0, end: columns, onPress },
+              ], subscriptions, columns)
               const gapAnchor = unfoldedExchanges.get(exchange.n)
-              return [
-                gapAnchor?.startsWith(`focus-gap:${exchange.n}:`)
-                  ? <Box key={gapAnchor} flexDirection="column">{highlighted}</Box> : highlighted,
-                ...(exchangeNs.includes(exchange.n) ? turnsOf(exchange).flatMap(turn => {
-                  const parts: TurnPart[] = [...(turn.k === 1 ? ['prompt' as const] : []),
-                    ...(turn.inputs ?? []).flatMap((input, i) => input.kind === 'you' ? [`input:${i}` as const] : []),
-                    ...(hasTrailer(l, exchange.n, turn) ? ['reply' as const] : [])]
+              const childKeys = turnsOf(exchange).flatMap(turn => [...turnParts(exchange.n, turn).map(part => `turn:${exchange.n}:${turn.k}:${part}`),
+                ...turnItems(exchange.n, turn.k).map(item => item.key)])
+              const children = exchangeOpen ? turnsOf(exchange).flatMap(turn => {
+                  const parts = turnParts(exchange.n, turn)
                   return parts.map(part => {
                     const key = `${exchange.n}:${turn.k}:${part}`
                     const input = part.startsWith('input:') ? turn.inputs?.[Number(part.split(':')[1])] : undefined
@@ -1655,16 +1721,19 @@ export const register: Register = on => {
                     const preview = input ? input.text.split(/\r?\n/)[0] ?? ''
                       : part === 'prompt' ? exchange.prompt.split(/\r?\n/)[0] ?? '' : turn.gist ?? '(items only)'
                     // Reserve eight columns for [ jump ] and two inter-field gaps.
-                    const label = rowLabel(`      ${field}`, width - 10)
-                    const body = rowLabel(preview, width - label.length - 10)
-                    const hover = rowHover(`turn:${key}`, prompt ? '#d8b4fe' : turn.k === 1 ? '#67e8f9' : '#99c9d4')
+                    const items = turnItems(exchange.n, turn.k)
+                    const last = childKeys.at(-1) === `turn:${key}`
+                    const label = rowLabel(`${last ? '└' : '├'} ${field}`, Math.max(1, innerWidth - 10))
+                    const body = rowLabel(preview, Math.max(0, innerWidth - label.length - 10))
+                    const hover = { scope: `t:${exchange.n}:${turn.k}`, color: hoverTint(prompt ? '#d8b4fe' : turn.k === 1 ? '#67e8f9' : '#99c9d4') }
+                    const subscriptions = turnFollow(exchange.n, turn.k)
                     const toggle = () => toggleTurn($, exchange.n, turn.k, part)
                     const text = input ? input.text : turnText.get(key)
                     const request = turnRequests.get(key)
                     return <Box key={`turn-row:${key}`} flexDirection="column">
                       <Box key={`turn-fields:${key}`} flexDirection="row" columnGap={1}>
                         <Button key={`turn:${key}`} plain label={label} onPress={toggle}>
-                          <Text bold hover={hover}>{label}</Text>
+                          <Text bold hover={hover}>{followLabel(label, subscriptions)}</Text>
                         </Button>
                         <Button key={`turn-jump:${key}`} label="jump" onPress={async () => {
                           const target = input ? input.uuid : part === 'prompt' ? turn.startId : turn.finalId
@@ -1673,14 +1742,15 @@ export const register: Register = on => {
                           }
                         }} />
                         <Button key={`turn-text:${key}`} plain label={body} onPress={toggle}>
-                          <Text hover={hover}>{body}</Text>
+                          <Text hover={hover}>{followLabel(body, subscriptions)}</Text>
                         </Button>
                       </Box>
-                      {part === parts.at(-1) && turnItems(exchange.n, turn.k).length > 0 && <Box key={`turn-items:${exchange.n}:${turn.k}`} flexDirection="column">
-                        {turnItems(exchange.n, turn.k).map(item => <Box key={`${item.key}:row`} flexDirection="row" paddingLeft={8}>
+                      {part === parts.at(-1) && items.length > 0 && <Box key={`turn-items:${exchange.n}:${turn.k}`} flexDirection="column">
+                        {items.map(item => <Box key={`${item.key}:row`} flexDirection="row">
+                          <Text>{`${childKeys.at(-1) === item.key ? '└' : '├'} `}</Text>
                           <Text dimColor>{`${item.glyph} `}</Text>
-                          <Button key={item.key} plain dimColor label={rowLabel(item.id, Math.max(1, width - 10 - (item.on ? item.on.length + 3 : 0)))}
-                            onPress={() => revealItem(item.id)} />
+                          <Button key={item.key} plain dimColor label={rowLabel(item.id, Math.max(1, innerWidth - 4 - (item.on ? item.on.length + 3 : 0)))}
+                            hover={{ scope: `item:${item.id}` }} onPress={() => revealItem(item.id, item.key, exchange.n, turn.k)} />
                           {item.on && <Text dimColor>{` [${item.on}]`}</Text>}
                         </Box>)}
                       </Box>}
@@ -1693,7 +1763,13 @@ export const register: Register = on => {
                       </Box>}
                     </Box>
                   })
-                }) : []),
+                }) : []
+              const block = exchangeOpen ? <Box key={`exchange-block:${exchange.n}`} flexDirection="column" borderStyle="round" borderDimColor>
+                {highlighted}{children}
+              </Box> : highlighted
+              return [
+                gapAnchor?.startsWith(`focus-gap:${exchange.n}:`)
+                  ? <Box key={gapAnchor} flexDirection="column">{block}</Box> : block,
                 ...l.compactions.flatMap((compact, index) => compact.n === exchange.n ? [<Text key={`compact:${index}`} dimColor>{compactLabel(compact)}</Text>] : []),
                 ...l.titles.flatMap((change, index) => change.n === exchange.n ? [<Text key={`title:${index}`} dimColor wrap="truncate-end">{titleLabel(change).replace(/[\r\n\t]+/g, ' ')}</Text>] : []),
               ]
@@ -1702,19 +1778,16 @@ export const register: Register = on => {
         })}
         {v.closed.length > 0 && <Text> </Text>}
         {v.closed.length > 0 && (
-          <Box flexDirection="row">
-            {row(
-              'archived-section-toggle',
-              `${closedOpen ? '▼' : '▶'} Archived (${v.closed.length})`,
-              async () => {
+          <Box key="archived-header" flexDirection="row" flexWrap="nowrap" columnGap={1}>
+            <Text weight="bold" wrap="truncate-end">{`── Archived (${v.closed.length}) · ${legendStatuses.map(status => `${closedAskStatusGlyph(status)} ${status}`).join(' ')} `}</Text>
+            {ruleFiller()}
+            <Button key="archived-section-toggle" label={closedOpen ? '▼' : '▶'} onPress={async () => {
                 if (closedOpen) {
                   closedLimit = ARCHIVED_PAGE
                   for (const item of v.closed) if (inspectedIds.includes(item.id)) await closeInspector($, item.id)
                 }
                 await update($, toggled, list => closedOpen ? list.filter(n => n !== 0) : [...list, 0])
-              },
-            )}
-            <Text dimColor>{` · ${legendStatuses.map(status => `${closedAskStatusGlyph(status)} ${status}`).join(' ')}`}</Text>
+              }} />
           </Box>
         )}
         {closedOpen && !query && visibleClosed.length < sortedClosed.length && <Button key="archived-older" plain
@@ -1725,9 +1798,14 @@ export const register: Register = on => {
           const prefix = closedCols.raised + closedCols.closed + 4
           const raisedLabel = `${ask.n}`.padStart(closedCols.raised)
           const closedLabel = `${ask.closedN}`.padStart(closedCols.closed)
-          const textLabel = rowLabel(` ${ask.text}`, Math.max(0, width - prefix))
+          const jump = singleJump(ask.id)
+          const columns = inspectedIds.includes(ask.id) ? innerWidth : width
+          const textLabel = rowLabel(` ${ask.text}`, Math.max(1, columns - prefix - (jump ? 10 : 0) - (landingFor(ask.id) ? 2 : 0)))
+          const subscriptions = itemFollow(ask.id)
+          const itemText = (label: string) => <Text bold={landingFor(ask.id) || undefined} hover={{ scope: `item:${ask.id}`, color: hoverTint(ITEM_HOVER) }}>{followLabel(label, subscriptions)}</Text>
           const item = (
             <Box key={`item-header:${ask.id}`} flexDirection="row">
+              {landingFor(ask.id) && <Text bold>➜ </Text>}
               <Button
                 key={`closed:${ask.id}:raised`}
                 plain
@@ -1736,9 +1814,10 @@ export const register: Register = on => {
                 dimColor
                 onPress={onPress}
               >
-                <Text hover={rowHover(`closed:${ask.id}:raised`, ITEM_HOVER)}>{raisedLabel}</Text>
+                {itemText(raisedLabel)}
               </Button>
-              <Text dimColor>{` ${closedAskStatusGlyph(ask.status)} `}</Text>
+              <Text bold={landingFor(ask.id) || undefined} dimColor>{` ${closedAskStatusGlyph(ask.status)} `}</Text>
+              {jump}
               <Button
                 key={`closed:${ask.id}:closed`}
                 plain
@@ -1747,7 +1826,7 @@ export const register: Register = on => {
                 dimColor
                 onPress={onPress}
               >
-                <Text hover={rowHover(`closed:${ask.id}:closed`, ITEM_HOVER)}>{closedLabel}</Text>
+                {itemText(closedLabel)}
               </Button>
               <Button
                 key={`closed:${ask.id}:text`}
@@ -1757,12 +1836,12 @@ export const register: Register = on => {
                 dimColor
                 onPress={onPress}
               >
-                <Text hover={rowHover(`closed:${ask.id}:text`, ITEM_HOVER)}>{textLabel}</Text>
+                {itemText(textLabel)}
               </Button>
             </Box>
           )
           return <Box key={`closed:${ask.id}`} flexDirection="column">
-            {itemInspector(ask.id, item)}
+            {itemInspector(ask.id, <Box flexDirection="row" flexWrap="wrap">{item}{backButton(ask.id)}</Box>)}
           </Box>
         })}
         {closedOpen && v.closed.length > 0 && <Button
@@ -1777,9 +1856,9 @@ export const register: Register = on => {
           }}
         />}
         {v.open.length > 0 && <Text> </Text>}
-        {(v.open.length > 0 || inspectedIds.length > 0) && <Box key="open-items-header" flexDirection="row" columnGap={1}>
-          <Text weight="bold">{`Open items (${v.open.length})`}</Text>
-          <Text dimColor>{` · ${openLegend}`}</Text>
+        {(v.open.length > 0 || inspectedIds.length > 0) && <Box key="open-items-header" flexDirection="row" flexWrap="nowrap" columnGap={1}>
+          <Text weight="bold" wrap="truncate-end">{`── Open items (${v.open.length}) · ${openLegend} `}</Text>
+          {ruleFiller()}
           {inspectedIds.length > 0 && <Button key="open-collapse-all" plain label="[ collapse all ]" onPress={async () => {
             itemPreviews.clear()
             await update($, inspected, () => [])
@@ -1787,10 +1866,19 @@ export const register: Register = on => {
         </Box>}
         {sortedOpen.map(ask => {
           const key = `ask:${ask.id}`
-          const label = `${ask.on === 'user' ? '↩ ' : ''}○ #${ask.n} ${ask.text}`
+          const jump = singleJump(ask.id)
+          const marked = landingFor(ask.id)
+          const glyph = `${marked ? '➜ ' : ''}${ask.on === 'user' ? '↩ ' : ''}○ `
+          const label = `${jump ? '' : glyph}#${ask.n} ${ask.text}`
           const onPress = () => inspectItem($, ask.id)
-          const item = <Box key={`item-header:${ask.id}`} flexDirection="column">
-            {row(key, label, onPress, false, { scope: `item:${ask.id}` }, ITEM_HOVER)}
+          const columns = inspectedIds.includes(ask.id) ? innerWidth : width
+          const item = <Box key={`item-header:${ask.id}`} flexDirection="row" flexWrap="wrap">
+            <Box flexDirection="row" columnGap={jump ? 1 : undefined}>
+              {jump && <Text bold={marked || undefined}>{glyph}</Text>}
+              {jump}
+              {row(key, label, onPress, false, { scope: `item:${ask.id}` }, ITEM_HOVER, itemFollow(ask.id), Math.max(1, columns - (jump ? glyph.length + 10 : 0)), marked)}
+            </Box>
+            {backButton(ask.id)}
           </Box>
           return itemInspector(ask.id, item)
         })}

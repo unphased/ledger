@@ -836,6 +836,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     }
     const glyphs = rows.map(row => row.children?.[1]?.children?.join(''))
     expect(glyphs).toEqual(['+ ', '→ ', '✎ ', '✓ ', '✗ ', '✎ '])
+    expect(rows.map(row => textContent(row.children?.[0]))).toEqual(['├ ', '├ ', '├ ', '├ ', '├ ', '└ '])
     expect(rows[1]?.children?.at(-1)?.children?.join('')).toBe(' [user]')
     for (const [turn, item] of [['7:1:reply', keys[0]], ['7:2:reply', keys[3]], ['7:3:reply', keys[5]]] as const) {
       expect(tree.findIndex(node => node.props?.key === `turn:${turn}`)).toBeLessThan(tree.findIndex(node => node.props?.key === item))
@@ -3130,6 +3131,7 @@ test(`graph hover uses own sources and nested-only followers on ${surface}`, asy
     await pane.press({ key: 'closed:A:text' })
     await pane.press({ key: 'x:6' })
     await pane.press({ key: 'x:7' })
+    if (await pane.find({ key: 'focus-show-all' })) await pane.press({ key: 'focus-show-all' })
     const nodes = visitTree(await serializedTree(pane))
     const byKey = (key: string) => nodes.find(node => node.props?.key === key)
     expect(byKey('x:6')?.hover?.scope).toBe('x:6')
@@ -3148,6 +3150,11 @@ test(`graph hover uses own sources and nested-only followers on ${surface}`, asy
     if (surface === 'terminal') checkNested(await serializedTree(pane))
     if (surface === 'terminal') {
       const exchange = byKey('x:6')!
+      expect(visitTree(exchange).some(node => node.hover?.scope === 'x:7' && node.hover.underline && !node.hover.inverse)).toBe(true)
+      expect(visitTree(exchange).some(node => node.hover?.scope === 'x:8')).toBe(false)
+      const collapsed = byKey('x:8')!
+      expect(visitTree(collapsed).filter(node => node.hover?.inverse).map(node => node.hover?.scope).sort()).toEqual(['item:B', 'item:C'])
+      expect(visitTree(collapsed).some(node => node.hover?.scope === 'x:6')).toBe(false)
       expect(visitTree(exchange).some(node => node.type === 'Text' && node.hover?.scope === 'item:A' && node.hover.inverse)).toBe(false)
       expect(visitTree(byKey('turn-row:6:1:reply')!).some(node => node.type === 'Text' && node.hover?.scope === 'item:A' && node.hover.inverse)).toBe(true)
       expect(visitTree(itemBlock).some(node => node.hover?.scope === 'item:B' && node.hover?.underline === true && !node.hover?.inverse)).toBe(true)
@@ -3160,6 +3167,20 @@ test(`graph hover uses own sources and nested-only followers on ${surface}`, asy
       (String(node.props?.key).startsWith('x:') || String(node.props?.key).startsWith('turn:') || String(node.props?.key).startsWith('item:'))))
       expect(node).toBeUndefined()
     await pane.unmount()
+})
+
+test(`tag stripes retain backgrounds and deduplicate item followers on ${surface}`, async ($, on) => {
+  await start($, on, { [TAG_FILE]: JSON.stringify({ tags: [{ name: 'Build', axis: 'work', exchanges: [7], asks: ['open'], color: 0 }] }) },
+    { binary: () => ({ stdout: JSON.stringify(binarySnapshot(ITEM_LEDGER)) }) })
+  const pane = await $.ui.mount({ ...PANE, surface })
+  const nodes = visitTree(await serializedTree(pane))
+  const segment = nodes.find(node => node.props?.key === 'tag-member:Build:exchange:7')!
+  expect(segment.hover?.backgroundColor).toBe(tagColor(0).bg)
+  const followers = visitTree(segment).filter(node => node.type === 'Text' && node.hover?.scope === 'item:open')
+  expect(followers).toHaveLength(1)
+  expect(followers[0]?.hover?.inverse).toBe(true)
+  if (surface === 'terminal') expect(followers[0]?.hover?.backgroundColor).toBe(tagColor(0).bg)
+  await pane.unmount()
 })
 
 test(`band tag chips use item-background followers only on terminal (${surface})`, async ($, on) => {

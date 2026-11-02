@@ -168,6 +168,23 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await h.hasKey('link-back')).toBe(false)
   })
 
+  test(`timeline jumps target their own turn and single-event jumps stay on the header on ${surface}`, async () => {
+    const h = await harness(surface)
+    const value = JSON.parse(snapshot())
+    value.exchanges[0].turns.push({ k: 2, trigger: 'you', startId: 'p1b', finalId: 'f1b' })
+    value.items[0].history.push({ n: 1, k: 2, on: 'user' })
+    h.setSnapshot(JSON.stringify(value))
+    await h.invoke('turn.complete', turn('answer'))
+    await h.press('ask:item-1')
+    h.scrolls.length = 0
+    await h.press('item-jump:item-1:1·2')
+    expect(h.scrolls).toEqual([{ to: { requestId: 'f1b' }, block: 'start' }])
+    await h.press('ask:item-2')
+    h.scrolls.length = 0
+    await h.press('item-jump:item-2')
+    expect(h.scrolls).toEqual([{ to: { requestId: 'f2' }, block: 'start' }])
+  })
+
   test(`a newer pane press cancels a delayed link landing on ${surface}`, async () => {
     const h = await harness(surface)
     let release!: (text: string) => void
