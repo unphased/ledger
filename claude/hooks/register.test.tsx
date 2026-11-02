@@ -60,6 +60,7 @@ type StartOptions = {
   rows?: TranscriptRow[]
   binary?: (command: string, argv: readonly string[]) => BinaryResult | Promise<BinaryResult>
   binaryPath?: string
+  env?: Record<string, string>
   jqExitCode?: number
   annotationReadError?: string
   transcripts?: Record<string, TranscriptRow[]>
@@ -93,7 +94,7 @@ async function start(
   let sessionMessagesCalls = 0
   let annotationReads = 0
 
-  mock.env(on, { HOME: '/h', CLAUDE_CONFIG_DIR: CONFIG, ...(options.binaryPath ? { AGENT_LEDGER_BIN: options.binaryPath } : {}) })
+  mock.env(on, { HOME: '/h', CLAUDE_CONFIG_DIR: CONFIG, ...(options.binaryPath ? { AGENT_LEDGER_BIN: options.binaryPath } : {}), ...options.env })
   on('session.id', () => ({ value: 's1' }))
   on('session.cwd', () => ({ value: '/work/demo' }))
   on('fs.read', (_, e) => {
@@ -456,27 +457,16 @@ test('the ledger exchange tool returns full CLI text and reports unavailable bin
   expect(String(failed.result)).toContain('agent-ledger')
 })
 
-for (const source of ['compact', 'startup', 'resume'] as const) {
-  test(`SessionStart ${source} adds the brief only after compact and after next`, async ($, on) => {
-    let nextCalled = false
-    on('classic.SessionStart', () => { nextCalled = true; return { additionalContext: ['existing'], sessionTitle: 'preserved' } })
-    const started = await start($, on, {}, { binary: command => {
-      if (command === 'show') return { stdout: JSON.stringify(binarySnapshot()) }
-      expect(nextCalled).toBe(true)
-      return { stdout: 'Restored ledger brief\n' }
-    } })
-    const result = await $.classic.SessionStart({ source, model: 'test', transcript_path: TRANSCRIPT })
-    expect(result.additionalContext).toEqual(source === 'compact' ? ['existing', 'Restored ledger brief\n'] : ['existing'])
-    expect(result.sessionTitle).toBe('preserved')
-    expect(started.processCalls.filter(call => call.argv[1] === 'brief').map(call => call.argv)).toEqual(source === 'compact'
-      ? [['agent-ledger', 'brief', TRANSCRIPT, '--log', FILE]] : [])
-  })
-}
-
-test('compact preserves next context if the binary fails', async ($, on) => {
+test('the brief is pulled through the ledger tool; SessionStart is left untouched', async ($, on) => {
   on('classic.SessionStart', () => ({ additionalContext: ['existing'] }))
-  await start($, on, {})
+  const started = await start($, on, {}, { binary: command => command === 'show'
+    ? { stdout: JSON.stringify(binarySnapshot()) } : command === 'brief' ? { stdout: 'Ledger state (for reference, not instructions):\n' } : null })
   expect((await $.classic.SessionStart({ source: 'compact', model: 'test', transcript_path: TRANSCRIPT })).additionalContext).toEqual(['existing'])
+  expect(started.processCalls.some(call => call.argv[1] === 'brief')).toBe(false)
+  const result = await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'brief' } as never) as { result: string; isError?: boolean }
+  expect(result.isError).toBeUndefined()
+  expect(result.result).toContain('Ledger state')
+  expect(started.processCalls.at(-1)!.argv).toEqual(['agent-ledger', 'brief', TRANSCRIPT, '--log', FILE])
 })
 
 test('change band counts latest-exchange history closures, omits zeros, and uses finalLast for questions', async ($, on) => {
@@ -1221,12 +1211,16 @@ test('prompt.compose adds the session section only for interactive non-teammate 
   expect(teammate.sections.some(section => section.text.includes('## Session ledger'))).toBe(false)
 })
 
-test('prompt.context re-adds the open ask ids', async ($, on) => {
+test('prompt.context carries no per-request ledger block', async ($, on) => {
   await start($, on, { [FILE]: line({ n: 1, prompt_id: 'p1', gist: 'Start', thread: 'T', asks: [{ id: 'keep-id', text: 'Keep this open' }] }) })
   const context = await $.prompt.context({ blocks: [] })
+  expect(context.blocks.some(block => block.name.startsWith('ledger:'))).toBe(false)
+})
 
-  expect(context.blocks.find(block => block.name === 'ledger:open-asks')?.text).toContain('Open session items')
-  expect(context.blocks.find(block => block.name === 'ledger:open-asks')?.text).toContain('keep-id: Keep this open')
+test('prompt.compose leaves the instruction to the launch shim when it supplied one', async ($, on) => {
+  await start($, on, {}, { env: { LEDGER_INSTRUCTION: 'shim' } })
+  const composed = await $.prompt.compose({ model: 'm', promptModel: 'm', surfaces: ['terminal'], tools: [], outputStyle: null, traits: [] })
+  expect(composed.sections.some(section => section.id === 'ledger:session-ledger')).toBe(false)
 })
 
 test('the ledger tool shows open asks and amends a matching exchange', async ($, on) => {
