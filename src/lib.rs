@@ -68,11 +68,19 @@ enum Row {
         full: String,
         ledger: Option<String>,
     },
+    Input(Input),
     Compact(Value),
     Title {
         title: String,
         custom: bool,
     },
+}
+
+#[derive(Clone, Debug, Serialize)]
+struct Input {
+    uuid: String,
+    kind: &'static str,
+    text: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -86,6 +94,8 @@ struct Turn {
     gist: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     final_last: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    inputs: Vec<Input>,
     #[serde(skip)]
     prompt: String,
     #[serde(skip)]
@@ -322,6 +332,23 @@ fn rows(transcript: &str) -> Vec<Row> {
             continue;
         }
         if truthy(&v["isSidechain"]) {
+            continue;
+        }
+        if kind == "attachment" && v["attachment"]["type"] == "queued_command" {
+            let attachment = &v["attachment"];
+            if let Some(text) = string(attachment, "prompt") {
+                result.push(Row::Input(Input {
+                    uuid: id,
+                    kind: if attachment["commandMode"] == "prompt"
+                        || attachment["origin"]["kind"] == "human"
+                    {
+                        "you"
+                    } else {
+                        "notification"
+                    },
+                    text,
+                }));
+            }
             continue;
         }
         let message = &v["message"];
@@ -604,6 +631,13 @@ impl Ledger {
                             final_id: last.map(|(id, _, _)| id.clone()),
                             gist,
                             final_last: last.and_then(|(_, text, _)| final_last(text)),
+                            inputs: turn_rows
+                                .iter()
+                                .filter_map(|row| match row {
+                                    Row::Input(input) => Some(input.clone()),
+                                    _ => None,
+                                })
+                                .collect(),
                             prompt: full.clone(),
                             reply: last.map(|(_, _, full)| full.clone()).unwrap_or_default(),
                         });
@@ -901,7 +935,15 @@ impl Ledger {
             .turns
             .get(k.checked_sub(1)?)?;
         Some(match part {
-            ExchangePart::Prompt => strip_ledger_trailer(&turn.prompt),
+            ExchangePart::Prompt => std::iter::once(strip_ledger_trailer(&turn.prompt))
+                .chain(
+                    turn.inputs
+                        .iter()
+                        .filter(|input| input.kind == "you")
+                        .map(|input| input.text.clone()),
+                )
+                .collect::<Vec<_>>()
+                .join("\n---\n"),
             ExchangePart::Reply => strip_ledger_trailer(&turn.reply),
         })
     }
@@ -924,10 +966,20 @@ impl Ledger {
                             first_chars(&turn.prompt, 300),
                         )
                     };
-                    format!(
-                        "{heading}\n{prompt}\n\n## reply\n{}",
-                        strip_ledger_trailer(&turn.reply)
-                    )
+                    let mut sections = vec![format!("{heading}\n{prompt}")];
+                    for input in &turn.inputs {
+                        let text = if input.kind == "you" {
+                            input.text.clone()
+                        } else {
+                            first_chars(&input.text, 300)
+                        };
+                        sections.push(format!(
+                            "## #{n}·{} {} (mid-turn)\n{text}",
+                            turn.k, input.kind
+                        ));
+                    }
+                    sections.push(format!("## reply\n{}", strip_ledger_trailer(&turn.reply)));
+                    sections.join("\n\n")
                 })
                 .collect::<Vec<_>>()
                 .join("\n\n"),

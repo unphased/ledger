@@ -49,6 +49,8 @@ stateDiagram-v2
 - An exchange runs from a prompt the user typed to the next one. Turns the
   user didn't start (task notifications, interrupts) belong to the exchange
   before them, and should carry only changes.
+- Mid-turn messages belong to the running turn; their items are raised in
+  that turn's trailer.
 
 ## Merging, within one exchange
 

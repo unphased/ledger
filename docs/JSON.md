@@ -13,7 +13,8 @@ there's no diffing.
       "gist": "…", "thread": "…", "pending": false, "finalLast": "Last visible reply line",
       "turns": [
         { "k": 1, "trigger": "you", "startId": "…", "finalId": "…",
-          "gist": "…", "finalLast": "Last visible reply line" },
+          "gist": "…", "finalLast": "Last visible reply line",
+          "inputs": [ { "uuid": "…", "kind": "you", "text": "A mid-turn question" } ] },
         { "k": 2, "trigger": "notification", "startId": "…", "finalId": "…" }
       ] }
   ],
@@ -31,8 +32,9 @@ there's no diffing.
 
 - **`exchanges`** are in order. `prompt` is clipped; `exchange <s> <n>` returns
   the full exchange, and `--turn k` selects one turn. Add `--part prompt|reply`
-  with `--turn k` to print only that turn's raw full prompt or reply, without
-  exchange headings; reply output has ledger trailers stripped. Each exchange
+  with `--turn k` to print only that turn's full triggering prompt followed by
+  its mid-turn human inputs, separated by a line `---`, or its raw full reply,
+  without exchange headings; reply output has ledger trailers stripped. Each exchange
   has a `turns` array in transcript order, with one-based `k`. Turn 1 starts at the user prompt,
   even if unanswered; a later turn is included only when assistant text follows
   its prompt before the next prompt. `trigger` is `you`, `notification`,
@@ -40,7 +42,14 @@ there's no diffing.
   is the last assistant-text UUID in that turn or null. A turn's optional
   `gist` is its first trailer gist; `finalLast` uses the same last-1,500-character
   reply tail as before: the last non-empty, trimmed line with trailers stripped,
-  omitted when absent.
+  omitted when absent. Optional `inputs` records `queued_command` attachments
+  in arrival order as `{uuid, kind, text}`; it is omitted when empty. `uuid` is
+  the attachment row's anchor and `text` is its `prompt`, verbatim. `kind` is
+  `you` when `commandMode` is `prompt` or `origin.kind` is `human`, otherwise
+  `notification`. Inputs belong to the running turn, never a new turn or
+  exchange. Exchange text prints them before that turn's `## reply` as
+  `## #n·k you (mid-turn)` or `## #n·k notification (mid-turn)`; only notification
+  text is clipped to 300 characters. Turn 1's prompt block remains first.
   Exchange numbering and `promptId` are unchanged. **Deliberate behavior change:**
   exchange `finalId` and `finalLast` now describe turn 1 (the answer to the user),
   not the last reply in the exchange. Exchange `gist` and `thread` still use the first

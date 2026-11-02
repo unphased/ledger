@@ -54,6 +54,10 @@ flowchart LR
 The diagram shows that turn numbering is local to an exchange; UUIDs link each
 turn back to the source transcript and aghist.
 
+Arrival order is recorded on the spine as turn `inputs`; answer order lives
+in item events `#n·k`. Mid-turn questions are items raised and closed in the
+turn that answers them, not new exchanges or turns.
+
 ## The loop: write by trailer, receipts on change
 
 The agent writes items through trailers. On the next user prompt, a plain
