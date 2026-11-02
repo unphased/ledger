@@ -46,7 +46,7 @@ async function harness(surface: 'terminal' | 'desktop', bodyRows = 30) {
   const placedAtScroll: boolean[] = []
   const processCalls: string[][] = []
   let currentSnapshot = snapshot()
-  let exchangeText = ''
+  let exchangeText: string | Promise<string> = ''
   let placed = false
   let failScroll = false
   let beforeRead: ((key: string) => Promise<void>) | undefined
@@ -72,7 +72,7 @@ async function harness(surface: 'terminal' | 'desktop', bodyRows = 30) {
     fs: { read: async () => '', exists: async () => true, list: async () => [] },
     process: { run: async (argv: readonly string[]) => {
       processCalls.push([...argv])
-      return { exitCode: 0, stdout: argv[1] === 'show' ? currentSnapshot : exchangeText, stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
+      return { exitCode: 0, stdout: argv[1] === 'show' ? currentSnapshot : await exchangeText, stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
     } },
     command: { register: async () => ({ command: 'ledger' }) },
     tool: { register: async () => ({ tool: 'mcp__ledger__ledger' }) },
@@ -130,7 +130,7 @@ async function harness(surface: 'terminal' | 'desktop', bodyRows = 30) {
       })
     },
     setSnapshot: (value: string) => { currentSnapshot = value },
-    setExchangeText: (value: string) => { exchangeText = value },
+    setExchangeText: (value: string | Promise<string>) => { exchangeText = value },
     setState: async (key: StateKey, value: readonly (number | string)[]) => { await engine.state.set({ plugin: 'ledger', key }, value as number[] | string[]) },
     state: async (key: StateKey) => (await engine.state.get({ plugin: 'ledger', key })).value,
     failScroll: (value: boolean) => { failScroll = value },
@@ -166,6 +166,21 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await h.press('turn-item:1:1:item-1')
     await h.press('x:1')
     expect(await h.hasKey('link-back')).toBe(false)
+  })
+
+  test(`a newer pane press cancels a delayed link landing on ${surface}`, async () => {
+    const h = await harness(surface)
+    let release!: (text: string) => void
+    h.setExchangeText(new Promise<string>(resolve => { release = resolve }))
+    await h.press('x:1')
+    const link = h.press('turn-item:1:1:item-1')
+    while (!h.processCalls.some(argv => argv[1] === 'exchange')) await Promise.resolve()
+    await h.press('x:1')
+    h.scrolls.length = 0
+    release('Delayed preview')
+    await link
+    expect(await h.hasKey('link-back')).toBe(false)
+    expect(h.scrolls).toEqual([])
   })
 
   test(`only opening the pane scrolls to end, never reloads or updates on ${surface}`, async () => {
@@ -275,6 +290,11 @@ for (const surface of ['terminal', 'desktop'] as const) {
 
   test(`every content toggle anchors its pressed key or surviving section header on ${surface}`, async () => {
     const h = await harness(surface, 2)
+    const value = JSON.parse(snapshot())
+    value.items[0].history.push({ n: 1, k: 2, on: 'user', text: 'Changed in turn two' })
+    value.exchanges[0].turns.push({ k: 2, trigger: 'you', startId: 'p1b', finalId: 'f1b' })
+    h.setSnapshot(JSON.stringify(value))
+    await h.invoke('turn.complete', turn('answer'))
     for (const key of [
       'x:2', 'turn:2:1:prompt', 'turn-text:2:1:prompt', 'x:2',
       'ask:item-1', 'item-event:item-1:1', 'item-event:item-1:1',
