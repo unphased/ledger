@@ -174,6 +174,51 @@ fn exchange_prints_all_turns_or_one_selected_turn() {
 }
 
 #[test]
+fn exchange_part_prints_raw_prompt_or_reply_and_keeps_later_prompts_full() {
+    let long_prompt = format!("<task-notification>{}", "later prompt ".repeat(40));
+    let reply_text = "Answer\n<!-- ledger {\"gist\":\"Answer gist\"} -->";
+    let s = Session::new(vec![
+        prompt("p1", "Question"),
+        reply("a1", reply_text),
+        prompt("n1", &long_prompt),
+        reply("a2", "Later answer"),
+    ]);
+
+    assert_eq!(
+        stdout(s.run("exchange", &["1", "--turn", "1", "--part", "prompt"])),
+        "Question\n"
+    );
+    assert_eq!(
+        stdout(s.run("exchange", &["1", "--turn", "1", "--part", "reply"])),
+        "Answer\n"
+    );
+    assert_eq!(
+        stdout(s.run("exchange", &["1", "--turn", "2", "--part", "prompt"])),
+        format!("{long_prompt}\n")
+    );
+}
+
+#[test]
+fn exchange_part_requires_a_turn_and_a_valid_part() {
+    let s = Session::new(vec![prompt("p1", "Question"), reply("a1", "Answer")]);
+
+    assert_eq!(
+        s.run("exchange", &["1", "--part", "prompt"]).status.code(),
+        Some(1)
+    );
+    assert_eq!(
+        s.run("exchange", &["1", "--turn", "1"]).status.code(),
+        Some(1)
+    );
+    assert_eq!(
+        s.run("exchange", &["1", "--turn", "1", "--part", "other"])
+            .status
+            .code(),
+        Some(1)
+    );
+}
+
+#[test]
 fn log_override_default_precedence_and_show_format() {
     let s = Session::new(vec![
         prompt("p1", "Prompt"),
