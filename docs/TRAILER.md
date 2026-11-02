@@ -29,7 +29,9 @@ stateDiagram-v2
   agent --> dropped
   user --> dropped
   done --> agent: reopen
+  done --> user: reopen
   dropped --> agent: reopen
+  dropped --> user: reopen
 ```
 
 - **`agent`:** the agent owes the work.
