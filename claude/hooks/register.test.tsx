@@ -54,9 +54,11 @@ const PANE = {
 
 const stdout = (rows: TranscriptRow[]) => rows.map(row => JSON.stringify(row)).join('\n')
 
+type BinaryResult = { stdout: string; exitCode?: number } | null
+
 type StartOptions = {
   rows?: TranscriptRow[]
-  binary?: (command: string, argv: readonly string[]) => { stdout: string; exitCode?: number } | null
+  binary?: (command: string, argv: readonly string[]) => BinaryResult | Promise<BinaryResult>
   binaryPath?: string
   jqExitCode?: number
   annotationReadError?: string
@@ -82,7 +84,7 @@ async function start(
   options: StartOptions = {},
 ) {
   const transcripts = options.transcripts ?? (options.rows ? { [TRANSCRIPT]: options.rows } : { [TRANSCRIPT]: DEFAULT_ROWS })
-  const processCalls: { argv: readonly string[]; init?: { timeoutMs?: number } }[] = []
+  const processCalls: { argv: readonly string[]; init?: { timeoutMs?: number; stdin?: string } }[] = []
   const writes: string[] = []
   const modelCalls: { model: string; prompt: string }[] = []
   const renameCalls: { command: string; args: string }[] = []
@@ -121,10 +123,10 @@ async function start(
     logs.push({ text: e.text, to: e.to })
     return { value: undefined }
   })
-  on('process.run', (_, e) => {
+  on('process.run', async (_, e) => {
     processCalls.push({ argv: e.argv, init: e.init })
     if (e.argv[0] !== 'jq') {
-      const result = options.binary?.(e.argv[1]!, e.argv)
+      const result = await options.binary?.(e.argv[1]!, e.argv)
       return { value: { exitCode: result?.exitCode ?? (result ? 0 : 127), stdout: result?.stdout ?? '', stderr: 'binary unavailable', isStdoutTruncated: false, isStderrTruncated: false } }
     }
     const path = e.argv[3]
@@ -233,6 +235,93 @@ test('an unreachable exchange expands Markdown inline, collapses on repeat, and 
   await pane.press({ key: 'x:7' })
   await pane.press({ key: 'exchange-close:7' })
   expect(await pane.findAll({ type: 'Markdown' })).toHaveLength(0)
+  await pane.unmount()
+})
+
+for (const [pixels, columns, rows] of [[640, 40, 10], [1600, 58, 6]] as const) {
+  test(`inline Mermaid draws code first then an image scaled from ${pixels}px`, async ($, on) => {
+    const clock = mock.clock(on)
+    const source = `flowchart LR\n  A${pixels}-->B\n`
+    const fence = `\`\`\`mermaid\n${source}\`\`\``
+    on('ui.scroll', () => ({ deny: 'not found' }))
+    const started = await start($, on, {}, { binary: async command => {
+      if (command === 'show') return { stdout: JSON.stringify(binarySnapshot()) }
+      if (command === 'diagram') {
+        await clock.sleep(10)
+        return { stdout: JSON.stringify({ path: '/cache/chart.png', width: pixels, height: 320 }) }
+      }
+      return { stdout: `Before\n\n${fence}\n\nAfter` }
+    } })
+    const pane = await $.ui.mount(PANE)
+    await pane.press({ key: 'x:7' })
+    expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual(['Before\n\n', fence + '\n', '\nAfter'])
+    expect(await pane.findAll({ type: 'Image' })).toHaveLength(0)
+    expect(started.processCalls.filter(call => call.argv[1] === 'diagram')).toHaveLength(1)
+    expect(started.processCalls.at(-1)?.init?.stdin).toBe(source)
+    await clock.advance(10)
+    const image = await pane.find({ type: 'Image' })
+    expect(image?.props.source).toEqual({ file: '/cache/chart.png', format: 'png' })
+    expect(image?.props.columns).toBe(columns)
+    expect(image?.props.rows).toBe(rows)
+    expect(image?.props.alt).toBe('diagram')
+    expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual(['Before\n\n', '\nAfter'])
+    await pane.unmount()
+  })
+}
+
+for (const exitCode of [3, 4]) {
+  test(`failed Mermaid render (${exitCode}) stays code and is not retried`, async ($, on) => {
+    const fence = `\`\`\`mermaid\nflowchart LR\n  Failed${exitCode}-->B\n\`\`\``
+    on('ui.scroll', () => ({ deny: 'not found' }))
+    const started = await start($, on, {}, { binary: command => ({
+      stdout: command === 'show' ? JSON.stringify(binarySnapshot()) : command === 'diagram' ? '' : fence,
+      exitCode: command === 'diagram' ? exitCode : 0,
+    }) })
+    const pane = await $.ui.mount(PANE)
+    await pane.press({ key: 'x:7' })
+    expect((await pane.find({ type: 'Markdown' }))?.props.text).toBe(fence)
+    await $.ui.invalidate('ui.render')
+    await pane.press({ key: 'exchange-close:7' })
+    await pane.press({ key: 'x:7' })
+    expect((await pane.find({ type: 'Markdown' }))?.props.text).toBe(fence)
+    expect(await pane.findAll({ type: 'Image' })).toHaveLength(0)
+    expect(started.processCalls.filter(call => call.argv[1] === 'diagram')).toHaveLength(1)
+    await pane.unmount()
+  })
+}
+
+test('non-Mermaid and nested Mermaid fences stay untouched', async ($, on) => {
+  const text = '```typescript\nconst x = 1\n```\n\n````markdown\n```mermaid\nA-->B\n```\n````\n\n~~~text\n```mermaid\nC-->D\n```\n~~~'
+  on('ui.scroll', () => ({ deny: 'not found' }))
+  const started = await start($, on, {}, { binary: command => ({ stdout: command === 'show' ? JSON.stringify(binarySnapshot()) : text }) })
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'x:7' })
+  expect((await pane.find({ type: 'Markdown' }))?.props.text).toBe(text)
+  expect(started.processCalls.filter(call => call.argv[1] === 'diagram')).toHaveLength(0)
+  await pane.unmount()
+})
+
+test('a Mermaid result arriving after collapse is ignored', async ($, on) => {
+  const clock = mock.clock(on)
+  on('ui.scroll', () => ({ deny: 'not found' }))
+  const started = await start($, on, {}, { binary: async command => {
+    if (command === 'show') return { stdout: JSON.stringify(binarySnapshot()) }
+    if (command === 'diagram') {
+      await clock.sleep(10)
+      return { stdout: JSON.stringify({ path: '/cache/stale.png', width: 320, height: 160 }) }
+    }
+    return { stdout: '```mermaid\nflowchart LR\n  Stale-->B\n```' }
+  } })
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'x:7' })
+  await pane.press({ key: 'exchange-close:7' })
+  await clock.advance(10)
+  expect(await pane.findAll({ type: 'Image' })).toHaveLength(0)
+  await pane.press({ key: 'x:7' })
+  expect(await pane.findAll({ type: 'Image' })).toHaveLength(0)
+  expect(started.processCalls.filter(call => call.argv[1] === 'diagram')).toHaveLength(2)
+  await clock.advance(10)
+  expect(await pane.findAll({ type: 'Image' })).toHaveLength(1)
   await pane.unmount()
 })
 
