@@ -1,0 +1,162 @@
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::Write,
+    path::PathBuf,
+    process::{Command, Output, Stdio},
+    sync::atomic::{AtomicUsize, Ordering},
+};
+
+const INSTRUCTION: &str = include_str!("../claude/INSTRUCTION.md");
+static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+struct Sandbox {
+    root: PathBuf,
+}
+
+impl Sandbox {
+    fn new() -> Self {
+        let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/hook-tests");
+        fs::create_dir_all(&base).unwrap();
+        let root = loop {
+            let candidate = base.join(format!(
+                "hook-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            match fs::create_dir(&candidate) {
+                Ok(()) => break candidate,
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => panic!("create {}: {error}", candidate.display()),
+            }
+        };
+        Self { root }
+    }
+
+    fn run(
+        &self,
+        input: &[u8],
+        entrypoint: Option<&str>,
+        instruction_mode: Option<&str>,
+        debug: bool,
+    ) -> Output {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_agent-ledger"));
+        command
+            .args(["hook", "claude-session"])
+            .current_dir(&self.root)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", &self.root)
+            .env("TMPDIR", &self.root)
+            .env("XDG_CACHE_HOME", self.root.join("cache"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        if let Some(entrypoint) = entrypoint {
+            command.env("CLAUDE_CODE_ENTRYPOINT", entrypoint);
+        }
+        if let Some(mode) = instruction_mode {
+            command.env("LEDGER_INSTRUCTION", mode);
+        }
+        if debug {
+            command.env("AGENT_LEDGER_DEBUG", "1");
+        }
+        let mut child = command.spawn().unwrap();
+        child.stdin.take().unwrap().write_all(input).unwrap();
+        child.wait_with_output().unwrap()
+    }
+}
+
+impl Drop for Sandbox {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+#[test]
+fn claude_desktop_receives_instruction_for_each_session_start_source() {
+    let sandbox = Sandbox::new();
+    for instruction_mode in [None, Some("full")] {
+        for source in ["startup", "resume", "clear", "compact"] {
+            let input = json!({"source": source, "session_id": "session-1"}).to_string();
+            let output = sandbox.run(
+                input.as_bytes(),
+                Some("claude-desktop"),
+                instruction_mode,
+                false,
+            );
+            assert!(
+                output.status.success(),
+                "source {source}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let actual: Value = serde_json::from_slice(&output.stdout)
+                .unwrap_or_else(|error| panic!("source {source}: invalid stdout JSON: {error}"));
+            assert_eq!(
+                actual,
+                json!({
+                    "hookSpecificOutput": {
+                        "hookEventName": "SessionStart",
+                        "additionalContext": INSTRUCTION
+                    }
+                }),
+                "source {source}"
+            );
+        }
+    }
+}
+
+#[test]
+fn hook_is_excluded_for_other_entrypoints_and_shim_instruction_mode() {
+    let sandbox = Sandbox::new();
+    let input = br#"{"source":"startup"}"#;
+    for entrypoint in [
+        None,
+        Some("cli"),
+        Some("sdk-node"),
+        Some("sdk-python"),
+        Some("other"),
+    ] {
+        let output = sandbox.run(input, entrypoint, None, false);
+        assert!(output.status.success());
+        assert!(
+            output.stdout.is_empty(),
+            "entrypoint {entrypoint:?} emitted output"
+        );
+        assert!(
+            output.stderr.is_empty(),
+            "entrypoint {entrypoint:?} wrote stderr"
+        );
+    }
+
+    let output = sandbox.run(input, Some("claude-desktop"), Some("shim"), false);
+    assert!(output.status.success());
+    assert!(output.stdout.is_empty(), "shim mode emitted output");
+    assert!(output.stderr.is_empty(), "shim mode wrote stderr");
+}
+
+#[test]
+fn malformed_stdin_fails_open_and_only_logs_with_debug_enabled() {
+    let sandbox = Sandbox::new();
+    for debug in [false, true] {
+        let output = sandbox.run(
+            b"this is not Claude JSON",
+            Some("claude-desktop"),
+            None,
+            debug,
+        );
+        assert!(
+            output.status.success(),
+            "malformed stdin changed exit status"
+        );
+        assert!(output.stdout.is_empty(), "malformed stdin emitted stdout");
+        if debug {
+            assert!(
+                !output.stderr.is_empty(),
+                "debug mode did not report the parse failure"
+            );
+        } else {
+            assert!(output.stderr.is_empty(), "non-debug mode wrote stderr");
+        }
+    }
+}

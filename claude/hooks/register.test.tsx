@@ -238,6 +238,83 @@ test('an exchange expands Markdown inline, collapses on repeat, and has a close 
   await pane.unmount()
 })
 
+test('desktop keeps GFM tables intact in Markdown and renders Mermaid as Svg, never Image', async ($, on) => {
+  const clock = mock.clock(on)
+  const table = '| Desktop | Value |\n| --- | --- |\n| native | table |\n'
+  const source = 'flowchart LR\n Desktop-->Svg\n'
+  const fence = `\`\`\`mermaid\n${source}\`\`\``
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 320"><path d="M0 0L640 320"/></svg>'
+  const started = await start($, on, { '/cache/desktop.svg': svg }, { binary: async command => {
+    if (command === 'show') return { stdout: JSON.stringify(binarySnapshot()) }
+    if (command === 'diagram') {
+      await clock.sleep(10)
+      return { stdout: JSON.stringify({ path: '/cache/desktop.svg', width: 640, height: 320 }) }
+    }
+    if (command === 'table') return { stdout: '{"lines":[[{"text":"bad table replacement"}]]}' }
+    return { stdout: `Before\n\n${table}\n${fence}\nAfter` }
+  } })
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await pane.press({ key: 'x:7' })
+  expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual([`Before\n\n${table}\n`, `${fence}\n`, 'After'])
+  await clock.advance(10)
+  const diagram = await pane.find({ type: 'Svg' })
+  expect(diagram?.props.source).toBe(svg)
+  expect(diagram?.props.alt).toBe('diagram')
+  expect(await pane.findAll({ type: 'Image' })).toHaveLength(0)
+  expect(started.processCalls.filter(call => call.argv[1] === 'table')).toHaveLength(0)
+  expect(started.processCalls.filter(call => call.argv[1] === 'diagram').map(call => call.argv)).toEqual([['agent-ledger', 'diagram', '--format', 'svg']])
+  expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual([`Before\n\n${table}\n`, 'After'])
+  await pane.unmount()
+})
+
+for (const failure of ['process', 'missing', 'oversized'] as const) {
+  test(`desktop Mermaid ${failure} leaves its code block intact without retry`, async ($, on) => {
+    const fence = `\`\`\`mermaid\nflowchart LR\n Desktop${failure}-->Fallback\n\`\`\``
+    const started = await start($, on, { '/cache/oversized.svg': `<svg>${' '.repeat(131072)}</svg>` }, {
+      binary: command => command === 'show' ? { stdout: JSON.stringify(binarySnapshot()) }
+        : command === 'diagram' ? { exitCode: failure === 'process' ? 3 : 0, stdout: JSON.stringify({ path: `/cache/${failure}.svg`, width: 320, height: 160 }) }
+        : { stdout: fence },
+    })
+    const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    await pane.press({ key: 'x:7' })
+    expect((await pane.find({ type: 'Markdown' }))?.props.text).toBe(fence)
+    await pane.press({ key: 'thread:1' })
+    expect(await pane.findAll({ type: 'Svg' })).toHaveLength(0)
+    expect(await pane.findAll({ type: 'Image' })).toHaveLength(0)
+    expect(started.processCalls.filter(call => call.argv[1] === 'diagram')).toHaveLength(1)
+    await pane.unmount()
+  })
+}
+
+for (const tagged of [false, true]) {
+  test(`desktop ${tagged ? 'tagged' : 'plain'} labels are not clipped to fallback columns`, async ($, on) => {
+    engineBand(on)
+    const label = 'A long descriptive label that must remain complete beyond forty columns on the desktop'
+    const snapshot = binarySnapshot()
+    snapshot.exchanges.at(-1)!.gist = label
+    snapshot.items = [
+      { id: 'open', n: 1, changedN: 1, on: 'agent', text: label, history: [{ n: 1, on: 'agent', text: label }] },
+      { id: 'done', n: 1, changedN: 7, on: 'done', text: label, history: [{ n: 1, on: 'agent', text: label }, { n: 7, on: 'done' }] },
+    ]
+    await start($, on, { [TAG_FILE]: JSON.stringify({ tags: tagged ? [{ name: 'Desktop', exchanges: [7], asks: ['open', 'done'] }] : [] }) }, {
+      binary: () => ({ stdout: JSON.stringify(snapshot) }),
+    })
+    const pane = await $.ui.mount({ ...PANE, surface: 'desktop', props: { ...PANE.props, bodyColumns: 0 } })
+    expect((await pane.find({ type: 'Button', key: 'x:7' }))?.props.label).toBe(`   #7 ${label}`)
+    expect((await pane.find({ type: 'Button', key: 'ask:open' }))?.props.label).toBe(`○ #1 ${label}`)
+    await pane.press({ key: 'closed-section-toggle' })
+    expect((await pane.find({ type: 'Button', key: 'closed:done:text' }))?.props.label).toBe(` ${label}`)
+    const band = await $.ui.mount({ ...BAND, surface: 'desktop' })
+    if (tagged) {
+      expect(await band.find({ type: 'Button', key: 'tag-pin:Desktop' })).not.toBeUndefined()
+      await band.press({ key: 'tag-pin:Desktop' })
+      expect((await pane.find({ type: 'Button', key: 'x:7' }))?.props.label).toBe(`   #7 ${label}`)
+    }
+    await band.unmount()
+    await pane.unmount()
+  })
+}
+
 test('inline tables wait as Markdown then draw styled non-wrapping Text lines', async ($, on) => {
   const clock = mock.clock(on)
   const table = '| Name | Value |\n| --- | --- |\n| styled | text |\n'
@@ -409,10 +486,11 @@ test('a Mermaid result arriving after collapse is ignored', async ($, on) => {
   await pane.unmount()
 })
 
-test('inline exchange text splits into a purple prompt panel and a cyan reply panel', async ($, on) => {
+for (const surface of ['terminal', 'desktop'] as const) {
+test(`inline ${surface} exchange text splits into a purple prompt panel and a cyan reply panel`, async ($, on) => {
   await start($, on, {}, { binary: command => ({ stdout: command === 'show' ? JSON.stringify(binarySnapshot())
     : '## #7 prompt\nAsk about the mod\n\n## reply\nHere is the answer' }) })
-  const pane = await $.ui.mount(PANE)
+  const pane = await $.ui.mount({ ...PANE, surface })
   await pane.press({ key: 'x:7' })
   const prompt = await pane.find({ type: 'Box', key: 'exchange-inline:7:prompt' })
   const reply = await pane.find({ type: 'Box', key: 'exchange-inline:7:reply' })
@@ -425,6 +503,8 @@ test('inline exchange text splits into a purple prompt panel and a cyan reply pa
   await pane.press({ key: 'x:7' })
   await pane.unmount()
 })
+
+}
 
 test('exchange rows toggle inline; an unavailable jump toasts without closing', async ($, on) => {
   const started = await start($, on, {}, { binary: command => ({ stdout: command === 'show' ? JSON.stringify(binarySnapshot()) : 'Recent reply' }) })
@@ -1118,10 +1198,11 @@ test('exchange and ask member rows carry striped hover scopes per matching tag',
   await pane.unmount()
 })
 
-test('the pane lists open asks, collapses older threads and expands the latest', async ($, on) => {
+for (const surface of ['terminal', 'desktop'] as const) {
+test(`the ${surface} pane lists open asks, collapses older threads and expands the latest`, async ($, on) => {
   const started = await start($, on, { [FILE]: LEDGER })
   expect(started.processCalls.find(call => call.argv[0] === 'jq')?.argv).toEqual(['jq', '-c', TRANSCRIPT_FILTER, TRANSCRIPT])
-  const ui = await $.ui.mount(PANE)
+  const ui = await $.ui.mount({ ...PANE, surface })
 
   expect((await ui.find({ type: 'Text', text: /Ledger work/ }))?.text).toContain('Ledger work')
   const buttons = await texts(ui)
@@ -1136,6 +1217,8 @@ test('the pane lists open asks, collapses older threads and expands the latest',
   expect((await ui.find({ type: 'Text', text: 'Closed' }))).toBeUndefined()
   await ui.unmount()
 })
+
+}
 
 test('expand-all and collapse-all control every thread without changing Closed', async ($, on) => {
   const files = { [FILE]: [
@@ -1780,10 +1863,11 @@ test('clicking band chips pins tag highlights on the panel until a panel press c
   await pane.unmount()
 })
 
-test('the band button toggles the pane: open when hidden, hide when shown', async ($, on) => {
+for (const surface of ['terminal', 'desktop'] as const) {
+test(`the ${surface} band button toggles the pane: open when hidden, hide when shown`, async ($, on) => {
   engineBand(on)
   const started = await start($, on, { [FILE]: LEDGER })
-  const band = await $.ui.mount(BAND)
+  const band = await $.ui.mount({ ...BAND, surface })
   const label = async () => (await band.find({ type: 'Button', key: 'open' }))?.text
   expect(await label()).toBe('open')
   await band.press({ key: 'open' })
@@ -1794,6 +1878,8 @@ test('the band button toggles the pane: open when hidden, hide when shown', asyn
   expect(await label()).toBe('open')
   await band.unmount()
 })
+
+}
 
 test('open user items render first with a return marker and dropped items use the cross glyph', async ($, on) => {
   const rows: TranscriptRow[] = [

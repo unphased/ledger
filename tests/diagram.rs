@@ -70,6 +70,8 @@ impl Sandbox {
             .env("ARGS_FILE", self.root.join("renderer-args.txt"))
             .env("SOURCE_FILE", self.root.join("renderer-source.mmd"))
             .env("PNG_FILE", self.root.join("valid.png"))
+            .env("SVG_FILE", self.root.join("valid.svg"))
+            .env("RENDERER_LOG", self.root.join("renderer-log.txt"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -262,6 +264,154 @@ fn renderer_accepts_background_and_theme_overrides() {
     let args = args_from(&args_file);
     assert_renderer_arg(&args, "-b", "#aabbcc");
     assert_renderer_arg(&args, "-t", "forest");
+}
+
+fn result_json(output: &Output) -> serde_json::Value {
+    serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
+        panic!(
+            "invalid diagram result JSON: {error}; stdout was {:?}",
+            String::from_utf8_lossy(&output.stdout)
+        )
+    })
+}
+
+#[cfg(unix)]
+fn svg_renderer(sandbox: &Sandbox, svg: &str) -> PathBuf {
+    fs::write(sandbox.root.join("valid.svg"), svg).unwrap();
+    let (renderer, _, _) = recording_renderer(
+        sandbox,
+        "[ -n \"$output\" ] || exit 98\ncp \"$SVG_FILE\" \"$output\"",
+    );
+    renderer
+}
+
+#[cfg(unix)]
+#[test]
+fn svg_dimensions_accept_numeric_and_px_root_attributes() {
+    let sandbox = Sandbox::new();
+    let renderer = svg_renderer(
+        &sandbox,
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="640px" height="480"></svg>"#,
+    );
+    let output = sandbox.run(&["--format", "svg"], SOURCE, Some(&renderer));
+
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let result = result_json(&output);
+    assert_eq!(result["width"], 640);
+    assert_eq!(result["height"], 480);
+    assert!(result["path"].as_str().unwrap().ends_with(".svg"));
+}
+
+#[cfg(unix)]
+#[test]
+fn svg_dimensions_fall_back_to_viewbox_when_renderer_uses_percent_size() {
+    let sandbox = Sandbox::new();
+    let renderer = svg_renderer(
+        &sandbox,
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" viewBox="0 0 800 600"></svg>"#,
+    );
+    let output = sandbox.run(&["--format", "svg"], SOURCE, Some(&renderer));
+
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let result = result_json(&output);
+    assert_eq!(result["width"], 800);
+    assert_eq!(result["height"], 600);
+}
+
+#[cfg(unix)]
+#[test]
+fn default_png_and_svg_formats_use_isolated_cache_entries() {
+    let sandbox = Sandbox::new();
+    let (renderer, _, _) = recording_renderer(
+        &sandbox,
+        "printf '%s\\n' \"$output\" >> \"$RENDERER_LOG\"\ncase \"$output\" in *.svg) cp \"$SVG_FILE\" \"$output\" ;; *) cp \"$PNG_FILE\" \"$output\" ;; esac",
+    );
+    fs::write(sandbox.root.join("valid.png"), TINY_PNG).unwrap();
+    fs::write(
+        sandbox.root.join("valid.svg"),
+        r#"<svg width="320px" height="200px"></svg>"#,
+    )
+    .unwrap();
+
+    let default_png = sandbox.run(&[], SOURCE, Some(&renderer));
+    assert!(
+        default_png.status.success(),
+        "{}",
+        String::from_utf8_lossy(&default_png.stderr)
+    );
+    let png_path = result_json(&default_png)["path"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(png_path.ends_with(".png"));
+    assert_eq!(result_json(&default_png)["width"], 1);
+
+    let explicit_png = sandbox.run(&["--format", "png"], SOURCE, Some(&renderer));
+    assert!(
+        explicit_png.status.success(),
+        "{}",
+        String::from_utf8_lossy(&explicit_png.stderr)
+    );
+    assert_eq!(result_json(&explicit_png)["path"], png_path);
+
+    let svg = sandbox.run(&["--format", "svg"], SOURCE, Some(&renderer));
+    assert!(
+        svg.status.success(),
+        "{}",
+        String::from_utf8_lossy(&svg.stderr)
+    );
+    let svg_path = result_json(&svg)["path"].as_str().unwrap().to_owned();
+    assert!(svg_path.ends_with(".svg"));
+    assert_ne!(svg_path, png_path);
+    assert_eq!(result_json(&svg)["width"], 320);
+
+    let svg_cache_hit = sandbox.run(&["--format", "svg"], SOURCE, Some(&renderer));
+    assert!(
+        svg_cache_hit.status.success(),
+        "{}",
+        String::from_utf8_lossy(&svg_cache_hit.stderr)
+    );
+    assert_eq!(result_json(&svg_cache_hit)["path"], svg_path);
+    assert_eq!(
+        fs::read_to_string(sandbox.root.join("renderer-log.txt"))
+            .unwrap()
+            .lines()
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn invalid_diagram_format_is_rejected() {
+    let sandbox = Sandbox::new();
+    let output = sandbox.run(&["--format", "pdf"], SOURCE, None);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert!(!output.stderr.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn malformed_svg_from_renderer_is_rejected() {
+    let sandbox = Sandbox::new();
+    let renderer = svg_renderer(&sandbox, r#"<svg width="10" height="20"><g></svg>"#);
+    let output = sandbox.run(&["--format", "svg"], SOURCE, Some(&renderer));
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&output.stderr).to_lowercase();
+    assert!(
+        stderr.contains("svg") || stderr.contains("invalid"),
+        "stderr was: {stderr}"
+    );
 }
 
 #[cfg(unix)]
