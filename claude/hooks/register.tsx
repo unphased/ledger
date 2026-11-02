@@ -29,6 +29,8 @@ let autoTagEnabled = false
 let legacyReason: string | null = null
 let changeSummary = ''
 let expandedText: { n: number; text: string } | null = null
+/** A muted panel behind inline exchange text, matching the dark tag palette. */
+const INLINE_BACKGROUND = '#262637'
 let revealVersion = 0
 
 type ToolInput = Omit<Annotation, 'items' | 'asks' | 'updates'> & { items?: Item[]; action?: 'show' | 'exchange' | 'amend' | 'tags' | 'set_tags'; n?: number; tags?: TagInput[] }
@@ -1042,7 +1044,7 @@ export const register: Register = on => {
                   { key, start: 0, end: width, onPress },
                 ]),
                 ...(expandedN === exchange.n && expandedText?.n === exchange.n ? [
-                  <Box key={`exchange-inline:${exchange.n}`} flexDirection="column">
+                  <Box key={`exchange-inline:${exchange.n}`} flexDirection="column" backgroundColor={INLINE_BACKGROUND} paddingX={1}>
                     <Button key={`exchange-close:${exchange.n}`} label="close" onPress={async () => {
                       revealVersion++
                       expandedText = null
