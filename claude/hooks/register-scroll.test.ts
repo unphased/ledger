@@ -154,6 +154,20 @@ async function harness(surface: 'terminal' | 'desktop', bodyRows = 30) {
 const turn = (reason: string) => ({ answer: 'Ordinary answer', isAborted: false, reason, turnId: 't1', durationMs: 1 })
 
 for (const surface of ['terminal', 'desktop'] as const) {
+  test(`item links mark a landing, back centres the origin, and the next press clears it on ${surface}`, async () => {
+    const h = await harness(surface)
+    await h.press('x:1')
+    await h.press('turn-item:1:1:item-1')
+    expect(h.scrolls.at(-1)).toEqual({ to: { key: 'ask:item-1' }, in: 'ledger', block: 'center' })
+    expect(await h.hasKey('link-back', 'Button')).toBe(true)
+    await h.press('link-back')
+    expect(h.scrolls.at(-1)).toEqual({ to: { key: 'turn-item:1:1:item-1' }, in: 'ledger', block: 'center' })
+    expect(await h.hasKey('link-back')).toBe(false)
+    await h.press('turn-item:1:1:item-1')
+    await h.press('x:1')
+    expect(await h.hasKey('link-back')).toBe(false)
+  })
+
   test(`only opening the pane scrolls to end, never reloads or updates on ${surface}`, async () => {
     const h = await harness(surface)
     const other = { result: 'other pane' }

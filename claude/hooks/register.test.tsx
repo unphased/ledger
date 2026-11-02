@@ -2991,3 +2991,162 @@ test('turn completion shows the dim untracked-question hint only without a user 
   expect((await nextBand.findAll({ type: 'Text' })).some(item => item.text?.includes('untracked question?'))).toBe(false)
   await nextBand.unmount()
 })
+
+const linkedGraphSnapshot = () => {
+  const ledger = [...LEDGER.split('\n'), line({ n: 8, prompt_id: 'p8', final_id: 'f8', gist: 'Bridge', thread: 'Now' })].join('\n')
+  const rows: TranscriptRow[] = Array.from({ length: 8 }, (_, i) => [
+    { uuid: `p${i + 1}`, kind: 'prompt' as const, text: `Prompt ${i + 1}` },
+    { uuid: `f${i + 1}`, kind: 'assistant' as const, text: `Answer ${i + 1}` },
+  ]).flat()
+  const snapshot = binarySnapshot(ledger, rows)
+  const exchange = (n: number) => snapshot.exchanges.find(item => item.n === n)!
+  exchange(6).turns = [
+    { k: 1, trigger: 'you', startId: 'p6', finalId: 'f6', gist: 'First six' },
+    { k: 2, trigger: 'notification', startId: 'p6b', finalId: 'f6b', gist: 'Second six' },
+  ]
+  exchange(7).turns = [
+    { k: 1, trigger: 'you', startId: 'p7', finalId: 'f7', gist: 'First seven' },
+    { k: 2, trigger: 'notification', startId: 'p7b', finalId: 'f7b', gist: 'Second seven' },
+  ]
+  exchange(8).turns = [
+    { k: 1, trigger: 'you', startId: 'p8', finalId: 'f8', gist: 'First eight' },
+    { k: 2, trigger: 'notification', startId: 'p8b', finalId: 'f8b', gist: 'Second eight' },
+  ]
+  snapshot.items = [
+    { id: 'A', n: 6, changedN: 7, on: 'done', text: 'Alpha', history: [
+      { n: 6, k: 1, on: 'agent', text: 'Alpha' }, { n: 6, k: 2, on: 'user', text: 'Alpha updated' }, { n: 7, k: 2, on: 'done' },
+    ] },
+    { id: 'B', n: 7, changedN: 8, on: 'done', text: 'Beta', history: [
+      { n: 7, k: 2, on: 'agent', text: 'Beta' }, { n: 8, k: 1, on: 'done' },
+    ] },
+    { id: 'C', n: 8, changedN: 8, on: 'agent', text: 'Gamma', history: [{ n: 8, k: 1, on: 'agent', text: 'Gamma' }] },
+  ]
+  return snapshot
+}
+
+for (const surface of ['terminal', 'desktop'] as const) {
+test(`section rules and expanded frames account for borders on ${surface}`, async ($, on) => {
+    const snapshot = binarySnapshot(ITEM_LEDGER)
+    const started = await start($, on, {}, { binary: (command, argv) => command === 'show'
+      ? { stdout: JSON.stringify(snapshot) }
+      : command === 'exchange' ? { stdout: '| A | B |\n| --- | --- |\n| value | value |' }
+        : argv[1] === 'table' ? { stdout: '{"lines":[[{"text":"table"}]]}' } : null })
+    const pane = await $.ui.mount({ ...PANE, surface, props: { ...PANE.props, bodyColumns: 44 } })
+    const tree = await serializedTree(pane)
+    const nodes = visitTree(tree)
+    expect(nodes.find(node => node.props?.key === 'threads-header')).not.toBeUndefined()
+    expect(nodes.find(node => node.props?.key === 'archived-section-toggle')).not.toBeUndefined()
+    expect(nodes.find(node => node.props?.key === 'open-items-header')).not.toBeUndefined()
+    const rules = nodes.filter(node => node.type === 'Text' && /^── (Threads|Archived|Open items)/.test(node.text ?? ''))
+    expect(rules).toHaveLength(3)
+    for (const node of rules) {
+      expect(node.props?.weight).toBe('bold')
+      expect(node.text?.length).toBe(44)
+    }
+
+    await pane.press({ key: 'x:7' })
+    await pane.press({ key: 'turn:7:1:reply' })
+    await pane.findAll({ type: 'Text' })
+    const expanded = visitTree(await serializedTree(pane))
+    const block = expanded.find(node => node.props?.key === 'exchange-block:7')
+    expect(block?.props?.borderStyle).toBe('round')
+    expect(block?.props?.borderDimColor).toBe(true)
+    expect(block?.props?.borderColor).toBeUndefined()
+    if (surface === 'terminal') expect(started.processCalls.find(call => call.argv[1] === 'table')?.argv).toEqual(['agent-ledger', 'table', '--width', '38'])
+    const turns = expanded.filter(node => node.type === 'Button' && /^turn:7:1:/.test(String(node.props?.key)))
+    expect(turns.map(node => node.props?.label)).toEqual(['├ you', '└ reply'])
+
+    await pane.press({ key: 'archived-section-toggle' })
+    await pane.press({ key: 'closed:closed:text' })
+    const item = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'item-inline:closed')
+    expect(item?.props?.borderStyle).toBe('double')
+    expect(item?.props?.borderDimColor).toBe(true)
+    await pane.unmount()
+})
+
+test(`timeline jumps precede clipped text and single-event items skip timeline on ${surface}`, async ($, on) => {
+    const snapshot = linkedGraphSnapshot()
+    snapshot.items.push({ id: 'Solo', n: 8, changedN: 8, on: 'done', text: 'One event', history: [{ n: 8, k: 2, on: 'done', text: 'One event' }] })
+    await start($, on, {}, { binary: (command, argv) => ({ stdout: command === 'show' ? JSON.stringify(snapshot)
+      : argv.includes('--turn') ? '## reply\nEvent preview' : 'Exchange preview' }) })
+    const pane = await $.ui.mount({ ...PANE, surface, props: { ...PANE.props, bodyColumns: 32 } })
+    expect(await pane.find({ key: 'item-jump:A' })).toBeUndefined()
+    await pane.press({ key: 'archived-section-toggle' })
+    await pane.press({ key: 'closed:A:text' })
+    for (const event of ['item-jump:A:6', 'item-jump:A:6·2', 'item-jump:A:7·2']) {
+      const jump = await pane.find({ type: 'Button', key: event })
+      expect(jump?.props.plain).not.toBe(true)
+    }
+    const tree = visitTree(await serializedTree(pane))
+    const row = tree.find(node => node.props?.key === 'item-event:A:6:2:fields')
+    expect(row?.props?.paddingLeft).toBe(2)
+    expect(row?.children?.map(node => node.type)).toEqual(['Text', 'Button', 'Button'])
+    expect(row?.children?.[0]?.text).toBe('├ ')
+    expect(row?.children?.[1]?.props?.key).toBe('item-jump:A:6·2')
+    expect(tree.find(node => node.props?.key === 'item-event:A:7:2:fields')?.children?.[0]?.text).toBe('└ ')
+    await pane.press({ key: 'closed:Solo:text' })
+    expect(await pane.find({ key: 'item-jump:Solo' })).not.toBeUndefined()
+    expect((await pane.findAll({ type: 'Button' })).some(button => String(button.key).startsWith('item-event:Solo:'))).toBe(false)
+    const header = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'item-header:Solo')!
+    const headerKeys = visitTree(header).filter(node => node.type === 'Button').map(node => node.props?.key)
+    expect(headerKeys.indexOf('item-jump:Solo') < headerKeys.indexOf('closed:Solo:text')).toBe(true)
+    expect((await pane.findAll({ type: 'Markdown' })).some(node => String(node.props.text).includes('Event preview'))).toBe(true)
+    await pane.press({ key: 'closed:Solo:text' })
+    expect(await pane.find({ key: 'item-jump:Solo' })).toBeUndefined()
+    await pane.unmount()
+})
+
+test(`graph hover uses own sources and nested-only followers on ${surface}`, async ($, on) => {
+    const snapshot = linkedGraphSnapshot()
+    await start($, on, {}, { binary: () => ({ stdout: JSON.stringify(snapshot) }) })
+    const pane = await $.ui.mount({ ...PANE, surface })
+    await pane.press({ key: 'archived-section-toggle' })
+    await pane.press({ key: 'closed:A:text' })
+    await pane.press({ key: 'x:6' })
+    await pane.press({ key: 'x:7' })
+    const nodes = visitTree(await serializedTree(pane))
+    const byKey = (key: string) => nodes.find(node => node.props?.key === key)
+    expect(byKey('x:6')?.hover?.scope).toBe('x:6')
+    expect(byKey('turn-text:6:1:reply')?.children?.[0]?.hover?.scope).toBe('t:6:1')
+    expect(byKey('closed:A:text')?.hover?.scope).toBe('item:A')
+    expect(byKey('exchange-block:6')?.hover?.scope).toBeUndefined()
+    const itemBlock = byKey('item-inline:A')!
+    const followers = visitTree(itemBlock).filter(node => node.hover?.inverse === true)
+    expect(followers.every(node => node.type === 'Text')).toBe(true)
+    expect(followers.some(node => node.hover?.scope === 'x:6')).toBe(surface === 'terminal')
+    expect(followers.some(node => node.hover?.scope === 't:6:1')).toBe(surface === 'terminal')
+    const checkNested = (node: RenderNode, inText = false) => {
+      if (node.hover?.inverse || node.hover?.underline) expect(inText).toBe(true)
+      for (const child of node.children ?? []) checkNested(child, node.type === 'Text')
+    }
+    if (surface === 'terminal') checkNested(await serializedTree(pane))
+    if (surface === 'terminal') {
+      const exchange = byKey('x:6')!
+      expect(visitTree(exchange).some(node => node.type === 'Text' && node.hover?.scope === 'item:A' && node.hover.inverse)).toBe(false)
+      expect(visitTree(byKey('turn-row:6:1:reply')!).some(node => node.type === 'Text' && node.hover?.scope === 'item:A' && node.hover.inverse)).toBe(true)
+      expect(visitTree(itemBlock).some(node => node.hover?.scope === 'item:B' && node.hover?.underline === true && !node.hover?.inverse)).toBe(true)
+      expect(visitTree(itemBlock).some(node => node.hover?.scope === 'item:C')).toBe(false)
+    } else {
+      expect(visitTree(byKey('x:6')!).some(node => node.hover?.scope === 'item:A' && node.hover.inverse)).toBe(false)
+      expect(visitTree(itemBlock).some(node => node.hover?.scope === 'item:B')).toBe(false)
+    }
+    for (const node of nodes.filter(node => node.hover?.scope?.startsWith('row:') &&
+      (String(node.props?.key).startsWith('x:') || String(node.props?.key).startsWith('turn:') || String(node.props?.key).startsWith('item:'))))
+      expect(node).toBeUndefined()
+    await pane.unmount()
+})
+
+test(`turn-item landing is marked until the next pane press on ${surface}`, async ($, on) => {
+  const snapshot = linkedGraphSnapshot()
+  await start($, on, {}, { binary: () => ({ stdout: JSON.stringify(snapshot) }) })
+  const pane = await $.ui.mount({ ...PANE, surface })
+  await pane.press({ key: 'x:6' })
+  await pane.press({ key: 'turn-item:6:1:A' })
+  const tree = visitTree(await serializedTree(pane))
+  expect(tree.some(node => node.type === 'Text' && node.text?.includes('➜') && node.props?.bold)).toBe(true)
+  expect(await pane.find({ type: 'Button', key: 'link-back' })).not.toBeUndefined()
+  await pane.press({ key: 'thread:1' })
+  expect(visitTree(await serializedTree(pane)).some(node => node.type === 'Text' && node.text?.includes('➜'))).toBe(false)
+  await pane.unmount()
+})
+}
