@@ -70,13 +70,16 @@ there's no diffing.
   `id`. Kinds are `malformed-trailer` (own-line, outside fences, invalid JSON),
   `invalid-on` (`on` present but not agent/working/user/done/dropped), `missing-on` (v2
   entry missing both `on` and `text`), `new-id-without-text` (new item state
-  without text), `closed-unknown-id` (an id's first event is `done` or `dropped`;
-  not also reported as `new-id-without-text` for that event), and `answer-without-trailer` (a `you` turn has assistant text,
+  without text), `closed-unknown-id` (an id's first event is `done` or `dropped`
+  with text, and a currently open id is within edit distance 3), and
+  `answer-without-trailer` (a `you` turn has assistant text,
   a later prompt boundary of any kind is present, its turn has no valid trailer,
   and no matching log-file annotation exists). Unanswered and still-in-progress
   turns do not get this anomaly. `closed-unknown-id` details read
-  `"<id>" was closed but never opened.`, followed by `Did you mean <nearest>?`
-  when an existing open or archived id has edit distance at most 3 (nearest wins).
+  `"<id>" was closed but never opened. Did you mean <nearest>?`, suggesting the
+  nearest existing id that is open (`agent`/`working`/`user`) at that event.
+  Without a near open match, a one-shot closure with text is normal, not an
+  anomaly. A new id without text gets only `new-id-without-text` instead.
   Anomalies explain ignored or missing input
   without changing replay results. Delta receipts keep their existing item-diff
   lines and mark anomaly lines with `!`. Diagnostics follow effective

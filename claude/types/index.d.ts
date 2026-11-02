@@ -1,4 +1,4 @@
-export type ItemState = 'agent' | 'user' | 'done' | 'dropped'
+export type ItemState = 'agent' | 'working' | 'user' | 'done' | 'dropped'
 export type Item = { id: string; on: ItemState; text?: string }
 /** Internal normalized event also represents legacy text-only v1 updates. */
 export type ItemEvent = { id: string; on?: ItemState; text?: string }
@@ -64,7 +64,7 @@ export type Thread = { label: string; exchanges: Exchange[] }
 export type OpenAsk = {
   id: string
   text: string
-  on: 'agent' | 'user'
+  on: 'agent' | 'working' | 'user'
   /** The exchange that raised it. */
   n: number
   promptId: string

@@ -881,25 +881,27 @@ impl Ledger {
         let mut seen = HashSet::new();
         for e in &mut result.exchanges {
             for event in &e.annotation.items {
-                let closed_unknown = seen.insert(event.id.clone())
+                let first_closed = seen.insert(event.id.clone())
                     && event.on.as_deref().is_some_and(|on| !is_open(on));
-                if closed_unknown {
+                if first_closed && event.text.is_some() {
                     let nearest = result
                         .items
                         .iter()
+                        .filter(|item| is_open(&item.on))
                         .map(|item| (&item.id, edit_distance(&event.id, &item.id)))
                         .filter(|(_, distance)| *distance <= 3)
                         .min_by_key(|(_, distance)| *distance);
-                    let mut detail = format!("{:?} was closed but never opened.", event.id);
                     if let Some((id, _)) = nearest {
-                        detail.push_str(&format!(" Did you mean {id}?"));
+                        e.anomalies.push(Anomaly {
+                            n: e.n,
+                            kind: "closed-unknown-id".into(),
+                            id: Some(event.id.clone()),
+                            detail: format!(
+                                "{:?} was closed but never opened. Did you mean {id}?",
+                                event.id
+                            ),
+                        });
                     }
-                    e.anomalies.push(Anomaly {
-                        n: e.n,
-                        kind: "closed-unknown-id".into(),
-                        id: Some(event.id.clone()),
-                        detail,
-                    });
                 }
                 let index = if let Some(&index) = indices.get(&event.id) {
                     index
@@ -908,9 +910,6 @@ impl Ledger {
                         continue;
                     };
                     let Some(text) = &event.text else {
-                        if closed_unknown {
-                            continue;
-                        }
                         e.anomalies.push(Anomaly {
                             n: e.n,
                             kind: "new-id-without-text".into(),
