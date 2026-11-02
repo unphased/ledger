@@ -3,14 +3,16 @@ use std::{
     env,
     ffi::OsString,
     fs,
-    io::{self, Write},
+    io::{self, Read, Write},
     path::PathBuf,
 };
 
+mod cache;
 mod diagram;
+mod receipt;
 mod table;
 
-const USAGE: &str = "usage: agent-ledger show <transcript> [--json] [--log PATH]\n       agent-ledger exchange <transcript> <n> [--log PATH]\n       agent-ledger brief <transcript> [--log PATH]\n       agent-ledger table --width N < table.md\n       agent-ledger diagram [--background CSS] [--theme THEME]";
+const USAGE: &str = "usage: agent-ledger show <transcript> [--json] [--log PATH]\n       agent-ledger exchange <transcript> <n> [--log PATH]\n       agent-ledger brief <transcript> [--log PATH]\n       agent-ledger delta <transcript> [--log PATH] [--state PATH] [--dry-run]\n       agent-ledger hook claude-prompt\n       agent-ledger table --width N < table.md\n       agent-ledger diagram [--background CSS] [--theme THEME]";
 
 fn run() -> Result<(), String> {
     let mut args = env::args_os().skip(1);
@@ -19,16 +21,20 @@ fn run() -> Result<(), String> {
         println!("{USAGE}");
         return Ok(());
     }
-    if command != "show" && command != "exchange" && command != "brief" {
+    if command != "show" && command != "exchange" && command != "brief" && command != "delta" {
         return Err(USAGE.into());
     }
     let mut positional: Vec<OsString> = vec![];
-    let (mut json, mut log) = (false, None);
+    let (mut json, mut log, mut state, mut dry_run) = (false, None, None, false);
     while let Some(arg) = args.next() {
         if arg == "--json" && command == "show" {
             json = true;
         } else if arg == "--log" {
             log = Some(PathBuf::from(args.next().ok_or("--log requires a path")?));
+        } else if arg == "--state" && command == "delta" {
+            state = Some(PathBuf::from(args.next().ok_or("--state requires a path")?));
+        } else if arg == "--dry-run" && command == "delta" {
+            dry_run = true;
         } else if arg.to_string_lossy().starts_with('-') {
             return Err(format!(
                 "unknown option: {}\n{USAGE}",
@@ -47,16 +53,26 @@ fn run() -> Result<(), String> {
         .file_stem()
         .ok_or("transcript has no file stem")?
         .to_string_lossy();
-    let log_path = log.unwrap_or_else(|| default_log_path(&session_id));
-    let source =
-        fs::read_to_string(&transcript).map_err(|e| format!("{}: {e}", transcript.display()))?;
-    let log = match fs::read_to_string(&log_path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
-        Err(e) => return Err(format!("{}: {e}", log_path.display())),
+    let state = if command == "delta" {
+        Some(match state {
+            Some(path) => path,
+            None => cache::dir()?.join(format!("{session_id}.delivered.json")),
+        })
+    } else {
+        None
     };
-    let ledger = Ledger::replay(&source, &log);
+    let _lock = match state.as_ref().filter(|_| !dry_run) {
+        Some(path) => Some(receipt::lock(path)?),
+        None => None,
+    };
+    let ledger = load(
+        &transcript,
+        log.unwrap_or_else(|| default_log_path(&session_id)),
+    )?;
     let path = transcript.to_string_lossy();
+    if let Some(state) = state {
+        return receipt::deliver(&ledger, &path, &state, dry_run, receipt::write_stdout);
+    }
     let output = if command == "show" {
         if json {
             serde_json::to_string(&ledger.snapshot(&session_id, &path))
@@ -82,7 +98,51 @@ fn run() -> Result<(), String> {
     }
 }
 
+fn load(transcript: &PathBuf, log_path: PathBuf) -> Result<Ledger, String> {
+    let source =
+        fs::read_to_string(transcript).map_err(|e| format!("{}: {e}", transcript.display()))?;
+    let log = match fs::read_to_string(&log_path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(format!("{}: {e}", log_path.display())),
+    };
+    Ok(Ledger::replay(&source, &log))
+}
+
+fn hook() -> Result<(), String> {
+    if env::args_os().skip(2).collect::<Vec<_>>() != [OsString::from("claude-prompt")] {
+        return Err("expected hook claude-prompt".into());
+    }
+    let mut input = String::new();
+    io::stdin()
+        .read_to_string(&mut input)
+        .map_err(|e| e.to_string())?;
+    let transcript = receipt::transcript_path(&input)?;
+    let sid = transcript
+        .file_stem()
+        .ok_or("transcript has no file stem")?
+        .to_string_lossy();
+    let state = cache::dir()?.join(format!("{sid}.delivered.json"));
+    let _lock = receipt::lock(&state)?;
+    let ledger = load(&transcript, default_log_path(&sid))?;
+    receipt::deliver(
+        &ledger,
+        &transcript.to_string_lossy(),
+        &state,
+        false,
+        receipt::hook_output,
+    )
+}
+
 fn main() {
+    if env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("hook")) {
+        if let Err(error) = hook() {
+            if env::var_os("AGENT_LEDGER_DEBUG").is_some() {
+                eprintln!("agent-ledger: {}", error.replace(['\r', '\n'], " "));
+            }
+        }
+        return;
+    }
     if env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("table")) {
         std::process::exit(table::run());
     }

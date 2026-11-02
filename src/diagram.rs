@@ -124,31 +124,9 @@ fn option_value(value: Option<OsString>, option: &str) -> Result<String, (i32, S
 }
 
 fn cache_dir() -> Result<PathBuf, (i32, String)> {
-    #[cfg(target_os = "windows")]
-    let fallback = env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .ok_or_else(|| (1, "LOCALAPPDATA is not set".into()));
-
-    #[cfg(not(target_os = "windows"))]
-    let fallback = env::var_os("HOME")
-        .map(PathBuf::from)
-        .map(|home| home.join(".cache"))
-        .ok_or_else(|| (1, "HOME is not set".into()));
-
-    let path = match env::var_os("XDG_CACHE_HOME").filter(|path| !path.is_empty()) {
-        Some(path) => PathBuf::from(path),
-        None => fallback?,
-    }
-    .join("agent-ledger")
-    .join("diagrams");
-
-    if path.is_absolute() {
-        Ok(path)
-    } else {
-        env::current_dir()
-            .map(|cwd| cwd.join(path))
-            .map_err(|error| (1, format!("could not determine current directory: {error}")))
-    }
+    crate::cache::dir()
+        .map(|root| root.join("diagrams"))
+        .map_err(|error| (1, error))
 }
 
 fn fnv1a64(theme: &str, background: &str, source: &str) -> u64 {

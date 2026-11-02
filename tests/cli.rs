@@ -205,7 +205,8 @@ impl Session {
     }
     fn hook(&self, input: &str, debug: bool) -> Output {
         use std::{io::Write, process::Stdio};
-        let mut child = Command::new(env!("CARGO_BIN_EXE_agent-ledger"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_agent-ledger"));
+        command
             .args(["hook", "claude-prompt"])
             .env("HOME", &self.dir)
             .env("XDG_CACHE_HOME", self.dir.join("cache"))
@@ -214,11 +215,11 @@ impl Session {
             .env_remove("AGENT_LEDGER_DEBUG")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        // Debug is tested separately, so all normal calls exercise the quiet path.
-        assert!(!debug);
+            .stderr(Stdio::piped());
+        if debug {
+            command.env("AGENT_LEDGER_DEBUG", "1");
+        }
+        let mut child = command.spawn().unwrap();
         child
             .stdin
             .take()
@@ -245,9 +246,12 @@ fn delta_sequence_baseline_changes_anomalies_and_compaction() {
     assert!(out.contains("+ task [agent] Do the work\n"));
     assert!(out.contains("+ wait [user] Decide\n"));
     assert!(out.contains("Open 2 (↩1). Drill down: ledger show | brief | exchange <n>"));
-    s.event(5, json!({"items":[{"id":"task","on":"done"},{"id":"wait","on":"agent"},{"id":"oops","on":"bogus"}]}));
+    s.event(5, json!({"items":[{"id":"task","on":"done"},{"id":"wait","on":"agent","text":"Updated work"},{"id":"oops","on":"bogus"}]}));
     let out = stdout(s.run("delta", &args));
-    assert!(out.contains("✓ task   → wait [agent]"), "{out}");
+    assert!(
+        out.contains("✓ task   → wait [agent] Updated work"),
+        "{out}"
+    );
     assert!(out.contains("! #5:"), "{out}");
     assert_eq!(stdout(s.run("delta", &args)), "");
     s.event(6, json!({"items":[{"id":"wait","on":"agent","text":"Clarified work"},{"id":"task","on":"dropped"}]}));
@@ -257,6 +261,12 @@ fn delta_sequence_baseline_changes_anomalies_and_compaction() {
     s.append(vec![json!({"type":"system","subtype":"compact_boundary","uuid":"new-c","compactMetadata":{"trigger":"auto","preTokens":1000,"postTokens":100}})]);
     assert_eq!(stdout(s.run("delta", &args)), stdout(s.run("brief", &[])));
     assert_eq!(stdout(s.run("delta", &args)), "");
+    s.event(7, json!({"items":[{"id":"no-text","on":"agent"}]}));
+    s.append(vec![json!({"type":"system","subtype":"compact_boundary","uuid":"another-c","compactMetadata":{"trigger":"auto","preTokens":1000,"postTokens":100}})]);
+    let out = stdout(s.run("delta", &args));
+    assert!(out.starts_with(&stdout(s.run("brief", &[]))));
+    assert!(out.contains("! #7:"));
+    assert!(!out.contains("! #5:"));
 }
 
 #[test]
@@ -266,6 +276,7 @@ fn delta_dry_run_never_writes_and_corrupt_state_is_a_fresh_baseline() {
     let path = state.to_str().unwrap();
     assert_eq!(stdout(s.run("delta", &["--state", path, "--dry-run"])), "");
     assert!(!state.exists());
+    assert!(!s.dir.join("delivered.json.lock").exists());
     assert_eq!(stdout(s.run("delta", &["--state", path])), "");
     let before = fs::read(&state).unwrap();
     s.event(
@@ -291,6 +302,14 @@ fn hook_delivers_valid_json_only_on_change_and_fails_open() {
     assert_eq!(stdout(s.hook(&input, false)), "");
     let state = s.dir.join("cache/agent-ledger/session.delivered.json");
     assert!(state.exists());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(&state).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
     s.event(
         4,
         json!({"items":[{"id":"hooked","on":"agent","text":"Track this"}]}),
@@ -307,9 +326,27 @@ fn hook_delivers_valid_json_only_on_change_and_fails_open() {
             .contains("+ hooked [agent] Track this")
     );
     assert_eq!(stdout(s.hook(&input, false)), "");
+    let debug = s.hook("garbage", true);
+    assert!(debug.status.success());
+    assert!(debug.stdout.is_empty());
+    assert_eq!(String::from_utf8(debug.stderr).unwrap().lines().count(), 1);
     for bad in ["garbage", "{}", "{\"transcript_path\":\"/nonexistent\"}"] {
         let out = s.hook(bad, false);
         assert!(out.stderr.is_empty());
         assert_eq!(stdout(out), "");
     }
+    let lock = fs::OpenOptions::new()
+        .write(true)
+        .open(state.with_file_name("session.delivered.json.lock"))
+        .unwrap();
+    lock.try_lock().unwrap();
+    s.event(
+        5,
+        json!({"items":[{"id":"busy","on":"agent","text":"Wait for lock"}]}),
+    );
+    let out = s.hook(&input, false);
+    assert!(out.stderr.is_empty());
+    assert_eq!(stdout(out), "");
+    drop(lock);
+    assert!(stdout(s.hook(&input, false)).contains("+ busy"));
 }

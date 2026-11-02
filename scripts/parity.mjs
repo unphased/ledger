@@ -59,6 +59,7 @@ function main(transcripts) {
       maxBuffer,
     })
     const rustSnapshot = JSON.parse(rustOutput)
+    delete rustSnapshot.anomalies
     const difference = firstDifference(tsSnapshot, rustSnapshot)
     if (difference) {
       console.error(`${transcriptPath}: ${difference.path}`)

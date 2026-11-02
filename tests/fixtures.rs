@@ -19,7 +19,8 @@ fn snapshots_match_typescript() {
         );
         let expected: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(case.join("expected.json")).unwrap()).unwrap();
-        let actual = agent_ledger::snapshot(&transcript, &log, "transcript", &path);
+        let mut actual = agent_ledger::snapshot(&transcript, &log, "transcript", &path);
+        actual.as_object_mut().unwrap().remove("anomalies");
         if actual != expected {
             failed.push(path);
         }

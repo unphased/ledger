@@ -33,6 +33,38 @@ above and the transcript's file stem. `exchange` returns full, unclipped text.
 `brief` always prints restored context: title/thread, all open items (user first),
 and the last 10 exchanges. It is for compaction/resume, not per-turn injection.
 
+### Change receipts (Claude Code)
+
+Add this to Claude Code's `settings.json` (keep `agent-ledger` on PATH):
+
+```json
+{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"agent-ledger hook claude-prompt"}]}]}}
+```
+
+At the next prompt, the agent receives a terse receipt only when items or trailer
+problems changed; after a new compaction it receives the full brief instead.
+The first call silently establishes a baseline. This plain settings command hook
+works independently of mod context hooks and never blocks a prompt on errors.
+There are no timers. Set `AGENT_LEDGER_DEBUG` to log errors to stderr.
+
+For manual inspection:
+
+```sh
+agent-ledger delta path/to/session.jsonl --state path/to/delivered.json --dry-run
+```
+
+Without `--state`, delivered state is cached at
+`<cache>/agent-ledger/<sid>.delivered.json` (same cache root as diagrams below).
+A missing or corrupt file establishes a fresh silent baseline. `--dry-run` never
+writes state; `--log PATH` overrides the session log as with other transcript
+commands. State is written atomically only after stdout is flushed; concurrent
+writers take a nonblocking session lock (a busy hook quietly skips this prompt).
+Ordinary errors produce no hook stdout. If output succeeds but the final rename
+fails, delivery is at-least-once: the receipt can repeat on the next prompt.
+Filesystem acknowledgment and stdout cannot be one atomic transaction.
+Receipts describe recorded state, not instructions; fix mismatches in the next
+trailer. `show --json` includes rejected-event `anomalies` when present.
+
 ## First version
 
 `make install` installs `agent-ledger` into Cargo's bin directory; keep that
@@ -46,7 +78,7 @@ tool also accepts `action: "exchange", n: 1`. Mermaid fences render inline when
 `mmdc` is available; set `AGENT_LEDGER_MMDC` to override its path. Rendered
 images cache in `<cache>/agent-ledger/diagrams/`, where `<cache>` is
 `$XDG_CACHE_HOME`, otherwise `~/.cache` (`%LOCALAPPDATA%` on Windows).
-After compaction, `brief` restores ledger context automatically. The band quietly
+With the settings hook installed, `brief` restores ledger context after compaction. The band quietly
 counts items completed or dropped this turn.
 GFM tables in inline exchanges are laid out to the pane width.
 

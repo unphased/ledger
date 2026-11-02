@@ -22,6 +22,13 @@ fn malformed_trailer_only_outside_fences_and_on_own_line() {
     assert!(a[0].get("id").is_none());
     assert!(!a[0]["detail"].as_str().unwrap().is_empty());
     assert_eq!(s["exchanges"][0]["pending"], true);
+    // The legacy clipped-text fallback must not report a fenced example whose
+    // opening fence was clipped away. Replay itself remains unchanged.
+    let long = format!(
+        "```json\n{}\n<!-- ledger {{bad}} -->\n```",
+        "x".repeat(2000)
+    );
+    assert!(snapshot(&long, "").get("anomalies").is_none());
 }
 
 #[test]

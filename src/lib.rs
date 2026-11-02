@@ -17,6 +17,23 @@ struct Annotation {
     thread: Option<String>,
     title: Option<String>,
     items: Vec<Event>,
+    diagnostics: Vec<Diagnostic>,
+}
+
+#[derive(Clone, Debug)]
+struct Diagnostic {
+    kind: String,
+    id: Option<String>,
+    detail: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+struct Anomaly {
+    n: usize,
+    kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
+    detail: String,
 }
 
 #[derive(Debug)]
@@ -50,6 +67,7 @@ struct Exchange {
     final_text: String,
     thread: String,
     annotation: Annotation,
+    anomalies: Vec<Anomaly>,
     pending: bool,
 }
 
@@ -116,9 +134,33 @@ fn annotation(value: &Value) -> Annotation {
         thread: string(value, "thread"),
         title: string(value, "title"),
         items: vec![],
+        diagnostics: vec![],
     };
     for entry in array(value, "items") {
-        if let (Some(id), Some(on)) = (string(entry, "id"), string(entry, "on"))
+        let id = string(entry, "id");
+        let on_present = entry.get("on").is_some();
+        let on = string(entry, "on");
+        let label = id
+            .as_deref()
+            .map(|id| format!("Item {id:?}"))
+            .unwrap_or_else(|| "Item with no string id".into());
+        if !on_present && entry.get("text").is_none() {
+            result.diagnostics.push(Diagnostic {
+                kind: "missing-on".into(),
+                id: id.clone(),
+                detail: format!("{label} has neither an on state nor text."),
+            });
+        } else if on_present && on.as_deref().is_none_or(|on| !state(on)) {
+            let value = entry.get("on").map(Value::to_string).unwrap_or_default();
+            result.diagnostics.push(Diagnostic {
+                kind: "invalid-on".into(),
+                id: id.clone(),
+                detail: format!(
+                    "{label} has invalid on value {value}; expected agent, user, done, or dropped."
+                ),
+            });
+        }
+        if let (Some(id), Some(on)) = (id, on)
             && state(&on)
         {
             result.items.push(Event {
@@ -301,8 +343,9 @@ fn rows(transcript: &str) -> Vec<Row> {
     result
 }
 
-fn trailer(rows: &[Row]) -> Option<Annotation> {
+fn trailer(rows: &[Row]) -> (Option<Annotation>, Vec<Diagnostic>) {
     let mut merged = Annotation::default();
+    let mut diagnostics = vec![];
     let mut found = false;
     for row in rows {
         let Row::Assistant { text, ledger, .. } = row else {
@@ -324,8 +367,20 @@ fn trailer(rows: &[Row]) -> Option<Annotation> {
             else {
                 continue;
             };
-            let Ok(value) = serde_json::from_str::<Value>(body) else {
-                continue;
+            let value = match serde_json::from_str::<Value>(body) {
+                Ok(value) => value,
+                Err(error) => {
+                    // Only full-text candidates establish that this was outside
+                    // fences; the legacy clipped fallback can lose an opening fence.
+                    if ledger.is_some() {
+                        diagnostics.push(Diagnostic {
+                            kind: "malformed-trailer".into(),
+                            id: None,
+                            detail: format!("Ledger trailer JSON could not be parsed: {error}"),
+                        });
+                    }
+                    continue;
+                }
             };
             if !value.is_object() {
                 continue;
@@ -342,9 +397,10 @@ fn trailer(rows: &[Row]) -> Option<Annotation> {
                 merged.title = a.title;
             }
             merged.items.extend(a.items);
+            merged.diagnostics.extend(a.diagnostics);
         }
     }
-    found.then_some(merged)
+    (found.then_some(merged), diagnostics)
 }
 
 /// Remove ledger comments for visible text, including inline/fenced examples,
@@ -427,7 +483,7 @@ impl Ledger {
                         .map(|offset| i + 1 + offset)
                         .unwrap_or(rows.len());
                     let exchange_rows = &rows[i + 1..end];
-                    let trailer = trailer(exchange_rows);
+                    let (trailer, mut diagnostics) = trailer(exchange_rows);
                     let file = by_prompt.get(id);
                     let pending = file.is_none() && trailer.is_none();
                     let a = match file {
@@ -446,16 +502,28 @@ impl Ledger {
                                     a.title = t.title;
                                 }
                                 a.items.extend(t.items);
+                                a.diagnostics.extend(t.diagnostics);
                             }
                             a
                         }
                         None => trailer.unwrap_or_default(),
                     };
+                    diagnostics.extend(a.diagnostics.iter().cloned());
+                    let n = result.exchanges.len() + 1;
+                    let anomalies = diagnostics
+                        .into_iter()
+                        .map(|diagnostic| Anomaly {
+                            n,
+                            kind: diagnostic.kind,
+                            id: diagnostic.id,
+                            detail: diagnostic.detail,
+                        })
+                        .collect();
                     if let Some(thread) = &a.thread {
                         carried_thread = thread.clone();
                     }
                     let mut e = Exchange {
-                        n: result.exchanges.len() + 1,
+                        n,
                         prompt_id: id.clone(),
                         final_id: None,
                         label: text
@@ -469,6 +537,7 @@ impl Ledger {
                         final_text: String::new(),
                         thread: carried_thread.clone(),
                         annotation: a,
+                        anomalies,
                         pending,
                     };
                     for candidate in exchange_rows {
@@ -518,12 +587,21 @@ impl Ledger {
             }
         }
         let mut indices = HashMap::new();
-        for e in &result.exchanges {
+        for e in &mut result.exchanges {
             for event in &e.annotation.items {
                 let index = if let Some(&index) = indices.get(&event.id) {
                     index
                 } else {
-                    let (Some(on), Some(text)) = (&event.on, &event.text) else {
+                    let Some(on) = &event.on else {
+                        continue;
+                    };
+                    let Some(text) = &event.text else {
+                        e.anomalies.push(Anomaly {
+                            n: e.n,
+                            kind: "new-id-without-text".into(),
+                            id: Some(event.id.clone()),
+                            detail: format!("New item {:?} has an on state but no text.", event.id),
+                        });
                         continue;
                     };
                     let index = result.items.len();
@@ -592,7 +670,12 @@ impl Ledger {
             if let Some(last) = stripped.split('\n').map(trim).rfind(|s| !s.is_empty()) { value["finalLast"] = json!(last); }
             value
         }).collect();
-        json!({"v":1,"session":session,"exchanges":exchanges,"items":self.items,"compactions":self.compactions,"titles":self.titles})
+        let mut snapshot = json!({"v":1,"session":session,"exchanges":exchanges,"items":self.items,"compactions":self.compactions,"titles":self.titles});
+        let anomalies: Vec<_> = self.exchanges.iter().flat_map(|e| &e.anomalies).collect();
+        if !anomalies.is_empty() {
+            snapshot["anomalies"] = json!(anomalies);
+        }
+        snapshot
     }
 
     pub fn show(&self) -> String {

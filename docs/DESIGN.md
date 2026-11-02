@@ -34,14 +34,15 @@ flowchart LR
   | Level | What the harness needs |
   | --- | --- |
   | Capture only | the instruction in `AGENTS.md` / `CLAUDE.md` (`agent-ledger init`) |
-  | Brief | nothing extra: the instruction says to pull `agent-ledger brief` after a compaction |
+  | Receipts + brief | a settings `UserPromptSubmit` command hook; manual `agent-ledger brief` works everywhere |
   | Frontend | a mod or extension that spawns `agent-ledger watch` |
 
-## The loop: write by trailer, read on demand
+## The loop: write by trailer, receipts on change
 
-The agent writes items through trailers. Its context already holds its own
-recent trailers, so between compactions nothing needs injecting. State is lost
-only at a compaction, so that is when the ledger is handed back.
+The agent writes items through trailers. On the next user prompt, a plain
+Claude Code settings `UserPromptSubmit` command hook reports how those trailers
+were recorded: new items, state/text changes, and rejected events. No change
+means no injection. The first call silently establishes a baseline.
 
 ```mermaid
 sequenceDiagram
@@ -49,22 +50,26 @@ sequenceDiagram
   participant A as agent
   participant L as agent-ledger
   A->>H: reply + trailer (every turn)
+  H->>L: next user prompt: hook claude-prompt
+  L-->>A: receipt only on change (trailer problems included)
   Note over H: compaction
-  A->>L: ledger brief (taught by the instruction)
-  L-->>A: title · thread · all open items · last 10 gists
-  A->>L: skill: show / exchange n, when needed
+  H->>L: next user prompt: same settings hook
+  L-->>A: full brief + new trailer problems
+  A->>L: manual brief / show / exchange n, when needed
 ```
 
-- **The brief** is pulled once: the instruction says "after a compaction, call
-  `ledger` `brief`". Pulling works everywhere. Pushing it in at session start
-  does not: Team/Enterprise orgs ship `cc-plugin-sec-default`, which skips
-  user mods' `classic.*`, `prompt.compose` and `prompt.context` hooks. The
-  setup with no extension uses `agent-ledger brief` through the skill.
-- **The skill** handles the rest: `show`, `exchange <n>` (text from before a
+The same prompt hook delivers both terse receipts and the full brief after a
+new compaction; **no timers, schedules, or background injection**. Its delivered
+state lives in `<cache>/agent-ledger/<sid>.delivered.json`. Errors fail open:
+the prompt proceeds without context (set `AGENT_LEDGER_DEBUG` for diagnostics).
+
+- **The brief** arrives automatically after compaction through the settings
+  hook. `agent-ledger brief` and the `ledger` tool's `brief` action stay available
+  for manual pulls. Settings command hooks work even where org policy blocks
+  mod `classic.*`, `prompt.compose`, and `prompt.context` hooks.
+- **The skill** handles drill-down: `show`, `exchange <n>` (text from before a
   compaction) and auditing.
-- **Board decisions** (later) are handed to the agent as a one-off delta on the
-  next prompt, and only when the user changed something outside a trailer.
-  Never on a schedule.
+- **Board decisions** (later) use the same next-prompt receipt channel.
 
 ## Skill
 
@@ -88,6 +93,8 @@ header.
 | `show <s> [--json]` | open items and recent exchanges; `--json` gives the snapshot ([JSON.md](JSON.md)) |
 | `exchange <s> <n>` | the full prompt and final reply of exchange n, before compactions too |
 | `brief <s> [--log PATH]` | the state handed over after a compaction: title, thread, all open items, last 10 gists |
+| `delta <s> [--log PATH] [--state PATH] [--dry-run]` | silent baseline, then receipts on item/anomaly changes; full brief after compaction |
+| `hook claude-prompt` | fail-open settings hook: stdin hook JSON, stdout additionalContext only on change |
 | `amend <s> …` | append item or exchange corrections to the log |
 | `watch <s>` | NDJSON: one full snapshot per change |
 | `init [--agents-md \| --claude-md]` | write the instruction for setups with no extension |
@@ -176,7 +183,7 @@ brief. Everything else above is the target, not yet built.
 | `show [--json]`, `exchange`, `brief`, taking a transcript path only | session-id lookup, log header, `amend` (the mod's TS amend stays), `init` |
 | the pane runs `show --json` each turn instead of jq + the TS replay, and falls back to the old path if the binary fails | shadow toasts (fixtures plus parity do that job) |
 | a click on an exchange gone from the transcript shows `exchange` text inline | the board, Pi, the skill (the mod's `ledger` tool gains an `exchange` action meanwhile) |
-| `brief`, pulled through the `ledger` tool after a compaction | Windows CI, publishing |
+| change receipts and automatic post-compaction brief through a settings command hook; `brief` also available for manual pulls | Windows CI, publishing |
 
 The log stays at today's `<state>/ledger/<sid>.jsonl`, with no header.
 
@@ -192,6 +199,10 @@ The log stays at today's `<state>/ledger/<sid>.jsonl`, with no header.
 - **Musings aren't items.** A rhetorical aside or "i dunno" thought gets a gist
   only. It becomes an item when it turns into an ask or a decision. Over-capture
   costs little, since dropping an item is one click.
+- **Rejected events are visible.** Snapshot anomalies and next-prompt receipts
+  expose malformed trailers and ignored item events without changing replay.
+  The agent fixes a mismatch in its next trailer, rather than silently assuming
+  its intended change was recorded.
 - **The brief is for reference.** Its framing is "for reference, not
   instructions", so the agent doesn't fixate on old items when the user has
   moved on.
