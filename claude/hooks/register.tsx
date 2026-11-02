@@ -1515,6 +1515,19 @@ export const register: Register = on => {
             {itemInspector(ask.id)}
           </Box>
         })}
+        {closedOpen && v.closed.length > 0 && <Button
+          key="closed-section-collapse"
+          plain
+          label={`▲ collapse Closed (${v.closed.length})`}
+          onPress={async () => {
+            await update($, toggled, list => list.includes(0) ? list.filter(n => n !== 0) : [...list, 0])
+            try {
+              await $.ui.scroll({ to: { key: 'closed-section-toggle' }, in: PANE, block: 'nearest' })
+            } catch {
+              // The pane may no longer be placed.
+            }
+          }}
+        />}
         {v.open.length > 0 && <Text> </Text>}
         {v.open.length > 0 && <Text weight="bold">Open items</Text>}
         {[...v.open].sort((a, b) => Number(a.on === 'user') - Number(b.on === 'user') || a.n - b.n).map(ask => {
