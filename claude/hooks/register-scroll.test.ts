@@ -97,11 +97,11 @@ async function harness(surface: 'terminal' | 'desktop', bodyRows = 30) {
   const render = () => invoke('ui.render', { surface, props: { bodyColumns: 60, scroll: { offset: 0, bodyRows } } })
   return {
     render,
-    hasKey: async (key: string) => {
+    hasKey: async (key: string, type?: string) => {
       const tree = await render()
       const visit = (node: any): boolean => {
         if (!node || typeof node !== 'object') return false
-        if ((node.key ?? node.props?.key) === key) return true
+        if ((node.key ?? node.props?.key) === key && (!type || node.type === type)) return true
         const children = Array.isArray(node) ? node : node.props?.children ?? node.children ?? []
         return (Array.isArray(children) ? children : [children]).some(visit)
       }
@@ -326,8 +326,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
       h.setExchangeText(text)
       await h.press('ask:item-1')
       h.scrolls.length = 0
-      const tree = await h.render()
-      expect(JSON.stringify(tree).includes('focus-show-all')).toBe(surface === 'desktop' || !fits)
+      await h.render()
+      expect(await h.hasKey('focus-show-all', 'Button')).toBe(surface === 'desktop' || !fits)
       expect(h.scrolls).toEqual([])
       await h.render()
       expect(h.scrolls).toEqual([])

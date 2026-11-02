@@ -35,10 +35,14 @@ type Part = 'prompt' | 'reply'
 type TurnPart = Part | `input:${number}`
 const turnText = new Map<string, string | null>()
 const turnRequests = new Map<string, symbol>()
-/** aghist's turn colours, dimmed: purple for the user's prompt, cyan for the reply. */
-const PROMPT_BACKGROUND = '#3a2a52'
-const REPLY_BACKGROUND = '#1d3d47'
-const LATER_REPLY_BACKGROUND = '#1a3038'
+const USER_TURN_FG = '#d8b4fe'
+const REPLY_BORDER = '#67e8f9'
+const ITEM_BLOCK_HOVER = '#262626'
+const ARCHIVED_PAGE = 25
+let closedLimit = ARCHIVED_PAGE
+let focusSignature = ''
+let focusShowAll = false
+const unfoldedExchanges = new Map<number, string>()
 const ROW_HOVER = '#c0c6dc'
 const ITEM_HOVER = '#c4b5fd'
 export const HOVER_TINT_STRENGTH = 0.8
@@ -61,8 +65,9 @@ const itemHover = (id: string): TextHoverProps => ({
 const tagHover = (tag: SemanticTag): TextHoverProps => ({
   scope: tagScope(tag.name), backgroundColor: tagColor(tag.color ?? 0).bg,
 })
-const inspectedText = new Map<string, { n: number; k: number; text?: string | null }>()
-const itemRequests = new Map<string, symbol>()
+type ItemPreview = { n: number; k: number; text?: string | null }
+const itemPreviews = new Map<string, Map<string, ItemPreview>>()
+const eventKey = (n: number, k = 1) => `${n}:${k}`
 const itemSelections = new Map<string, { n: number; k: number }>()
 
 // Old snapshots and the jq fallback have just one turn.
@@ -92,6 +97,25 @@ const visibleItemEvents = (history: SnapshotItem['history']) => {
     text = event.text ?? text
     return index === 0 || changed.on !== undefined || changed.text !== undefined ? [changed] : []
   })
+}
+const itemTimeline = (item: SnapshotItem) => {
+  const lines: { n: number; k: number; changes: string[] }[] = []
+  visibleItemEvents(item.history).forEach((event, index) => {
+    const changes = index === 0
+      ? [`○ raised${event.on ? ` [${event.on}]` : ''}${event.text ? ` ${event.text}` : ''}`]
+      : [...(event.on ? [`${CLOSED_STATUS_GLYPHS[event.on] ?? '→'} ${event.on}`] : []),
+        ...(event.text !== undefined ? [`✎ ${event.text}`] : [])]
+    const previous = lines.at(-1)
+    const k = event.k ?? 1
+    if (previous?.n === event.n && previous.k === k) previous.changes.push(...changes)
+    else lines.push({ n: event.n, k, changes })
+  })
+  return lines
+}
+const previewParts = (text: string, k: number) => {
+  const split = /^## reply[ \t]*$/m.exec(text)
+  return { prompt: k === 1 && split ? text.slice(0, split.index).replace(/^## #\d+ prompt\r?\n/, '').trimEnd() : null,
+    reply: split ? text.slice(split.index) : text }
 }
 // Only generated exchange headings delimit inputs: ordinary Markdown headings stay in their body.
 const withoutNotificationInputs = (text: string) => text
@@ -226,19 +250,14 @@ async function load($: EngineInterface) {
   for (const key of new Set([...turnText.keys(), ...turnRequests.keys()])) {
     if (!turnExists(key)) { turnText.delete(key); turnRequests.delete(key) }
   }
-  await update($, inspected, list => list.filter(id => {
+  await update($, inspected, list => list.filter(id => currentLedger?.items?.some(item => item.id === id)))
+  for (const [id, previews] of itemPreviews) {
     const item = currentLedger?.items?.find(item => item.id === id)
+    const keys = new Set(item ? visibleItemEvents(item.history).map(event => eventKey(event.n, event.k)) : [])
+    for (const key of previews.keys()) if (!keys.has(key)) previews.delete(key)
+    if (!item) itemPreviews.delete(id)
     const selected = itemSelections.get(id)
-    return item && (!selected || visibleItemEvents(item.history).some(event => event.n === selected.n && (event.k ?? 1) === selected.k))
-  }))
-  for (const id of itemSelections.keys()) {
-    const item = currentLedger?.items?.find(item => item.id === id)
-    const selected = itemSelections.get(id)!
-    if (!item || !visibleItemEvents(item.history).some(event => event.n === selected.n && (event.k ?? 1) === selected.k)) {
-      itemRequests.delete(id)
-      inspectedText.delete(id)
-      itemSelections.delete(id)
-    }
+    if (selected && !keys.has(eventKey(selected.n, selected.k))) itemSelections.delete(id)
   }
   // The snapshot is not $.state, so nothing redraws by itself.
   $.ui.invalidate('ui.render')
@@ -741,18 +760,8 @@ export async function scrollTo($: { ui: Pick<EngineInterface['ui'], 'scroll'> },
   return await scroll(messageId) || !!(fallbackId && fallbackId !== messageId && await scroll(fallbackId))
 }
 
-async function followBottom($: EngineInterface) {
-  if ((await read($, openExchanges)).length || (await read($, openTurns)).length || (await read($, inspected)).length) return
-  try {
-    await $.ui.scroll({ to: 'end', in: PANE })
-  } catch {
-    // The pane may not be placed yet.
-  }
-}
-
 async function closeInspector($: EngineInterface, id: string) {
-  itemRequests.delete(id)
-  inspectedText.delete(id)
+  itemPreviews.delete(id)
   await update($, inspected, list => list.filter(open => open !== id))
 }
 
@@ -766,13 +775,19 @@ async function inspectItem($: EngineInterface, id: string, selectedN?: number, s
   const event = events.find(event => event.n === requested?.n && (event.k ?? 1) === requested?.k) ?? events.at(-1)!
   const { n } = event
   const k = event.k ?? 1
-  const previous = itemSelections.get(id)
-  if (selectedN !== undefined && openIds.includes(id) && previous?.n === n && previous.k === k) return
   itemSelections.set(id, { n, k })
-  const request = Symbol()
-  itemRequests.set(id, request)
-  inspectedText.set(id, { n, k })
-  await update($, inspected, list => currentLedger?.items?.some(item => item.id === id)
+  let previews = itemPreviews.get(id)
+  if (!previews) { previews = new Map(); itemPreviews.set(id, previews) }
+  const key = eventKey(n, k)
+  if (selectedN !== undefined && previews.has(key)) {
+    previews.delete(key)
+    $.ui.invalidate('ui.render')
+    return
+  }
+  const preview: ItemPreview = { n, k }
+  previews.set(key, preview)
+  $.ui.invalidate('ui.render')
+  if (!openIds.includes(id)) await update($, inspected, list => currentLedger?.items?.some(item => item.id === id)
     ? [...new Set([...list, id])] : list)
   let text: string | null = null
   try {
@@ -782,8 +797,8 @@ async function inspectItem($: EngineInterface, id: string, selectedN?: number, s
   } catch {
     // History remains useful without the binary.
   }
-  if (itemRequests.get(id) !== request) return
-  inspectedText.set(id, { n, k, text })
+  if (itemPreviews.get(id)?.get(key) !== preview) return
+  preview.text = text
   $.ui.invalidate('ui.render')
 }
 
@@ -929,8 +944,11 @@ export const register: Register = on => {
     turnText.clear()
     turnRequests.clear()
     itemSelections.clear()
-    inspectedText.clear()
-    itemRequests.clear()
+    itemPreviews.clear()
+    closedLimit = ARCHIVED_PAGE
+    focusSignature = ''
+    focusShowAll = false
+    unfoldedExchanges.clear()
     await update($, inspected, () => [])
     await update($, openExchanges, () => [])
     await update($, openTurns, () => [])
@@ -1067,19 +1085,26 @@ export const register: Register = on => {
   // The press handler runs first: a transcript scroll is honoured only while it answers the person's input.
   on('ui.press', async ($, e, next) => {
     const result = await next(e)
-    if (e.plugin === 'ledger' && e.component === 'Pane' && (await read($, pinned)).length > 0) await update($, pinned, () => [])
+    if (e.plugin === 'ledger' && e.component === 'Pane') {
+      if ((await read($, pinned)).length > 0) await update($, pinned, () => [])
+      // Keep a content toggle where it was pressed; fetching or rendering never scrolls.
+      const key = e.element === 'archived-section-collapse' ? 'archived-section-toggle'
+        : /^(x:|thread:|turn:|turn-text:|ask:|closed:|item-event:|focus-gap:)/.test(e.element) ||
+          ['expand-all', 'collapse-all', 'open-collapse-all', 'archived-section-toggle', 'archived-older', 'focus-show-all'].includes(e.element) ? e.element : null
+      if (key) try { await $.ui.scroll({ to: { key }, in: PANE, block: 'nearest' }) } catch { /* Pane no longer placed. */ }
+    }
     return result
   })
 
   on('turn.complete', async ($, e, next) => {
     const result = await next(e)
-    if (await load($)) await followBottom($)
+    await load($)
     // The transcript can lag the answer: retry briefly while its trailer is not on disk yet.
     if (e.reason === 'answer' && stripLedgerTrailer(e.answer) !== e.answer) {
       for (const ms of [100, 200, 400, 800]) {
         if (currentLedger?.threads.flatMap(thread => thread.exchanges).at(-1)?.pending !== true) break
         await $.clock.sleep(ms)
-        if (await load($)) await followBottom($)
+        await load($)
       }
     }
     const latest = currentLedger?.threads.flatMap(thread => thread.exchanges).at(-1)
@@ -1114,7 +1139,7 @@ export const register: Register = on => {
     const result = await next(e)
     if (e.id === PANE) {
       $.ui.invalidate('ui.render')
-      await followBottom($)
+      try { await $.ui.scroll({ to: 'end', in: PANE }) } catch { /* Pane no longer placed. */ }
     }
     return result
   })
@@ -1203,8 +1228,23 @@ export const register: Register = on => {
     const pinnedTags = currentTags.filter(tag => pins.includes(tag.name))
     const pinnedNs = new Set(pinnedTags.flatMap(tag => tag.exchanges))
     const pinnedAsks = new Set(pinnedTags.flatMap(tag => tag.asks))
-    const closedOpen = query || v.closed.some(ask => pinnedAsks.has(ask.id)) ? true : flipped.includes(0)
-    const threadOpen = (thread: Thread) => query || thread.exchanges.some(exchange => pinnedNs.has(exchange.n) || exchangeNs.includes(exchange.n)) ? true : isOpen(l, thread, flipped)
+    const focus = new Set((l.items ?? []).filter(item => inspectedIds.includes(item.id)).flatMap(item => item.history.map(event => event.n)))
+    const focusNs = [...focus].sort((a, b) => a - b)
+    const signature = focusNs.join(',')
+    if (signature !== focusSignature) {
+      focusSignature = signature
+      focusShowAll = false
+      unfoldedExchanges.clear()
+    }
+    const closedOpen = !!query || v.closed.some(ask => pinnedAsks.has(ask.id) || inspectedIds.includes(ask.id)) || flipped.includes(0)
+    const threadOpen = (thread: Thread) => query || thread.exchanges.some(exchange => focus.has(exchange.n) || unfoldedExchanges.has(exchange.n) || pinnedNs.has(exchange.n) || exchangeNs.includes(exchange.n)) ? true : isOpen(l, thread, flipped)
+    const sortedClosed = [...v.closed].sort((a, b) => a.closedN - b.closedN || a.n - b.n)
+    // Keep inspected archives in view even when new closures push them off a page.
+    if (!query) for (const [index, item] of sortedClosed.entries()) {
+      if (inspectedIds.includes(item.id)) closedLimit = Math.max(closedLimit, Math.ceil((sortedClosed.length - index) / ARCHIVED_PAGE) * ARCHIVED_PAGE)
+    }
+    const visibleClosed = query ? sortedClosed : sortedClosed.slice(-closedLimit)
+    const sortedOpen = [...v.open].sort((a, b) => Number(a.on === 'user') - Number(b.on === 'user') || a.n - b.n)
     const closedCols = {
       raised: Math.max(0, ...l.closed.map(ask => `${ask.n}`.length)),
       closed: Math.max(0, ...l.closed.map(ask => `${ask.closedN}`.length)),
@@ -1220,8 +1260,96 @@ export const register: Register = on => {
       v.open.some(ask => ask.on === 'user') ? '↩ waits on you' : '',
     ].filter(Boolean).join(' ')
     const width = e.props.bodyColumns > 0 ? e.props.bodyColumns : 40
-    const contentWidth = Math.max(1, width - 2)
+    // Reply borders and horizontal padding each consume two terminal columns.
+    const contentWidth = Math.max(1, width - 4)
     const rowLabel = (text: string, columns = width) => terminal ? clip(text, columns) : text
+    const turnItems = (n: number, k: number) => (l.items ?? []).flatMap(item => {
+      const events = visibleItemEvents(item.history)
+      let occurrence = 0
+      return events.flatMap((event, index) => {
+        if (event.n !== n || (event.k ?? 1) !== k) return []
+        const base = `turn-item:${n}:${k}:${item.id}`
+        const key = occurrence === 0 ? base : `${base}:event:${occurrence}`
+        occurrence++
+        const glyph = index === 0 ? '+' : event.on === 'done' ? '✓' : event.on === 'dropped' ? '✗' : event.on ? '→' : '✎'
+        return [{ id: item.id, key, glyph, on: glyph === '→' ? event.on : undefined }]
+      })
+    })
+    const revealItem = async (id: string) => {
+      const archived = [...l.closed].sort((a, b) => a.closedN - b.closedN || a.n - b.n)
+      const index = archived.findIndex(item => item.id === id)
+      if (index >= 0) {
+        closedLimit = Math.max(closedLimit, Math.ceil((archived.length - index) / ARCHIVED_PAGE) * ARCHIVED_PAGE)
+        await update($, toggled, list => [...new Set([...list, 0])])
+      }
+      if (query) await searchItems($, '')
+      if (!(await read($, inspected)).includes(id)) await inspectItem($, id)
+      try { await $.ui.scroll({ to: { key: index >= 0 ? `closed:${id}` : `ask:${id}` }, in: PANE, block: 'center' }) } catch { /* Pane no longer placed. */ }
+    }
+    // A conservative terminal estimate. Diagrams/tables and missing text are unknown.
+    const wrapped = (text: string, columns: number) => text.split(/\r?\n/).reduce((rows, line) => rows + Math.max(1, Math.ceil([...line].length / columns)), 0)
+    const panelRows = (text: string | null | undefined, prompt: boolean) => text == null || /[^\x20-\x7e\r\n]/.test(text) ? Infinity
+      : !prompt && /```|^\s*\|/m.test(text) ? Infinity : wrapped(text, prompt ? Math.max(1, width - 2) : contentWidth) + (prompt ? 0 : 2)
+    let estimatedRows = 0
+    let firstFocusRow: number | undefined
+    let lastItemRow = 0
+    for (const thread of v.threads) {
+      estimatedRows++
+      if (!threadOpen(thread)) continue
+      for (const exchange of thread.exchanges) {
+        if (focus.has(exchange.n) && firstFocusRow === undefined) firstFocusRow = estimatedRows
+        estimatedRows++
+        if (exchangeNs.includes(exchange.n)) for (const turn of turnsOf(exchange)) {
+          const parts: TurnPart[] = [...(turn.k === 1 ? ['prompt' as const] : []),
+            ...(turn.inputs ?? []).flatMap((input, i) => input.kind === 'you' ? [`input:${i}` as const] : []),
+            ...(hasTrailer(l, exchange.n, turn) ? ['reply' as const] : [])]
+          estimatedRows += parts.length + turnItems(exchange.n, turn.k).length
+          for (const part of parts) if (turnKeys.includes(`${exchange.n}:${turn.k}:${part}`)) {
+            const input = part.startsWith('input:') ? turn.inputs?.[Number(part.split(':')[1])] : undefined
+            estimatedRows += panelRows(input?.text ?? turnText.get(`${exchange.n}:${turn.k}:${part}`), part === 'prompt' || !!input)
+          }
+        }
+        estimatedRows += l.compactions.filter(c => c.n === exchange.n).length + l.titles.filter(t => t.n === exchange.n).length
+      }
+    }
+    const estimateItem = (id: string) => {
+      estimatedRows++
+      if (!inspectedIds.includes(id)) return
+      const item = l.items?.find(item => item.id === id)
+      estimatedRows += 1 + (item ? itemTimeline(item).length : 0)
+      for (const preview of itemPreviews.get(id)?.values() ?? []) {
+        if (preview.text == null) estimatedRows = Infinity
+        else {
+          const parts = previewParts(preview.text, preview.k)
+          if (parts.prompt !== null) estimatedRows += panelRows(parts.prompt, true)
+          estimatedRows += panelRows(parts.reply, false)
+        }
+      }
+      lastItemRow = estimatedRows
+    }
+    if (v.closed.length) {
+      estimatedRows += 2
+      if (closedOpen) {
+        if (visibleClosed.length < sortedClosed.length) estimatedRows++
+        for (const item of visibleClosed) estimateItem(item.id)
+        estimatedRows++ // Footer collapse.
+      }
+    }
+    if (v.open.length) estimatedRows += 2
+    for (const item of sortedOpen) estimateItem(item.id)
+    const fits = terminal && e.props.bodyColumns > 0 && firstFocusRow !== undefined &&
+      Number.isFinite(lastItemRow - firstFocusRow) && lastItemRow - firstFocusRow <= e.props.scroll.bodyRows
+    const filtering = focus.size > 0 && !fits && !focusShowAll
+    const gaps = new Map<number, number[]>()
+    if (filtering) {
+      let run: number[] = []
+      const flush = () => { if (run.length) gaps.set(run[0]!, run); run = [] }
+      for (const exchange of v.threads.flatMap(thread => thread.exchanges)) {
+        if (focus.has(exchange.n) || unfoldedExchanges.has(exchange.n)) flush()
+        else run.push(exchange.n)
+      }
+      flush()
+    }
     const exchangeBody = (text: string, key: string, isCurrent: () => boolean) => {
       const chunks = splitInline(text, terminal)
       if (!chunks) return <Markdown text={text} />
@@ -1260,37 +1388,19 @@ export const register: Register = on => {
         return <Image key={`${key}:diagram:${index}`} source={{ file: diagram.path, format: 'png' }} columns={columns} rows={rows} alt="diagram" />
       })
     }
-    const itemInspector = (id: string) => {
-      if (!inspectedIds.includes(id)) return null
+    const itemInspector = (id: string, header: JSX.Element) => {
+      if (!inspectedIds.includes(id)) return header
       const item = l.items?.find(item => item.id === id)
       if (!item?.history.length) return null
-      const lines: { n: number; k: number; changes: string[] }[] = []
-      visibleItemEvents(item.history).forEach((event, index) => {
-        const changes = index === 0
-          ? [`○ raised${event.on ? ` [${event.on}]` : ''}${event.text ? ` ${event.text}` : ''}`]
-          : [
-            ...(event.on ? [`${CLOSED_STATUS_GLYPHS[event.on] ?? '→'} ${event.on}`] : []),
-            ...(event.text !== undefined ? [`✎ ${event.text}`] : []),
-          ]
-        const previous = lines.at(-1)
-        const k = event.k ?? 1
-        if (previous?.n === event.n && previous.k === k) previous.changes.push(...changes)
-        else lines.push({ n: event.n, k, changes })
-      })
+      const lines = itemTimeline(item)
       const remembered = itemSelections.get(id)
       const selected = lines.find(line => line.n === remembered?.n && line.k === remembered.k) ?? lines.at(-1)!
       const { n: selectedN, k: selectedK } = selected
-      const loaded = inspectedText.get(id)
-      const text = loaded?.n === selectedN && loaded.k === selectedK ? loaded.text : undefined
-      const request = itemRequests.get(id)
-      const isCurrent = () => itemRequests.get(id) === request && inspectedText.get(id)?.text === text
-      const split = text && /^## reply[ \t]*$/m.exec(text)
-      const reply = split ? text!.slice(split.index) : text
+      const previews = itemPreviews.get(id)
       return (
-        <Box key={`item-inline:${id}`} flexDirection="column">
-          <Box flexDirection="column" paddingX={1}>
-            <Box flexDirection="row" columnGap={1}>
-              <Button key={`item-close:${id}`} label="close" onPress={() => closeInspector($, id)} />
+        <Box key={`item-inline:${id}`} flexDirection="column" hover={{ backgroundColor: ITEM_BLOCK_HOVER }}>
+          {header}
+          <Box key={`item-controls:${id}`} flexDirection="row" paddingX={1}>
               <Button key={`item-jump:${id}`} label="jump" onPress={async () => {
                 const exchange = l.threads.flatMap(thread => thread.exchanges).find(exchange => exchange.n === selectedN)
                 const turn = exchange && turnsOf(exchange).find(turn => turn.k === selectedK)
@@ -1298,24 +1408,32 @@ export const register: Register = on => {
                   $.ui.toast(`#${selectedN} is no longer in the transcript (before a compaction)`)
                 }
               }} />
-            </Box>
-            {lines.length > 1 && lines.map(line => {
-              const label = `#${line.n}${line.k > 1 ? `·${line.k}` : ''} ${line.changes.join(', ')}`
-              const key = `item-event:${id}:${line.n}${line.k > 1 ? `:${line.k}` : ''}`
-              return <Button key={key} plain label={label} hover={rowHover(key, ITEM_HOVER)}
-                onPress={() => inspectItem($, id, line.n, line.k)}>
-                <Text weight={line.n === selectedN && line.k === selectedK ? 'bold' : undefined}>{label}</Text>
-              </Button>
-            })}
           </Box>
-          {text != null ? <>
-            {selectedK === 1 && split && <Box key={`item-inline:${id}:prompt`} flexDirection="column" backgroundColor={PROMPT_BACKGROUND} paddingX={1}>
-              {exchangeBody(text.slice(0, split.index).trimEnd(), `item-inline:${id}:prompt`, isCurrent)}
-            </Box>}
-            <Box key={`item-inline:${id}:reply`} flexDirection="column" backgroundColor={selectedK === 1 ? REPLY_BACKGROUND : LATER_REPLY_BACKGROUND} paddingX={1}>
-              {exchangeBody(reply!, `item-inline:${id}:reply`, isCurrent)}
+          {lines.map(line => {
+            const label = rowLabel(`#${line.n}${line.k > 1 ? `·${line.k}` : ''} ${line.changes.join(', ')}`.replace(/[\r\n\t]+/g, ' '))
+            const key = `item-event:${id}:${line.n}${line.k > 1 ? `:${line.k}` : ''}`
+            const preview = previews?.get(eventKey(line.n, line.k))
+            const text = preview?.text
+            const parts = text != null ? previewParts(text, line.k) : null
+            const isCurrent = () => itemPreviews.get(id)?.get(eventKey(line.n, line.k)) === preview && preview?.text === text
+            return <Box key={`${key}:block`} flexDirection="column">
+              <Button key={key} plain label={label} hover={rowHover(key, ITEM_HOVER)}
+                onPress={() => inspectItem($, id, line.n, line.k)}>
+                <Text wrap="truncate-end" weight={preview ? 'bold' : undefined}>{label}</Text>
+              </Button>
+              {preview && <Box key={`${key}:preview`} flexDirection="column">
+                {parts ? <>
+                  {parts.prompt !== null && <Box key={`${key}:prompt`} flexDirection="column" paddingX={1}>
+                    <Text color={USER_TURN_FG}>{parts.prompt}</Text>
+                  </Box>}
+                  <Box key={`${key}:reply`} flexDirection="column" borderStyle="round" borderColor={REPLY_BORDER}
+                    borderDimColor={line.k > 1 || undefined} paddingX={1}>
+                    {exchangeBody(parts.reply, `${key}:reply`, isCurrent)}
+                  </Box>
+                </> : <Text dimColor>{text === null ? 'exchange text unavailable' : 'loading exchange…'}</Text>}
+              </Box>}
             </Box>
-          </> : <Text dimColor>{text === null ? 'exchange text unavailable' : 'loading exchange…'}</Text>}
+          })}
         </Box>
       )
     }
@@ -1424,7 +1542,7 @@ export const register: Register = on => {
           />
         )}
         {query && (
-          <Box flexDirection="row" columnGap={1} backgroundColor="#5d5646">
+          <Box flexDirection="row" columnGap={1}>
             <Text color="#f9e2af" weight="bold">
               {rowLabel(`▶ FILTER "${query}" · ${v.threads.reduce((sum, thread) => sum + thread.exchanges.length, 0)} exchanges · ${v.open.length + v.closed.length} items`, Math.max(0, width - 10))}
             </Text>
@@ -1438,8 +1556,13 @@ export const register: Register = on => {
         {tagProgress && <Text dimColor>{tagProgress}…</Text>}
         {pendingCount > 0 && !backfillRunning && <Button key="backfill" label={`Backfill ${pendingCount} pending`} onPress={() => backfill($)} />}
         <Text> </Text>
+        {filtering && <Box flexDirection="row" columnGap={1}>
+          <Text dimColor wrap="truncate-end">{`filtered to ${focus.size} ${focus.size === 1 ? 'exchange' : 'exchanges'} of ${inspectedIds.join(', ')} ·`}</Text>
+          <Button key="focus-show-all" label="show all" onPress={() => { focusShowAll = true; $.ui.invalidate('ui.render') }} />
+        </Box>}
         <Box flexDirection="row" columnGap={1}>
           <Text weight="bold">Threads</Text>
+          {!filtering && <Text key="focus-show-all"> </Text>}
           {query && <Text color="#f9e2af" weight="bold">{`(filtered: "${query}")`}</Text>}
           <Button
             key="expand-all"
@@ -1461,7 +1584,7 @@ export const register: Register = on => {
           />
         </Box>
         {l.compactions.flatMap((compact, index) => compact.n === 0 ? [<Text key={`compact:${index}`} dimColor>{compactLabel(compact)}</Text>] : [])}
-        {l.titles.flatMap((change, index) => change.n === 0 ? [<Text key={`title:${index}`} dimColor>{titleLabel(change)}</Text>] : [])}
+        {l.titles.flatMap((change, index) => change.n === 0 ? [<Text key={`title:${index}`} dimColor wrap="truncate-end">{titleLabel(change).replace(/[\r\n\t]+/g, ' ')}</Text>] : [])}
         {v.threads.flatMap(thread => {
           const first = thread.exchanges[0]!.n
           const header = row(
@@ -1471,10 +1594,20 @@ export const register: Register = on => {
               list.includes(first) ? list.filter(n => n !== first) : [...list, first],
             ),
           )
-          if (!threadOpen(thread)) return [header]
+          if (!filtering && !threadOpen(thread)) return [header]
           return [
-            header,
+            ...(!filtering || thread.exchanges.some(exchange => focus.has(exchange.n) || unfoldedExchanges.has(exchange.n)) ? [header] : []),
             ...thread.exchanges.flatMap(exchange => {
+              if (filtering && !focus.has(exchange.n) && !unfoldedExchanges.has(exchange.n)) {
+                const run = gaps.get(exchange.n)
+                if (!run) return []
+                const gapKey = `focus-gap:${run[0]}:${run.at(-1)}`
+                return [<Button key={gapKey} plain
+                  label={`⋯ #${run[0]}–#${run.at(-1)} (${run.length})`} onPress={() => {
+                    for (const n of run) unfoldedExchanges.set(n, gapKey)
+                    $.ui.invalidate('ui.render')
+                  }} />]
+              }
               const label = exchange.pending ? exchange.promptText ?? '' : exchange.gist
               const key = `x:${exchange.n}`
               const exchangeLabel = `   #${exchange.n} ${label}`
@@ -1499,8 +1632,10 @@ export const register: Register = on => {
                     {child}
                   </Box>
                 ), taggedRow)
+              const gapAnchor = unfoldedExchanges.get(exchange.n)
               return [
-                highlighted,
+                gapAnchor?.startsWith(`focus-gap:${exchange.n}:`)
+                  ? <Box key={gapAnchor} flexDirection="column">{highlighted}</Box> : highlighted,
                 ...(exchangeNs.includes(exchange.n) ? turnsOf(exchange).flatMap(turn => {
                   const parts: TurnPart[] = [...(turn.k === 1 ? ['prompt' as const] : []),
                     ...(turn.inputs ?? []).flatMap((input, i) => input.kind === 'you' ? [`input:${i}` as const] : []),
@@ -1535,16 +1670,26 @@ export const register: Register = on => {
                           <Text hover={hover}>{body}</Text>
                         </Button>
                       </Box>
+                      {part === parts.at(-1) && turnItems(exchange.n, turn.k).length > 0 && <Box key={`turn-items:${exchange.n}:${turn.k}`} flexDirection="column">
+                        {turnItems(exchange.n, turn.k).map(item => <Box key={`${item.key}:row`} flexDirection="row" paddingLeft={8}>
+                          <Text dimColor>{`${item.glyph} `}</Text>
+                          <Button key={item.key} plain dimColor label={rowLabel(item.id, Math.max(1, width - 10 - (item.on ? item.on.length + 3 : 0)))}
+                            onPress={() => revealItem(item.id)} />
+                          {item.on && <Text dimColor>{` [${item.on}]`}</Text>}
+                        </Box>)}
+                      </Box>}
                       {turnKeys.includes(key) && <Box key={`turn-panel:${key}`} flexDirection="column" paddingX={1}
-                        backgroundColor={prompt ? PROMPT_BACKGROUND : turn.k === 1 ? REPLY_BACKGROUND : LATER_REPLY_BACKGROUND}>
-                        {text != null ? exchangeBody(text, `turn-panel:${key}`, () => input ? turnExists(key) : turnRequests.get(key) === request && turnText.get(key) === text)
+                        borderStyle={prompt ? undefined : 'round'} borderColor={prompt ? undefined : REPLY_BORDER}
+                        borderDimColor={!prompt && turn.k > 1 || undefined}>
+                        {text != null ? prompt ? <Text color={USER_TURN_FG}>{text}</Text>
+                          : exchangeBody(text, `turn-panel:${key}`, () => turnRequests.get(key) === request && turnText.get(key) === text)
                           : <Text dimColor>{text === null ? 'exchange text unavailable' : 'loading exchange…'}</Text>}
                       </Box>}
                     </Box>
                   })
                 }) : []),
                 ...l.compactions.flatMap((compact, index) => compact.n === exchange.n ? [<Text key={`compact:${index}`} dimColor>{compactLabel(compact)}</Text>] : []),
-                ...l.titles.flatMap((change, index) => change.n === exchange.n ? [<Text key={`title:${index}`} dimColor>{titleLabel(change)}</Text>] : []),
+                ...l.titles.flatMap((change, index) => change.n === exchange.n ? [<Text key={`title:${index}`} dimColor wrap="truncate-end">{titleLabel(change).replace(/[\r\n\t]+/g, ' ')}</Text>] : []),
               ]
             }),
           ]
@@ -1553,29 +1698,37 @@ export const register: Register = on => {
         {v.closed.length > 0 && (
           <Box flexDirection="row">
             {row(
-              'closed-section-toggle',
-              `${closedOpen ? '▼' : '▶'} Closed (${v.closed.length})`,
-              () => void update($, toggled, list =>
-                list.includes(0) ? list.filter(n => n !== 0) : [...list, 0],
-              ),
+              'archived-section-toggle',
+              `${closedOpen ? '▼' : '▶'} Archived (${v.closed.length})`,
+              async () => {
+                if (closedOpen) {
+                  closedLimit = ARCHIVED_PAGE
+                  for (const item of v.closed) if (inspectedIds.includes(item.id)) await closeInspector($, item.id)
+                }
+                await update($, toggled, list => closedOpen ? list.filter(n => n !== 0) : [...list, 0])
+              },
             )}
             <Text dimColor>{` · ${legendStatuses.map(status => `${closedAskStatusGlyph(status)} ${status}`).join(' ')}`}</Text>
+            {closedOpen && (query || visibleClosed.length === sortedClosed.length) && <Text key="archived-older"> </Text>}
+            {v.open.length === 0 && inspectedIds.length === 0 && <Text key="open-collapse-all"> </Text>}
           </Box>
         )}
-        {closedOpen && [...v.closed].sort((a, b) => a.closedN - b.closedN || a.n - b.n).map(ask => {
+        {closedOpen && !query && visibleClosed.length < sortedClosed.length && <Button key="archived-older" plain
+          label={`≡ ${Math.min(ARCHIVED_PAGE, sortedClosed.length - visibleClosed.length)} older (${sortedClosed.length - visibleClosed.length} more)`}
+          onPress={() => { closedLimit += ARCHIVED_PAGE; $.ui.invalidate('ui.render') }} />}
+        {closedOpen && visibleClosed.map(ask => {
           const onPress = () => inspectItem($, ask.id)
           const prefix = closedCols.raised + closedCols.closed + 4
           const raisedLabel = `${ask.n}`.padStart(closedCols.raised)
           const closedLabel = `${ask.closedN}`.padStart(closedCols.closed)
           const textLabel = rowLabel(` ${ask.text}`, Math.max(0, width - prefix))
           const item = (
-            <Box key={`closed:${ask.id}`} flexDirection="row"
-              hover={{ scope: `item:${ask.id}` }}>
+            <Box key={`item-header:${ask.id}`} flexDirection="row">
               <Button
                 key={`closed:${ask.id}:raised`}
                 plain
                 label={raisedLabel}
-                hover={itemHover(ask.id)}
+                hover={{ scope: `item:${ask.id}` }}
                 dimColor
                 onPress={onPress}
               >
@@ -1586,7 +1739,7 @@ export const register: Register = on => {
                 key={`closed:${ask.id}:closed`}
                 plain
                 label={closedLabel}
-                hover={itemHover(ask.id)}
+                hover={{ scope: `item:${ask.id}` }}
                 dimColor
                 onPress={onPress}
               >
@@ -1596,7 +1749,7 @@ export const register: Register = on => {
                 key={`closed:${ask.id}:text`}
                 plain
                 label={textLabel}
-                hover={itemHover(ask.id)}
+                hover={{ scope: `item:${ask.id}` }}
                 dimColor
                 onPress={onPress}
               >
@@ -1605,39 +1758,38 @@ export const register: Register = on => {
             </Box>
           )
           return <Box key={`closed:${ask.id}`} flexDirection="column">
-            {item}
-            {itemInspector(ask.id)}
+            {itemInspector(ask.id, item)}
           </Box>
         })}
         {closedOpen && v.closed.length > 0 && <Button
-          key="closed-section-collapse"
+          key="archived-section-collapse"
           plain
-          label={`▲ collapse Closed (${v.closed.length})`}
-          hover={rowHover('closed-section-collapse')}
+          label={`▲ collapse Archived (${v.closed.length})`}
+          hover={rowHover('archived-section-collapse')}
           onPress={async () => {
-            await update($, toggled, list => list.includes(0) ? list.filter(n => n !== 0) : [...list, 0])
-            try {
-              await $.ui.scroll({ to: { key: 'closed-section-toggle' }, in: PANE, block: 'nearest' })
-            } catch {
-              // The pane may no longer be placed.
-            }
+            closedLimit = ARCHIVED_PAGE
+            for (const item of v.closed) if (inspectedIds.includes(item.id)) await closeInspector($, item.id)
+            await update($, toggled, list => list.filter(n => n !== 0))
           }}
         />}
         {v.open.length > 0 && <Text> </Text>}
-        {v.open.length > 0 && <Box key="open-items-header" flexDirection="row">
+        {(v.open.length > 0 || inspectedIds.length > 0) && <Box key="open-items-header" flexDirection="row" columnGap={1}>
           <Text weight="bold">{`Open items (${v.open.length})`}</Text>
           <Text dimColor>{` · ${openLegend}`}</Text>
+          {inspectedIds.length > 0 && <Button key="open-collapse-all" plain label="[ collapse all ]" onPress={async () => {
+            itemPreviews.clear()
+            await update($, inspected, () => [])
+          }} />}
+          {inspectedIds.length === 0 && <Text key="open-collapse-all"> </Text>}
         </Box>}
-        {[...v.open].sort((a, b) => Number(a.on === 'user') - Number(b.on === 'user') || a.n - b.n).map(ask => {
+        {sortedOpen.map(ask => {
           const key = `ask:${ask.id}`
           const label = `${ask.on === 'user' ? '↩ ' : ''}○ #${ask.n} ${ask.text}`
           const onPress = () => inspectItem($, ask.id)
-          const item = row(key, label, onPress, false, itemHover(ask.id), ITEM_HOVER)
-          return <Box key={key} flexDirection="column"
-            hover={{ scope: `item:${ask.id}` }}>
-            {item}
-            {itemInspector(ask.id)}
+          const item = <Box key={`item-header:${ask.id}`} flexDirection="column">
+            {row(key, label, onPress, false, { scope: `item:${ask.id}` }, ITEM_HOVER)}
           </Box>
+          return itemInspector(ask.id, item)
         })}
       </Box>
     )

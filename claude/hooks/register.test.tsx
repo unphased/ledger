@@ -870,7 +870,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await pane.press({ key: 'focus-gap:3:5' })
     for (let n = 2; n <= 6; n++) expect(await pane.find({ key: `x:${n}` })).not.toBeUndefined()
     for (const n of [1, 7]) expect(await pane.find({ key: `x:${n}` })).toBeUndefined()
-    expect(await pane.find({ key: 'focus-gap:3:5' })).toBeUndefined()
+    expect(await pane.find({ type: 'Button', key: 'focus-gap:3:5' })).toBeUndefined()
     await pane.press({ key: 'focus-show-all' })
     expect(await pane.find({ type: 'Button', key: 'focus-show-all' })).toBeUndefined()
     for (let n = 1; n <= 7; n++) expect(await pane.find({ key: `x:${n}` })).not.toBeUndefined()
