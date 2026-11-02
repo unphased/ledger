@@ -13,6 +13,7 @@ const interactive = atom({ plugin: 'ledger', key: 'interactive' } as const, fals
 const search = atom({ plugin: 'ledger', key: 'search' } as const, '')
 const pinned = atom({ plugin: 'ledger', key: 'pinned' } as const, [])
 const expanded = atom({ plugin: 'ledger', key: 'expanded' } as const, null)
+const inspected = atom({ plugin: 'ledger', key: 'inspected' } as const, null)
 
 // Transcript-derived data stays in memory; render hooks never access it through state APIs.
 let currentLedger: Ledger | null = null
@@ -32,6 +33,9 @@ let expandedText: { n: number; text: string } | null = null
 /** A muted panel behind inline exchange text, matching the dark tag palette. */
 const INLINE_BACKGROUND = '#262637'
 let revealVersion = 0
+let inspectVersion = 0
+let inspectedText: { n: number; text: string | null } | null = null
+const itemEventIndices = new Map<string, number>()
 const mermaidCache = new Map<string, { path: string; width: number; height: number } | null>()
 const mermaidRunning = new Set<string>()
 type TableCell = { text: string; bold?: boolean; italic?: boolean; code?: boolean }
@@ -552,7 +556,7 @@ function absolutePath(path: unknown): path is string {
   )
 }
 
-function renderMermaid($: EngineInterface, source: string, text: string, version: number) {
+function renderMermaid($: EngineInterface, source: string, isCurrent: () => boolean) {
   if (mermaidCache.has(source) || mermaidRunning.has(source)) return
   mermaidRunning.add(source)
   void (async () => {
@@ -570,7 +574,7 @@ function renderMermaid($: EngineInterface, source: string, text: string, version
       // Keep the Markdown fence when rendering is unavailable or returns invalid metadata.
     }
     mermaidRunning.delete(source)
-    if (version === revealVersion && expandedText?.text === text) mermaidCache.set(source, diagram)
+    if (isCurrent()) mermaidCache.set(source, diagram)
     $.ui.invalidate('ui.render')
   })()
 }
@@ -600,7 +604,7 @@ function parseTableLines(value: unknown): TableLine[] {
 
 const tableCacheKey = (source: string, width: number) => JSON.stringify([width, source])
 
-function renderTable($: EngineInterface, source: string, text: string, width: number, version: number) {
+function renderTable($: EngineInterface, source: string, width: number, isCurrent: () => boolean) {
   const key = tableCacheKey(source, width)
   if (tableCache.has(key) || tableRunning.has(key)) return
   tableRunning.add(key)
@@ -612,7 +616,7 @@ function renderTable($: EngineInterface, source: string, text: string, width: nu
       // Keep the original Markdown when rendering is unavailable or returns invalid data.
     }
     tableRunning.delete(key)
-    if (version === revealVersion && expandedText?.text === text) tableCache.set(key, lines)
+    if (isCurrent()) tableCache.set(key, lines)
     $.ui.invalidate('ui.render')
   })()
 }
@@ -646,8 +650,40 @@ export async function scrollTo($: { ui: Pick<EngineInterface['ui'], 'scroll'> },
   return await scroll(messageId) || !!(fallbackId && fallbackId !== messageId && await scroll(fallbackId))
 }
 
-async function revealItem($: EngineInterface, n: number, messageId: string, fallbackId?: string) {
-  return await scrollTo($, n, messageId, fallbackId) || expandInline($, n)
+async function closeInspector($: EngineInterface) {
+  inspectVersion++
+  inspectedText = null
+  await update($, inspected, () => null)
+}
+
+async function inspectItem($: EngineInterface, id: string, index?: number) {
+  if (index === undefined && await read($, inspected) === id) return closeInspector($)
+  const item = currentLedger?.items?.find(item => item.id === id)
+  if (!item?.history.length) return
+  const selected = Math.min(index ?? itemEventIndices.get(id) ?? item.history.length - 1, item.history.length - 1)
+  itemEventIndices.set(id, selected)
+  const n = item.history[selected]!.n
+  const version = ++inspectVersion
+  inspectedText = null
+  await update($, inspected, () => id)
+  let text: string | null = null
+  try {
+    text = await exchangeText($, n)
+  } catch {
+    // History remains useful without the binary; show the failure inside the inspector.
+  }
+  if (version !== inspectVersion) return
+  inspectedText = { n, text }
+  $.ui.invalidate('ui.render')
+}
+
+async function searchItems($: EngineInterface, value: string) {
+  await update($, search, () => value)
+  const id = await read($, inspected)
+  if (id && currentLedger) {
+    const visible = filterLedger(currentLedger, value.trim())
+    if (![...visible.open, ...visible.closed].some(item => item.id === id)) await closeInspector($)
+  }
 }
 
 async function expandInline($: EngineInterface, n: number) {
@@ -775,6 +811,8 @@ export const register: Register = on => {
     changeSummary = ''
     expandedText = null
     revealVersion++
+    itemEventIndices.clear()
+    await closeInspector($)
     await update($, expanded, () => null)
     await update($, interactive, () => isTopInteractive)
     await $.command.register({ name: 'ledger', description: 'Show this session’s ledger beside the chat' })
@@ -1031,6 +1069,7 @@ export const register: Register = on => {
     const query = (await read($, search)).trim()
     const pins = await read($, pinned)
     const expandedN = await read($, expanded)
+    const inspectedId = await read($, inspected)
     const inlineText = expandedText?.n === expandedN ? expandedText.text : null
     // A search shows only matching rows, with every section holding a match opened.
     const v = query ? filterLedger(l, query) : l
@@ -1052,6 +1091,75 @@ export const register: Register = on => {
     ]
     const width = e.props.bodyColumns > 0 ? e.props.bodyColumns : 40
     const contentWidth = Math.max(1, width - 2)
+    const exchangeVersion = revealVersion
+    const itemVersion = inspectVersion
+    const exchangeBody = (text: string, key: string, isCurrent: () => boolean) => {
+      const chunks = splitInline(text)
+      if (!chunks) return <Markdown text={text} />
+      return chunks.map((chunk, index) => {
+        if (chunk.kind === 'markdown') return <Markdown key={`${key}:markdown:${index}`} text={chunk.markdown} />
+        if (chunk.kind === 'table') {
+          const cacheKey = tableCacheKey(chunk.source, contentWidth)
+          const lines = tableCache.get(cacheKey)
+          if (!tableCache.has(cacheKey)) renderTable($, chunk.source, contentWidth, isCurrent)
+          if (!lines) return <Markdown key={`${key}:markdown:${index}`} text={chunk.markdown} />
+          return (
+            <Box key={`${key}:table:${index}`} flexDirection="column">
+              {lines.map((line, row) => (
+                <Text key={`${key}:table:${index}:row:${row}`} wrap="truncate-end">
+                  {line.map((cell, column) => (
+                    <Text key={`${key}:table:${index}:row:${row}:cell:${column}`}
+                      bold={cell.bold || undefined} italic={cell.italic || undefined} color={cell.code ? 'suggestion' : undefined}
+                    >{cell.text}</Text>
+                  ))}
+                </Text>
+              ))}
+            </Box>
+          )
+        }
+        const diagram = mermaidCache.get(chunk.source)
+        if (!diagram || !Image) {
+          renderMermaid($, chunk.source, isCurrent)
+          return <Markdown key={`${key}:markdown:${index}`} text={chunk.markdown} />
+        }
+        const columns = Math.max(1, Math.min(512, contentWidth, Math.ceil(diagram.width / 16)))
+        const rows = Math.max(1, Math.min(255, Math.round(columns * diagram.height / diagram.width / 2)))
+        return <Image key={`${key}:diagram:${index}`} source={{ file: diagram.path, format: 'png' }} columns={columns} rows={rows} alt="diagram" />
+      })
+    }
+    const itemInspector = (id: string) => {
+      if (inspectedId !== id) return null
+      const item = l.items?.find(item => item.id === id)
+      if (!item?.history.length) return null
+      const selected = itemEventIndices.get(id) ?? item.history.length - 1
+      const event = item.history[selected]
+      if (!event) return null
+      const text = inspectedText?.n === event.n ? inspectedText.text : null
+      return (
+        <Box key={`item-inline:${id}`} flexDirection="column" backgroundColor={INLINE_BACKGROUND} paddingX={1}>
+          <Box flexDirection="row" columnGap={1}>
+            <Button key={`item-close:${id}`} label="close" onPress={() => closeInspector($)} />
+            <Button key={`item-jump:${id}`} label="jump" onPress={async () => {
+              const exchange = l.threads.flatMap(thread => thread.exchanges).find(exchange => exchange.n === event.n)
+              if (!exchange || !await scrollTo($, event.n, exchangeRevealId(exchange), exchange.promptId)) {
+                $.ui.toast(`#${event.n} is no longer in the transcript (before a compaction)`)
+              }
+            }} />
+          </Box>
+          {item.history.map((event, index) => {
+            const what = index === 0 ? `○ raised${event.on ? ` [${event.on}]` : ''}${event.text ? ` ${event.text}` : ''}`
+              : event.on ? `${CLOSED_STATUS_GLYPHS[event.on] ? `${CLOSED_STATUS_GLYPHS[event.on]} ` : ''}→ ${event.on}`
+              : `✎ ${event.text ?? ''}`
+            return <Button key={`item-event:${id}:${index}`} plain
+              label={`${index === selected ? '▸ ' : ''}#${event.n} ${what}`}
+              onPress={() => inspectItem($, id, index)} />
+          })}
+          {text !== null
+            ? exchangeBody(text, `item-inline:${id}`, () => itemVersion === inspectVersion && inspectedText?.text === text)
+            : <Text dimColor>{inspectedText ? 'exchange text unavailable' : 'loading exchange…'}</Text>}
+        </Box>
+      )
+    }
     const pendingCount = l.threads.flatMap(thread => thread.exchanges).filter(exchange => exchange.pending).length
     const threadCount = `${l.threads.length} ${l.threads.length === 1 ? 'thread' : 'threads'}`
     const row = (key: string, label: string, onPress: () => void, dim = false) => (
@@ -1136,8 +1244,8 @@ export const register: Register = on => {
             key="search"
             placeholder="search…"
             value={query}
-            onInput={(value: string) => void update($, search, () => value)}
-            onSubmit={(value: string) => void update($, search, () => value)}
+            onInput={(value: string) => void searchItems($, value)}
+            onSubmit={(value: string) => void searchItems($, value)}
           />
         )}
         {query && (
@@ -1159,11 +1267,14 @@ export const register: Register = on => {
         {[...v.open.filter(ask => ask.on === 'user'), ...v.open.filter(ask => ask.on === 'agent')].map(ask => {
           const key = `ask:${ask.id}`
           const label = `${ask.on === 'user' ? '↩ ' : ''}○ #${ask.n} ${ask.text}`
-          const onPress = () => revealItem($, ask.n, ask.promptId)
+          const onPress = () => inspectItem($, ask.id)
           const item = row(key, label, onPress)
-          return tagged(item, 'ask', ask.id, tag => tag.asks.includes(ask.id), label, false, [
-            { key, start: 0, end: width, onPress },
-          ])
+          return <Box key={key} flexDirection="column">
+            {tagged(item, 'ask', ask.id, tag => tag.asks.includes(ask.id), label, false, [
+              { key, start: 0, end: width, onPress },
+            ])}
+            {itemInspector(ask.id)}
+          </Box>
         })}
         {v.closed.length > 0 && <Text> </Text>}
         {v.closed.length > 0 && (
@@ -1179,7 +1290,7 @@ export const register: Register = on => {
           </Box>
         )}
         {closedOpen && v.closed.map(ask => {
-          const targets = closedAskRevealTargets(ask)
+          const onPress = () => inspectItem($, ask.id)
           const prefix = closedCols.raised + closedCols.closed + 4
           const closedLabel = `${ask.n.toString().padStart(closedCols.raised)} ${closedAskStatusGlyph(ask.status)} ${ask.closedN.toString().padStart(closedCols.closed)}${clip(` ${ask.text}`, Math.max(0, width - prefix))}`
           const item = (
@@ -1189,7 +1300,7 @@ export const register: Register = on => {
                 plain
                 label={`${ask.n}`.padStart(closedCols.raised)}
                 dimColor
-                onPress={() => revealItem($, targets.raised.n, targets.raised.promptId)}
+                onPress={onPress}
               />
               <Text dimColor>{` ${closedAskStatusGlyph(ask.status)} `}</Text>
               <Button
@@ -1197,22 +1308,25 @@ export const register: Register = on => {
                 plain
                 label={`${ask.closedN}`.padStart(closedCols.closed)}
                 dimColor
-                onPress={() => revealItem($, targets.closed.n, targets.closed.promptId, ask.closedPromptId)}
+                onPress={onPress}
               />
               <Button
                 key={`closed:${ask.id}:text`}
                 plain
                 label={clip(` ${ask.text}`, Math.max(0, width - prefix))}
                 dimColor
-                onPress={() => revealItem($, targets.closed.n, targets.closed.promptId, ask.closedPromptId)}
+                onPress={onPress}
               />
             </Box>
           )
-          return tagged(item, 'ask', ask.id, tag => tag.asks.includes(ask.id), closedLabel, true, [
-            { key: `closed:${ask.id}:raised`, start: 0, end: closedCols.raised, onPress: () => revealItem($, targets.raised.n, targets.raised.promptId) },
-            { key: `closed:${ask.id}:closed`, start: closedCols.raised + 3, end: closedCols.raised + 3 + closedCols.closed, onPress: () => revealItem($, targets.closed.n, targets.closed.promptId, ask.closedPromptId) },
-            { key: `closed:${ask.id}:text`, start: prefix, end: width, onPress: () => revealItem($, targets.closed.n, targets.closed.promptId, ask.closedPromptId) },
-          ])
+          return <Box key={`closed:${ask.id}`} flexDirection="column">
+            {tagged(item, 'ask', ask.id, tag => tag.asks.includes(ask.id), closedLabel, true, [
+              { key: `closed:${ask.id}:raised`, start: 0, end: closedCols.raised, onPress },
+              { key: `closed:${ask.id}:closed`, start: closedCols.raised + 3, end: closedCols.raised + 3 + closedCols.closed, onPress },
+              { key: `closed:${ask.id}:text`, start: prefix, end: width, onPress },
+            ])}
+            {itemInspector(ask.id)}
+          </Box>
         })}
         <Text> </Text>
         <Box flexDirection="row" columnGap={1}>
@@ -1275,40 +1389,7 @@ export const register: Register = on => {
                         }
                       }} />
                     </Box>
-                    {(() => {
-                      const chunks = splitInline(inlineText)
-                      if (!chunks) return <Markdown text={inlineText} />
-                      return chunks.map((chunk, index) => {
-                        if (chunk.kind === 'markdown') return <Markdown key={`exchange-inline:${exchange.n}:markdown:${index}`} text={chunk.markdown} />
-                        if (chunk.kind === 'table') {
-                          const key = tableCacheKey(chunk.source, contentWidth)
-                          const lines = tableCache.get(key)
-                          if (!tableCache.has(key)) renderTable($, chunk.source, inlineText, contentWidth, revealVersion)
-                          if (!lines) return <Markdown key={`exchange-inline:${exchange.n}:markdown:${index}`} text={chunk.markdown} />
-                          return (
-                            <Box key={`exchange-inline:${exchange.n}:table:${index}`} flexDirection="column">
-                              {lines.map((line, row) => (
-                                <Text key={`exchange-inline:${exchange.n}:table:${index}:row:${row}`} wrap="truncate-end">
-                                  {line.map((cell, column) => (
-                                    <Text key={`exchange-inline:${exchange.n}:table:${index}:row:${row}:cell:${column}`}
-                                      bold={cell.bold || undefined} italic={cell.italic || undefined} color={cell.code ? 'suggestion' : undefined}
-                                    >{cell.text}</Text>
-                                  ))}
-                                </Text>
-                              ))}
-                            </Box>
-                          )
-                        }
-                        const diagram = mermaidCache.get(chunk.source)
-                        if (!diagram || !Image) {
-                          renderMermaid($, chunk.source, inlineText, revealVersion)
-                          return <Markdown key={`exchange-inline:${exchange.n}:markdown:${index}`} text={chunk.markdown} />
-                        }
-                        const columns = Math.max(1, Math.min(512, contentWidth, Math.ceil(diagram.width / 16)))
-                        const rows = Math.max(1, Math.min(255, Math.round(columns * diagram.height / diagram.width / 2)))
-                        return <Image key={`exchange-inline:${exchange.n}:diagram:${index}`} source={{ file: diagram.path, format: 'png' }} columns={columns} rows={rows} alt="diagram" />
-                      })
-                    })()}
+                    {exchangeBody(inlineText, `exchange-inline:${exchange.n}`, () => exchangeVersion === revealVersion && expandedText?.text === inlineText)}
                   </Box>,
                 ] : []),
                 ...l.compactions.flatMap((compact, index) => compact.n === exchange.n ? [<Text key={`compact:${index}`} dimColor>{compactLabel(compact)}</Text>] : []),

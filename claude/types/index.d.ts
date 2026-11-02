@@ -111,6 +111,8 @@ declare module 'claude-code' {
       pinned: string[]
       /** At most one archived exchange is expanded inline. */
       expanded: number | null
+      /** At most one item inspector, independent of the expanded exchange. */
+      inspected: string | null
     }
   }
 }

@@ -446,9 +446,9 @@ const ITEM_LEDGER = [
     { id: 'dropped', on: 'agent', text: 'Dropped task' },
   ] }),
   line({ n: 2, prompt_id: 'p2', items: [{ id: 'open', on: 'user', text: 'Handed off' }] }),
-  line({ n: 6, prompt_id: 'p6', final_id: 'f6', items: [
-    { id: 'open', text: 'Edited task' }, { id: 'closed', on: 'done' },
-  ] }),
+  line({ n: 6, prompt_id: 'p6', final_id: 'f6',
+    items: [{ id: 'closed', on: 'done' }], updates: [{ id: 'open', text: 'Edited task' }],
+  }),
   line({ n: 7, prompt_id: 'p7', final_id: 'f7', items: [
     { id: 'open', on: 'agent' }, { id: 'dropped', on: 'dropped' },
   ] }),
@@ -580,6 +580,30 @@ test('item event fetches arriving after another selection or close are ignored',
   await pane.unmount()
 })
 
+for (const first of ['item', 'exchange'] as const) {
+  test(`overlapping ${first}-first fetches keep item and exchange expansion independent`, async ($, on) => {
+    let finish!: () => void
+    let notifyStarted!: () => void
+    const waiting = new Promise<void>(resolve => { finish = resolve })
+    const fetchStarted = new Promise<void>(resolve => { notifyStarted = resolve })
+    await start($, on, {}, { binary: async (command, argv) => {
+      if (command === 'exchange' && argv[3] === (first === 'item' ? '7' : '6')) {
+        notifyStarted()
+        await waiting
+      }
+      return itemBinary(command, argv)
+    } })
+    const pane = await $.ui.mount(PANE)
+    const pressing = pane.press({ key: first === 'item' ? 'ask:open' : 'x:6' })
+    await fetchStarted
+    await pane.press({ key: first === 'item' ? 'x:6' : 'ask:open' })
+    finish()
+    await pressing
+    expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual(['Exchange 7 context', 'Exchange 6 context'])
+    await pane.unmount()
+  })
+}
+
 test('item exchange bodies render tables and Mermaid through the shared caches', async ($, on) => {
   const table = '| Inspector |\n| --- |\n| shared |\n'
   const source = 'flowchart LR\n  Inspector-->Exchange\n'
@@ -617,6 +641,32 @@ test('an unreachable exchange with a missing binary retains the old toast', asyn
   await pane.press({ key: 'x:7' })
   expect(started.toasts[0]).toContain('#7 is not in the transcript')
   expect(await pane.findAll({ type: 'Markdown' })).toHaveLength(0)
+  await pane.unmount()
+})
+
+test('a newer search is not overwritten while an older search closes the inspector', async ($, on) => {
+  let delayClose = false
+  let finish!: () => void
+  let notifyClosing!: () => void
+  const waiting = new Promise<void>(resolve => { finish = resolve })
+  const closing = new Promise<void>(resolve => { notifyClosing = resolve })
+  on('state.set', async (_, e, next) => {
+    if (delayClose && e.plugin === 'ledger' && e.key === 'inspected' && e.value === null) {
+      notifyClosing()
+      await waiting
+    }
+    return next(e)
+  })
+  await start($, on, {}, { binary: itemBinary })
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'ask:open' })
+  delayClose = true
+  const firstInput = $.ui.input({ plugin: 'ledger', key: 'search', text: 'no match' })
+  await closing
+  await $.ui.input({ plugin: 'ledger', key: 'search', text: 'Edited task' })
+  finish()
+  await firstInput
+  expect((await pane.find({ type: 'Input', key: 'search' }))?.props.value).toBe('Edited task')
   await pane.unmount()
 })
 
