@@ -1,0 +1,6 @@
+{"type":"user","uuid":"p1","message":{"role":"user","content":"Start work"}}
+{"type":"assistant","uuid":"a1","message":{"role":"assistant","content":[{"type":"text","text":"Started\n<!-- ledger {\"items\":[{\"id\":\"task\",\"on\":\"agent\",\"text\":\"Do the work\"},{\"id\":\"job\",\"on\":\"working\",\"text\":\"Background job\"},{\"id\":\"task\",\"on\":\"working\"}]} -->"}]}}
+{"type":"user","uuid":"p2","message":{"role":"user","content":"Update"}}
+{"type":"assistant","uuid":"a2","message":{"role":"assistant","content":[{"type":"text","text":"Updated\n<!-- ledger {\"items\":[{\"id\":\"task\",\"on\":\"user\"},{\"id\":\"job\",\"on\":\"agent\"},{\"id\":\"job\",\"on\":\"working\"},{\"id\":\"job\",\"on\":\"done\"}]} -->"}]}}
+{"type":"user","uuid":"p3","message":{"role":"user","content":"Resume"}}
+{"type":"assistant","uuid":"a3","message":{"role":"assistant","content":[{"type":"text","text":"Resumed\n<!-- ledger {\"items\":[{\"id\":\"task\",\"on\":\"working\"},{\"id\":\"job\",\"on\":\"working\"},{\"id\":\"job\",\"on\":\"dropped\"},{\"id\":\"job\",\"on\":\"working\"}]} -->"}]}}

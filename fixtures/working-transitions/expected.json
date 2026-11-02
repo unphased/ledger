@@ -1,0 +1,62 @@
+{
+  "v": 1,
+  "session": {
+    "id": "transcript",
+    "harness": "claude",
+    "transcript": "fixtures/working-transitions/transcript.jsonl"
+  },
+  "exchanges": [
+    {
+      "n": 1,
+      "promptId": "p1",
+      "finalId": "a1",
+      "prompt": "Start work",
+      "gist": "",
+      "thread": "",
+      "pending": false,
+      "finalLast": "Started"
+    },
+    {
+      "n": 2,
+      "promptId": "p2",
+      "finalId": "a2",
+      "prompt": "Update",
+      "gist": "",
+      "thread": "",
+      "pending": false,
+      "finalLast": "Updated"
+    },
+    {
+      "n": 3,
+      "promptId": "p3",
+      "finalId": "a3",
+      "prompt": "Resume",
+      "gist": "",
+      "thread": "",
+      "pending": false,
+      "finalLast": "Resumed"
+    }
+  ],
+  "items": [
+    {
+      "id": "task",
+      "on": "user",
+      "text": "Do the work",
+      "n": 1,
+      "changedN": 2,
+      "history": [
+        {
+          "n": 1,
+          "on": "agent",
+          "text": "Do the work"
+        },
+        {
+          "n": 2,
+          "on": "user"
+        }
+      ]
+    }
+  ],
+  "compactions": [],
+  "titles": []
+}

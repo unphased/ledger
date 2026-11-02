@@ -124,6 +124,39 @@ fn one_exchange_with_turns() -> Vec<Value> {
 }
 
 #[test]
+fn amend_accepts_working_for_new_and_existing_items() {
+    let s = Session::new(vec![
+        prompt("p1", "Question"),
+        reply(
+            "a1",
+            &trailer(json!({"items":[{"id":"task","on":"agent","text":"Work"}]})),
+        ),
+    ]);
+    let log = s.dir.join("amends.jsonl");
+    let log_path = log.to_str().unwrap();
+    stdout(s.run(
+        "amend",
+        &[
+            "--log",
+            log_path,
+            "--item",
+            "task=working",
+            "--item",
+            "new=working:Background job",
+        ],
+    ));
+    let snapshot: Value =
+        serde_json::from_str(&stdout(s.run("show", &["--json", "--log", log_path]))).unwrap();
+    assert_eq!(snapshot["items"][0]["on"], "working");
+    assert_eq!(snapshot["items"][1]["on"], "working");
+    assert!(snapshot.get("anomalies").is_none());
+    assert!(
+        stdout(s.run("brief", &["--log", log_path]))
+            .contains("- new [working] Background job (#1)")
+    );
+}
+
+#[test]
 fn amend_appends_one_defaulted_record_and_preserves_the_existing_log_prefix() {
     let s = Session::new(vec![
         prompt("p1", "First"),

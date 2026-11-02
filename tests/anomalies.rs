@@ -75,6 +75,83 @@ fn rejected_item_events_are_reported_without_changing_replay() {
 }
 
 #[test]
+fn closed_unknown_id_suggests_nearest_open_or_archived_id_without_double_reporting() {
+    for (closed, target_state) in [("done", "agent"), ("dropped", "done")] {
+        let s = snapshot(
+            &format!(
+                "<!-- ledger {} -->",
+                json!({"items":[
+                    {"id":"distant","on":"agent","text":"Other"},
+                    {"id":"task-name","on":"agent","text":"Work"},
+                    {"id":"task-name","on":target_state},
+                    {"id":"task-nam","on":closed}
+                ]})
+            ),
+            "",
+        );
+        let a = s["anomalies"].as_array().unwrap();
+        assert_eq!(a.len(), 1);
+        assert_eq!(a[0]["kind"], "closed-unknown-id");
+        assert_eq!(a[0]["id"], "task-nam");
+        assert_eq!(a[0]["n"], 1);
+        assert_eq!(
+            a[0]["detail"],
+            "\"task-nam\" was closed but never opened. Did you mean task-name?"
+        );
+    }
+}
+
+#[test]
+fn closed_unknown_id_without_match_is_reported_even_with_text() {
+    for closed in ["done", "dropped"] {
+        let s = snapshot(
+            &format!(
+                "<!-- ledger {} -->",
+                json!({"items":[
+                    {"id":"unrelated-long-name","on":"agent","text":"Other"},
+                    {"id":"typo","on":closed,"text":"Closed directly"}
+                ]})
+            ),
+            "",
+        );
+        let a = s["anomalies"].as_array().unwrap();
+        assert_eq!(a.len(), 1);
+        assert_eq!(a[0]["kind"], "closed-unknown-id");
+        assert_eq!(a[0]["detail"], "\"typo\" was closed but never opened.");
+        assert_eq!(
+            s["items"][1]["on"], closed,
+            "diagnostics must not change replay"
+        );
+    }
+}
+
+#[test]
+fn closed_unknown_id_distance_threshold_and_first_event_only() {
+    for (id, suggestion) in [("xyz", true), ("wxyz", false)] {
+        let s = snapshot(
+            &format!(
+                "<!-- ledger {} -->",
+                json!({"items":[
+                    {"id":"abc","on":"agent","text":"Other"},
+                    {"id":id,"on":"done","text":"Closed"},
+                    {"id":id,"on":"dropped"}
+                ]})
+            ),
+            "",
+        );
+        let a = s["anomalies"].as_array().unwrap();
+        assert_eq!(a.len(), 1);
+        assert_eq!(
+            a[0]["detail"]
+                .as_str()
+                .unwrap()
+                .contains("Did you mean abc?"),
+            suggestion
+        );
+    }
+}
+
+#[test]
 fn existing_id_without_text_is_valid_and_empty_anomalies_omitted() {
     let s = snapshot(
         "<!-- ledger {\"items\":[{\"id\":\"a\",\"on\":\"agent\",\"text\":\"Do it\"},{\"id\":\"a\",\"on\":\"done\"}]} -->",

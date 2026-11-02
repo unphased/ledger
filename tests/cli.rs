@@ -66,6 +66,100 @@ fn stdout(output: Output) -> String {
 }
 
 #[test]
+fn working_replays_as_open_with_brief_priority_show_prefix_and_transitions() {
+    let s = Session::new(vec![]);
+    s.event(
+        1,
+        json!({"items":[
+            {"id":"backlog","on":"agent","text":"Later"},
+            {"id":"wait","on":"user","text":"Decide"},
+            {"id":"active","on":"working","text":"In flight"}
+        ]}),
+    );
+    let brief = stdout(s.run("brief", &[]));
+    assert!(brief.contains("Open items:\n- active [working] In flight (#1)\n- wait [user] Decide (#1)\n- backlog [agent] Later (#1)"), "{brief}");
+    let show = stdout(s.run("show", &[]));
+    assert!(
+        show.contains("- ◐ active (raised #1, 0 exchanges ago): In flight"),
+        "{show}"
+    );
+    let snapshot: Value = serde_json::from_str(&stdout(s.run("show", &["--json"]))).unwrap();
+    assert_eq!(snapshot["items"][2]["on"], "working");
+    assert!(snapshot.get("anomalies").is_none());
+    for (n, on) in [
+        (2, "agent"),
+        (3, "working"),
+        (4, "user"),
+        (5, "working"),
+        (6, "done"),
+        (7, "working"),
+        (8, "dropped"),
+        (9, "working"),
+    ] {
+        s.event(n, json!({"items":[{"id":"active","on":on}]}));
+    }
+    let snapshot: Value = serde_json::from_str(&stdout(s.run("show", &["--json"]))).unwrap();
+    assert_eq!(snapshot["items"][2]["on"], "working");
+    assert_eq!(snapshot["items"][2]["history"].as_array().unwrap().len(), 9);
+    assert!(snapshot.get("anomalies").is_none());
+    assert!(stdout(s.run("brief", &[])).contains("- active [working] In flight (#9)"));
+}
+
+#[test]
+fn working_receipt_glyph_counts_and_summary_omit_zero_parts() {
+    let s = Session::new(vec![]);
+    s.event(
+        1,
+        json!({"items":[{"id":"task","on":"agent","text":"Work"}]}),
+    );
+    let state = s.dir.join("delivered.json");
+    let args = ["--state", state.to_str().unwrap()];
+    assert_eq!(stdout(s.run("delta", &args)), "");
+    for (n, on, expected) in [
+        (2, "working", "Open 1 (◐1)."),
+        (3, "user", "Open 1 (↩1)."),
+        (4, "agent", "Open 1."),
+        (5, "done", "Open 0."),
+    ] {
+        s.event(n, json!({"items":[{"id":"task","on":on}]}));
+        let receipt = stdout(s.run("delta", &args));
+        assert!(receipt.contains(expected), "{receipt}");
+        if on == "working" {
+            assert!(receipt.contains("◐ task\n"), "{receipt}");
+        }
+    }
+    s.event(
+        6,
+        json!({"items":[
+            {"id":"task","on":"working"},
+            {"id":"wait","on":"user","text":"Choose"},
+            {"id":"backlog","on":"agent","text":"Later"}
+        ]}),
+    );
+    assert!(stdout(s.run("delta", &args)).contains("Open 3 (◐1 ↩1)."));
+}
+
+#[test]
+fn closed_unknown_id_flows_through_receipts_once() {
+    let s = Session::new(vec![]);
+    s.event(
+        1,
+        json!({"items":[{"id":"task-name","on":"working","text":"Work"}]}),
+    );
+    let state = s.dir.join("delivered.json");
+    let args = ["--state", state.to_str().unwrap()];
+    assert_eq!(stdout(s.run("delta", &args)), "");
+    s.event(2, json!({"items":[{"id":"task-nam","on":"done"}]}));
+    let receipt = stdout(s.run("delta", &args));
+    assert!(
+        receipt.contains("! #2: \"task-nam\" was closed but never opened. Did you mean task-name?"),
+        "{receipt}"
+    );
+    assert!(!receipt.contains("has an on state but no text"));
+    assert_eq!(stdout(s.run("delta", &args)), "");
+}
+
+#[test]
 fn empty_brief_always_prints() {
     let s = Session::new(vec![]);
     assert_eq!(
