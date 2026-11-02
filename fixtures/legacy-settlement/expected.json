@@ -1,0 +1,1127 @@
+{
+  "v": 1,
+  "session": {
+    "id": "transcript",
+    "harness": "claude",
+    "transcript": "fixtures/legacy-settlement/transcript.jsonl",
+    "title": "Latest title"
+  },
+  "exchanges": [
+    {
+      "n": 1,
+      "promptId": "p1",
+      "finalId": null,
+      "prompt": "Synthetic prompt 1",
+      "gist": "",
+      "thread": "",
+      "pending": false
+    },
+    {
+      "n": 2,
+      "promptId": "p2",
+      "finalId": null,
+      "prompt": "Synthetic prompt 2",
+      "gist": "",
+      "thread": "",
+      "pending": false
+    },
+    {
+      "n": 3,
+      "promptId": "p3",
+      "finalId": null,
+      "prompt": "Synthetic prompt 3",
+      "gist": "",
+      "thread": "",
+      "pending": false
+    },
+    {
+      "n": 4,
+      "promptId": "p4",
+      "finalId": null,
+      "prompt": "Synthetic prompt 4",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 5,
+      "promptId": "p5",
+      "finalId": null,
+      "prompt": "Synthetic prompt 5",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 6,
+      "promptId": "p6",
+      "finalId": null,
+      "prompt": "Synthetic prompt 6",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 7,
+      "promptId": "p7",
+      "finalId": null,
+      "prompt": "Synthetic prompt 7",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 8,
+      "promptId": "p8",
+      "finalId": null,
+      "prompt": "Synthetic prompt 8",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 9,
+      "promptId": "p9",
+      "finalId": null,
+      "prompt": "Synthetic prompt 9",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 10,
+      "promptId": "p10",
+      "finalId": null,
+      "prompt": "Synthetic prompt 10",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 11,
+      "promptId": "p11",
+      "finalId": null,
+      "prompt": "Synthetic prompt 11",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 12,
+      "promptId": "p12",
+      "finalId": null,
+      "prompt": "Synthetic prompt 12",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 13,
+      "promptId": "p13",
+      "finalId": null,
+      "prompt": "Synthetic prompt 13",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 14,
+      "promptId": "p14",
+      "finalId": null,
+      "prompt": "Synthetic prompt 14",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 15,
+      "promptId": "p15",
+      "finalId": null,
+      "prompt": "Synthetic prompt 15",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 16,
+      "promptId": "p16",
+      "finalId": null,
+      "prompt": "Synthetic prompt 16",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 17,
+      "promptId": "p17",
+      "finalId": null,
+      "prompt": "Synthetic prompt 17",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 18,
+      "promptId": "p18",
+      "finalId": null,
+      "prompt": "Synthetic prompt 18",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 19,
+      "promptId": "p19",
+      "finalId": null,
+      "prompt": "Synthetic prompt 19",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 20,
+      "promptId": "p20",
+      "finalId": null,
+      "prompt": "Synthetic prompt 20",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 21,
+      "promptId": "p21",
+      "finalId": null,
+      "prompt": "Synthetic prompt 21",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 22,
+      "promptId": "p22",
+      "finalId": null,
+      "prompt": "Synthetic prompt 22",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 23,
+      "promptId": "p23",
+      "finalId": null,
+      "prompt": "Synthetic prompt 23",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 24,
+      "promptId": "p24",
+      "finalId": null,
+      "prompt": "Synthetic prompt 24",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 25,
+      "promptId": "p25",
+      "finalId": null,
+      "prompt": "Synthetic prompt 25",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 26,
+      "promptId": "p26",
+      "finalId": null,
+      "prompt": "Synthetic prompt 26",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 27,
+      "promptId": "p27",
+      "finalId": null,
+      "prompt": "Synthetic prompt 27",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 28,
+      "promptId": "p28",
+      "finalId": null,
+      "prompt": "Synthetic prompt 28",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 29,
+      "promptId": "p29",
+      "finalId": null,
+      "prompt": "Synthetic prompt 29",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 30,
+      "promptId": "p30",
+      "finalId": null,
+      "prompt": "Synthetic prompt 30",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 31,
+      "promptId": "p31",
+      "finalId": null,
+      "prompt": "Synthetic prompt 31",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 32,
+      "promptId": "p32",
+      "finalId": null,
+      "prompt": "Synthetic prompt 32",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 33,
+      "promptId": "p33",
+      "finalId": null,
+      "prompt": "Synthetic prompt 33",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 34,
+      "promptId": "p34",
+      "finalId": null,
+      "prompt": "Synthetic prompt 34",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 35,
+      "promptId": "p35",
+      "finalId": null,
+      "prompt": "Synthetic prompt 35",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 36,
+      "promptId": "p36",
+      "finalId": null,
+      "prompt": "Synthetic prompt 36",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 37,
+      "promptId": "p37",
+      "finalId": null,
+      "prompt": "Synthetic prompt 37",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 38,
+      "promptId": "p38",
+      "finalId": null,
+      "prompt": "Synthetic prompt 38",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 39,
+      "promptId": "p39",
+      "finalId": null,
+      "prompt": "Synthetic prompt 39",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 40,
+      "promptId": "p40",
+      "finalId": null,
+      "prompt": "Synthetic prompt 40",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 41,
+      "promptId": "p41",
+      "finalId": null,
+      "prompt": "Synthetic prompt 41",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 42,
+      "promptId": "p42",
+      "finalId": null,
+      "prompt": "Synthetic prompt 42",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 43,
+      "promptId": "p43",
+      "finalId": null,
+      "prompt": "Synthetic prompt 43",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 44,
+      "promptId": "p44",
+      "finalId": null,
+      "prompt": "Synthetic prompt 44",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 45,
+      "promptId": "p45",
+      "finalId": null,
+      "prompt": "Synthetic prompt 45",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 46,
+      "promptId": "p46",
+      "finalId": null,
+      "prompt": "Synthetic prompt 46",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 47,
+      "promptId": "p47",
+      "finalId": null,
+      "prompt": "Synthetic prompt 47",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 48,
+      "promptId": "p48",
+      "finalId": null,
+      "prompt": "Synthetic prompt 48",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 49,
+      "promptId": "p49",
+      "finalId": null,
+      "prompt": "Synthetic prompt 49",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 50,
+      "promptId": "p50",
+      "finalId": null,
+      "prompt": "Synthetic prompt 50",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 51,
+      "promptId": "p51",
+      "finalId": null,
+      "prompt": "Synthetic prompt 51",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 52,
+      "promptId": "p52",
+      "finalId": null,
+      "prompt": "Synthetic prompt 52",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 53,
+      "promptId": "p53",
+      "finalId": null,
+      "prompt": "Synthetic prompt 53",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 54,
+      "promptId": "p54",
+      "finalId": null,
+      "prompt": "Synthetic prompt 54",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 55,
+      "promptId": "p55",
+      "finalId": null,
+      "prompt": "Synthetic prompt 55",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 56,
+      "promptId": "p56",
+      "finalId": null,
+      "prompt": "Synthetic prompt 56",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 57,
+      "promptId": "p57",
+      "finalId": null,
+      "prompt": "Synthetic prompt 57",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 58,
+      "promptId": "p58",
+      "finalId": null,
+      "prompt": "Synthetic prompt 58",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 59,
+      "promptId": "p59",
+      "finalId": null,
+      "prompt": "Synthetic prompt 59",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 60,
+      "promptId": "p60",
+      "finalId": null,
+      "prompt": "Synthetic prompt 60",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 61,
+      "promptId": "p61",
+      "finalId": null,
+      "prompt": "Synthetic prompt 61",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 62,
+      "promptId": "p62",
+      "finalId": null,
+      "prompt": "Synthetic prompt 62",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 63,
+      "promptId": "p63",
+      "finalId": null,
+      "prompt": "Synthetic prompt 63",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 64,
+      "promptId": "p64",
+      "finalId": null,
+      "prompt": "Synthetic prompt 64",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 65,
+      "promptId": "p65",
+      "finalId": null,
+      "prompt": "Synthetic prompt 65",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 66,
+      "promptId": "p66",
+      "finalId": null,
+      "prompt": "Synthetic prompt 66",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 67,
+      "promptId": "p67",
+      "finalId": null,
+      "prompt": "Synthetic prompt 67",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 68,
+      "promptId": "p68",
+      "finalId": null,
+      "prompt": "Synthetic prompt 68",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 69,
+      "promptId": "p69",
+      "finalId": null,
+      "prompt": "Synthetic prompt 69",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 70,
+      "promptId": "p70",
+      "finalId": null,
+      "prompt": "Synthetic prompt 70",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 71,
+      "promptId": "p71",
+      "finalId": null,
+      "prompt": "Synthetic prompt 71",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 72,
+      "promptId": "p72",
+      "finalId": null,
+      "prompt": "Synthetic prompt 72",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 73,
+      "promptId": "p73",
+      "finalId": null,
+      "prompt": "Synthetic prompt 73",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 74,
+      "promptId": "p74",
+      "finalId": null,
+      "prompt": "Synthetic prompt 74",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 75,
+      "promptId": "p75",
+      "finalId": null,
+      "prompt": "Synthetic prompt 75",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 76,
+      "promptId": "p76",
+      "finalId": null,
+      "prompt": "Synthetic prompt 76",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 77,
+      "promptId": "p77",
+      "finalId": null,
+      "prompt": "Synthetic prompt 77",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 78,
+      "promptId": "p78",
+      "finalId": null,
+      "prompt": "Synthetic prompt 78",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 79,
+      "promptId": "p79",
+      "finalId": null,
+      "prompt": "Synthetic prompt 79",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 80,
+      "promptId": "p80",
+      "finalId": null,
+      "prompt": "Synthetic prompt 80",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 81,
+      "promptId": "p81",
+      "finalId": null,
+      "prompt": "Synthetic prompt 81",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 82,
+      "promptId": "p82",
+      "finalId": null,
+      "prompt": "Synthetic prompt 82",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 83,
+      "promptId": "p83",
+      "finalId": null,
+      "prompt": "Synthetic prompt 83",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 84,
+      "promptId": "p84",
+      "finalId": null,
+      "prompt": "Synthetic prompt 84",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 85,
+      "promptId": "p85",
+      "finalId": null,
+      "prompt": "Synthetic prompt 85",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 86,
+      "promptId": "p86",
+      "finalId": null,
+      "prompt": "Synthetic prompt 86",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 87,
+      "promptId": "p87",
+      "finalId": null,
+      "prompt": "Synthetic prompt 87",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 88,
+      "promptId": "p88",
+      "finalId": null,
+      "prompt": "Synthetic prompt 88",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 89,
+      "promptId": "p89",
+      "finalId": null,
+      "prompt": "Synthetic prompt 89",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 90,
+      "promptId": "p90",
+      "finalId": null,
+      "prompt": "Synthetic prompt 90",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 91,
+      "promptId": "p91",
+      "finalId": null,
+      "prompt": "Synthetic prompt 91",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 92,
+      "promptId": "p92",
+      "finalId": null,
+      "prompt": "Synthetic prompt 92",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 93,
+      "promptId": "p93",
+      "finalId": null,
+      "prompt": "Synthetic prompt 93",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 94,
+      "promptId": "p94",
+      "finalId": null,
+      "prompt": "Synthetic prompt 94",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 95,
+      "promptId": "p95",
+      "finalId": null,
+      "prompt": "Synthetic prompt 95",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 96,
+      "promptId": "p96",
+      "finalId": null,
+      "prompt": "Synthetic prompt 96",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 97,
+      "promptId": "p97",
+      "finalId": null,
+      "prompt": "Synthetic prompt 97",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 98,
+      "promptId": "p98",
+      "finalId": null,
+      "prompt": "Synthetic prompt 98",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 99,
+      "promptId": "p99",
+      "finalId": null,
+      "prompt": "Synthetic prompt 99",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 100,
+      "promptId": "p100",
+      "finalId": null,
+      "prompt": "Synthetic prompt 100",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 101,
+      "promptId": "p101",
+      "finalId": null,
+      "prompt": "Synthetic prompt 101",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 102,
+      "promptId": "p102",
+      "finalId": null,
+      "prompt": "Synthetic prompt 102",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    }
+  ],
+  "items": [
+    {
+      "id": "open-old",
+      "on": "agent",
+      "text": "Still open after many exchanges",
+      "n": 1,
+      "changedN": 1,
+      "history": [
+        {
+          "n": 1,
+          "on": "agent",
+          "text": "Still open after many exchanges"
+        }
+      ]
+    },
+    {
+      "id": "aged-closed",
+      "on": "done",
+      "text": "Old completed request",
+      "n": 1,
+      "changedN": 2,
+      "history": [
+        {
+          "n": 1,
+          "on": "agent",
+          "text": "Old completed request"
+        },
+        {
+          "n": 2,
+          "on": "done"
+        }
+      ]
+    },
+    {
+      "id": "tie-old",
+      "on": "done",
+      "text": "Older tied request",
+      "n": 1,
+      "changedN": 3,
+      "history": [
+        {
+          "n": 1,
+          "on": "agent",
+          "text": "Older tied request"
+        },
+        {
+          "n": 3,
+          "on": "done"
+        }
+      ]
+    },
+    {
+      "id": "done",
+      "on": "done",
+      "text": "Done item",
+      "n": 1,
+      "changedN": 2,
+      "history": [
+        {
+          "n": 1,
+          "on": "agent",
+          "text": "Done item"
+        },
+        {
+          "n": 2,
+          "on": "done"
+        }
+      ]
+    },
+    {
+      "id": "answered",
+      "on": "done",
+      "text": "Answered item",
+      "n": 1,
+      "changedN": 2,
+      "history": [
+        {
+          "n": 1,
+          "on": "agent",
+          "text": "Answered item"
+        },
+        {
+          "n": 2,
+          "on": "done"
+        }
+      ]
+    },
+    {
+      "id": "declined",
+      "on": "dropped",
+      "text": "Declined item",
+      "n": 1,
+      "changedN": 2,
+      "history": [
+        {
+          "n": 1,
+          "on": "agent",
+          "text": "Declined item"
+        },
+        {
+          "n": 2,
+          "on": "dropped"
+        }
+      ]
+    },
+    {
+      "id": "superseded",
+      "on": "dropped",
+      "text": "Superseded item",
+      "n": 1,
+      "changedN": 2,
+      "history": [
+        {
+          "n": 1,
+          "on": "agent",
+          "text": "Superseded item"
+        },
+        {
+          "n": 2,
+          "on": "dropped"
+        }
+      ]
+    },
+    {
+      "id": "parked",
+      "on": "agent",
+      "text": "Still parked",
+      "n": 1,
+      "changedN": 2,
+      "history": [
+        {
+          "n": 1,
+          "on": "agent",
+          "text": "Parked item"
+        },
+        {
+          "n": 2,
+          "text": "Still parked"
+        }
+      ]
+    },
+    {
+      "id": "text-only",
+      "on": "agent",
+      "text": "Still open with a new description",
+      "n": 1,
+      "changedN": 2,
+      "history": [
+        {
+          "n": 1,
+          "on": "agent",
+          "text": "Text-only item"
+        },
+        {
+          "n": 2,
+          "text": "Still open with a new description"
+        }
+      ]
+    },
+    {
+      "id": "recent",
+      "on": "done",
+      "text": "Recent item",
+      "n": 2,
+      "changedN": 3,
+      "history": [
+        {
+          "n": 2,
+          "on": "agent",
+          "text": "Recent item"
+        },
+        {
+          "n": 3,
+          "on": "done"
+        }
+      ]
+    },
+    {
+      "id": "tie-new",
+      "on": "done",
+      "text": "Newer tied request",
+      "n": 2,
+      "changedN": 3,
+      "history": [
+        {
+          "n": 2,
+          "on": "agent",
+          "text": "Newer tied request"
+        },
+        {
+          "n": 3,
+          "on": "done"
+        }
+      ]
+    }
+  ],
+  "compactions": [],
+  "titles": []
+}

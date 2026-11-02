@@ -1,0 +1,7 @@
+{"type":"user","uuid":"p1","message":{"role":"user","content":"First question"}}
+{"type":"assistant","uuid":"a1","message":{"role":"assistant","content":[{"type":"text","text":"Trailer answer\n<!-- ledger {\"gist\":\"trailer loses\",\"thread\":\"Trailer topic\",\"asks\":[{\"id\":\"ignored\",\"text\":\"Ignored trailer ask\"}]} -->"}]}}
+{"type":"user","uuid":"p2","message":{"role":"user","content":"Backfilled question"}}
+{"type":"assistant","uuid":"a2","message":{"role":"assistant","content":[{"type":"text","text":"Current answer\n<!-- ledger {\"gist\":\"Live summary\",\"thread\":\"Live topic\",\"updates\":[{\"id\":\"old\",\"status\":\"done\"}],\"asks\":[{\"id\":\"keep\",\"text\":\"Preserve this ask\"}],\"title\":\"Current title\"} -->"}]}}
+{"type":"user","uuid":"p3","message":{"role":"user","content":"Carry the thread"}}
+{"type":"assistant","uuid":"a3","message":{"role":"assistant","content":[{"type":"text","text":"No annotation here"}]}}
+{"type":"user","uuid":"p4","message":{"role":"user","content":"Remain pending"}}

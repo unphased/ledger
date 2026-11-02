@@ -1,0 +1,8 @@
+{"type":"user","uuid":"p1","message":{"role":"user","content":"\n  First request  \nsecond line"}}
+{"type":"assistant","uuid":"a1","message":{"role":"assistant","content":[{"type":"text","text":"Draft answer"}]}}
+{"type":"system","subtype":"compact_boundary","uuid":"c1","compactMetadata":{"trigger":"auto","preTokens":427000,"postTokens":14000}}
+{"type":"assistant","uuid":"a2","message":{"role":"assistant","content":[{"type":"text","text":"Final answer"}]}}
+{"type":"user","uuid":"p2","message":{"role":"user","content":"Follow-up"}}
+{"type":"system","subtype":"compact_boundary","uuid":"c2","compactMetadata":{"trigger":"manual","preTokens":128000,"postTokens":9000}}
+{"type":"assistant","uuid":"a3","message":{"role":"assistant","content":[{"type":"text","text":"Second final answer"}]}}
+{"type":"user","uuid":"p3","message":{"role":"user","content":"Still pending\nextra"}}

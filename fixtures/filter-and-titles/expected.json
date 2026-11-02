@@ -1,0 +1,100 @@
+{
+  "v": 1,
+  "session": {
+    "id": "transcript",
+    "harness": "claude",
+    "transcript": "fixtures/filter-and-titles/transcript.jsonl",
+    "title": "Agent chosen title"
+  },
+  "exchanges": [
+    {
+      "n": 1,
+      "promptId": "image-only",
+      "finalId": null,
+      "prompt": "[attachment]",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 2,
+      "promptId": "document-only",
+      "finalId": null,
+      "prompt": "[attachment]",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 3,
+      "promptId": "blank-with-attachment",
+      "finalId": null,
+      "prompt": "[attachment]",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 4,
+      "promptId": "blank",
+      "finalId": null,
+      "prompt": "[attachment]",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    },
+    {
+      "n": 5,
+      "promptId": "p1",
+      "finalId": "a1",
+      "prompt": "A real first prompt",
+      "gist": "",
+      "thread": "",
+      "pending": false,
+      "finalLast": "A reply"
+    },
+    {
+      "n": 6,
+      "promptId": "p2",
+      "finalId": null,
+      "prompt": "A real second prompt",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    }
+  ],
+  "items": [
+    {
+      "id": "valid-user-item",
+      "on": "user",
+      "text": "Waiting on the user",
+      "n": 5,
+      "changedN": 5,
+      "history": [
+        {
+          "n": 5,
+          "on": "user",
+          "text": "Waiting on the user"
+        }
+      ]
+    }
+  ],
+  "compactions": [],
+  "titles": [
+    {
+      "n": 0,
+      "title": "Automatically named",
+      "by": "auto"
+    },
+    {
+      "n": 5,
+      "title": "Agent chosen title",
+      "by": "agent"
+    },
+    {
+      "n": 5,
+      "title": "User renamed this",
+      "by": "you"
+    }
+  ]
+}

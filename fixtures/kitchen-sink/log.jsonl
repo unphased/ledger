@@ -1,0 +1,4 @@
+{"prompt_id":"p1","source":"backfill","gist":"Old summary","thread":"Old topic","asks":[{"id":"legacy","text":"Legacy follow up"}]}
+{"prompt_id":"orphan","gist":"Ignored"}
+{"prompt_id":"p2","gist":"Overridden once"}
+{"prompt_id":"p2","source":"backfill","gist":"Resume project","updates":[{"id":"legacy","status":"parked","text":"Legacy still pending"}]}

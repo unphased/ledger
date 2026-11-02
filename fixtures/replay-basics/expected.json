@@ -1,0 +1,55 @@
+{
+  "v": 1,
+  "session": {
+    "id": "transcript",
+    "harness": "claude",
+    "transcript": "fixtures/replay-basics/transcript.jsonl"
+  },
+  "exchanges": [
+    {
+      "n": 1,
+      "promptId": "p1",
+      "finalId": "a2",
+      "prompt": "First request",
+      "gist": "",
+      "thread": "",
+      "pending": true,
+      "finalLast": "Final answer"
+    },
+    {
+      "n": 2,
+      "promptId": "p2",
+      "finalId": "a3",
+      "prompt": "Follow-up",
+      "gist": "",
+      "thread": "",
+      "pending": true,
+      "finalLast": "Second final answer"
+    },
+    {
+      "n": 3,
+      "promptId": "p3",
+      "finalId": null,
+      "prompt": "Still pending",
+      "gist": "",
+      "thread": "",
+      "pending": true
+    }
+  ],
+  "items": [],
+  "compactions": [
+    {
+      "n": 1,
+      "trigger": "auto",
+      "preTokens": 427000,
+      "postTokens": 14000
+    },
+    {
+      "n": 2,
+      "trigger": "manual",
+      "preTokens": 128000,
+      "postTokens": 9000
+    }
+  ],
+  "titles": []
+}

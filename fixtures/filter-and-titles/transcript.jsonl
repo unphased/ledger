@@ -1,0 +1,27 @@
+{"type":"ai-title","aiTitle":"Automatically named"}
+{"type":"ai-title","aiTitle":"Automatically named"}
+{"type":"user","uuid":"meta","message":{"role":"user","content":"not a prompt"},"isMeta":true}
+{"type":"user","uuid":"summary","message":{"role":"user","content":"not a prompt"},"isCompactSummary":true}
+{"type":"user","uuid":"side","message":{"role":"user","content":"not a prompt"},"isSidechain":true}
+{"type":"user","uuid":"wrong-role","message":{"role":"assistant","content":"not a prompt"}}
+{"type":"user","uuid":"notify","message":{"role":"user","content":"<task-notification>done</task-notification>"}}
+{"type":"user","uuid":"reminder","message":{"role":"user","content":"<system-reminder>context</system-reminder>"}}
+{"type":"user","uuid":"local","message":{"role":"user","content":"<local-command-stdout>ok"}}
+{"type":"user","uuid":"command","message":{"role":"user","content":"<command-name>compact"}}
+{"type":"user","uuid":"bash","message":{"role":"user","content":"<bash-input>pwd"}}
+{"type":"user","uuid":"interrupt","message":{"role":"user","content":"[Request interrupted by user]"}}
+{"type":"user","uuid":"tool-result","message":{"role":"user","content":[{"type":"tool_result","content":"not a prompt"}]}}
+{"type":"user","uuid":"mixed-tool-result","message":{"role":"user","content":[{"type":"text","text":"still ignored"},{"type":"tool_result","content":"tool output"}]}}
+{"type":"user","uuid":"image-only","message":{"role":"user","content":[{"type":"image","source":{"type":"base64","data":"synthetic"}}]}}
+{"type":"user","uuid":"document-only","message":{"role":"user","content":[{"type":"document","source":{"type":"base64","data":"synthetic"}}]}}
+{"type":"user","uuid":"blank-with-attachment","message":{"role":"user","content":[{"type":"text","text":"  \n "},{"type":"image"}]}}
+{"type":"user","uuid":"blank","message":{"role":"user","content":"   "}}
+{"type":"assistant","uuid":"side-answer","message":{"role":"assistant","content":[{"type":"text","text":"ignored"}]},"isSidechain":true}
+{"type":"system","subtype":"compact_boundary","uuid":"bad-compact","compactMetadata":{"trigger":"unknown","preTokens":10,"postTokens":1}}
+{"type":"user","uuid":"p1","message":{"role":"user","content":"A real first prompt"}}
+{"type":"assistant","uuid":"a1","message":{"role":"assistant","content":[{"type":"text","text":"A reply\n<!-- ledger {\"title\":\"Agent chosen title\",\"items\":[{\"id\":\"invalid-no-text\",\"on\":\"agent\"},{\"id\":\"invalid-no-state\",\"text\":\"Missing state\"},{\"id\":\"invalid-state\",\"on\":\"parked\",\"text\":\"Invalid state\"},{\"id\":\"valid-user-item\",\"on\":\"user\",\"text\":\"Waiting on the user\"}]} -->"}]}}
+{"type":"custom-title","customTitle":"Agent chosen title"}
+{"type":"ai-title","aiTitle":"An auto title that loses"}
+{"type":"custom-title","customTitle":"Agent chosen title"}
+{"type":"custom-title","customTitle":"User renamed this"}
+{"type":"user","uuid":"p2","message":{"role":"user","content":"A real second prompt"}}

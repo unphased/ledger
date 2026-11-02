@@ -1,0 +1,12 @@
+{"type":"ai-title","aiTitle":"Automatic title"}
+{"type":"user","uuid":"p1","message":{"role":"user","content":"\n  Plan the project\nFull prompt detail"}}
+{"type":"assistant","uuid":"a1","message":{"role":"assistant","content":[{"type":"text","text":"Draft\n<!-- ledger {\"gist\":\"Plan agreed\",\"thread\":\"Build\",\"title\":\"Project plan\",\"items\":[{\"id\":\"build\",\"on\":\"agent\",\"text\":\"Build project\"},{\"id\":\"choice\",\"on\":\"user\",\"text\":\"Choose color\"}]} -->\nMore visible text"}]}}
+{"type":"custom-title","customTitle":"Project plan"}
+{"type":"user","uuid":"interrupt","message":{"role":"user","content":"[Request interrupted by user]"}}
+{"type":"assistant","uuid":"a2","message":{"role":"assistant","content":[{"type":"text","text":"Final reply\n<!-- ledger {\"gist\":\"Not the gist\",\"title\":\"Final plan\",\"items\":[{\"id\":\"build\",\"on\":\"done\"}]} -->\nReady?"}]}}
+{"type":"system","uuid":"c1","subtype":"compact_boundary","compactMetadata":{"trigger":"manual","preTokens":50000,"postTokens":1000}}
+{"type":"user","uuid":"p2","message":{"role":"user","content":"Continue"}}
+{"type":"assistant","uuid":"a3","message":{"role":"assistant","content":[{"type":"text","text":"```\n<!-- ledger {\"thread\":\"Ignored\"} -->\n```\n<!-- ledger {\"items\":[{\"id\":\"build\",\"on\":\"user\",\"text\":\"Approve build\"}],\"updates\":[{\"id\":\"choice\",\"status\":\"answered\"}]} -->\nContinue now?"}]}}
+{"type":"ai-title","aiTitle":"Ignored auto title"}
+{"type":"custom-title","customTitle":"Manual title"}
+{"type":"user","uuid":"p3","message":{"role":"user","content":[{"type":"image"}]}}

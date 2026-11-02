@@ -832,6 +832,46 @@ export function parseLedger(text: string, rows: readonly TranscriptRow[] = []): 
   return { ...state, count: exchanges.length, lastN, threads: threadsOf(exchanges), compactions, titles: titleChanges(rows, exchanges) }
 }
 
+/** Portable replay snapshot. Item history retains every accepted event in raise order. */
+export function toSnapshot(ledger: Ledger, rows: readonly TranscriptRow[], sessionId: string, transcriptPath: string) {
+  const exchanges = ledger.threads.flatMap(thread => thread.exchanges)
+  type SnapshotItem = { id: string; on: ItemState; text: string; n: number; changedN: number; history: ({ n: number } & Omit<ItemEvent, 'id'>)[] }
+  const items = new Map<string, SnapshotItem>()
+  for (const exchange of exchanges) {
+    for (const event of exchange.annotation?.items ?? []) {
+      let item = items.get(event.id)
+      if (!item) {
+        if (!event.on || typeof event.text !== 'string') continue
+        item = { id: event.id, on: event.on, text: event.text, n: exchange.n, changedN: exchange.n, history: [] }
+        items.set(event.id, item)
+      }
+      if (event.on) item.on = event.on
+      if (typeof event.text === 'string') item.text = event.text
+      item.changedN = exchange.n
+      const { id: _, ...change } = event
+      item.history.push({ n: exchange.n, ...change })
+    }
+  }
+  // titleChanges tracks harness provenance; the replay's title remains authoritative.
+  void rows
+  return {
+    v: 1,
+    session: { id: sessionId, harness: 'claude', transcript: transcriptPath, ...(ledger.title !== null ? { title: ledger.title } : {}) },
+    exchanges: exchanges.map(exchange => {
+      const finalLast = stripLedgerTrailer(exchange.finalText).split(/\r?\n/).map(line => line.trim()).filter(Boolean).at(-1)
+      return {
+        n: exchange.n, promptId: exchange.promptId, finalId: exchange.finalId,
+        prompt: exchange.promptText ?? '', gist: exchange.gist,
+        ...(exchange.thread !== undefined ? { thread: exchange.thread } : {}),
+        pending: exchange.pending ?? false, ...(finalLast ? { finalLast } : {}),
+      }
+    }),
+    items: [...items.values()],
+    compactions: ledger.compactions,
+    titles: ledger.titles,
+  }
+}
+
 type LedgerEnv = { ledgerDir?: string; xdgStateHome?: string; home?: string }
 
 export function ledgerPath(env: LedgerEnv, sessionId: string): string {

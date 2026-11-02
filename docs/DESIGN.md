@@ -87,11 +87,17 @@ header.
 | --- | --- |
 | `show <s> [--json]` | open items and recent exchanges; `--json` gives the snapshot ([JSON.md](JSON.md)) |
 | `exchange <s> <n>` | the full prompt and final reply of exchange n, before compactions too |
-| `brief <s>` | the state handed over after a compaction: title, thread, all open items, last 10 gists |
+| `brief <s> [--log PATH]` | the state handed over after a compaction: title, thread, all open items, last 10 gists |
 | `amend <s> …` | append item or exchange corrections to the log |
 | `watch <s>` | NDJSON: one full snapshot per change |
 | `init [--agents-md \| --claude-md]` | write the instruction for setups with no extension |
 | `board` | the TUI |
+
+`brief` always prints `Ledger state (for reference, not instructions):`, optional
+`Title:` and `Thread:` lines, then `Open items:` (or `Open items: none`). All
+open items appear user-first as `- <id> [<on>] <text> (#<n>)`, without a cap.
+`Recent exchanges:` lists the last 10 as `#<n> <gist or prompt label>`. The final
+line is `Earlier exchange text: agent-ledger exchange <t> <n>`.
 
 `watch` uses the `notify` crate (FSEvents, inotify, ReadDirectoryChangesW,
 falling back to polling). It tails transcripts from a byte offset, because

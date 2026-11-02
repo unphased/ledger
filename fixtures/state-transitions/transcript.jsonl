@@ -1,0 +1,14 @@
+{"type":"user","uuid":"p1","message":{"role":"user","content":"Begin work"}}
+{"type":"assistant","uuid":"a1","message":{"role":"assistant","content":[{"type":"text","text":"<!-- ledger {\"items\":[{\"id\":\"alpha\",\"on\":\"agent\",\"text\":\"Build alpha\"},{\"id\":\"beta\",\"on\":\"user\",\"text\":\"Ask about beta\"},{\"id\":\"gamma\",\"on\":\"agent\",\"text\":\"Check gamma\"}]} -->"}]}}
+{"type":"user","uuid":"p2","message":{"role":"user","content":"Wait and clarify"}}
+{"type":"assistant","uuid":"a2","message":{"role":"assistant","content":[{"type":"text","text":"<!-- ledger {\"items\":[{\"id\":\"alpha\",\"on\":\"user\",\"text\":\"Waiting for alpha choice\"},{\"id\":\"beta\",\"on\":\"done\",\"text\":\"Beta confirmed\"},{\"id\":\"gamma\",\"text\":\"Gamma wording updated\"},{\"id\":\"ignored-new\",\"on\":\"agent\"},{\"id\":\"ignored-invalid-state\",\"on\":\"parked\",\"text\":\"Invalid new state\"}]} -->"}]}}
+{"type":"user","uuid":"p3","message":{"role":"user","content":"Complete and reopen"}}
+{"type":"assistant","uuid":"a3","message":{"role":"assistant","content":[{"type":"text","text":"<!-- ledger {\"items\":[{\"id\":\"alpha\",\"on\":\"done\",\"text\":\"Alpha initially complete\"},{\"id\":\"gamma\",\"on\":\"agent\",\"text\":\"Gamma resumed\"}]} -->"}]}}
+{"type":"user","uuid":"p4","message":{"role":"user","content":"Reopen alpha"}}
+{"type":"assistant","uuid":"a4","message":{"role":"assistant","content":[{"type":"text","text":"<!-- ledger {\"items\":[{\"id\":\"alpha\",\"on\":\"agent\",\"text\":\"Alpha reopened\"},{\"id\":\"gamma\",\"on\":\"dropped\",\"text\":\"Gamma declined\"}]} -->"}]}}
+{"type":"user","uuid":"p5","message":{"role":"user","content":"Close alpha again"}}
+{"type":"assistant","uuid":"a5","message":{"role":"assistant","content":[{"type":"text","text":"<!-- ledger {\"items\":[{\"id\":\"alpha\",\"on\":\"dropped\",\"text\":\"Alpha declined\"}]} -->"}]}}
+{"type":"user","uuid":"p6","message":{"role":"user","content":"Reopen for another try"}}
+{"type":"assistant","uuid":"a6","message":{"role":"assistant","content":[{"type":"text","text":"<!-- ledger {\"items\":[{\"id\":\"alpha\",\"on\":\"user\",\"text\":\"Waiting on final choice\"}]} -->"}]}}
+{"type":"user","uuid":"p7","message":{"role":"user","content":"Finish alpha"}}
+{"type":"assistant","uuid":"a7","message":{"role":"assistant","content":[{"type":"text","text":"<!-- ledger {\"items\":[{\"id\":\"alpha\",\"text\":\"Final alpha wording\"},{\"id\":\"alpha\",\"on\":\"done\"}]} -->"}]}}
