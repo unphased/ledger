@@ -41,7 +41,7 @@ flowchart LR
 
 The agent writes items through trailers. Its context already holds its own
 recent trailers, so between compactions nothing needs injecting. State is lost
-only at a compaction or a resume, so that is when the ledger is handed back.
+only at a compaction, so that is when the ledger is handed back.
 
 ```mermaid
 sequenceDiagram
@@ -49,7 +49,7 @@ sequenceDiagram
   participant A as agent
   participant L as agent-ledger
   A->>H: reply + trailer (every turn)
-  Note over H: compaction or resume
+  Note over H: compaction
   H->>L: brief
   L-->>H: title · thread · all open items · last 10 gists
   H->>A: brief as context, once
@@ -57,8 +57,8 @@ sequenceDiagram
 ```
 
 - **The brief** is injected once, through the harness's session-start context
-  after a compaction or a resume. Claude: `SessionStart` with source `compact`
-  or `resume`, `additionalContext`. It works from a mod or from a plain
+  after a compaction. Claude: `SessionStart` with source `compact`,
+  `additionalContext`. (A resume replays the brief from the transcript.) It works from a mod or from a plain
   settings hook, so the setup with no extension gets it too.
 - **The skill** handles the rest: `show`, `exchange <n>` (text from before a
   compaction) and auditing.
@@ -87,7 +87,7 @@ header.
 | --- | --- |
 | `show <s> [--json]` | open items and recent exchanges; `--json` gives the snapshot ([JSON.md](JSON.md)) |
 | `exchange <s> <n>` | the full prompt and final reply of exchange n, before compactions too |
-| `brief <s>` | the state handed over after a compaction or resume: title, thread, all open items, last 10 gists |
+| `brief <s>` | the state handed over after a compaction: title, thread, all open items, last 10 gists |
 | `amend <s> …` | append item or exchange corrections to the log |
 | `watch <s>` | NDJSON: one full snapshot per change |
 | `init [--agents-md \| --claude-md]` | write the instruction for setups with no extension |
@@ -170,7 +170,7 @@ brief. Everything else above is the target, not yet built.
 | `show [--json]`, `exchange`, `brief`, taking a transcript path only | session-id lookup, log header, `amend` (the mod's TS amend stays), `init` |
 | the pane runs `show --json` each turn instead of jq + the TS replay, and falls back to the old path if the binary fails | shadow toasts (fixtures plus parity do that job) |
 | a click on an exchange gone from the transcript shows `exchange` text inline | the board, Pi, the skill (the mod's `ledger` tool gains an `exchange` action meanwhile) |
-| `brief` on `SessionStart` compact/resume | Windows CI, publishing |
+| `brief` on `SessionStart` compact | Windows CI, publishing |
 
 The log stays at today's `<state>/ledger/<sid>.jsonl`, with no header.
 
