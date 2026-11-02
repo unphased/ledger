@@ -114,7 +114,10 @@ async function harness(surface: 'terminal' | 'desktop', bodyRows = 30) {
       }
       const button = find(tree)
       if (!button) throw new Error(`Missing button ${key}: ${JSON.stringify(tree)}`)
-      await button.onPress()
+      await hooks.get('ui.press')!(engine, { plugin: 'ledger', component: 'Pane', requestId: 'ledger', element: key, surface }, async () => {
+        await button.onPress()
+        return { element: key }
+      })
     },
     setSnapshot: (value: string) => { currentSnapshot = value },
     setExchangeText: (value: string) => { exchangeText = value },
@@ -141,7 +144,7 @@ async function harness(surface: 'terminal' | 'desktop', bodyRows = 30) {
 const turn = (reason: string) => ({ answer: 'Ordinary answer', isAborted: false, reason, turnId: 't1', durationMs: 1 })
 
 for (const surface of ['terminal', 'desktop'] as const) {
-  test(`imperative bottom following runs after pane placement and only for changed snapshots on ${surface}`, async () => {
+  test(`only opening the pane scrolls to end, never reloads or updates on ${surface}`, async () => {
     const h = await harness(surface)
     const other = { result: 'other pane' }
     expect(await h.invoke('ui.open', { id: 'other' }, other)).toBe(other)
@@ -158,9 +161,9 @@ for (const surface of ['terminal', 'desktop'] as const) {
     h.setSnapshot(snapshot('Changed'))
     const changed = { answer: 'changed' }
     expect(await h.invoke('turn.complete', turn('answer'), changed)).toBe(changed)
-    expect(h.scrolls).toEqual([{ to: 'end', in: 'ledger' }, { to: 'end', in: 'ledger' }])
+    expect(h.scrolls).toEqual([{ to: 'end', in: 'ledger' }])
     await h.invoke('turn.complete', turn('answer'))
-    expect(h.scrolls).toHaveLength(2)
+    expect(h.scrolls).toHaveLength(1)
   })
 
   for (const { key, targets } of [
@@ -168,10 +171,12 @@ for (const surface of ['terminal', 'desktop'] as const) {
     { key: 'openTurns', targets: ['1:1:reply', '2:1:reply'] },
     { key: 'inspected', targets: ['item-1', 'item-2'] },
   ] as const) {
-    test(`${key} targets suppress following until cleared, survive reload, and do not refetch on ${surface}`, async () => {
+    test(`${key} targets survive silent reloads and do not refetch on ${surface}`, async () => {
       const h = await harness(surface)
       await h.setState(key, [...targets])
       await h.invoke('ui.open', { id: 'ledger' })
+      expect(h.scrolls).toEqual([{ to: 'end', in: 'ledger' }])
+      h.scrolls.length = 0
       h.setSnapshot(snapshot('Changed'))
       await h.invoke('turn.complete', turn('answer'))
       expect(h.scrolls).toEqual([])
@@ -181,7 +186,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
       expect(h.scrolls).toEqual([])
       h.setSnapshot(snapshot('Changed again'))
       await h.invoke('turn.complete', turn('answer'))
-      expect(h.scrolls).toEqual([{ to: 'end', in: 'ledger' }])
+      expect(h.scrolls).toEqual([])
     })
   }
 
@@ -200,7 +205,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
       await h.setState(key, [])
       h.setSnapshot(snapshot('Later'))
       await h.invoke('turn.complete', turn('answer'))
-      expect(h.scrolls).toEqual([{ to: 'end', in: 'ledger' }])
+      expect(h.scrolls).toEqual([])
     })
   }
 
@@ -239,10 +244,42 @@ for (const surface of ['terminal', 'desktop'] as const) {
       await h.press('archived-section-toggle')
       await h.press('archived-section-collapse')
     }
-    expect(h.scrolls).toEqual([
-      { to: { key: 'archived-section-toggle' }, in: 'ledger', block: 'nearest' },
-      { to: { key: 'archived-section-toggle' }, in: 'ledger', block: 'nearest' },
-    ])
+    expect(h.scrolls).toEqual(Array.from({ length: 4 }, () => (
+      { to: { key: 'archived-section-toggle' }, in: 'ledger', block: 'nearest' }
+    )))
+  })
+
+  test(`every content toggle anchors only the pressed key on ${surface}`, async () => {
+    const h = await harness(surface, 2)
+    for (const key of [
+      'x:2', 'turn:2:1:prompt', 'turn-text:2:1:prompt', 'x:2',
+      'ask:item-1', 'item-event:item-1:1', 'item-event:item-1:1',
+      'focus-gap:2:2', 'focus-show-all', 'ask:item-1',
+      'thread:1', 'thread:1', 'expand-all', 'collapse-all', 'ask:item-2', 'open-collapse-all',
+    ]) {
+      h.scrolls.length = 0
+      h.failScroll(key === 'open-collapse-all')
+      await h.press(key)
+      expect(h.scrolls).toEqual([{ to: { key }, in: 'ledger', block: 'nearest' }])
+      await h.render()
+      expect(h.scrolls).toHaveLength(1)
+    }
+  })
+
+  test(`Archived paging and each archived header zone anchor the pressed key on ${surface}`, async () => {
+    const h = await harness(surface, 2)
+    const value = JSON.parse(snapshot())
+    const item = value.items[0]
+    value.items = Array.from({ length: 26 }, (_, i) => ({ ...item, id: `archive-${i}`, on: 'done', changedN: 2,
+      history: [...item.history, { n: 2, k: 1, on: 'done' }] }))
+    h.setSnapshot(JSON.stringify(value))
+    await h.invoke('turn.complete', turn('answer'))
+    for (const key of ['archived-section-toggle', 'archived-older',
+      'closed:archive-0:raised', 'closed:archive-0:closed', 'closed:archive-0:text', 'open-collapse-all']) {
+      h.scrolls.length = 0
+      await h.press(key)
+      expect(h.scrolls).toEqual([{ to: { key }, in: 'ledger', block: 'nearest' }])
+    }
   })
 
   test(`turn item links inspect without toggling and scroll to their own pane on ${surface}`, async () => {
@@ -258,12 +295,12 @@ for (const surface of ['terminal', 'desktop'] as const) {
     for (let repeat = 0; repeat < 2; repeat++) await h.press('turn-item:2:1:item-1')
     expect(await h.state('inspected')).toEqual(['item-1'])
     expect(h.scrolls).toEqual([
-      { to: { key: 'closed:item-1' }, in: 'ledger', block: 'nearest' },
-      { to: { key: 'closed:item-1' }, in: 'ledger', block: 'nearest' },
+      { to: { key: 'closed:item-1' }, in: 'ledger', block: 'center' },
+      { to: { key: 'closed:item-1' }, in: 'ledger', block: 'center' },
     ])
     await h.press('turn-item:2:1:item-2')
     expect(await h.state('inspected')).toEqual(['item-1', 'item-2'])
-    expect(h.scrolls.at(-1)).toEqual({ to: { key: 'ask:item-2' }, in: 'ledger', block: 'nearest' })
+    expect(h.scrolls.at(-1)).toEqual({ to: { key: 'ask:item-2' }, in: 'ledger', block: 'center' })
   })
 
   for (const { rows, text, fits } of [
@@ -277,15 +314,15 @@ for (const surface of ['terminal', 'desktop'] as const) {
       h.setExchangeText(text)
       await h.press('ask:item-1')
       h.scrolls.length = 0
+      const tree = await h.render()
+      expect(JSON.stringify(tree).includes('focus-show-all')).toBe(surface === 'desktop' || !fits)
+      expect(h.scrolls).toEqual([])
       await h.render()
-      expect(h.scrolls).toEqual(surface === 'terminal' && fits
-        ? [{ to: { key: 'x:1' }, in: 'ledger', block: 'start' }] : [])
-      await h.render()
-      expect(h.scrolls).toHaveLength(surface === 'terminal' && fits ? 1 : 0)
+      expect(h.scrolls).toEqual([])
     })
   }
 
-  test(`input panels alone suppress following, survive reload, clean vanished keys and jump to their UUID on ${surface}`, async () => {
+  test(`input panels survive silent reloads, clean vanished keys and jump to their UUID on ${surface}`, async () => {
     const h = await harness(surface)
     const value = JSON.parse(snapshot())
     value.exchanges[1].turns[0].inputs = [
@@ -299,6 +336,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await h.setState('openExchanges', [])
     h.scrolls.length = 0
     await h.invoke('ui.open', { id: 'ledger' })
+    expect(h.scrolls).toEqual([{ to: 'end', in: 'ledger' }])
+    h.scrolls.length = 0
     value.exchanges[1].gist = 'Changed while input open'
     h.setSnapshot(JSON.stringify(value))
     await h.invoke('turn.complete', turn('answer'))
@@ -313,7 +352,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     h.setSnapshot(JSON.stringify(value))
     await h.invoke('turn.complete', turn('answer'))
     expect(await h.state('openTurns')).toEqual([])
-    expect(h.scrolls.at(-1)).toEqual({ to: 'end', in: 'ledger' })
+    expect(h.scrolls).toEqual([{ to: { requestId: 'mid-turn-uuid' }, block: 'start' }])
   })
 
   test(`turn jumps target the part's message UUID on ${surface}`, async () => {
@@ -343,6 +382,6 @@ for (const surface of ['terminal', 'desktop'] as const) {
     h.setSnapshot(snapshot('Changed'))
     const changed = { answer: 'changed' }
     expect(await h.invoke('turn.complete', turn('answer'), changed)).toBe(changed)
-    expect(h.scrolls).toHaveLength(2)
+    expect(h.scrolls).toHaveLength(1)
   })
 }

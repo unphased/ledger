@@ -2315,14 +2315,14 @@ test('the pane lists closed asks dimmed oldest first under a collapsed header', 
 
 for (const surface of ['terminal', 'desktop'] as const) {
   test(`${surface} Archived pages newest items oldest-first, adds older pages, and resets on collapse`, async ($, on) => {
-    const rows: TranscriptRow[] = Array.from({ length: 35 }, (_, index) => [
+    const rows: TranscriptRow[] = Array.from({ length: 60 }, (_, index) => [
       { uuid: `p${index + 1}`, kind: 'prompt' as const, text: 'Prompt' },
       { uuid: `f${index + 1}`, kind: 'assistant' as const, text: 'Reply' },
     ]).flat()
     const snapshot = binarySnapshot(rows.filter(row => row.kind === 'prompt').map((row, index) => line({
       n: index + 1, prompt_id: row.uuid, gist: 'Archive work', thread: 'Archives',
     })).join('\n'), rows)
-    snapshot.items = Array.from({ length: 34 }, (_, index) => {
+    snapshot.items = Array.from({ length: 59 }, (_, index) => {
       const n = index + 1
       const id = `archived-${n}`
       const text = n === 2 ? 'unique old archive entry' : `Archive entry ${n}`
@@ -2335,33 +2335,33 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const archivedKeys = async () => (await pane.findAll({ type: 'Button' })).map(button => button.key)
       .filter(key => key?.startsWith('closed:archived-') && key.endsWith(':text'))
     const first = await archivedKeys()
-    expect(first).toHaveLength(15)
-    expect(first).toEqual(Array.from({ length: 15 }, (_, index) => `closed:archived-${index + 20}:text`))
-    expect((await pane.find({ type: 'Button', key: 'archived-older' }))?.props.label).toBe('▲ 15 older (19 more)')
+    expect(first).toHaveLength(25)
+    expect(first).toEqual(Array.from({ length: 25 }, (_, index) => `closed:archived-${index + 35}:text`))
+    expect((await pane.find({ type: 'Button', key: 'archived-older' }))?.props.label).toBe('≡ 25 older (34 more)')
     await pane.press({ key: 'archived-older' })
     const second = await archivedKeys()
-    expect(second).toHaveLength(30)
-    expect(second[0]).toBe('closed:archived-5:text')
-    expect(second.at(-1)).toBe('closed:archived-34:text')
-    expect((await pane.find({ type: 'Button', key: 'archived-older' }))?.props.label).toBe('▲ 15 older (4 more)')
+    expect(second).toHaveLength(50)
+    expect(second[0]).toBe('closed:archived-10:text')
+    expect(second.at(-1)).toBe('closed:archived-59:text')
+    expect((await pane.find({ type: 'Button', key: 'archived-older' }))?.props.label).toBe('≡ 9 older (9 more)')
     await pane.press({ key: 'archived-older' })
-    expect(await archivedKeys()).toHaveLength(34)
+    expect(await archivedKeys()).toHaveLength(59)
     expect(await pane.find({ key: 'archived-older' })).toBeUndefined()
     await pane.press({ key: 'archived-section-toggle' })
     await pane.press({ key: 'archived-section-toggle' })
-    expect(await archivedKeys()).toHaveLength(15)
+    expect(await archivedKeys()).toHaveLength(25)
     await $.ui.input({ plugin: 'ledger', key: 'search', text: 'unique old archive entry' })
     expect(await pane.find({ key: 'closed:archived-2:text' })).not.toBeUndefined()
     expect(await pane.find({ key: 'archived-older' })).toBeUndefined()
     await $.ui.input({ plugin: 'ledger', key: 'search', text: '' })
-    await pane.press({ key: 'closed:archived-20:text' })
+    await pane.press({ key: 'closed:archived-35:text' })
     snapshot.items.push({ ...snapshot.items.at(-1)!, id: 'new-archive' })
     await completeTurn($)
-    expect(await pane.find({ key: 'closed:archived-20:text' })).not.toBeUndefined()
-    expect(await pane.find({ key: 'item-inline:archived-20' })).not.toBeUndefined()
+    expect(await pane.find({ key: 'closed:archived-35:text' })).not.toBeUndefined()
+    expect(await pane.find({ key: 'item-inline:archived-35' })).not.toBeUndefined()
     expect(await pane.find({ key: 'open-collapse-all' })).not.toBeUndefined()
     await pane.press({ key: 'open-collapse-all' })
-    expect(await pane.find({ key: 'item-inline:archived-20' })).toBeUndefined()
+    expect(await pane.find({ key: 'item-inline:archived-35' })).toBeUndefined()
     await pane.unmount()
   })
 }
