@@ -179,7 +179,7 @@ flowchart LR
 
 - **Tags generalise thread.** `thread` already works: the agent writes it, it
   costs nothing, and it gets reused. Allow `tags: [...]` with the same reuse
-  rule. `show` and `remind` list the existing tags, and the board merges them
+  rule. `show` and `brief` list the existing tags, and the board merges them
   by name across sessions into swimlanes. AI does the grouping and manual
   edits stay possible; regrouping with an axis prompt is the power tool.
   Tested by dogfooding after stage 3.
