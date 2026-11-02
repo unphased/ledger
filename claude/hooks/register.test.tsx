@@ -500,7 +500,7 @@ test('the pane lists recent closed asks dimmed in sorted order under a collapsed
 
   const header = await ui.find({ type: 'Button', key: 'closed-section-toggle' })
   expect(header?.text).toBe('▶ Closed (2)')
-  expect((await ui.findAll({ type: 'Text' })).map(text => text.text)).toContain(' · ✓ done ↩ answered')
+  expect((await ui.findAll({ type: 'Text' })).map(text => text.text)).toContain(' · ✓ done')
   expect(await ui.find({ type: 'Button', key: 'closed:older:raised' })).toBeUndefined()
   await ui.press({ key: 'closed-section-toggle' })
   const expandedHeader = await ui.find({ type: 'Button', key: 'closed-section-toggle' })
@@ -519,14 +519,14 @@ test('the pane lists recent closed asks dimmed in sorted order under a collapsed
   ])
   expect(closedButtons.every(button => button.props.dimColor === true)).toBe(true)
   const statusLabels = (await ui.findAll({ type: 'Text' })).map(text => text.text)
-  expect(statusLabels).toContain(' ↩ ')
+  expect(statusLabels).not.toContain(' ↩ ')
   expect(statusLabels).toContain(' ✓ ')
   expect(closedAskRevealTargets({
     id: 'newer',
     text: 'Newer ask',
     n: 2,
     promptId: 'p2',
-    status: 'answered',
+    status: 'done',
     closedN: 3,
     closedPromptId: 'p3',
   })).toEqual({
@@ -538,8 +538,8 @@ test('the pane lists recent closed asks dimmed in sorted order under a collapsed
   await ui.unmount()
 })
 
-test('closed status glyphs cover known states and fall back to the first letter', async () => {
-  expect(['done', 'answered', 'declined', 'superseded', 'unknown'].map(closedAskStatusGlyph)).toEqual(['✓', '↩', '✗', '⤳', 'u'])
+test('closed item glyphs cover done and dropped and retain a generic fallback', async () => {
+  expect(['done', 'dropped', 'unknown'].map(closedAskStatusGlyph)).toEqual(['✓', '✗', 'u'])
 })
 
 test('InfoNotice and notification rows strip ledger trailers before rendering', async ($, on) => {
@@ -830,6 +830,7 @@ test('prompt.context re-adds the open ask ids', async ($, on) => {
   await start($, on, { [FILE]: line({ n: 1, prompt_id: 'p1', gist: 'Start', thread: 'T', asks: [{ id: 'keep-id', text: 'Keep this open' }] }) })
   const context = await $.prompt.context({ blocks: [] })
 
+  expect(context.blocks.find(block => block.name === 'ledger:open-asks')?.text).toContain('Open session items')
   expect(context.blocks.find(block => block.name === 'ledger:open-asks')?.text).toContain('keep-id: Keep this open')
 })
 
@@ -839,9 +840,9 @@ test('the ledger tool shows open asks and amends a matching exchange', async ($,
 
   const shown = await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'show' } as never)
   expect(JSON.stringify(shown)).toContain('b (raised #7, 0 exchanges ago): Ship it')
-  expect(JSON.stringify(shown)).toContain('Open asks (now at #7):')
+  expect(JSON.stringify(shown)).toContain('Open items (now at #7):')
 
-  await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'amend', n: 7, gist: 'Improve the mod' } as never)
+  await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'amend', n: 7, gist: 'Improve the mod', items: [{ id: 'b', on: 'user', text: 'Wait for review' }] } as never)
   const lines = files[FILE]!.trim().split('\n').map(text => JSON.parse(text) as Record<string, unknown>)
   expect(lines[lines.length - 1]).toMatchObject({
     n: 7,
@@ -849,7 +850,7 @@ test('the ledger tool shows open asks and amends a matching exchange', async ($,
     final_id: 'f7',
     gist: 'Improve the mod',
     thread: 'Now',
-    asks: [{ id: 'b', text: 'Ship it' }],
+    items: [{ id: 'b', on: 'user', text: 'Wait for review' }],
   })
 })
 
@@ -1003,7 +1004,7 @@ test('the ledger tool shows closed asks with where they were raised and settled'
     { uuid: 'p2', kind: 'prompt', text: 'two' }, { uuid: 'f2', kind: 'assistant', text: 'b' },
   ] })
   const shown = JSON.stringify(await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'show' } as never))
-  expect(shown).toContain('Closed asks:')
+  expect(shown).toContain('Closed items:')
   expect(shown).toContain('a (raised #1, done #2): Clean worktrees')
 })
 
@@ -1080,4 +1081,51 @@ test('the band button toggles the pane: open when hidden, hide when shown', asyn
   expect(started.panes.size).toBe(0)
   expect(await label()).toBe('open')
   await band.unmount()
+})
+
+test('open user items render first with a return marker and dropped items use the cross glyph', async ($, on) => {
+  const rows: TranscriptRow[] = [
+    { uuid: 'p1', kind: 'prompt', text: 'First' },
+    { uuid: 'a1', kind: 'assistant', text: 'Reply\n<!-- ledger {"items":[{"id":"waiting","on":"user","text":"Wait for user"},{"id":"user-first","on":"user","text":"User call"},{"id":"agent","on":"agent","text":"Agent work"},{"id":"drop","on":"dropped","text":"Dropped work"}]} -->' },
+    { uuid: 'p2', kind: 'prompt', text: 'Second' },
+    { uuid: 'a2', kind: 'assistant', text: 'Reply\n<!-- ledger {"items":[{"id":"waiting","on":"agent"}]} -->' },
+  ]
+  await start($, on, {}, { rows })
+  const pane = await $.ui.mount(PANE)
+  const labels = await texts(pane)
+  expect(labels.indexOf('↩ ○ #1 User call')).toBeLessThan(labels.indexOf('○ #1 Agent work'))
+  expect(labels).toContain('○ #1 Wait for user')
+  expect(labels).not.toContain('↩ ○ #1 Wait for user')
+  expect(labels).toContain('Open items')
+  expect(labels).toContain('▶ Closed (1)')
+  expect(labels).toContain(' · ✗ dropped')
+  await pane.unmount()
+})
+
+test('turn completion shows the dim untracked-question hint only without a user item', async ($, on) => {
+  engineBand(on)
+  const started = await start($, on, {}, {
+    rows: [{ uuid: 'p1', kind: 'prompt', text: 'Question' }, { uuid: 'a1', kind: 'assistant', text: 'Answer?' }],
+    onTurnComplete: transcripts => {
+      transcripts[TRANSCRIPT] = [
+        { uuid: 'p1', kind: 'prompt', text: 'Question' },
+        { uuid: 'a1', kind: 'assistant', text: 'Answer?\n<!-- ledger {"gist":"Answer","thread":"Topic"} -->' },
+      ]
+    },
+  })
+  await $.turn.complete({ answer: 'Answer?', isAborted: false, reason: 'answer', turnId: 'lint-no-item', durationMs: 1 } as never)
+  const band = await $.ui.mount(BAND)
+  const hint = (await band.findAll({ type: 'Text' })).find(item => item.text?.includes('untracked question?'))
+  expect(hint?.props.dimColor).toBe(true)
+  expect(hint?.text).toContain(' · untracked question?')
+  await band.unmount()
+
+  started.transcripts[TRANSCRIPT] = [
+    { uuid: 'p1', kind: 'prompt', text: 'Question' },
+    { uuid: 'a1', kind: 'assistant', text: 'Answer?\n<!-- ledger {"items":[{"id":"wait","on":"user","text":"Need your choice"}]} -->' },
+  ]
+  await $.turn.complete({ answer: 'Answer?', isAborted: false, reason: 'answer', turnId: 'lint-user-item', durationMs: 1 } as never)
+  const nextBand = await $.ui.mount(BAND)
+  expect((await nextBand.findAll({ type: 'Text' })).some(item => item.text?.includes('untracked question?'))).toBe(false)
+  await nextBand.unmount()
 })

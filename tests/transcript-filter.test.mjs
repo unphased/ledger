@@ -8,6 +8,7 @@ const lines = [
   { type: 'user', uuid: 'u1', message: { role: 'user', content: 'first ask' } },
   { type: 'user', uuid: 'u2', message: { role: 'user', content: [{ type: 'text', text: '  \n ' }, { type: 'image' }] } },
   { type: 'user', uuid: 'u3', message: { role: 'user', content: '<task-notification>x</task-notification>' } },
+  { type: 'user', uuid: 'u4', message: { role: 'user', content: '[Request interrupted by user]' } },
   { type: 'assistant', uuid: 'a1', message: { role: 'assistant', content: [{ type: 'text', text: 'done' }] } },
   { type: 'system', subtype: 'compact_boundary', uuid: 'c1', timestamp: '2026-01-01T00:00:00Z', compactMetadata: { trigger: 'auto', preTokens: 427000, postTokens: 14000 } },
   { type: 'ai-title', aiTitle: 'Auto named', sessionId: 's1' },

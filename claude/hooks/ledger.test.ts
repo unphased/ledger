@@ -13,6 +13,7 @@ const transcript = [
   { type: 'user', uuid: 'summary', isCompactSummary: true, message: { role: 'user', content: 'summary' } },
   { type: 'user', uuid: 'side', isSidechain: true, message: { role: 'user', content: 'sidechain' } },
   { type: 'user', uuid: 'notify', message: { role: 'user', content: '<task-notification>done</task-notification>' } },
+  { type: 'user', uuid: 'interrupted', message: { role: 'user', content: '[Request interrupted by user]' } },
   { type: 'user', uuid: 'reminder', message: { role: 'user', content: '<system-reminder>context</system-reminder>' } },
   { type: 'user', uuid: 'local', message: { role: 'user', content: '<local-command-stdout>ok' } },
   { type: 'user', uuid: 'command', message: { role: 'user', content: '<command-name>compact' } },
@@ -130,8 +131,8 @@ test('file annotations replay asks and titles; asks stay open until settled, how
 
   expect(ledger.title).toBe('Latest')
   expect(ledger.open).toEqual([
-    { id: 'b', text: 'B', n: 1, promptId: 'p1' },
-    { id: 'c', text: 'C', n: 3, promptId: 'p3' },
+    { id: 'b', text: 'B', n: 1, promptId: 'p1', on: 'agent' },
+    { id: 'c', text: 'C', n: 3, promptId: 'p3', on: 'agent' },
   ])
 })
 
@@ -175,7 +176,7 @@ test('documenting an ask keeps it open; a text update points it at the doc', asy
     row('a2', 'assistant', trailer({ updates: [{ id: 'tags', text: 'Build out plans/tags.md' }, { id: 'port', status: 'parked' }] })),
   ])
 
-  expect(ledger.open.map(ask => [ask.id, ask.text])).toEqual([['tags', 'Build out plans/tags.md'], ['port', 'Pi port']])
+  expect(ledger.open.map(ask => [ask.id, ask.text, ask.on])).toEqual([['tags', 'Build out plans/tags.md', 'agent'], ['port', 'Pi port', 'agent']])
 })
 
 test('settled asks retain their raised and closing exchange details, newest first', async () => {
@@ -193,12 +194,12 @@ test('settled asks retain their raised and closing exchange details, newest firs
 
   expect(ledger.open).toEqual([])
   expect(ledger.closed).toEqual([
-    { id: 'api', text: 'Document API', n: 1, promptId: 'p1', status: 'declined', closedN: 4, closedPromptId: 'p4', closedFinalId: 'a4' },
+    { id: 'api', text: 'Document API', n: 1, promptId: 'p1', status: 'dropped', closedN: 4, closedPromptId: 'p4', closedFinalId: 'a4' },
     { id: 'tags', text: 'Tag chips in plans', n: 1, promptId: 'p1', status: 'done', closedN: 3, closedPromptId: 'p3', closedFinalId: 'a3' },
   ])
 })
 
-test('closed asks tied by closing exchange sort by most recently raised first', async () => {
+test('closed items tied by closing exchange sort by most recently raised first', async () => {
   const ledger = parseLedger('', [
     row('p1', 'prompt', 'Raise older ask'),
     row('a1', 'assistant', '<!-- ledger {"asks":[{"id":"older","text":"Older ask"}]} -->'),
@@ -214,7 +215,7 @@ test('closed asks tied by closing exchange sort by most recently raised first', 
   ])
 })
 
-test('closed asks are never culled, regardless of age', async () => {
+test('closed items are never culled, regardless of age', async () => {
   const lines = [
     line({ prompt_id: 'p1', asks: [{ id: 'old', text: 'Old ask' }] }),
     line({ prompt_id: 'p2', updates: [{ id: 'old', status: 'done' }], asks: [{ id: 'recent', text: 'Recent ask' }] }),
@@ -223,7 +224,7 @@ test('closed asks are never culled, regardless of age', async () => {
   for (let n = 4; n <= 102; n++) lines.push(line({ prompt_id: `p${n}` }))
   const ledger = parseLedger(lines.join('\n'), Array.from({ length: 102 }, (_, i) => row(`p${i + 1}`, 'prompt', `Prompt ${i + 1}`)))
 
-  expect(ledger.closed.map(ask => [ask.id, ask.closedN])).toEqual([['recent', 3], ['old', 2]])
+  expect(ledger.closed.map(ask => [ask.id, ask.status, ask.closedN])).toEqual([['recent', 'done', 3], ['old', 'done', 2]])
 })
 
 test('backfill prompts bound exchanges and include prior thread context', async () => {
@@ -532,4 +533,72 @@ test('replaceTags swaps the whole set, keeping colors by name or rename and clea
   expect(replaceTags(existing, reviewed, [{ name: 'Build', exchanges: [1], asks: [] }], [1], []).reviewed).toEqual(reviewed)
   const fresh = replaceTags([], reviewed, [{ name: 'New', axis: 'mine', exchanges: [1], asks: [] }], [1], [])
   expect(fresh.tags).toEqual([{ name: 'New', axis: 'mine', exchanges: [1], asks: [], color: 0 }])
+})
+
+test('all standalone trailers merge without relabeling gist or thread and title is last-wins', async () => {
+  const trailer = (value: object) => `<!-- ledger ${JSON.stringify(value)} -->`
+  const ledger = parseLedger('', [
+    row('p91', 'prompt', 'Shape'),
+    row('a91', 'assistant', `First reply\n${trailer({ gist: 'Gist A', thread: 'Thread X', title: 'Title A', items: [{ id: 'a', on: 'done', text: 'Item A' }] })}`),
+    row('a92', 'assistant', `Second reply\n${trailer({ gist: 'Gist B', thread: 'Thread Y', title: 'Title B', items: [{ id: 'b', on: 'agent', text: 'Item B' }] })}`),
+  ])
+  const exchange = ledger.threads.flatMap(thread => thread.exchanges)[0]!
+
+  expect([exchange.gist, exchange.thread, ledger.title]).toEqual(['Gist A', 'Thread X', 'Title B'])
+  expect(ledger.closed.map(({ id, status, closedN }) => [id, status, closedN])).toEqual([['a', 'done', 1]])
+  expect(ledger.open).toEqual([{ id: 'b', on: 'agent', text: 'Item B', n: 1, promptId: 'p91' }])
+})
+
+test('quoted and fenced trailer examples do not annotate an exchange', async () => {
+  const rows = [
+    row('p1', 'prompt', 'Question'),
+    row('a1', 'assistant', [
+      'This example is inline <!-- ledger {"gist":"quoted"} --> only.',
+      '```',
+      '<!-- ledger {"gist":"fenced"} -->',
+      '```',
+    ].join('\n')),
+  ]
+  const exchange = parseLedger('', rows).threads.flatMap(thread => thread.exchanges)[0]!
+  expect(exchange.gist).toBe('')
+  expect(exchange.pending).toBe(true)
+})
+
+test('v1 asks and updates migrate to item states while preserving open text edits', async () => {
+  const ledger = parseLedger([
+    line({ prompt_id: 'p1', asks: [
+      { id: 'done', text: 'Done item' }, { id: 'answered', text: 'Answered item' },
+      { id: 'declined', text: 'Declined item' }, { id: 'superseded', text: 'Superseded item' },
+      { id: 'parked', text: 'Parked item' }, { id: 'text-only', text: 'Text item' },
+    ] }),
+    line({ prompt_id: 'p2', updates: [
+      { id: 'done', status: 'done' }, { id: 'answered', status: 'answered' },
+      { id: 'declined', status: 'declined' }, { id: 'superseded', status: 'superseded' },
+      { id: 'parked', status: 'parked', text: 'Still parked' }, { id: 'text-only', text: 'Still open' },
+    ] }),
+  ].join('\n'), [row('p1', 'prompt', 'First'), row('p2', 'prompt', 'Second')])
+
+  expect(ledger.open).toEqual([
+    { id: 'parked', on: 'agent', text: 'Still parked', n: 1, promptId: 'p1' },
+    { id: 'text-only', on: 'agent', text: 'Still open', n: 1, promptId: 'p1' },
+  ])
+  expect(ledger.closed.map(({ id, status }) => [id, status])).toEqual([
+    ['superseded', 'dropped'], ['declined', 'dropped'], ['answered', 'done'], ['done', 'done'],
+  ])
+})
+
+test('new items need text and entries need a valid on state', async () => {
+  const ledger = parseLedger('', [
+    row('p1', 'prompt', 'Question'),
+    row('a1', 'assistant', '<!-- ledger {"items":[{"id":"no-text","on":"agent"},{"id":"no-on","text":"No state"},{"id":"bad-on","on":"parked","text":"Bad state"},{"id":"valid","on":"user","text":"Wait"}]} -->'),
+  ])
+  expect(ledger.open).toEqual([{ id: 'valid', on: 'user', text: 'Wait', n: 1, promptId: 'p1' }])
+})
+
+test('interrupted prompt rows are excluded by the JSONL parser and exchange replay', async () => {
+  const rows = parseTranscriptRows(JSON.stringify({
+    type: 'user', uuid: 'interrupted', message: { role: 'user', content: '[Request interrupted by user]' },
+  }))
+  expect(rows).toEqual([])
+  expect(parseLedger('', [row('p1', 'prompt', '[Request interrupted by user]')]).count).toBe(0)
 })
