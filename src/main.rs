@@ -1,4 +1,4 @@
-use agent_ledger::{Ledger, default_log_path};
+use agent_ledger::{ExchangePart, Ledger, default_log_path};
 use std::{
     env,
     ffi::{OsStr, OsString},
@@ -12,7 +12,7 @@ mod diagram;
 mod receipt;
 mod table;
 
-const USAGE: &str = "usage: agent-ledger show <transcript> [--json] [--log PATH]\n       agent-ledger exchange <transcript> <n> [--turn k] [--log PATH]\n       agent-ledger brief <transcript> [--log PATH]\n       agent-ledger delta <transcript> [--log PATH] [--state PATH] [--dry-run]\n       agent-ledger hook claude-prompt\n       agent-ledger table --width N < table.md\n       agent-ledger diagram [--background CSS] [--theme THEME]";
+const USAGE: &str = "usage: agent-ledger show <transcript> [--json] [--log PATH]\n       agent-ledger exchange <transcript> <n> [--turn k] [--part prompt|reply] [--log PATH]\n       agent-ledger brief <transcript> [--log PATH]\n       agent-ledger delta <transcript> [--log PATH] [--state PATH] [--dry-run]\n       agent-ledger hook claude-prompt\n       agent-ledger table --width N < table.md\n       agent-ledger diagram [--background CSS] [--theme THEME]";
 
 fn run() -> Result<(), String> {
     let mut args = env::args_os().skip(1);
@@ -27,6 +27,7 @@ fn run() -> Result<(), String> {
     let mut positional: Vec<OsString> = vec![];
     let (mut json, mut log, mut state, mut dry_run) = (false, None, None, false);
     let mut turn = None;
+    let mut part = None;
     while let Some(arg) = args.next() {
         if arg == "--json" && command == "show" {
             json = true;
@@ -36,6 +37,14 @@ fn run() -> Result<(), String> {
                     .and_then(|s| s.to_str().and_then(|s| s.parse::<usize>().ok()))
                     .filter(|&k| k > 0)
                     .ok_or("turn number must be a positive integer")?,
+            );
+        } else if arg == "--part" && command == "exchange" {
+            part = Some(
+                match args.next().and_then(|s| s.into_string().ok()).as_deref() {
+                    Some("prompt") => ExchangePart::Prompt,
+                    Some("reply") => ExchangePart::Reply,
+                    _ => return Err("--part must be prompt or reply".into()),
+                },
             );
         } else if arg == "--log" {
             log = Some(PathBuf::from(args.next().ok_or("--log requires a path")?));
@@ -51,6 +60,9 @@ fn run() -> Result<(), String> {
         } else {
             positional.push(arg);
         }
+    }
+    if part.is_some() && turn.is_none() {
+        return Err("--part requires --turn".into());
     }
     let expected = if command == "exchange" { 2 } else { 1 };
     if positional.len() != expected {
@@ -95,7 +107,11 @@ fn run() -> Result<(), String> {
             .to_str()
             .and_then(|s| s.parse().ok())
             .ok_or("exchange number must be a positive integer")?;
-        ledger.exchange_turn(n, turn).ok_or_else(|| match turn {
+        let selected = match (turn, part) {
+            (Some(k), Some(part)) => ledger.exchange_turn_part(n, k, part),
+            _ => ledger.exchange_turn(n, turn),
+        };
+        selected.ok_or_else(|| match turn {
             Some(k) => format!("exchange #{n} or turn #{n}·{k} is out of range"),
             None => format!("exchange #{n} is out of range"),
         })?

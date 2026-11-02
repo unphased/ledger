@@ -132,6 +132,12 @@ struct Item {
     closed_n: usize,
 }
 
+#[derive(Clone, Copy)]
+pub enum ExchangePart {
+    Prompt,
+    Reply,
+}
+
 /// One replay, shared by the snapshot and the three CLI views.
 pub struct Ledger {
     title: Option<String>,
@@ -886,6 +892,18 @@ impl Ledger {
 
     pub fn exchange(&self, n: usize) -> Option<String> {
         self.exchange_turn(n, None)
+    }
+
+    pub fn exchange_turn_part(&self, n: usize, k: usize, part: ExchangePart) -> Option<String> {
+        let turn = self
+            .exchanges
+            .get(n.checked_sub(1)?)?
+            .turns
+            .get(k.checked_sub(1)?)?;
+        Some(match part {
+            ExchangePart::Prompt => strip_ledger_trailer(&turn.prompt),
+            ExchangePart::Reply => strip_ledger_trailer(&turn.reply),
+        })
     }
 
     pub fn exchange_turn(&self, n: usize, k: Option<usize>) -> Option<String> {

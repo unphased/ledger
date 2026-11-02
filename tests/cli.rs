@@ -207,7 +207,7 @@ fn exchange_part_requires_a_turn_and_a_valid_part() {
         Some(1)
     );
     assert_eq!(
-        s.run("exchange", &["1", "--turn", "1"]).status.code(),
+        s.run("exchange", &["1", "--turn", "1", "--part"]).status.code(),
         Some(1)
     );
     assert_eq!(

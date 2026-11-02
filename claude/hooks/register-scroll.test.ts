@@ -7,16 +7,35 @@ import { register } from './register'
 
 const TRANSCRIPT = '/cfg/projects/-work-demo/s1.jsonl'
 const ROWS: TranscriptRow[] = [
-  { uuid: 'p1', kind: 'prompt', text: 'Question' },
-  { uuid: 'f1', kind: 'assistant', text: 'Answer' },
+  { uuid: 'p1', kind: 'prompt', text: 'Question one' },
+  { uuid: 'f1', kind: 'assistant', text: 'Answer one' },
+  { uuid: 'p2', kind: 'prompt', text: 'Question two' },
+  { uuid: 'f2', kind: 'assistant', text: 'Answer two' },
 ]
-const snapshot = (gist = 'First', exchange = true, item = true) => {
-  const rows = exchange ? ROWS : []
-  const ledger = exchange ? JSON.stringify({ v: 1, n: 1, prompt_id: 'p1', final_id: 'f1', gist, thread: 'Test', ...(item ? { asks: [{ id: 'ask', text: 'A task' }] } : {}) }) : ''
-  return JSON.stringify(toSnapshot(parseLedger(ledger, rows), rows, 's1', TRANSCRIPT))
+type SnapshotOptions = { exchanges?: number; items?: number; turns?: boolean }
+const snapshot = (gist = 'First', { exchanges: exchangeCount = 2, items: itemCount = 2, turns = true }: SnapshotOptions = {}) => {
+  const rows = ROWS.slice(0, exchangeCount * 2)
+  const ledger = Array.from({ length: exchangeCount }, (_, index) => {
+    const n = index + 1
+    return JSON.stringify({
+      v: 1, n, prompt_id: `p${n}`, final_id: `f${n}`, gist: `${gist} ${n}`, thread: 'Test',
+      ...(n <= itemCount ? { items: [{ id: `item-${n}`, on: 'agent', text: `Task ${n}` }] } : {}),
+    })
+  }).join('\n')
+  const value = JSON.parse(JSON.stringify(toSnapshot(parseLedger(ledger, rows), rows, 's1', TRANSCRIPT))) as {
+    exchanges: { n: number; promptId: string; finalId: string | null; gist: string; turns?: unknown[] }[]
+  }
+  for (const exchange of value.exchanges) {
+    if (turns) exchange.turns = [{
+      k: 1, trigger: 'you', startId: `p${exchange.n}`, finalId: `f${exchange.n}`, gist: `${gist} reply ${exchange.n}`,
+    }]
+    else exchange.gist = ''
+  }
+  return JSON.stringify(value)
 }
 
 type Hook = (engine: EngineInterface, event: any, next: (event: any) => Promise<any>) => any
+type StateKey = 'openExchanges' | 'openTurns' | 'inspected'
 
 // The native test kit's ui.scroll notification cannot observe direct $.ui.scroll calls.
 async function harness(surface: 'terminal' | 'desktop') {
@@ -59,12 +78,14 @@ async function harness(surface: 'terminal' | 'desktop') {
     clock: { sleep: async () => {} },
     ui: {
       invalidate: () => {},
+      resolve: () => ({ Box: 'Box', Button: 'Button', Text: 'Text', Markdown: 'Markdown' }),
       scroll: async (args: unknown) => { scrolls.push(args); placedAtScroll.push(placed); if (failScroll) throw new Error('pane unavailable'); return {} },
     },
   } as unknown as EngineInterface
   const on = ((event: string, matcherOrHook: unknown, matchedHook?: Hook) => {
     const hook = typeof matcherOrHook === 'function' ? matcherOrHook as Hook : matchedHook
-    if (hook) hooks.set(event, hook)
+    if (!hook) return
+    hooks.set(event, hook)
   }) as On
   register(on, {} as never)
   const invoke = async (name: string, event: any, result: any = {}) => hooks.get(name)!(engine, event, async nextEvent => {
@@ -77,9 +98,24 @@ async function harness(surface: 'terminal' | 'desktop') {
     placedAtScroll,
     processCalls,
     invoke,
+    press: async (key: string) => {
+      const tree = await invoke('ui.render', { surface, props: { bodyColumns: 60 } })
+      const find = (node: any): any => {
+        if (!node || typeof node !== 'object') return undefined
+        if ((node.key ?? node.props?.key) === key) return node
+        const children = Array.isArray(node) ? node : node.props?.children ?? node.children ?? []
+        for (const child of Array.isArray(children) ? children : [children]) {
+          const found = find(child)
+          if (found) return found
+        }
+      }
+      const button = find(tree)
+      if (!button) throw new Error(`Missing button ${key}: ${JSON.stringify(tree)}`)
+      await button.onPress()
+    },
     setSnapshot: (value: string) => { currentSnapshot = value },
-    setState: async (key: 'expanded' | 'inspected', value: string | number | null) => { await engine.state.set({ plugin: 'ledger', key }, value) },
-    state: async (key: 'expanded' | 'inspected') => (await engine.state.get({ plugin: 'ledger', key })).value,
+    setState: async (key: StateKey, value: readonly (number | string)[]) => { await engine.state.set({ plugin: 'ledger', key }, value as number[] | string[]) },
+    state: async (key: StateKey) => (await engine.state.get({ plugin: 'ledger', key })).value,
     failScroll: (value: boolean) => { failScroll = value },
     holdRead: (key: string) => {
       let release!: () => void
@@ -123,17 +159,21 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(h.scrolls).toHaveLength(2)
   })
 
-  for (const [key, target] of [['expanded', 1], ['inspected', 'ask']] as const) {
-    test(`${key} suppresses following until cleared, survives reload, and does not refetch on ${surface}`, async () => {
+  for (const { key, targets } of [
+    { key: 'openExchanges', targets: [1, 2] },
+    { key: 'openTurns', targets: ['1:1:reply', '2:1:reply'] },
+    { key: 'inspected', targets: ['item-1', 'item-2'] },
+  ] as const) {
+    test(`${key} targets suppress following until cleared, survive reload, and do not refetch on ${surface}`, async () => {
       const h = await harness(surface)
-      await h.setState(key, target)
+      await h.setState(key, [...targets])
       await h.invoke('ui.open', { id: 'ledger' })
       h.setSnapshot(snapshot('Changed'))
       await h.invoke('turn.complete', turn('answer'))
       expect(h.scrolls).toEqual([])
-      expect(await h.state(key)).toBe(target)
+      expect(await h.state(key)).toEqual([...targets])
       expect(h.processCalls.filter(argv => argv[1] === 'exchange')).toEqual([])
-      await h.setState(key, null)
+      await h.setState(key, [])
       expect(h.scrolls).toEqual([])
       h.setSnapshot(snapshot('Changed again'))
       await h.invoke('turn.complete', turn('answer'))
@@ -141,28 +181,34 @@ for (const surface of ['terminal', 'desktop'] as const) {
     })
   }
 
-  for (const [key, target, gone] of [
-    ['expanded', 1, snapshot('Gone', false)],
-    ['inspected', 'ask', snapshot('Gone', true, false)],
+  for (const { key, targets, gone, remaining } of [
+    { key: 'openExchanges', targets: [1, 2], gone: snapshot('Gone', { exchanges: 1 }), remaining: [1] },
+    { key: 'openTurns', targets: ['1:1:reply', '2:1:reply'], gone: snapshot('Gone', { exchanges: 1 }), remaining: ['1:1:reply'] },
+    { key: 'inspected', targets: ['item-1', 'item-2'], gone: snapshot('Gone', { items: 1 }), remaining: ['item-1'] },
   ] as const) {
-    test(`a vanished ${key} target is cleared on load and following resumes on ${surface}`, async () => {
+    test(`a load removes only vanished ${key} targets and retains valid targets on ${surface}`, async () => {
       const h = await harness(surface)
-      await h.setState(key, target)
+      await h.setState(key, [...targets])
       h.setSnapshot(gone)
       await h.invoke('turn.complete', turn('answer'))
-      expect(await h.state(key)).toBeNull()
-      expect(h.scrolls).toEqual([{ to: 'end', in: 'ledger' }])
+      expect(await h.state(key)).toEqual([...remaining])
+      expect(h.scrolls).toEqual([])
+      await h.setState(key, [])
       h.setSnapshot(snapshot('Later'))
       await h.invoke('turn.complete', turn('answer'))
-      expect(h.scrolls).toHaveLength(2)
+      expect(h.scrolls).toEqual([{ to: 'end', in: 'ledger' }])
     })
   }
 
-  for (const [key, target] of [['expanded', 1], ['inspected', 'ask']] as const) {
-    test(`an older load cannot clear ${key} restored by a newer load on ${surface}`, async () => {
+  for (const { key, targets, gone } of [
+    { key: 'openExchanges', targets: [1, 2], gone: snapshot('Gone', { exchanges: 0 }) },
+    { key: 'openTurns', targets: ['1:1:reply', '2:1:reply'], gone: snapshot('Gone', { turns: false }) },
+    { key: 'inspected', targets: ['item-1', 'item-2'], gone: snapshot('Gone', { items: 0 }) },
+  ] as const) {
+    test(`an older load cannot clear ${key} targets preserved by a newer restored load on ${surface}`, async () => {
       const h = await harness(surface)
-      await h.setState(key, target)
-      h.setSnapshot(snapshot('Gone', key !== 'expanded', false))
+      await h.setState(key, [...targets])
+      h.setSnapshot(gone)
       const held = h.holdRead(key)
       const older = h.invoke('turn.complete', turn('answer'))
       await held.reached
@@ -170,10 +216,29 @@ for (const surface of ['terminal', 'desktop'] as const) {
       await h.invoke('turn.complete', turn('answer'))
       held.release()
       await older
-      expect(await h.state(key)).toBe(target)
+      expect(await h.state(key)).toEqual([...targets])
       expect(h.scrolls).toEqual([])
     })
   }
+
+  test(`turn jumps target the part's message UUID on ${surface}`, async () => {
+    const h = await harness(surface)
+    const value = JSON.parse(snapshot())
+    value.exchanges[1].turns.push({ k: 2, trigger: 'notification', startId: 'notice-2', finalId: 'reply-2', gist: 'Later reply' })
+    h.setSnapshot(JSON.stringify(value))
+    await h.invoke('turn.complete', turn('answer'))
+    await h.setState('openExchanges', [2])
+    await h.setState('openTurns', ['2:1:prompt', '2:1:reply', '2:2:reply'])
+    h.scrolls.length = 0
+    await h.press('turn-jump:2:1:prompt')
+    await h.press('turn-jump:2:1:reply')
+    await h.press('turn-jump:2:2:reply')
+    expect(h.scrolls).toEqual([
+      { to: { requestId: 'p2' }, block: 'start' },
+      { to: { requestId: 'f2' }, block: 'start' },
+      { to: { requestId: 'reply-2' }, block: 'start' },
+    ])
+  })
 
   test(`scroll errors do not escape pane open or changed turns on ${surface}`, async () => {
     const h = await harness(surface)

@@ -30,8 +30,10 @@ there's no diffing.
 ```
 
 - **`exchanges`** are in order. `prompt` is clipped; `exchange <s> <n>` returns
-  the full exchange, and `--turn k` selects one turn. Each exchange has a
-  `turns` array in transcript order, with one-based `k`. Turn 1 starts at the user prompt,
+  the full exchange, and `--turn k` selects one turn. Add `--part prompt|reply`
+  with `--turn k` to print only that turn's raw full prompt or reply, without
+  exchange headings; reply output has ledger trailers stripped. Each exchange
+  has a `turns` array in transcript order, with one-based `k`. Turn 1 starts at the user prompt,
   even if unanswered; a later turn is included only when assistant text follows
   its prompt before the next prompt. `trigger` is `you`, `notification`,
   `interrupt`, or `other`; `startId` is that prompt's UUID, and turn `finalId`

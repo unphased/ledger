@@ -2,6 +2,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { EngineInterface, On, SessionStartInput } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 
+import type { SnapshotItem } from '../types'
 import { parseLedger, toSnapshot, TRANSCRIPT_FILTER, type TranscriptRow } from './ledger'
 import { closedAskRevealTargets, closedAskStatusGlyph, exchangeRevealId, scrollTo } from './register'
 import { tagColor } from './ledger'
@@ -179,6 +180,7 @@ const binarySnapshot = (text = LEDGER, rows = DEFAULT_ROWS) => {
   const snapshot = toSnapshot(parseLedger(text, rows), rows, 's1', TRANSCRIPT)
   return {
     ...snapshot,
+    items: snapshot.items.map(item => ({ ...item, history: item.history.map(event => ({ ...event, k: 1 })) as SnapshotItem['history'] })),
     exchanges: snapshot.exchanges.map(exchange => ({
       ...exchange,
       // toSnapshot models the legacy one-prompt/one-reply format; CLI fixtures include turns.
@@ -243,19 +245,29 @@ for (const surface of ['terminal', 'desktop'] as const) {
     snapshot.exchanges.at(-1)!.prompt = 'First prompt line\nsecond line'
     snapshot.exchanges.at(-1)!.turns = [
       { k: 1, trigger: 'you', startId: 'p7', finalId: 'f7', gist: 'First reply gist' },
-      { k: 2, trigger: 'tool', startId: 'p7-tool', finalId: 'f7-tool', gist: 'A very long later-turn gist that should clip on terminal' },
+      { k: 2, trigger: 'notification', startId: 'p7-tool', finalId: 'f7-tool', gist: 'A very long later-turn gist that should clip on terminal' },
       { k: 3, trigger: 'you', startId: 'p7-followup', finalId: 'f7-followup' },
-      { k: 4, trigger: 'tool', startId: 'p7-empty', finalId: 'f7-empty' },
+      { k: 4, trigger: 'notification', startId: 'p7-empty', finalId: 'f7-empty' },
     ]
     snapshot.items = [{ id: 'turn-task', on: 'agent', text: 'A task at turn three', n: 7, changedN: 7,
       history: [{ n: 7, k: 3, on: 'agent', text: 'A task at turn three' }] as never }]
     const started = await start($, on, {}, { binary: () => ({ stdout: JSON.stringify(snapshot) }) })
     const pane = await $.ui.mount({ ...PANE, surface, props: { ...PANE.props, bodyColumns: 26 } })
+    expect(await pane.find({ type: 'Button', key: 'turn:7:1:prompt' })).toBeUndefined()
     await pane.press({ key: 'x:7' })
-    expect((await pane.find({ type: 'Button', key: 'turn:7:1:prompt' }))?.props.label).toContain('you  First prompt line')
-    expect((await pane.find({ type: 'Button', key: 'turn:7:1:reply' }))?.props.label).toContain('reply  First reply gist')
-    expect((await pane.find({ type: 'Button', key: 'turn:7:2:reply' }))?.props.label).toContain('·2 tool  A very long later-turn gist')
-    expect((await pane.find({ type: 'Button', key: 'turn:7:3:reply' }))?.props.label).toContain('·3 you  (items only)')
+    for (const key of ['exchange-inline:7', 'exchange-close:7', 'exchange-jump:7']) {
+      expect(await pane.find({ key })).toBeUndefined()
+    }
+    const labels = [
+      ['turn:7:1:prompt', '      you  First prompt line'],
+      ['turn:7:1:reply', '      reply  First reply gist'],
+      ['turn:7:2:reply', '      ·2 notification  A very long later-turn gist that should clip on terminal'],
+      ['turn:7:3:reply', '      ·3 you  (items only)'],
+    ]
+    for (const [key, label] of labels) {
+      expect((await pane.find({ type: 'Button', key }))?.props.label).toBe(
+        surface === 'terminal' && label!.length > 26 ? `${label!.slice(0, 25)}…` : label)
+    }
     expect(await pane.find({ type: 'Button', key: 'turn:7:4:reply' })).toBeUndefined()
     expect(await pane.find({ type: 'Button', key: 'turn:7:2:prompt' })).toBeUndefined()
     const children = await pane.findAll({ type: 'Button' })
@@ -263,7 +275,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
       const button = children.find(item => item.key === key)
       expect(button?.props.plain).toBe(true)
       expect(String(button?.props.label).startsWith('   ')).toBe(true)
-      expect(surface === 'terminal' ? String(button?.props.label).length <= 26 : String(button?.props.label).length > 26).toBe(true)
+      if (surface === 'terminal') expect(String(button?.props.label).length <= 26).toBe(true)
     }
     expect(started.processCalls.filter(call => call.argv[1] === 'exchange')).toHaveLength(0)
     expect(await pane.findAll({ type: 'Markdown' })).toHaveLength(0)
@@ -282,7 +294,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const snapshot = binarySnapshot()
     snapshot.exchanges.at(-1)!.turns = [
       { k: 1, trigger: 'you', startId: 'prompt-7-1', finalId: 'reply-7-1', gist: 'First turn' },
-      { k: 2, trigger: 'tool', startId: 'prompt-7-2', finalId: 'reply-7-2', gist: 'Second turn' },
+      { k: 2, trigger: 'notification', startId: 'prompt-7-2', finalId: 'reply-7-2', gist: 'Second turn' },
     ]
     const started = await start($, on, {}, { binary: (command, argv) => {
       if (command === 'show') return { stdout: JSON.stringify(snapshot) }
@@ -309,13 +321,15 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await pane.find({ type: 'Box', key: 'turn-panel:7:1:prompt' })).toBeUndefined()
     expect(await pane.find({ type: 'Box', key: 'turn-panel:7:1:reply' })).not.toBeUndefined()
 
+    await pane.press({ key: 'turn:7:1:prompt' })
     await pane.press({ key: 'turn-jump:7:1:prompt' })
     await pane.press({ key: 'turn-jump:7:2:reply' })
-    expect(scrolls).toEqual([
-      { to: { requestId: 'prompt-7-1' }, block: 'start' },
-      { to: { requestId: 'reply-7-2' }, block: 'start' },
+    // Imperative calls bypass the kit's ui.scroll notification. The narrow harness
+    // in register-scroll.test.ts checks exact targets; here unavailable jumps toast.
+    expect(started.toasts).toEqual([
+      '#7 is no longer in the transcript (before a compaction)',
+      '#7 is no longer in the transcript (before a compaction)',
     ])
-    expect(started.toasts).toEqual([])
     await pane.unmount()
   })
 }
@@ -682,7 +696,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await completeTurn($)
     expect(await pane.find({ type: 'Box', key: 'turn-panel:7:1:reply' })).toBeUndefined()
 
-    snapshot.exchanges = snapshot.exchanges.filter(exchange => exchange.n !== 7)
+    snapshot = binarySnapshot('', DEFAULT_ROWS.slice(0, 12))
     await completeTurn($)
     expect(await pane.find({ type: 'Button', key: 'x:7' })).toBeUndefined()
     snapshot = binarySnapshot()
@@ -712,6 +726,79 @@ for (const surface of ['terminal', 'desktop'] as const) {
     })
   }
 
+  test(`${surface} closes only an inspector whose selected event vanished`, async ($, on) => {
+    let snapshot = binarySnapshot(ITEM_LEDGER)
+    await start($, on, {}, { binary: (command, argv) => ({ stdout: command === 'show'
+      ? JSON.stringify(snapshot) : `Exchange ${argv[3]} context` }) })
+    const pane = await $.ui.mount({ ...PANE, surface })
+    await pane.press({ key: 'ask:open' })
+    await pane.press({ key: 'closed-section-toggle' })
+    await pane.press({ key: 'closed:closed:text' })
+    await openPane($)
+    await completeTurn($)
+    expect(await pane.find({ type: 'Box', key: 'item-inline:open' })).not.toBeUndefined()
+    expect(await pane.find({ type: 'Box', key: 'item-inline:closed' })).not.toBeUndefined()
+    const open = snapshot.items.find(item => item.id === 'open')!
+    open.history = open.history.filter(event => event.n !== 7)
+    await completeTurn($)
+    expect(await pane.find({ type: 'Box', key: 'item-inline:open' })).toBeUndefined()
+    expect(await pane.find({ type: 'Box', key: 'item-inline:closed' })).not.toBeUndefined()
+    snapshot = binarySnapshot(ITEM_LEDGER)
+    await completeTurn($)
+    expect(await pane.find({ type: 'Box', key: 'item-inline:open' })).toBeUndefined()
+    await pane.unmount()
+  })
+
+  test(`${surface} keeps multiple panels sticky and clears only a vanished turn key`, async ($, on) => {
+    let snapshot = binarySnapshot()
+    const extra = { k: 2, trigger: 'notification', startId: 'notice', finalId: 'later-reply', gist: 'Later gist' }
+    snapshot.exchanges.at(-1)!.turns.push(extra)
+    const started = await start($, on, {}, { binary: (command, argv) => ({ stdout: command === 'show'
+      ? JSON.stringify(snapshot) : `body ${argv.at(-1)} ${argv[argv.indexOf('--turn') + 1]}` }) })
+    const pane = await $.ui.mount({ ...PANE, surface })
+    await pane.press({ key: 'x:7' })
+    for (const key of ['7:1:prompt', '7:1:reply', '7:2:reply']) await pane.press({ key: `turn:${key}` })
+    await openPane($)
+    snapshot.exchanges.at(-1)!.gist = 'Reloaded'
+    await completeTurn($)
+    expect(await pane.findAll({ type: 'Markdown' })).toHaveLength(3)
+    expect(started.processCalls.filter(call => call.argv[1] === 'exchange')).toHaveLength(3)
+    snapshot.exchanges.at(-1)!.turns.pop()
+    await completeTurn($)
+    expect(await pane.findAll({ type: 'Markdown' })).toHaveLength(2)
+    snapshot.exchanges.at(-1)!.turns.push(extra)
+    await completeTurn($)
+    expect(await pane.find({ key: 'turn-panel:7:2:reply' })).toBeUndefined()
+    expect(await pane.findAll({ type: 'Markdown' })).toHaveLength(2)
+    await pane.press({ key: 'turn:7:2:reply' })
+    expect(started.processCalls.filter(call => call.argv[1] === 'exchange')).toHaveLength(4)
+    await pane.unmount()
+  })
+
+  test(`${surface} ignores a turn fetch completed after its panel closes`, async ($, on) => {
+    let release!: () => void
+    let notify!: () => void
+    const waiting = new Promise<void>(resolve => { release = resolve })
+    const startedFetch = new Promise<void>(resolve => { notify = resolve })
+    let calls = 0
+    await start($, on, {}, { binary: async command => {
+      if (command === 'show') return { stdout: JSON.stringify(binarySnapshot()) }
+      calls++
+      if (calls === 1) { notify(); await waiting; return { stdout: 'stale body' } }
+      return { stdout: 'current body' }
+    } })
+    const pane = await $.ui.mount({ ...PANE, surface })
+    await pane.press({ key: 'x:7' })
+    const pressing = pane.press({ key: 'turn:7:1:reply' })
+    await startedFetch
+    await pane.press({ key: 'turn:7:1:reply' })
+    await pane.press({ key: 'turn:7:1:reply' })
+    release()
+    await pressing
+    expect((await pane.find({ type: 'Markdown' }))?.props.text).toBe('current body')
+    await pane.unmount()
+  })
+
   test(`${surface} resolves independent turn fetches without cross-invalidating panels`, async ($, on) => {
     let releaseOne!: () => void
     let releaseTwo!: () => void
@@ -722,7 +809,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const oneStarted = new Promise<void>(resolve => { startedOne = resolve })
     const twoStarted = new Promise<void>(resolve => { startedTwo = resolve })
     const snapshot = binarySnapshot()
-    snapshot.exchanges.at(-1)!.turns.push({ k: 2, trigger: 'tool', startId: 'p7-2', finalId: 'f7-2', gist: 'Second turn' })
+    snapshot.exchanges.at(-1)!.turns.push({ k: 2, trigger: 'notification', startId: 'p7-2', finalId: 'f7-2', gist: 'Second turn' })
     await start($, on, {}, { binary: async (command, argv) => {
       if (command === 'show') return { stdout: JSON.stringify(snapshot) }
       const k = argv[argv.indexOf('--turn') + 1]
@@ -799,7 +886,7 @@ test(`item exchanges switch text, remember selection, and a denied jump toasts o
 for (const surface of ['terminal', 'desktop'] as const) {
   test(`item history separates same-exchange turns and fetches the selected turn on ${surface}`, async ($, on) => {
     const snapshot = binarySnapshot()
-    snapshot.exchanges[0]!.turns.push({ k: 2, trigger: 'tool', startId: 'p1-2', finalId: 'f1-2' })
+    snapshot.exchanges[0]!.turns.push({ k: 2, trigger: 'notification', startId: 'p1-2', finalId: 'f1-2' })
     snapshot.exchanges[6]!.turns.push({ k: 2, trigger: 'you', startId: 'p7-2', finalId: 'f7-2' })
     snapshot.items = [{ id: 'multi', on: 'done', text: 'Resolved', n: 1, changedN: 7, history: [
       { n: 1, k: 1, on: 'agent', text: 'Raised' },
@@ -922,7 +1009,7 @@ for (const zone of ['raised', 'closed', 'text']) {
   })
 }
 
-test('only one item is inspected, independently of the exchange expansion', async ($, on) => {
+test('several items are inspected independently of turn panels', async ($, on) => {
   await start($, on, {}, { binary: itemBinary })
   const pane = await $.ui.mount(PANE)
   await pane.press({ key: 'x:7' })
@@ -931,12 +1018,14 @@ test('only one item is inspected, independently of the exchange expansion', asyn
   expect(await pane.findAll({ type: 'Markdown' })).toHaveLength(2)
   await pane.press({ key: 'closed-section-toggle' })
   await pane.press({ key: 'closed:closed:text' })
-  expect(await pane.find({ type: 'Box', key: 'item-inline:open' })).toBeUndefined()
+  expect(await pane.find({ type: 'Box', key: 'item-inline:open' })).not.toBeUndefined()
   expect(await pane.find({ type: 'Box', key: 'item-inline:closed' })).not.toBeUndefined()
   expect(await pane.find({ type: 'Box', key: 'turn-panel:7:1:reply' })).not.toBeUndefined()
   await pane.press({ key: 'turn:7:1:reply' })
   expect((await pane.find({ type: 'Markdown' }))?.props.text).toBe('Exchange 6 context')
   await pane.press({ key: 'item-close:closed' })
+  expect((await pane.find({ type: 'Markdown' }))?.props.text).toBe('Exchange 7 context')
+  await pane.press({ key: 'item-close:open' })
   expect(await pane.findAll({ type: 'Markdown' })).toHaveLength(0)
   await pane.unmount()
 })
@@ -992,9 +1081,10 @@ for (const first of ['item', 'exchange'] as const) {
       return itemBinary(command, argv)
     } })
     const pane = await $.ui.mount(PANE)
-    const pressing = pane.press({ key: first === 'item' ? 'ask:open' : 'x:6' })
+    await pane.press({ key: 'x:6' })
+    const pressing = pane.press({ key: first === 'item' ? 'ask:open' : 'turn:6:1:reply' })
     await fetchStarted
-    await pane.press({ key: first === 'item' ? 'x:6' : 'ask:open' })
+    await pane.press({ key: first === 'item' ? 'turn:6:1:reply' : 'ask:open' })
     finish()
     await pressing
     expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual(['Exchange 6 context', 'Exchange 7 context'])
@@ -1015,7 +1105,7 @@ test('item exchange bodies render tables and Mermaid through the shared caches',
   await pane.press({ key: 'ask:open' })
   expect(await pane.find({ type: 'Text', text: 'inspector table' })).not.toBeUndefined()
   expect((await pane.find({ type: 'Image' }))?.props.source).toEqual({ file: '/cache/inspector.png', format: 'png' })
-  await pane.press({ key: 'x:7' })
+  await openReply(pane, 7)
   expect(await pane.findAll({ type: 'Image' })).toHaveLength(2)
   expect(started.processCalls.filter(call => call.argv[1] === 'table')).toHaveLength(1)
   expect(started.processCalls.filter(call => call.argv[1] === 'diagram')).toHaveLength(1)
@@ -1037,10 +1127,42 @@ test('an unreachable exchange with a missing binary retains the old toast', asyn
   const started = await start($, on, { [FILE]: LEDGER })
   const pane = await $.ui.mount(PANE)
   await pane.press({ key: 'x:7' })
+  await pane.press({ key: 'turn:7:1:prompt' })
   expect(started.toasts[0]).toContain('#7 is not in the transcript')
   expect(await pane.findAll({ type: 'Markdown' })).toHaveLength(0)
   await pane.unmount()
 })
+
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`${surface} a newer search preserves matching inspectors during older cleanup`, async ($, on) => {
+    let hold = false
+    let release!: () => void
+    let notify!: () => void
+    const waiting = new Promise<void>(resolve => { release = resolve })
+    const reached = new Promise<void>(resolve => { notify = resolve })
+    on('state.set', async (_, e, next) => {
+      if (hold && e.plugin === 'ledger' && e.key === 'inspected') {
+        hold = false
+        notify()
+        await waiting
+      }
+      return next(e)
+    })
+    await start($, on, {}, { binary: itemBinary })
+    const pane = await $.ui.mount({ ...PANE, surface })
+    await pane.press({ key: 'ask:open' })
+    await pane.press({ key: 'closed-section-toggle' })
+    await pane.press({ key: 'closed:closed:text' })
+    hold = true
+    const older = $.ui.input({ plugin: 'ledger', key: 'search', text: 'no matching rows' })
+    await reached
+    await $.ui.input({ plugin: 'ledger', key: 'search', text: 'Closed task' })
+    release()
+    await older
+    expect(await pane.find({ type: 'Box', key: 'item-inline:closed' })).not.toBeUndefined()
+    await pane.unmount()
+  })
+}
 
 test('a newer search is not overwritten while an older search closes the inspector', async ($, on) => {
   let delayClose = false
@@ -1049,7 +1171,7 @@ test('a newer search is not overwritten while an older search closes the inspect
   const waiting = new Promise<void>(resolve => { finish = resolve })
   const closing = new Promise<void>(resolve => { notifyClosing = resolve })
   on('state.set', async (_, e, next) => {
-    if (delayClose && e.plugin === 'ledger' && e.key === 'inspected' && e.value === null) {
+    if (delayClose && e.plugin === 'ledger' && e.key === 'inspected' && Array.isArray(e.value) && e.value.length === 0) {
       notifyClosing()
       await waiting
     }

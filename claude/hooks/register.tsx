@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Annotation, ClosedAsk, Item, Ledger, Thread } from '../types'
+import type { Annotation, ClosedAsk, Exchange, Item, Ledger, Thread } from '../types'
 import { buildAutoTagPrompt, buildBackfillPrompt, buildTagPrompt, filterLedger, fromSnapshot, toSnapshot, replaceTags, ledgerPath, mergeAutoTags, mergeTags, parseFilteredRows, parseLedger, parseTagDocument, selectUntaggedItems, stripLedgerTrailer, tagColor, tagScope, tagsPath, transcriptPath, TRANSCRIPT_FILTER, validateAutoTagOutput, validateBackfillOutput, validateTagOutput } from './ledger'
 import type { ReviewedItems, SemanticTag, TagInput } from './ledger'
 export { stripLedgerTrailer } from './ledger'
@@ -12,14 +12,16 @@ const appliedTitle = atom({ plugin: 'ledger', key: 'appliedTitle' } as const, nu
 const interactive = atom({ plugin: 'ledger', key: 'interactive' } as const, false)
 const search = atom({ plugin: 'ledger', key: 'search' } as const, '')
 const pinned = atom({ plugin: 'ledger', key: 'pinned' } as const, [])
-const expanded = atom({ plugin: 'ledger', key: 'expanded' } as const, null)
-const inspected = atom({ plugin: 'ledger', key: 'inspected' } as const, null)
+const openExchanges = atom({ plugin: 'ledger', key: 'openExchanges' } as const, [])
+const openTurns = atom({ plugin: 'ledger', key: 'openTurns' } as const, [])
+const inspected = atom({ plugin: 'ledger', key: 'inspected' } as const, [])
 
 // Transcript-derived data stays in memory; render hooks never access it through state APIs.
 let currentLedger: Ledger | null = null
 let currentTags: SemanticTag[] = []
 let currentReviewed: ReviewedItems = { exchanges: [], asks: [] }
 let loadVersion = 0
+let searchVersion = 0
 let backfillRunning = false
 let backfillProgress: { done: number; total: number } | null = null
 const titleFailuresNotified = new Set<string>()
@@ -29,15 +31,31 @@ let questionHint = false
 let autoTagEnabled = false
 let legacyReason: string | null = null
 let changeSummary = ''
-let expandedText: { n: number; text: string } | null = null
+type Part = 'prompt' | 'reply'
+const turnText = new Map<string, string | null>()
+const turnRequests = new Map<string, symbol>()
 /** aghist's turn colours, dimmed: purple for the user's prompt, cyan for the reply. */
 const PROMPT_BACKGROUND = '#3a2a52'
 const REPLY_BACKGROUND = '#1d3d47'
+const LATER_REPLY_BACKGROUND = '#1a3038'
 const ITEM_BACKGROUND = '#30263f'
-let revealVersion = 0
-let inspectVersion = 0
-let inspectedText: { n: number; text: string | null } | null = null
-const itemExchangeNs = new Map<string, number>()
+const inspectedText = new Map<string, { n: number; k: number; text?: string | null }>()
+const itemRequests = new Map<string, symbol>()
+const itemSelections = new Map<string, { n: number; k: number }>()
+
+// Old snapshots and the jq fallback have just one turn.
+const turnsOf = (exchange: Exchange) => exchange.turns ?? [{
+  k: 1, trigger: 'you' as const, startId: exchange.promptId, finalId: exchange.finalId,
+  ...(exchange.gist ? { gist: exchange.gist } : {}),
+}]
+const hasTrailer = (ledger: Ledger, n: number, turn: { k: number; gist?: string }) =>
+  turn.gist !== undefined || !!ledger.items?.some(item => item.history.some(event => event.n === n && event.k === turn.k))
+const turnExists = (key: string) => {
+  const [n, k, part] = key.split(':')
+  const exchange = currentLedger?.threads.flatMap(thread => thread.exchanges).find(exchange => exchange.n === Number(n))
+  const turn = exchange && turnsOf(exchange).find(turn => turn.k === Number(k))
+  return !!(turn && (part === 'prompt' ? turn.k === 1 : part === 'reply' && hasTrailer(currentLedger!, Number(n), turn)))
+}
 const mermaidCache = new Map<string, { path: string; width: number; height: number; source?: string } | null>()
 const mermaidRunning = new Set<string>()
 type TableCell = { text: string; bold?: boolean; italic?: boolean; code?: boolean }
@@ -114,9 +132,10 @@ async function runLedger($: EngineInterface, args: string[], stdin?: string) {
   return result.stdout
 }
 
-async function exchangeText($: EngineInterface, n: number) {
+async function exchangeText($: EngineInterface, n: number, k?: number, part?: Part) {
   const [transcript, path] = await Promise.all([transcriptFile($), pathFor($)])
-  return runLedger($, ['exchange', transcript, String(n), '--log', path])
+  return runLedger($, ['exchange', transcript, String(n), '--log', path,
+    ...(k === undefined ? [] : ['--turn', String(k)]), ...(part ? ['--part', part] : [])])
 }
 
 /** Kept intact as the fallback, and for amend's original per-exchange annotations. */
@@ -159,21 +178,24 @@ async function load($: EngineInterface) {
   const ledger = parsed.count > 0 ? parsed : null
   const changed = JSON.stringify(currentLedger) !== JSON.stringify(ledger)
   currentLedger = ledger
-  const expandedN = await read($, expanded)
-  if (expandedN !== null && !exchanges.some(exchange => exchange.n === expandedN)) {
-    const revealing = revealVersion
-    const cleared = await update($, expanded, n => n === expandedN &&
-      !currentLedger?.threads.some(thread => thread.exchanges.some(exchange => exchange.n === n)) ? null : n)
-    if (cleared === null && revealing === revealVersion) expandedText = null
+  await update($, openExchanges, list => list.filter(n =>
+    currentLedger?.threads.some(thread => thread.exchanges.some(exchange => exchange.n === n))))
+  await update($, openTurns, list => list.filter(turnExists))
+  for (const key of new Set([...turnText.keys(), ...turnRequests.keys()])) {
+    if (!turnExists(key)) { turnText.delete(key); turnRequests.delete(key) }
   }
-  const inspectedId = await read($, inspected)
-  if (inspectedId !== null && !parsed.items?.some(item => item.id === inspectedId)) {
-    const inspecting = inspectVersion
-    const cleared = await update($, inspected, id => id === inspectedId &&
-      !currentLedger?.items?.some(item => item.id === id) ? null : id)
-    if (cleared === null && inspecting === inspectVersion) {
-      inspectedText = null
-      itemExchangeNs.delete(inspectedId)
+  await update($, inspected, list => list.filter(id => {
+    const item = currentLedger?.items?.find(item => item.id === id)
+    const selected = itemSelections.get(id)
+    return item && (!selected || item.history.some(event => event.n === selected.n && (event.k ?? 1) === selected.k))
+  }))
+  for (const id of itemSelections.keys()) {
+    const item = currentLedger?.items?.find(item => item.id === id)
+    const selected = itemSelections.get(id)!
+    if (!item || !item.history.some(event => event.n === selected.n && (event.k ?? 1) === selected.k)) {
+      itemRequests.delete(id)
+      inspectedText.delete(id)
+      itemSelections.delete(id)
     }
   }
   // The snapshot is not $.state, so nothing redraws by itself.
@@ -678,7 +700,7 @@ export async function scrollTo($: { ui: Pick<EngineInterface['ui'], 'scroll'> },
 }
 
 async function followBottom($: EngineInterface) {
-  if (await read($, expanded) !== null || await read($, inspected) !== null) return
+  if ((await read($, openExchanges)).length || (await read($, openTurns)).length || (await read($, inspected)).length) return
   try {
     await $.ui.scroll({ to: 'end', in: PANE })
   } catch {
@@ -686,64 +708,71 @@ async function followBottom($: EngineInterface) {
   }
 }
 
-async function closeInspector($: EngineInterface) {
-  inspectVersion++
-  inspectedText = null
-  await update($, inspected, () => null)
+async function closeInspector($: EngineInterface, id: string) {
+  itemRequests.delete(id)
+  inspectedText.delete(id)
+  await update($, inspected, list => list.filter(open => open !== id))
 }
 
-async function inspectItem($: EngineInterface, id: string, selectedN?: number) {
-  const openId = await read($, inspected)
-  if (selectedN === undefined && openId === id) return closeInspector($)
+async function inspectItem($: EngineInterface, id: string, selectedN?: number, selectedK = 1) {
+  const openIds = await read($, inspected)
+  if (selectedN === undefined && openIds.includes(id)) return closeInspector($, id)
   const item = currentLedger?.items?.find(item => item.id === id)
   if (!item?.history.length) return
-  const requested = selectedN ?? itemExchangeNs.get(id)
-  const n = item.history.some(event => event.n === requested) ? requested! : item.history.at(-1)!.n
-  if (selectedN !== undefined && openId === id && itemExchangeNs.get(id) === n) return
-  itemExchangeNs.set(id, n)
-  const version = ++inspectVersion
-  inspectedText = null
-  await update($, inspected, () => id)
+  const requested = selectedN === undefined ? itemSelections.get(id) : { n: selectedN, k: selectedK }
+  const event = item.history.find(event => event.n === requested?.n && (event.k ?? 1) === requested?.k) ?? item.history.at(-1)!
+  const { n } = event
+  const k = event.k ?? 1
+  const previous = itemSelections.get(id)
+  if (selectedN !== undefined && openIds.includes(id) && previous?.n === n && previous.k === k) return
+  itemSelections.set(id, { n, k })
+  const request = Symbol()
+  itemRequests.set(id, request)
+  inspectedText.set(id, { n, k })
+  await update($, inspected, list => currentLedger?.items?.some(item => item.id === id)
+    ? [...new Set([...list, id])] : list)
   let text: string | null = null
   try {
-    text = await exchangeText($, n)
+    text = await exchangeText($, n, k)
   } catch {
-    // History remains useful without the binary; show the failure inside the inspector.
+    // History remains useful without the binary.
   }
-  if (version !== inspectVersion) return
-  inspectedText = { n, text }
+  if (itemRequests.get(id) !== request) return
+  inspectedText.set(id, { n, k, text })
   $.ui.invalidate('ui.render')
 }
 
 async function searchItems($: EngineInterface, value: string) {
+  const version = ++searchVersion
   await update($, search, () => value)
-  const id = await read($, inspected)
-  if (id && currentLedger) {
+  const ids = await read($, inspected)
+  if (currentLedger) {
     const visible = filterLedger(currentLedger, value.trim())
-    if (![...visible.open, ...visible.closed].some(item => item.id === id)) await closeInspector($)
+    for (const id of ids) {
+      if (version !== searchVersion) return
+      if (![...visible.open, ...visible.closed].some(item => item.id === id)) await closeInspector($, id)
+    }
   }
 }
 
-async function expandInline($: EngineInterface, n: number) {
-  const version = ++revealVersion
-  if ((await read($, expanded)) === n && expandedText?.n === n) {
-    expandedText = null
-    await update($, expanded, () => null)
-    return
-  }
+async function toggleTurn($: EngineInterface, n: number, k: number, part: Part) {
+  const key = `${n}:${k}:${part}`
+  const list = await update($, openTurns, list => list.includes(key)
+    ? list.filter(open => open !== key) : turnExists(key) ? [...list, key] : list)
+  if (!list.includes(key)) { turnRequests.delete(key); return }
+  const request = Symbol()
+  turnRequests.set(key, request)
+  if (turnText.has(key)) return
   try {
-    const text = await exchangeText($, n)
-    if (version !== revealVersion || !currentLedger?.threads.some(thread => thread.exchanges.some(exchange => exchange.n === n))) return
-    expandedText = { n, text }
-    const query = (await read($, search)).trim()
-    if (query && currentLedger && !filterLedger(currentLedger, query).threads.some(thread => thread.exchanges.some(e => e.n === n))) {
-      await update($, search, () => '')
-    }
-    await update($, expanded, current => version === revealVersion &&
-      currentLedger?.threads.some(thread => thread.exchanges.some(exchange => exchange.n === n)) ? n : current)
+    const text = await exchangeText($, n, k, part)
+    if (turnRequests.get(key) !== request || !turnExists(key)) return
+    turnText.set(key, text)
   } catch {
-    if (version === revealVersion) $.ui.toast(`#${n} is not in the transcript (inline text unavailable)`)
+    if (turnRequests.get(key) !== request || !turnExists(key)) return
+    turnText.set(key, null)
+    $.ui.toast(`#${n} is not in the transcript (inline text unavailable)`)
   }
+  $.ui.invalidate('ui.render')
 }
 
 const CLOSED_STATUS_GLYPHS: Record<string, string> = {
@@ -846,13 +875,17 @@ export const register: Register = on => {
     questionHint = false
     autoTagEnabled = false
     currentLedger = null
+    searchVersion++
     legacyReason = null
     changeSummary = ''
-    expandedText = null
-    revealVersion++
-    itemExchangeNs.clear()
-    await closeInspector($)
-    await update($, expanded, () => null)
+    turnText.clear()
+    turnRequests.clear()
+    itemSelections.clear()
+    inspectedText.clear()
+    itemRequests.clear()
+    await update($, inspected, () => [])
+    await update($, openExchanges, () => [])
+    await update($, openTurns, () => [])
     await update($, interactive, () => isTopInteractive)
     await $.command.register({ name: 'ledger', description: 'Show this session’s ledger beside the chat' })
     if (isTopInteractive) {
@@ -1113,9 +1146,9 @@ export const register: Register = on => {
     const flipped = await read($, toggled)
     const query = (await read($, search)).trim()
     const pins = await read($, pinned)
-    const expandedN = await read($, expanded)
-    const inspectedId = await read($, inspected)
-    const inlineText = expandedText?.n === expandedN ? expandedText.text : null
+    const exchangeNs = await read($, openExchanges)
+    const turnKeys = await read($, openTurns)
+    const inspectedIds = await read($, inspected)
     // A search shows only matching rows, with every section holding a match opened.
     const v = query ? filterLedger(l, query) : l
     // Pinned tags open the sections holding their members, so scrolling shows every hit.
@@ -1123,7 +1156,7 @@ export const register: Register = on => {
     const pinnedNs = new Set(pinnedTags.flatMap(tag => tag.exchanges))
     const pinnedAsks = new Set(pinnedTags.flatMap(tag => tag.asks))
     const closedOpen = query || v.closed.some(ask => pinnedAsks.has(ask.id)) ? true : flipped.includes(0)
-    const threadOpen = (thread: Thread) => query || thread.exchanges.some(exchange => pinnedNs.has(exchange.n) || exchange.n === expandedN) ? true : isOpen(l, thread, flipped)
+    const threadOpen = (thread: Thread) => query || thread.exchanges.some(exchange => pinnedNs.has(exchange.n) || exchangeNs.includes(exchange.n)) ? true : isOpen(l, thread, flipped)
     const closedCols = {
       raised: Math.max(0, ...l.closed.map(ask => `${ask.n}`.length)),
       closed: Math.max(0, ...l.closed.map(ask => `${ask.closedN}`.length)),
@@ -1137,8 +1170,6 @@ export const register: Register = on => {
     const width = e.props.bodyColumns > 0 ? e.props.bodyColumns : 40
     const contentWidth = Math.max(1, width - 2)
     const rowLabel = (text: string, columns = width) => terminal ? clip(text, columns) : text
-    const exchangeVersion = revealVersion
-    const itemVersion = inspectVersion
     const exchangeBody = (text: string, key: string, isCurrent: () => boolean) => {
       const chunks = splitInline(text, terminal)
       if (!chunks) return <Markdown text={text} />
@@ -1177,23 +1208,11 @@ export const register: Register = on => {
         return <Image key={`${key}:diagram:${index}`} source={{ file: diagram.path, format: 'png' }} columns={columns} rows={rows} alt="diagram" />
       })
     }
-    /** `agent-ledger exchange` prints `## #n prompt …` then `## reply …`: each gets its own panel. */
-    const turnPanels = (text: string, key: string, isCurrent: () => boolean) => {
-      const split = /^## reply[ \t]*$/m.exec(text)
-      const parts: [string, string, string][] = split
-        ? [['prompt', text.slice(0, split.index).trimEnd(), PROMPT_BACKGROUND], ['reply', text.slice(split.index), REPLY_BACKGROUND]]
-        : [['reply', text, REPLY_BACKGROUND]]
-      return parts.map(([part, body, background]) => (
-        <Box key={`${key}:${part}`} flexDirection="column" backgroundColor={background} paddingX={1}>
-          {exchangeBody(body, `${key}:${part}`, isCurrent)}
-        </Box>
-      ))
-    }
     const itemInspector = (id: string) => {
-      if (inspectedId !== id) return null
+      if (!inspectedIds.includes(id)) return null
       const item = l.items?.find(item => item.id === id)
       if (!item?.history.length) return null
-      const lines: { n: number; changes: string[] }[] = []
+      const lines: { n: number; k: number; changes: string[] }[] = []
       item.history.forEach((event, index) => {
         const changes = index === 0
           ? [`○ raised${event.on ? ` [${event.on}]` : ''}${event.text ? ` ${event.text}` : ''}`]
@@ -1202,35 +1221,48 @@ export const register: Register = on => {
             ...(event.text !== undefined ? [`✎ ${event.text}`] : []),
           ]
         const previous = lines.at(-1)
-        if (previous?.n === event.n) previous.changes.push(...changes)
-        else lines.push({ n: event.n, changes })
+        const k = event.k ?? 1
+        if (previous?.n === event.n && previous.k === k) previous.changes.push(...changes)
+        else lines.push({ n: event.n, k, changes })
       })
-      const remembered = itemExchangeNs.get(id)
-      const selectedN = lines.some(line => line.n === remembered) ? remembered! : lines.at(-1)!.n
-      const text = inspectedText?.n === selectedN ? inspectedText.text : null
+      const remembered = itemSelections.get(id)
+      const selected = lines.find(line => line.n === remembered?.n && line.k === remembered.k) ?? lines.at(-1)!
+      const { n: selectedN, k: selectedK } = selected
+      const loaded = inspectedText.get(id)
+      const text = loaded?.n === selectedN && loaded.k === selectedK ? loaded.text : undefined
+      const request = itemRequests.get(id)
+      const isCurrent = () => itemRequests.get(id) === request && inspectedText.get(id)?.text === text
+      const split = text && /^## reply[ \t]*$/m.exec(text)
+      const reply = split ? text!.slice(split.index) : text
       return (
         <Box key={`item-inline:${id}`} flexDirection="column">
           <Box flexDirection="column" paddingX={1}>
             <Box flexDirection="row" columnGap={1}>
-              <Button key={`item-close:${id}`} label="close" onPress={() => closeInspector($)} />
+              <Button key={`item-close:${id}`} label="close" onPress={() => closeInspector($, id)} />
               <Button key={`item-jump:${id}`} label="jump" onPress={async () => {
                 const exchange = l.threads.flatMap(thread => thread.exchanges).find(exchange => exchange.n === selectedN)
-                if (!exchange || !await scrollTo($, selectedN, exchangeRevealId(exchange), exchange.promptId)) {
+                const turn = exchange && turnsOf(exchange).find(turn => turn.k === selectedK)
+                if (!turn || !await scrollTo($, selectedN, turn.finalId ?? turn.startId, turn.startId)) {
                   $.ui.toast(`#${selectedN} is no longer in the transcript (before a compaction)`)
                 }
               }} />
             </Box>
             {lines.length > 1 && lines.map(line => {
-              const label = `#${line.n} ${line.changes.join(', ')}`
-              return <Button key={`item-event:${id}:${line.n}`} plain label={label}
-                onPress={() => inspectItem($, id, line.n)}>
-                <Text weight={line.n === selectedN ? 'bold' : undefined}>{label}</Text>
+              const label = `#${line.n}${line.k > 1 ? `·${line.k}` : ''} ${line.changes.join(', ')}`
+              return <Button key={`item-event:${id}:${line.n}${line.k > 1 ? `:${line.k}` : ''}`} plain label={label}
+                onPress={() => inspectItem($, id, line.n, line.k)}>
+                <Text weight={line.n === selectedN && line.k === selectedK ? 'bold' : undefined}>{label}</Text>
               </Button>
             })}
           </Box>
-          {text !== null
-            ? turnPanels(text, `item-inline:${id}`, () => itemVersion === inspectVersion && inspectedText?.text === text)
-            : <Text dimColor>{inspectedText ? 'exchange text unavailable' : 'loading exchange…'}</Text>}
+          {text != null ? <>
+            {selectedK === 1 && split && <Box key={`item-inline:${id}:prompt`} flexDirection="column" backgroundColor={PROMPT_BACKGROUND} paddingX={1}>
+              {exchangeBody(text.slice(0, split.index).trimEnd(), `item-inline:${id}:prompt`, isCurrent)}
+            </Box>}
+            <Box key={`item-inline:${id}:reply`} flexDirection="column" backgroundColor={selectedK === 1 ? REPLY_BACKGROUND : LATER_REPLY_BACKGROUND} paddingX={1}>
+              {exchangeBody(reply!, `item-inline:${id}:reply`, isCurrent)}
+            </Box>
+          </> : <Text dimColor>{text === null ? 'exchange text unavailable' : 'loading exchange…'}</Text>}
         </Box>
       )
     }
@@ -1385,10 +1417,12 @@ export const register: Register = on => {
             ...thread.exchanges.flatMap(exchange => {
               const label = exchange.pending ? exchange.promptText ?? '' : exchange.gist
               const key = `x:${exchange.n}`
-              const rowLabel = `   #${exchange.n} ${label}`
-              const onPress = () => expandInline($, exchange.n)
-              const item = row(key, rowLabel, onPress, exchange.pending)
-              const taggedRow = tagged(item, 'exchange', `${exchange.n}`, tag => tag.exchanges.includes(exchange.n), rowLabel, exchange.pending === true, [
+              const exchangeLabel = `   #${exchange.n} ${label}`
+              const onPress = () => update($, openExchanges, list => list.includes(exchange.n)
+                ? list.filter(n => n !== exchange.n)
+                : currentLedger?.threads.some(thread => thread.exchanges.some(e => e.n === exchange.n)) ? [...list, exchange.n] : list)
+              const item = row(key, exchangeLabel, onPress, exchange.pending)
+              const taggedRow = tagged(item, 'exchange', `${exchange.n}`, tag => tag.exchanges.includes(exchange.n), exchangeLabel, exchange.pending === true, [
                 { key, start: 0, end: width, onPress },
               ])
               // Keep keyed tag scopes innermost, so exchange hover still heats its tags, not its items.
@@ -1401,23 +1435,32 @@ export const register: Register = on => {
                 ), taggedRow)
               return [
                 highlighted,
-                ...(expandedN === exchange.n && inlineText !== null ? [
-                  <Box key={`exchange-inline:${exchange.n}`} flexDirection="column">
-                    <Box flexDirection="row" columnGap={1} paddingX={1}>
-                      <Button key={`exchange-close:${exchange.n}`} label="close" onPress={async () => {
-                        revealVersion++
-                        expandedText = null
-                        await update($, expanded, () => null)
-                      }} />
-                      <Button key={`exchange-jump:${exchange.n}`} label="jump" onPress={async () => {
-                        if (!await scrollTo($, exchange.n, exchangeRevealId(exchange), exchange.promptId)) {
-                          $.ui.toast(`#${exchange.n} is no longer in the transcript (before a compaction)`)
-                        }
-                      }} />
+                ...(exchangeNs.includes(exchange.n) ? turnsOf(exchange).flatMap(turn => {
+                  const parts: Part[] = [...(turn.k === 1 ? ['prompt' as const] : []),
+                    ...(hasTrailer(l, exchange.n, turn) ? ['reply' as const] : [])]
+                  return parts.map(part => {
+                    const key = `${exchange.n}:${turn.k}:${part}`
+                    const label = part === 'prompt' ? `you  ${exchange.prompt.split(/\r?\n/)[0] ?? ''}`
+                      : `${turn.k === 1 ? 'reply' : `·${turn.k} ${turn.trigger}`}  ${turn.gist ?? '(items only)'}`
+                    const text = turnText.get(key)
+                    const request = turnRequests.get(key)
+                    return <Box key={`turn-row:${key}`} flexDirection="column">
+                      <Button key={`turn:${key}`} plain label={rowLabel(`      ${label}`)}
+                        onPress={() => toggleTurn($, exchange.n, turn.k, part)} />
+                      {turnKeys.includes(key) && <Box key={`turn-panel:${key}`} flexDirection="column" paddingX={1}
+                        backgroundColor={part === 'prompt' ? PROMPT_BACKGROUND : turn.k === 1 ? REPLY_BACKGROUND : LATER_REPLY_BACKGROUND}>
+                        <Button key={`turn-jump:${key}`} plain label="jump" onPress={async () => {
+                          const target = part === 'prompt' ? turn.startId : turn.finalId
+                          if (!target || !await scrollTo($, exchange.n, target)) {
+                            $.ui.toast(`#${exchange.n} is no longer in the transcript (before a compaction)`)
+                          }
+                        }} />
+                        {text != null ? exchangeBody(text, `turn-panel:${key}`, () => turnRequests.get(key) === request && turnText.get(key) === text)
+                          : <Text dimColor>{text === null ? 'exchange text unavailable' : 'loading exchange…'}</Text>}
+                      </Box>}
                     </Box>
-                    {turnPanels(inlineText, `exchange-inline:${exchange.n}`, () => exchangeVersion === revealVersion && expandedText?.text === inlineText)}
-                  </Box>,
-                ] : []),
+                  })
+                }) : []),
                 ...l.compactions.flatMap((compact, index) => compact.n === exchange.n ? [<Text key={`compact:${index}`} dimColor>{compactLabel(compact)}</Text>] : []),
                 ...l.titles.flatMap((change, index) => change.n === exchange.n ? [<Text key={`title:${index}`} dimColor>{titleLabel(change)}</Text>] : []),
               ]

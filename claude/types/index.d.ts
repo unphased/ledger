@@ -14,6 +14,15 @@ export type Annotation = {
   title?: string
 }
 
+export type Turn = {
+  k: number
+  trigger: 'you' | 'notification' | 'interrupt' | 'other'
+  startId: string
+  finalId: string | null
+  gist?: string
+  finalLast?: string
+}
+
 export type Exchange = {
   n: number
   promptId: string
@@ -27,6 +36,7 @@ export type Exchange = {
   finalText: string
   /** Last visible reply line; snapshots do not carry full reply text. */
   finalLast?: string
+  turns?: Turn[]
 }
 
 export type TranscriptRow = {
@@ -73,13 +83,13 @@ export type SnapshotItem = {
   text: string
   n: number
   changedN: number
-  history: ({ n: number } & Omit<ItemEvent, 'id'>)[]
+  history: ({ n: number; k?: number } & Omit<ItemEvent, 'id'>)[]
 }
 
 export type Snapshot = {
   v: number
   session: { id: string; harness: string; transcript: string; title?: string }
-  exchanges: { n: number; promptId: string; finalId: string | null; prompt: string; gist: string; thread?: string; pending: boolean; finalLast?: string }[]
+  exchanges: { n: number; promptId: string; finalId: string | null; prompt: string; gist: string; thread?: string; pending: boolean; finalLast?: string; turns?: Turn[] }[]
   items: SnapshotItem[]
   compactions: Compaction[]
   titles: TitleChange[]
@@ -109,10 +119,12 @@ declare module 'claude-code' {
       search: string
       /** Tags whose members stay highlighted in the pane until a pane press. */
       pinned: string[]
-      /** At most one archived exchange is expanded inline. */
-      expanded: number | null
-      /** At most one item inspector, independent of the expanded exchange. */
-      inspected: string | null
+      /** Exchanges showing their child turn rows. */
+      openExchanges: number[]
+      /** Independently expanded turn parts, keyed n:k:part. */
+      openTurns: string[]
+      /** Independently open item inspectors. */
+      inspected: string[]
     }
   }
 }

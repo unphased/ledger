@@ -849,6 +849,12 @@ export function fromSnapshot(value: unknown): Ledger {
         !text(e.prompt) || !text(e.gist) || !optionalText(e.thread) || !optionalText(e.finalLast) || typeof e.pending !== 'boolean') {
       throw new Error('Invalid snapshot exchange')
     }
+    if (e.turns !== undefined && (!Array.isArray(e.turns) || e.turns.some((turn, index) =>
+      !turn || turn.k !== index + 1 || !['you', 'notification', 'interrupt', 'other'].includes(turn.trigger) ||
+      !text(turn.startId) || !(turn.finalId === null || text(turn.finalId)) ||
+      !optionalText(turn.gist) || !optionalText(turn.finalLast)))) {
+      throw new Error('Invalid snapshot turns')
+    }
     return { ...e, promptText: e.prompt, finalText: '' }
   })
   const byN = new Map(exchanges.map(e => [e.n, e]))
@@ -862,7 +868,8 @@ export function fromSnapshot(value: unknown): Ledger {
     let raisedN = item.n
     let closedN: number | undefined
     for (const event of item.history) {
-      if (!event || !byN.has(event.n) || (event.on !== undefined && !isItemState(event.on)) || !optionalText(event.text)) {
+      if (!event || !byN.has(event.n) || (event.k !== undefined && !positive(event.k)) ||
+          (event.on !== undefined && !isItemState(event.on)) || !optionalText(event.text)) {
         throw new Error('Invalid snapshot item history')
       }
       if (event.on === 'agent' || event.on === 'user') {
@@ -922,6 +929,7 @@ export function toSnapshot(ledger: Ledger, rows: readonly TranscriptRow[], sessi
         prompt: exchange.promptText ?? '', gist: exchange.gist,
         ...(exchange.thread !== undefined ? { thread: exchange.thread } : {}),
         pending: exchange.pending ?? false, ...(finalLast ? { finalLast } : {}),
+        ...(exchange.turns ? { turns: exchange.turns } : {}),
       }
     }),
     items: ledger.items ?? [...items.values()],
