@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register } from 'claude-code'
+import type { EngineInterface, Register, TextHoverProps } from 'claude-code'
 
 import type { Annotation, ClosedAsk, Exchange, Item, Ledger, Thread } from '../types'
 import { buildAutoTagPrompt, buildBackfillPrompt, buildTagPrompt, filterLedger, fromSnapshot, toSnapshot, replaceTags, ledgerPath, mergeAutoTags, mergeTags, parseFilteredRows, parseLedger, parseTagDocument, selectUntaggedItems, stripLedgerTrailer, tagColor, tagScope, tagsPath, transcriptPath, TRANSCRIPT_FILTER, validateAutoTagOutput, validateBackfillOutput, validateTagOutput } from './ledger'
@@ -39,6 +39,28 @@ const PROMPT_BACKGROUND = '#3a2a52'
 const REPLY_BACKGROUND = '#1d3d47'
 const LATER_REPLY_BACKGROUND = '#1a3038'
 const ITEM_BACKGROUND = '#30263f'
+const ROW_HOVER = '#c0c6dc'
+const ITEM_HOVER = '#c4b5fd'
+export const HOVER_TINT_STRENGTH = 0.8
+export const hoverTint = (hex: string) => `#${[1, 3, 5].map(offset =>
+  Math.round(0x14 + (parseInt(hex.slice(offset, offset + 2), 16) - 0x14) * HOVER_TINT_STRENGTH)
+    .toString(16).padStart(2, '0'),
+).join('')}`
+// Reverse video swaps the current colours: bright hover text becomes the pointer tint.
+const rowHover = (key: string, color = ROW_HOVER): TextHoverProps => {
+  const scope = `row:${encodeURI(key)}`
+  if (scope.length <= 64) return { scope, color: hoverTint(color) }
+  // Keep long item-event keys distinct without exceeding the host's scope limit.
+  let hash = 0xcbf29ce484222325n
+  for (const character of key) hash = BigInt.asUintN(64, (hash ^ BigInt(character.codePointAt(0)!)) * 0x100000001b3n)
+  return { scope: `row:${hash.toString(16)}`, color: hoverTint(color) }
+}
+const itemHover = (id: string, color = ITEM_HOVER): TextHoverProps => ({
+  scope: `item:${id}`, backgroundColor: ITEM_BACKGROUND, color: hoverTint(color),
+})
+const tagHover = (tag: SemanticTag, color = tagColor(tag.color ?? 0).fg): TextHoverProps => ({
+  scope: tagScope(tag.name), backgroundColor: tagColor(tag.color ?? 0).bg, color: hoverTint(color),
+})
 const inspectedText = new Map<string, { n: number; k: number; text?: string | null }>()
 const itemRequests = new Map<string, symbol>()
 const itemSelections = new Map<string, { n: number; k: number }>()
@@ -1249,7 +1271,8 @@ export const register: Register = on => {
             </Box>
             {lines.length > 1 && lines.map(line => {
               const label = `#${line.n}${line.k > 1 ? `·${line.k}` : ''} ${line.changes.join(', ')}`
-              return <Button key={`item-event:${id}:${line.n}${line.k > 1 ? `:${line.k}` : ''}`} plain label={label}
+              const key = `item-event:${id}:${line.n}${line.k > 1 ? `:${line.k}` : ''}`
+              return <Button key={key} plain label={label} hover={rowHover(key, ITEM_HOVER)}
                 onPress={() => inspectItem($, id, line.n, line.k)}>
                 <Text weight={line.n === selectedN && line.k === selectedK ? 'bold' : undefined}>{label}</Text>
               </Button>
@@ -1268,8 +1291,8 @@ export const register: Register = on => {
     }
     const pendingCount = l.threads.flatMap(thread => thread.exchanges).filter(exchange => exchange.pending).length
     const threadCount = `${l.threads.length} ${l.threads.length === 1 ? 'thread' : 'threads'}`
-    const row = (key: string, label: string, onPress: () => void, dim = false) => (
-      <Button key={key} plain label={rowLabel(label)} dimColor={dim || undefined} onPress={onPress} />
+    const row = (key: string, label: string, onPress: () => void, dim = false, hover = rowHover(key)) => (
+      <Button key={key} plain label={rowLabel(label)} dimColor={dim || undefined} hover={hover} onPress={onPress} />
     )
     const tagged = (
       node: ReturnType<typeof row>,
@@ -1293,6 +1316,9 @@ export const register: Register = on => {
           {child}
         </Box>
       ), node)
+      // Use the native row's innermost tag tint for every stripe, not one tint per tag.
+      const rowColor = tagColor(tags.at(-1)!.color ?? 0).fg
+      const color = hoverTint(rowColor)
       const text = clip(label, width).padEnd(width)
       const segmentWidth = Math.floor(width / tags.length)
       const actionParts = new Map<string, number>()
@@ -1301,8 +1327,8 @@ export const register: Register = on => {
       const follow = (tag: SemanticTag, slice: string, key?: string) => {
         const bg = tagColor(tag.color ?? 0).bg
         const inner = tags.filter(other => other !== tag)
-          .reduce<JSX.Element | string>((child, other) => <Text hover={{ scope: tagScope(other.name), backgroundColor: bg }}>{child}</Text>, slice)
-        return <Text key={key} dimColor={dim || undefined}>{inner}</Text>
+          .reduce<JSX.Element | string>((child, other) => <Text hover={{ scope: tagScope(other.name), backgroundColor: bg, color }}>{child}</Text>, slice)
+        return <Text key={key} dimColor={dim || undefined} hover={{ scope: tagScope(tag.name), color }}>{inner}</Text>
       }
       return (
         <Box flexDirection="row">
@@ -1323,6 +1349,7 @@ export const register: Register = on => {
                   key={part === 0 ? action.key : `${action.key}:segment:${part}`}
                   plain
                   label={text.slice(actionStart, actionEnd)}
+                  hover={tagHover(tag, rowColor)}
                   dimColor={dim || undefined}
                   onPress={action.onPress}
                 >
@@ -1421,12 +1448,17 @@ export const register: Register = on => {
               const onPress = () => update($, openExchanges, list => list.includes(exchange.n)
                 ? list.filter(n => n !== exchange.n)
                 : currentLedger?.threads.some(thread => thread.exchanges.some(e => e.n === exchange.n)) ? [...list, exchange.n] : list)
-              const item = row(key, exchangeLabel, onPress, exchange.pending)
+              const historyItems = (l.items ?? []).filter(item => item.history.some(event => event.n === exchange.n))
+              const nearestItem = historyItems.at(-1)
+              const nearestTag = currentTags.filter(tag => tag.exchanges.includes(exchange.n)).at(-1)
+              // Join the innermost existing group, rather than heating a new row scope.
+              const hover = nearestTag ? tagHover(nearestTag) : nearestItem ? itemHover(nearestItem.id, ROW_HOVER) : rowHover(key)
+              const item = row(key, exchangeLabel, onPress, exchange.pending, hover)
               const taggedRow = tagged(item, 'exchange', `${exchange.n}`, tag => tag.exchanges.includes(exchange.n), exchangeLabel, exchange.pending === true, [
                 { key, start: 0, end: width, onPress },
               ])
               // Keep keyed tag scopes innermost, so exchange hover still heats its tags, not its items.
-              const highlighted = (l.items ?? []).filter(item => item.history.some(event => event.n === exchange.n))
+              const highlighted = historyItems
                 .reduceRight((child, item) => (
                   <Box key={`item-member:${encodeURIComponent(item.id)}:exchange:${exchange.n}`} flexDirection="column"
                     hover={{ scope: `item:${item.id}`, backgroundColor: ITEM_BACKGROUND }}>
@@ -1446,6 +1478,7 @@ export const register: Register = on => {
                     const request = turnRequests.get(key)
                     return <Box key={`turn-row:${key}`} flexDirection="column">
                       <Button key={`turn:${key}`} plain label={rowLabel(`      ${label}`)}
+                        hover={rowHover(`turn:${key}`, part === 'prompt' ? '#d8b4fe' : turn.k === 1 ? '#67e8f9' : '#99c9d4')}
                         onPress={() => toggleTurn($, exchange.n, turn.k, part)} />
                       {turnKeys.includes(key) && <Box key={`turn-panel:${key}`} flexDirection="column" paddingX={1}
                         backgroundColor={part === 'prompt' ? PROMPT_BACKGROUND : turn.k === 1 ? REPLY_BACKGROUND : LATER_REPLY_BACKGROUND}>
@@ -1490,6 +1523,7 @@ export const register: Register = on => {
                 key={`closed:${ask.id}:raised`}
                 plain
                 label={`${ask.n}`.padStart(closedCols.raised)}
+                hover={itemHover(ask.id)}
                 dimColor
                 onPress={onPress}
               />
@@ -1498,6 +1532,7 @@ export const register: Register = on => {
                 key={`closed:${ask.id}:closed`}
                 plain
                 label={`${ask.closedN}`.padStart(closedCols.closed)}
+                hover={itemHover(ask.id)}
                 dimColor
                 onPress={onPress}
               />
@@ -1505,6 +1540,7 @@ export const register: Register = on => {
                 key={`closed:${ask.id}:text`}
                 plain
                 label={rowLabel(` ${ask.text}`, Math.max(0, width - prefix))}
+                hover={itemHover(ask.id)}
                 dimColor
                 onPress={onPress}
               />
@@ -1519,6 +1555,7 @@ export const register: Register = on => {
           key="closed-section-collapse"
           plain
           label={`▲ collapse Closed (${v.closed.length})`}
+          hover={rowHover('closed-section-collapse')}
           onPress={async () => {
             await update($, toggled, list => list.includes(0) ? list.filter(n => n !== 0) : [...list, 0])
             try {
@@ -1534,7 +1571,7 @@ export const register: Register = on => {
           const key = `ask:${ask.id}`
           const label = `${ask.on === 'user' ? '↩ ' : ''}○ #${ask.n} ${ask.text}`
           const onPress = () => inspectItem($, ask.id)
-          const item = row(key, label, onPress)
+          const item = row(key, label, onPress, false, itemHover(ask.id))
           return <Box key={key} flexDirection="column"
             hover={{ scope: `item:${ask.id}`, backgroundColor: ITEM_BACKGROUND }}>
             {item}
