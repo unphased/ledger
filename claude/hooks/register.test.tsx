@@ -239,6 +239,78 @@ test('an exchange expands Markdown inline, collapses on repeat, and has a close 
   await pane.unmount()
 })
 
+test('inline tables wait as Markdown then draw styled non-wrapping Text lines', async ($, on) => {
+  const clock = mock.clock(on)
+  const table = '| Name | Value |\n| --- | --- |\n| styled | text |\n'
+  const started = await start($, on, {}, { binary: async command => {
+    if (command === 'show') return { stdout: JSON.stringify(binarySnapshot()) }
+    if (command === 'table') {
+      await clock.sleep(10)
+      return { stdout: JSON.stringify({ lines: [[{ text: '┌───┐' }], [{ text: 'Bold', bold: true }, { text: 'Italic', italic: true }, { text: 'Code', code: true }]] }) }
+    }
+    return { stdout: `Before\n\n${table}\nAfter` }
+  } })
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'x:7' })
+  expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual(['Before\n\n', table, '\nAfter'])
+  const calls = started.processCalls.filter(call => call.argv[1] === 'table')
+  expect(calls).toHaveLength(1)
+  expect(calls[0]!.argv).toEqual(['agent-ledger', 'table', '--width', '58'])
+  expect(calls[0]!.init?.stdin).toBe(table)
+  await clock.advance(10)
+  expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual(['Before\n\n', '\nAfter'])
+  expect((await pane.find({ type: 'Text', text: '┌───┐' }))?.props.wrap).toBe('truncate-end')
+  expect((await pane.find({ type: 'Text', text: 'Bold' }))?.props.bold).toBe(true)
+  expect((await pane.find({ type: 'Text', text: 'Italic' }))?.props.italic).toBe(true)
+  expect((await pane.find({ type: 'Text', text: 'Code' }))?.props.color).toBe('suggestion')
+  await pane.unmount()
+})
+
+for (const failure of ['exit', 'json', 'shape'] as const) {
+  test(`inline table ${failure} falls back to original Markdown without retrying`, async ($, on) => {
+    const table = `| ${failure} |\n| --- |\n| value |`
+    const started = await start($, on, {}, { binary: command => {
+      if (command === 'show') return { stdout: JSON.stringify(binarySnapshot()) }
+      if (command === 'table') return { exitCode: failure === 'exit' ? 2 : 0, stdout: failure === 'shape' ? '{"lines":[[{"text":17}]]}' : 'not json' }
+      return { stdout: table }
+    } })
+    const pane = await $.ui.mount(PANE)
+    await pane.press({ key: 'x:7' })
+    expect((await pane.find({ type: 'Markdown' }))?.props.text).toBe(table)
+    await pane.press({ key: 'thread:1' })
+    expect((await pane.find({ type: 'Markdown' }))?.props.text).toBe(table)
+    expect(started.processCalls.filter(call => call.argv[1] === 'table')).toHaveLength(1)
+    await pane.unmount()
+  })
+}
+
+test('inline table cache includes the pane content width', async ($, on) => {
+  const started = await start($, on, {}, { binary: command => ({ stdout: command === 'show'
+    ? JSON.stringify(binarySnapshot()) : command === 'table' ? '{"lines":[[{"text":"layout"}]]}' : '| Resize |\n| --- |\n| value |' }) })
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'x:7' })
+  await pane.findAll({ type: 'Text' })
+  await pane.unmount()
+  const narrow = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 30 } })
+  await narrow.findAll({ type: 'Text' })
+  await narrow.unmount()
+  const wide = await $.ui.mount(PANE)
+  await wide.findAll({ type: 'Text' })
+  expect(started.processCalls.filter(call => call.argv[1] === 'table').map(call => call.argv.at(-1))).toEqual(['58', '28'])
+  await wide.unmount()
+})
+
+test('tables inside closed or unclosed code fences and indented code stay Markdown', async ($, on) => {
+  const table = '| A | B |\n| --- | --- |\n| x | y |'
+  const text = `\`\`\`markdown\n${table}\n\`\`\`\n\n~~~~text\n${table}\n~~~~\n\n    | A |\n    | --- |\n\n\`\`\`\n${table}`
+  const started = await start($, on, {}, { binary: command => ({ stdout: command === 'show' ? JSON.stringify(binarySnapshot()) : text }) })
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'x:7' })
+  expect((await pane.find({ type: 'Markdown' }))?.props.text).toBe(text)
+  expect(started.processCalls.filter(call => call.argv[1] === 'table')).toHaveLength(0)
+  await pane.unmount()
+})
+
 for (const [pixels, columns, rows] of [[640, 40, 10], [1600, 58, 6]] as const) {
   test(`inline Mermaid draws code first then an image scaled from ${pixels}px`, async ($, on) => {
     const clock = mock.clock(on)
