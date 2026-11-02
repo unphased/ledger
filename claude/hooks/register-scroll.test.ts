@@ -294,7 +294,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
       ['closed:archive-0:closed', 'closed:archive-0:closed'],
       ['closed:archive-0:text', 'closed:archive-0:text'],
       ['open-collapse-all', 'archived-section-toggle'],
-    ]) {
+    ] as const) {
       h.scrolls.length = 0
       await h.press(key)
       expect(h.scrolls).toEqual([{ to: { key: anchor }, in: 'ledger', block: 'nearest' }])

@@ -1088,9 +1088,16 @@ export const register: Register = on => {
     if (e.plugin === 'ledger' && e.component === 'Pane') {
       if ((await read($, pinned)).length > 0) await update($, pinned, () => [])
       // Keep a content toggle where it was pressed; fetching or rendering never scrolls.
-      const key = e.element === 'archived-section-collapse' ? 'archived-section-toggle'
+      let key = e.element === 'archived-section-collapse' ? 'archived-section-toggle'
         : /^(x:|thread:|turn:|turn-text:|ask:|closed:|item-event:|focus-gap:)/.test(e.element) ||
           ['expand-all', 'collapse-all', 'open-collapse-all', 'archived-section-toggle', 'archived-older', 'focus-show-all'].includes(e.element) ? e.element : null
+      // Disappearing controls anchor real headers, not blank Text (whose keys the native renderer drops).
+      if (key === 'focus-show-all') key = 'threads-header'
+      if (key === 'archived-older' && closedLimit >= (currentLedger?.closed.length ?? 0)) key = 'archived-section-toggle'
+      if (key === 'open-collapse-all' && currentLedger) {
+        const visible = filterLedger(currentLedger, (await read($, search)).trim())
+        key = visible.open.length > 0 ? 'open-items-header' : visible.closed.length > 0 ? 'archived-section-toggle' : 'threads-header'
+      }
       if (key) try { await $.ui.scroll({ to: { key }, in: PANE, block: 'nearest' }) } catch { /* Pane no longer placed. */ }
     }
     return result
@@ -1560,9 +1567,8 @@ export const register: Register = on => {
           <Text dimColor wrap="truncate-end">{`filtered to ${focus.size} ${focus.size === 1 ? 'exchange' : 'exchanges'} of ${inspectedIds.join(', ')} ·`}</Text>
           <Button key="focus-show-all" label="show all" onPress={() => { focusShowAll = true; $.ui.invalidate('ui.render') }} />
         </Box>}
-        <Box flexDirection="row" columnGap={1}>
+        <Box key="threads-header" flexDirection="row" columnGap={1}>
           <Text weight="bold">Threads</Text>
-          {!filtering && <Text key="focus-show-all"> </Text>}
           {query && <Text color="#f9e2af" weight="bold">{`(filtered: "${query}")`}</Text>}
           <Button
             key="expand-all"
@@ -1709,8 +1715,6 @@ export const register: Register = on => {
               },
             )}
             <Text dimColor>{` · ${legendStatuses.map(status => `${closedAskStatusGlyph(status)} ${status}`).join(' ')}`}</Text>
-            {closedOpen && (query || visibleClosed.length === sortedClosed.length) && <Text key="archived-older"> </Text>}
-            {v.open.length === 0 && inspectedIds.length === 0 && <Text key="open-collapse-all"> </Text>}
           </Box>
         )}
         {closedOpen && !query && visibleClosed.length < sortedClosed.length && <Button key="archived-older" plain
@@ -1780,7 +1784,6 @@ export const register: Register = on => {
             itemPreviews.clear()
             await update($, inspected, () => [])
           }} />}
-          {inspectedIds.length === 0 && <Text key="open-collapse-all"> </Text>}
         </Box>}
         {sortedOpen.map(ask => {
           const key = `ask:${ask.id}`
