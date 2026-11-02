@@ -16,6 +16,112 @@ fn snapshot(rows: Vec<Value>, log: &str) -> Value {
     Ledger::replay(&transcript, log).snapshot("session", "session.jsonl")
 }
 
+fn queued(id: &str, text: &str, mode: &str, origin: Value) -> Value {
+    json!({"type":"attachment","uuid":id,"attachment":{"type":"queued_command","prompt":text,"commandMode":mode,"origin":origin}})
+}
+
+#[test]
+fn human_queued_command_is_verbatim_input_not_a_prompt_boundary() {
+    let text = format!("  Mid-turn question?\n{}\n", "🦀".repeat(350));
+    let s = snapshot(
+        vec![
+            prompt("p1", "Question"),
+            reply("a1", "Working"),
+            queued("q1", &text, "prompt", Value::Null),
+            reply("a2", "Answer"),
+        ],
+        "",
+    );
+    assert_eq!(s["exchanges"].as_array().unwrap().len(), 1);
+    let e = &s["exchanges"][0];
+    assert_eq!(e["turns"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        e["turns"][0]["inputs"],
+        json!([{"uuid":"q1","kind":"you","text":text}])
+    );
+    assert_eq!(e["finalId"], "a2");
+    assert!(
+        s.get("anomalies").is_none(),
+        "an input is not a later prompt boundary"
+    );
+}
+
+#[test]
+fn queued_inputs_keep_arrival_order_and_classify_by_mode_or_origin() {
+    let mut notification = queued(
+        "q3",
+        "Notification",
+        "task-notification",
+        json!({"kind":"task-notification"}),
+    );
+    // humanTurn is not a classification signal.
+    notification["attachment"]["humanTurn"] = json!(true);
+    let s = snapshot(
+        vec![
+            prompt("p1", "Question"),
+            queued(
+                "q1",
+                "Human mode",
+                "prompt",
+                json!({"kind":"task-notification"}),
+            ),
+            json!({"type":"queue-operation","operation":"enqueue","content":"Not an input"}),
+            queued(
+                "q2",
+                "Human origin",
+                "task-notification",
+                json!({"kind":"human"}),
+            ),
+            notification,
+            queued("q4", "Null origin", "task-notification", Value::Null),
+            reply("a1", "Answer"),
+            prompt("p2", "Next"),
+        ],
+        "",
+    );
+    assert_eq!(
+        s["exchanges"][0]["turns"][0]["inputs"],
+        json!([
+            {"uuid":"q1","kind":"you","text":"Human mode"},
+            {"uuid":"q2","kind":"you","text":"Human origin"},
+            {"uuid":"q3","kind":"notification","text":"Notification"},
+            {"uuid":"q4","kind":"notification","text":"Null origin"}
+        ])
+    );
+    assert_eq!(s["exchanges"].as_array().unwrap().len(), 2);
+    assert!(s["exchanges"][1]["turns"][0].get("inputs").is_none());
+    assert_eq!(s["anomalies"][0]["kind"], "answer-without-trailer");
+    assert_eq!(s["anomalies"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn queued_command_in_turn_two_does_not_create_a_third_turn() {
+    let s = snapshot(
+        vec![
+            prompt("p1", "Question"),
+            reply("a1", "Answer\n<!-- ledger {} -->"),
+            prompt("n1", "<task-notification>Done"),
+            queued("q1", "Check this too", "prompt", json!({"kind":"human"})),
+            reply(
+                "a2",
+                "Checked\n<!-- ledger {\"items\":[{\"id\":\"check\",\"on\":\"done\",\"text\":\"Checked\"}]} -->",
+            ),
+        ],
+        "",
+    );
+    let turns = s["exchanges"][0]["turns"].as_array().unwrap();
+    assert_eq!(turns.len(), 2);
+    assert!(turns[0].get("inputs").is_none());
+    assert_eq!(turns[1]["k"], 2);
+    assert_eq!(turns[1]["startId"], "n1");
+    assert_eq!(turns[1]["finalId"], "a2");
+    assert_eq!(
+        turns[1]["inputs"],
+        json!([{"uuid":"q1","kind":"you","text":"Check this too"}])
+    );
+    assert_eq!(s["items"][0]["history"][0]["k"], 2);
+}
+
 #[test]
 fn notification_preserves_answer_and_owns_its_gist_and_item_events() {
     let s = snapshot(

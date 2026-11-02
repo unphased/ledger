@@ -199,6 +199,49 @@ fn exchange_part_prints_raw_prompt_or_reply_and_keeps_later_prompts_full() {
 }
 
 #[test]
+fn exchange_renders_mid_turn_inputs_before_each_reply_and_prompt_part_includes_only_humans() {
+    let human = format!("  Follow-up?\n{}", "🦀".repeat(350));
+    let notice = "🔔".repeat(350);
+    let queued = |id: &str, text: &str, mode: &str| json!({"type":"attachment","uuid":id,"attachment":{"type":"queued_command","prompt":text,"commandMode":mode,"origin":null}});
+    let s = Session::new(vec![
+        prompt("p1", "Question"),
+        reply("a0", "Working"),
+        queued("q1", &human, "prompt"),
+        queued("q2", &notice, "task-notification"),
+        queued("q3", "Another question", "prompt"),
+        reply("a1", "Answer\n<!-- ledger {} -->"),
+        prompt("n1", "<task-notification>Job done"),
+        queued("q4", "Turn two question", "prompt"),
+        reply("a2", "Later answer"),
+    ]);
+    let first = format!(
+        "## #1 prompt\nQuestion\n\n## #1·1 you (mid-turn)\n{human}\n\n## #1·1 notification (mid-turn)\n{}\n\n## #1·1 you (mid-turn)\nAnother question\n\n## reply\nAnswer",
+        "🔔".repeat(300)
+    );
+    let second = "## #1·2 notification\n<task-notification>Job done\n\n## #1·2 you (mid-turn)\nTurn two question\n\n## reply\nLater answer";
+    assert_eq!(
+        stdout(s.run("exchange", &["1"])),
+        format!("{first}\n\n{second}\n")
+    );
+    assert_eq!(
+        stdout(s.run("exchange", &["1", "--turn", "2"])),
+        format!("{second}\n")
+    );
+    assert_eq!(
+        stdout(s.run("exchange", &["1", "--turn", "1", "--part", "prompt"])),
+        format!("Question\n---\n{human}\n---\nAnother question\n")
+    );
+    assert_eq!(
+        stdout(s.run("exchange", &["1", "--turn", "2", "--part", "prompt"])),
+        "<task-notification>Job done\n---\nTurn two question\n"
+    );
+    assert_eq!(
+        stdout(s.run("exchange", &["1", "--turn", "1", "--part", "reply"])),
+        "Answer\n"
+    );
+}
+
+#[test]
 fn exchange_part_requires_a_turn_and_a_valid_part() {
     let s = Session::new(vec![prompt("p1", "Question"), reply("a1", "Answer")]);
 
@@ -207,7 +250,9 @@ fn exchange_part_requires_a_turn_and_a_valid_part() {
         Some(1)
     );
     assert_eq!(
-        s.run("exchange", &["1", "--turn", "1", "--part"]).status.code(),
+        s.run("exchange", &["1", "--turn", "1", "--part"])
+            .status
+            .code(),
         Some(1)
     );
     assert_eq!(

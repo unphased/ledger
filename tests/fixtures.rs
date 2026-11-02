@@ -1,4 +1,4 @@
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{fs, path::Path};
 
 // TS remains the oracle for exchange/item replay, not Rust-only turn metadata.
@@ -47,11 +47,24 @@ fn snapshots_match_typescript() {
         );
         let mut expected: Value =
             serde_json::from_str(&fs::read_to_string(case.join("expected.json")).unwrap()).unwrap();
-        let mut actual = agent_ledger::snapshot(&transcript, &log, "transcript", &path);
+        // Turn inputs, like turns themselves, must not affect the TS parity
+        // projection. Inject one after every row without changing the goldens.
+        let with_inputs = transcript
+            .lines()
+            .enumerate()
+            .map(|(i, line)| format!("{line}\n{}", json!({
+                "type":"attachment", "uuid":format!("queued-{i}"),
+                "attachment":{"type":"queued_command","commandMode":"prompt","prompt":"Mid-turn question"}
+            })))
+            .collect::<Vec<_>>()
+            .join("\n");
         normalize(&mut expected);
-        normalize(&mut actual);
-        if actual != expected {
-            failed.push(path);
+        for source in [&transcript, &with_inputs] {
+            let mut actual = agent_ledger::snapshot(source, &log, "transcript", &path);
+            normalize(&mut actual);
+            if actual != expected {
+                failed.push(path.clone());
+            }
         }
     }
     assert!(failed.is_empty(), "snapshot mismatches: {failed:?}");
