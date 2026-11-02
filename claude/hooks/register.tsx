@@ -39,7 +39,6 @@ const turnRequests = new Map<string, symbol>()
 const PROMPT_BACKGROUND = '#3a2a52'
 const REPLY_BACKGROUND = '#1d3d47'
 const LATER_REPLY_BACKGROUND = '#1a3038'
-const ITEM_BACKGROUND = '#30263f'
 const ROW_HOVER = '#c0c6dc'
 const ITEM_HOVER = '#c4b5fd'
 export const HOVER_TINT_STRENGTH = 0.8
@@ -57,7 +56,7 @@ const rowHover = (key: string, color = ROW_HOVER): TextHoverProps => {
   return { scope: `row:${hash.toString(16)}`, color: hoverTint(color) }
 }
 const itemHover = (id: string): TextHoverProps => ({
-  scope: `item:${id}`, backgroundColor: ITEM_BACKGROUND,
+  scope: `item:${id}`, inverse: true,
 })
 const tagHover = (tag: SemanticTag): TextHoverProps => ({
   scope: tagScope(tag.name), backgroundColor: tagColor(tag.color ?? 0).bg,
@@ -1299,9 +1298,11 @@ export const register: Register = on => {
     }
     const pendingCount = l.threads.flatMap(thread => thread.exchanges).filter(exchange => exchange.pending).length
     const threadCount = `${l.threads.length} ${l.threads.length === 1 ? 'thread' : 'threads'}`
-    const row = (key: string, label: string, onPress: () => void, dim = false, hover = rowHover(key), color = ROW_HOVER) => (
+    const itemLabel = (label: string, ids: string[]) => ids.reduce<JSX.Element | string>(
+      (child, id) => <Text hover={itemHover(id)}>{child}</Text>, label)
+    const row = (key: string, label: string, onPress: () => void, dim = false, hover = rowHover(key), color = ROW_HOVER, itemIds: string[] = []) => (
       <Button key={key} plain label={rowLabel(label)} dimColor={dim || undefined} hover={hover} onPress={onPress}>
-        {hover.backgroundColor ? <Text hover={rowHover(key, color)}>{rowLabel(label)}</Text> : undefined}
+        {!hover.scope?.startsWith('row:') ? <Text hover={rowHover(key, color)}>{itemLabel(rowLabel(label), itemIds)}</Text> : undefined}
       </Button>
     )
     const tagged = (
@@ -1312,6 +1313,7 @@ export const register: Register = on => {
       label: string,
       dim: boolean,
       actions: { key: string; start: number; end: number; onPress: () => void }[],
+      itemIds: string[] = [],
     ) => {
       const tags = currentTags.filter(member)
       if (tags.length === 0) return node
@@ -1334,7 +1336,7 @@ export const register: Register = on => {
       const follow = (tag: SemanticTag, slice: string, key?: string, hover: TextHoverProps = { scope: tagScope(tag.name) }) => {
         const bg = tagColor(tag.color ?? 0).bg
         const inner = tags.filter(other => other !== tag)
-          .reduce<JSX.Element | string>((child, other) => <Text hover={{ scope: tagScope(other.name), backgroundColor: bg }}>{child}</Text>, slice)
+          .reduce<JSX.Element | string>((child, other) => <Text hover={{ scope: tagScope(other.name), backgroundColor: bg }}>{child}</Text>, itemLabel(slice, itemIds))
         return <Text key={key} dimColor={dim || undefined} hover={hover}>{inner}</Text>
       }
       return (
@@ -1461,15 +1463,16 @@ export const register: Register = on => {
               const nearestTag = currentTags.filter(tag => tag.exchanges.includes(exchange.n)).at(-1)
               // Join the innermost existing group, rather than heating a new row scope.
               const hover = nearestTag ? tagHover(nearestTag) : nearestItem ? itemHover(nearestItem.id) : rowHover(key)
-              const item = row(key, exchangeLabel, onPress, exchange.pending, hover, nearestTag ? tagColor(nearestTag.color ?? 0).fg : ROW_HOVER)
+              const itemIds = historyItems.map(item => item.id)
+              const item = row(key, exchangeLabel, onPress, exchange.pending, hover, nearestTag ? tagColor(nearestTag.color ?? 0).fg : ROW_HOVER, itemIds)
               const taggedRow = tagged(item, 'exchange', `${exchange.n}`, tag => tag.exchanges.includes(exchange.n), exchangeLabel, exchange.pending === true, [
                 { key, start: 0, end: width, onPress },
-              ])
+              ], itemIds)
               // Keep keyed tag scopes innermost, so exchange hover still heats its tags, not its items.
               const highlighted = historyItems
                 .reduceRight((child, item) => (
                   <Box key={`item-member:${encodeURIComponent(item.id)}:exchange:${exchange.n}`} flexDirection="column"
-                    hover={{ scope: `item:${item.id}`, backgroundColor: ITEM_BACKGROUND }}>
+                    hover={{ scope: `item:${item.id}` }}>
                     {child}
                   </Box>
                 ), taggedRow)
@@ -1544,7 +1547,7 @@ export const register: Register = on => {
           const textLabel = rowLabel(` ${ask.text}`, Math.max(0, width - prefix))
           const item = (
             <Box key={`closed:${ask.id}`} flexDirection="row"
-              hover={{ scope: `item:${ask.id}`, backgroundColor: ITEM_BACKGROUND }}>
+              hover={{ scope: `item:${ask.id}` }}>
               <Button
                 key={`closed:${ask.id}:raised`}
                 plain
@@ -1608,7 +1611,7 @@ export const register: Register = on => {
           const onPress = () => inspectItem($, ask.id)
           const item = row(key, label, onPress, false, itemHover(ask.id), ITEM_HOVER)
           return <Box key={key} flexDirection="column"
-            hover={{ scope: `item:${ask.id}`, backgroundColor: ITEM_BACKGROUND }}>
+            hover={{ scope: `item:${ask.id}` }}>
             {item}
             {itemInspector(ask.id)}
           </Box>

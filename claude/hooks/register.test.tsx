@@ -1793,7 +1793,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
       expect(node.hover?.color).toBeUndefined()
       expect(node.props?.color).toBeUndefined()
       if (node.hover?.scope?.startsWith('item:')) {
-        expect(node.hover).toEqual({ scope: node.hover.scope, inverse: true })
+        // Boxes can heat a group but cannot style text; their Text followers invert.
+        expect(node.hover).toEqual(node.type === 'Box' ? { scope: node.hover.scope } : { scope: node.hover.scope, inverse: true })
         expect(node.hover.backgroundColor).toBeUndefined()
       } else expect(Object.keys(node.hover ?? {}).every(key => key === 'scope' || key === 'backgroundColor')).toBe(true)
     }
@@ -1879,7 +1880,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
         const scopes = scopesFor(key)
         expect(scopes.map(node => node.hover!.scope)).toEqual([`item:${id}`])
         expect(scopes[0]!.props?.key).not.toBeUndefined()
-        expect(scopes[0]!.hover).toEqual({ scope: `item:${id}`, inverse: true })
+        expect(scopes[0]!.hover).toEqual({ scope: `item:${id}` })
         expect(paths.find(path => path.at(-1)?.props?.key === key)!.at(-1)!.hover)
           .toEqual({ scope: `item:${id}`, inverse: true })
       }
@@ -1893,8 +1894,13 @@ for (const surface of ['terminal', 'desktop'] as const) {
       expect(items.map(node => node.hover!.scope).sort()).toEqual(ids.map(id => `item:${id}`).sort())
       for (const node of items) {
         expect(typeof node.props?.key).toBe('string')
-        expect(node.hover).toEqual({ scope: node.hover!.scope, inverse: true })
+        expect(node.hover).toEqual({ scope: node.hover!.scope })
       }
+      const descendants = (node: Rendered): Rendered[] => [node, ...(node.children ?? []).flatMap(descendants)]
+      const button = paths.find(path => path.at(-1)?.props?.key === `x:${n}`)!.at(-1)!
+      const followers = descendants(button).filter(node => node.type === 'Text' && node.hover?.scope?.startsWith('item:'))
+      expect(followers.map(node => node.hover!.scope).sort()).toEqual(ids.map(id => `item:${id}`).sort())
+      for (const follower of followers) expect(follower.hover).toEqual({ scope: follower.hover!.scope, inverse: true })
       const tags = scopes.filter(node => node.hover!.scope!.startsWith('tag:'))
       expect(tags.length).toBe(n === 1 ? 1 : n === 7 ? surface === 'terminal' ? 1 : 2 : 0)
       // Item scopes stay outside the keyed tag scopes: the innermost scope still heats the tag.
@@ -1962,7 +1968,7 @@ test('exchange rows retain striped tag scopes while item rows do not carry tags'
   const followers = (segmentKey: string) => {
     const found: { scope?: string; bg?: string }[] = []
     const walk = (node: Rendered, inText: boolean) => {
-      if (node.type === 'Text' && node.hover?.scope && inText) {
+      if (node.type === 'Text' && node.hover?.scope?.startsWith('tag:') && inText) {
         found.push({ scope: node.hover.scope, bg: node.hover.backgroundColor })
       }
       if (node.type === 'Box' && node !== segment) expect(node.hover?.scope).toBeUndefined()
