@@ -21,6 +21,7 @@ export type Turn = {
   finalId: string | null
   gist?: string
   finalLast?: string
+  inputs?: { uuid: string; kind: 'you' | 'notification'; text: string }[]
 }
 
 export type Exchange = {

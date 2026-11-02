@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, TextHoverProps } from 'claude-code'
 
-import type { Annotation, ClosedAsk, Exchange, Item, Ledger, Thread } from '../types'
+import type { Annotation, ClosedAsk, Exchange, Item, Ledger, Thread, Turn } from '../types'
 import { buildAutoTagPrompt, buildBackfillPrompt, buildTagPrompt, filterLedger, fromSnapshot, toSnapshot, replaceTags, ledgerPath, mergeAutoTags, mergeTags, parseFilteredRows, parseLedger, parseTagDocument, selectUntaggedItems, stripLedgerTrailer, tagColor, tagScope, tagsPath, transcriptPath, TRANSCRIPT_FILTER, validateAutoTagOutput, validateBackfillOutput, validateTagOutput } from './ledger'
 import type { ReviewedItems, SemanticTag, TagInput } from './ledger'
 export { stripLedgerTrailer } from './ledger'
@@ -32,6 +32,7 @@ let autoTagEnabled = false
 let legacyReason: string | null = null
 let changeSummary = ''
 type Part = 'prompt' | 'reply'
+type TurnPart = Part | `input:${number}`
 const turnText = new Map<string, string | null>()
 const turnRequests = new Map<string, symbol>()
 /** aghist's turn colours, dimmed: purple for the user's prompt, cyan for the reply. */
@@ -66,17 +67,18 @@ const itemRequests = new Map<string, symbol>()
 const itemSelections = new Map<string, { n: number; k: number }>()
 
 // Old snapshots and the jq fallback have just one turn.
-const turnsOf = (exchange: Exchange) => exchange.turns ?? [{
+const turnsOf = (exchange: Exchange): Turn[] => exchange.turns ?? [{
   k: 1, trigger: 'you' as const, startId: exchange.promptId, finalId: exchange.finalId,
   ...(exchange.gist ? { gist: exchange.gist } : {}),
 }]
 const hasTrailer = (ledger: Ledger, n: number, turn: { k: number; gist?: string }) =>
   turn.gist !== undefined || !!ledger.items?.some(item => item.history.some(event => event.n === n && event.k === turn.k))
 const turnExists = (key: string) => {
-  const [n, k, part] = key.split(':')
+  const [n, k, part, i] = key.split(':')
   const exchange = currentLedger?.threads.flatMap(thread => thread.exchanges).find(exchange => exchange.n === Number(n))
   const turn = exchange && turnsOf(exchange).find(turn => turn.k === Number(k))
-  return !!(turn && (part === 'prompt' ? turn.k === 1 : part === 'reply' && hasTrailer(currentLedger!, Number(n), turn)))
+  return !!(turn && (part === 'input' ? turn.inputs?.[Number(i)]?.kind === 'you'
+    : part === 'prompt' ? turn.k === 1 : part === 'reply' && hasTrailer(currentLedger!, Number(n), turn)))
 }
 const mermaidCache = new Map<string, { path: string; width: number; height: number; source?: string } | null>()
 const mermaidRunning = new Set<string>()
@@ -777,18 +779,20 @@ async function searchItems($: EngineInterface, value: string) {
   }
 }
 
-async function toggleTurn($: EngineInterface, n: number, k: number, part: Part) {
+async function toggleTurn($: EngineInterface, n: number, k: number, part: TurnPart) {
   const key = `${n}:${k}:${part}`
   const list = await update($, openTurns, list => list.includes(key)
     ? list.filter(open => open !== key) : turnExists(key) ? [...list, key] : list)
   if (!list.includes(key)) { turnRequests.delete(key); return }
+  if (part !== 'prompt' && part !== 'reply') return
   const request = Symbol()
   turnRequests.set(key, request)
   if (turnText.has(key)) return
   try {
     const text = await exchangeText($, n, k, part)
     if (turnRequests.get(key) !== request || !turnExists(key)) return
-    turnText.set(key, text)
+    const separator = part === 'prompt' ? text.search(/^---\r?$/m) : -1
+    turnText.set(key, separator < 0 ? text : text.slice(0, separator).trimEnd())
   } catch {
     if (turnRequests.get(key) !== request || !turnExists(key)) return
     turnText.set(key, null)
@@ -1468,27 +1472,31 @@ export const register: Register = on => {
               return [
                 highlighted,
                 ...(exchangeNs.includes(exchange.n) ? turnsOf(exchange).flatMap(turn => {
-                  const parts: Part[] = [...(turn.k === 1 ? ['prompt' as const] : []),
+                  const parts: TurnPart[] = [...(turn.k === 1 ? ['prompt' as const] : []),
+                    ...(turn.inputs ?? []).flatMap((input, i) => input.kind === 'you' ? [`input:${i}` as const] : []),
                     ...(hasTrailer(l, exchange.n, turn) ? ['reply' as const] : [])]
                   return parts.map(part => {
                     const key = `${exchange.n}:${turn.k}:${part}`
-                    const label = part === 'prompt' ? `you  ${exchange.prompt.split(/\r?\n/)[0] ?? ''}`
+                    const input = part.startsWith('input:') ? turn.inputs?.[Number(part.split(':')[1])] : undefined
+                    const prompt = part === 'prompt' || !!input
+                    const label = input ? `↪ you  ${input.text.split(/\r?\n/)[0] ?? ''}`
+                      : part === 'prompt' ? `you  ${exchange.prompt.split(/\r?\n/)[0] ?? ''}`
                       : `${turn.k === 1 ? 'reply' : `·${turn.k} ${turn.trigger}`}  ${turn.gist ?? '(items only)'}`
-                    const text = turnText.get(key)
+                    const text = input ? input.text : turnText.get(key)
                     const request = turnRequests.get(key)
                     return <Box key={`turn-row:${key}`} flexDirection="column">
                       <Button key={`turn:${key}`} plain label={rowLabel(`      ${label}`)}
-                        hover={rowHover(`turn:${key}`, part === 'prompt' ? '#d8b4fe' : turn.k === 1 ? '#67e8f9' : '#99c9d4')}
+                        hover={rowHover(`turn:${key}`, prompt ? '#d8b4fe' : turn.k === 1 ? '#67e8f9' : '#99c9d4')}
                         onPress={() => toggleTurn($, exchange.n, turn.k, part)} />
                       {turnKeys.includes(key) && <Box key={`turn-panel:${key}`} flexDirection="column" paddingX={1}
-                        backgroundColor={part === 'prompt' ? PROMPT_BACKGROUND : turn.k === 1 ? REPLY_BACKGROUND : LATER_REPLY_BACKGROUND}>
+                        backgroundColor={prompt ? PROMPT_BACKGROUND : turn.k === 1 ? REPLY_BACKGROUND : LATER_REPLY_BACKGROUND}>
                         <Button key={`turn-jump:${key}`} plain label="jump" onPress={async () => {
-                          const target = part === 'prompt' ? turn.startId : turn.finalId
+                          const target = input ? input.uuid : part === 'prompt' ? turn.startId : turn.finalId
                           if (!target || !await scrollTo($, exchange.n, target)) {
                             $.ui.toast(`#${exchange.n} is no longer in the transcript (before a compaction)`)
                           }
                         }} />
-                        {text != null ? exchangeBody(text, `turn-panel:${key}`, () => turnRequests.get(key) === request && turnText.get(key) === text)
+                        {text != null ? exchangeBody(text, `turn-panel:${key}`, () => input ? turnExists(key) : turnRequests.get(key) === request && turnText.get(key) === text)
                           : <Text dimColor>{text === null ? 'exchange text unavailable' : 'loading exchange…'}</Text>}
                       </Box>}
                     </Box>
