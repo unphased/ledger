@@ -32,9 +32,25 @@ All commands accept `--log PATH`; otherwise they use the session-log directory
 above and the transcript's file stem. `exchange` returns full, unclipped text.
 `brief` always prints restored context: title/thread, all open items (user first),
 and the last 10 exchanges. It is for compaction/resume, not per-turn injection.
-The Claude mod still uses its existing TS replay until the frontend switch.
 
-`make fixtures` regenerates synthetic snapshots from the TS engine using jq.
+## First version
+
+`make install` installs `agent-ledger` into Cargo's bin directory; keep that
+on PATH (normally `~/.cargo/bin`). Set `AGENT_LEDGER_BIN` to a binary path to
+override the default `agent-ledger` command.
+
+The Claude mod loads the pane and band with `show --json`. Exchanges that can
+no longer be scrolled to expand inline with full Markdown text; the `ledger`
+tool also accepts `action: "exchange", n: 1`. After compaction, `brief` restores
+ledger context automatically. The band quietly counts items completed or
+dropped this turn.
+
+If the binary is missing, fails, or returns an invalid snapshot, the mod falls
+back to its existing jq + TypeScript engine and labels the band `legacy engine`.
+Archived exchange text and the compaction brief require a working binary.
+
+`make fixtures` regenerates synthetic snapshots from the TS engine using jq,
+including the plugin-local test bundle required by Claude's import sandbox.
 To compare local transcripts without copying them:
 
 ```sh

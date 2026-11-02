@@ -1,4 +1,4 @@
-import type { Annotation, Compaction, Exchange, ItemEvent, ItemState, TitleChange, Ledger, OpenAsk, Thread } from '../types'
+import type { Annotation, Compaction, Exchange, ItemEvent, ItemState, TitleChange, Ledger, OpenAsk, Snapshot, SnapshotItem, Thread } from '../types'
 
 /** jq emits only the bounded, display-ready rows needed from Claude's JSONL transcript. */
 export const TRANSCRIPT_FILTER = `
@@ -824,6 +824,7 @@ export function parseLedger(text: string, rows: readonly TranscriptRow[] = []): 
       promptText,
       prompt: prompt.text,
       finalText,
+      finalLast: stripLedgerTrailer(finalText).split(/\r?\n/).map(line => line.trim()).filter(Boolean).at(-1),
     })
   }
 
@@ -832,12 +833,69 @@ export function parseLedger(text: string, rows: readonly TranscriptRow[] = []): 
   return { ...state, count: exchanges.length, lastN, threads: threadsOf(exchanges), compactions, titles: titleChanges(rows, exchanges) }
 }
 
+/** Project the portable snapshot into the existing pane model, without transcript replay. */
+export function fromSnapshot(value: unknown): Ledger {
+  const s = value as Snapshot
+  const positive = (n: number) => Number.isInteger(n) && n > 0
+  const text = (s: unknown) => typeof s === 'string'
+  const optionalText = (s: unknown) => s === undefined || text(s)
+  if (!s || s.v !== 1 || !s.session || !text(s.session.id) || !text(s.session.harness) ||
+      !text(s.session.transcript) || !optionalText(s.session.title) ||
+      !Array.isArray(s.exchanges) || !Array.isArray(s.items) || !Array.isArray(s.compactions) || !Array.isArray(s.titles)) {
+    throw new Error('Invalid ledger snapshot')
+  }
+  const exchanges = s.exchanges.map((e, index): Exchange => {
+    if (!e || e.n !== index + 1 || !text(e.promptId) || !(e.finalId === null || text(e.finalId)) ||
+        !text(e.prompt) || !text(e.gist) || !optionalText(e.thread) || !optionalText(e.finalLast) || typeof e.pending !== 'boolean') {
+      throw new Error('Invalid snapshot exchange')
+    }
+    return { ...e, promptText: e.prompt, finalText: '' }
+  })
+  const byN = new Map(exchanges.map(e => [e.n, e]))
+  const open: Ledger['open'] = []
+  const closed: Ledger['closed'] = []
+  for (const item of s.items) {
+    if (!item || !text(item.id) || !text(item.text) || !isItemState(item.on) ||
+        !positive(item.n) || !positive(item.changedN) || !Array.isArray(item.history) || item.history.length === 0) {
+      throw new Error('Invalid snapshot item')
+    }
+    let raisedN = item.n
+    let closedN: number | undefined
+    for (const event of item.history) {
+      if (!event || !byN.has(event.n) || (event.on !== undefined && !isItemState(event.on)) || !optionalText(event.text)) {
+        throw new Error('Invalid snapshot item history')
+      }
+      if (event.on === 'agent' || event.on === 'user') {
+        if (closedN !== undefined) raisedN = event.n
+        closedN = undefined
+      } else if (event.on) closedN = event.n
+    }
+    const raised = byN.get(raisedN)
+    if (!raised) throw new Error('Invalid snapshot raising exchange')
+    const base = { id: item.id, text: item.text, n: raisedN, promptId: raised.promptId }
+    if (item.on === 'agent' || item.on === 'user') open.push({ ...base, on: item.on })
+    else {
+      const resolving = byN.get(closedN!)
+      if (!resolving) throw new Error('Invalid snapshot closing exchange')
+      closed.push({ ...base, status: item.on, closedN: resolving.n, closedPromptId: resolving.promptId,
+        ...(resolving.finalId ? { closedFinalId: resolving.finalId } : {}) })
+    }
+  }
+  if (s.compactions.some(c => !c || !Number.isInteger(c.n) || c.n < 0 || (c.trigger !== 'auto' && c.trigger !== 'manual') ||
+      !Number.isFinite(c.preTokens) || !Number.isFinite(c.postTokens)) ||
+      s.titles.some(t => !t || !Number.isInteger(t.n) || t.n < 0 || !text(t.title) || !['auto', 'agent', 'you'].includes(t.by))) {
+    throw new Error('Invalid snapshot metadata')
+  }
+  return { title: s.session.title ?? null, count: exchanges.length, lastN: exchanges.at(-1)?.n ?? 0,
+    threads: threadsOf(exchanges), open, closed: closed.sort((a, b) => b.closedN - a.closedN || b.n - a.n),
+    items: s.items, compactions: s.compactions, titles: s.titles }
+}
+
 /** Portable replay snapshot. Item history retains every accepted event in raise order. */
 export function toSnapshot(ledger: Ledger, rows: readonly TranscriptRow[], sessionId: string, transcriptPath: string) {
   const exchanges = ledger.threads.flatMap(thread => thread.exchanges)
-  type SnapshotItem = { id: string; on: ItemState; text: string; n: number; changedN: number; history: ({ n: number } & Omit<ItemEvent, 'id'>)[] }
   const items = new Map<string, SnapshotItem>()
-  for (const exchange of exchanges) {
+  for (const exchange of ledger.items ? [] : exchanges) {
     for (const event of exchange.annotation?.items ?? []) {
       let item = items.get(event.id)
       if (!item) {
@@ -858,7 +916,7 @@ export function toSnapshot(ledger: Ledger, rows: readonly TranscriptRow[], sessi
     v: 1,
     session: { id: sessionId, harness: 'claude', transcript: transcriptPath, ...(ledger.title !== null ? { title: ledger.title } : {}) },
     exchanges: exchanges.map(exchange => {
-      const finalLast = stripLedgerTrailer(exchange.finalText).split(/\r?\n/).map(line => line.trim()).filter(Boolean).at(-1)
+      const finalLast = exchange.finalLast ?? stripLedgerTrailer(exchange.finalText).split(/\r?\n/).map(line => line.trim()).filter(Boolean).at(-1)
       return {
         n: exchange.n, promptId: exchange.promptId, finalId: exchange.finalId,
         prompt: exchange.promptText ?? '', gist: exchange.gist,
@@ -866,7 +924,7 @@ export function toSnapshot(ledger: Ledger, rows: readonly TranscriptRow[], sessi
         pending: exchange.pending ?? false, ...(finalLast ? { finalLast } : {}),
       }
     }),
-    items: [...items.values()],
+    items: ledger.items ?? [...items.values()],
     compactions: ledger.compactions,
     titles: ledger.titles,
   }

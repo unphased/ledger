@@ -1,8 +1,10 @@
 // Runs the mod's real jq filter on a small transcript; the plugin tests only
 // compare argv, so a filter jq cannot compile would otherwise pass them.
 import { execFileSync } from 'node:child_process'
+import { readFileSync, readdirSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import { TRANSCRIPT_FILTER } from '../claude/hooks/ledger.ts'
+import pluginSnapshots from '../claude/hooks/fixtures.ts'
 
 const lines = [
   { type: 'user', uuid: 'u1', message: { role: 'user', content: 'first ask' } },
@@ -36,4 +38,11 @@ const longRow = JSON.parse(longOutput.toString())
 assert.equal(longRow.text.length, 1500)
 assert.equal(longRow.ledgerText, '<!-- ledger {"gist":"early"} -->\n<!-- ledger {"thread":"latest"} -->')
 
-console.log('transcript filter: ok')
+// Keep the sandbox-compatible plugin fixture bundle tied to the canonical snapshots.
+const fixtures = new URL('../fixtures/', import.meta.url)
+const snapshots = Object.fromEntries(readdirSync(fixtures).sort().map(name => [
+  name, JSON.parse(readFileSync(new URL(`${name}/expected.json`, fixtures), 'utf8')),
+]))
+assert.deepEqual(pluginSnapshots, snapshots)
+
+console.log('transcript filter + plugin fixture freshness: ok')

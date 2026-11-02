@@ -1,14 +1,8 @@
 import { expect, test } from 'claude-code/testing'
 
 import { replaceTags, buildAutoTagPrompt, buildBackfillPrompt, buildTagPrompt, fromSnapshot, ledgerPath, mergeAutoTags, parseFilteredRows, parseLedger, parseModelOutput, parseTranscriptRows, mergeTags, parseTagDocument, selectUntaggedItems, stripLedgerTrailer, tagsPath, toSnapshot, transcriptPath, tagColor, tagScope, validateAutoTagOutput, validateBackfillOutput, validateTagOutput } from './ledger'
-import annotationPrecedence from '../../fixtures/annotation-precedence/expected.json'
-import filterAndTitles from '../../fixtures/filter-and-titles/expected.json'
-import kitchenSink from '../../fixtures/kitchen-sink/expected.json'
-import legacySettlement from '../../fixtures/legacy-settlement/expected.json'
-import replayBasics from '../../fixtures/replay-basics/expected.json'
-import stateTransitions from '../../fixtures/state-transitions/expected.json'
-import trailerMerging from '../../fixtures/trailer-merging/expected.json'
-import visibleText from '../../fixtures/visible-text/expected.json'
+import type { Snapshot } from '../types'
+import snapshots from './fixtures'
 
 const line = (o: object) => JSON.stringify({ v: 1, ...o })
 const row = (uuid: string, kind: 'prompt' | 'assistant', text: string) => ({ uuid, kind, text })
@@ -622,41 +616,8 @@ test('raw transcript parsing preserves every outside-fence trailer before clippi
   expect(exchange.thread).toBe('latest')
 })
 
-type SnapshotFixture = {
-  v: number
-  session: { id: string; harness: string; transcript: string; title?: string }
-  exchanges: {
-    n: number
-    promptId: string
-    finalId: string | null
-    prompt: string
-    gist: string
-    thread?: string
-    pending: boolean
-    finalLast?: string
-  }[]
-  items: {
-    id: string
-    on: 'agent' | 'user' | 'done' | 'dropped'
-    text: string
-    n: number
-    changedN: number
-    history: { n: number; on?: 'agent' | 'user' | 'done' | 'dropped'; text?: string }[]
-  }[]
-  compactions: { n: number; trigger: 'auto' | 'manual'; preTokens: number; postTokens: number }[]
-  titles: { n: number; title: string; by: 'auto' | 'agent' | 'you' }[]
-}
-
-const snapshotFixtures = [
-  ['annotation-precedence', annotationPrecedence],
-  ['filter-and-titles', filterAndTitles],
-  ['kitchen-sink', kitchenSink],
-  ['legacy-settlement', legacySettlement],
-  ['replay-basics', replayBasics],
-  ['state-transitions', stateTransitions],
-  ['trailer-merging', trailerMerging],
-  ['visible-text', visibleText],
-] as unknown as [string, SnapshotFixture][]
+// Generated from fixtures/*/expected.json; freshness is checked by the Node smoke test.
+const snapshotFixtures = Object.entries(snapshots) as unknown as [string, Snapshot][]
 
 for (const [name, snapshot] of snapshotFixtures) {
   test(`fromSnapshot restores pane state and round-trips ${name}`, async () => {
@@ -702,7 +663,7 @@ for (const [name, snapshot] of snapshotFixtures) {
     ]))
 
     const promptIdAt = (n: number) => snapshot.exchanges.find(exchange => exchange.n === n)!.promptId
-    const latestRaise = (item: SnapshotFixture['items'][number]) => {
+    const latestRaise = (item: Snapshot['items'][number]) => {
       let raised = item.history[0]!
       let closed = false
       for (const event of item.history) {

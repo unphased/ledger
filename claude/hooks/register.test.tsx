@@ -58,6 +58,8 @@ type StartOptions = {
   rows?: TranscriptRow[]
   binary?: (command: string, argv: readonly string[]) => { stdout: string; exitCode?: number } | null
   binaryPath?: string
+  jqExitCode?: number
+  annotationReadError?: string
   transcripts?: Record<string, TranscriptRow[]>
   projectDirs?: string[]
   interactive?: boolean
@@ -87,16 +89,21 @@ async function start(
   const toasts: string[] = []
   const logs: { text: string; to: string }[] = []
   let sessionMessagesCalls = 0
+  let annotationReads = 0
 
   mock.env(on, { HOME: '/h', CLAUDE_CONFIG_DIR: CONFIG, ...(options.binaryPath ? { AGENT_LEDGER_BIN: options.binaryPath } : {}) })
   on('session.id', () => ({ value: 's1' }))
   on('session.cwd', () => ({ value: '/work/demo' }))
   on('fs.read', (_, e) => {
+    if (e.path === FILE) {
+      annotationReads++
+      if (options.annotationReadError) throw new Error(options.annotationReadError)
+    }
     if (e.path.endsWith('/INSTRUCTION.md')) return { value: '## Session ledger\nInstruction text from the plugin file.' }
     const text = files[e.path]
     return text === undefined ? { deny: 'missing' } : { value: text }
   })
-  on('fs.exists', (_, e) => ({ value: Object.hasOwn(transcripts, e.path) }))
+  on('fs.exists', (_, e) => ({ value: Object.hasOwn(transcripts, e.path) || Object.hasOwn(files, e.path) }))
   on('fs.list', () => ({ value: (options.projectDirs ?? []).map(name => ({ name, kind: 'dir', size: 0, mtimeMs: 0, isLink: false })) }))
   on('model.complete', async (_, e) => {
     const request = { model: e.model, prompt: e.prompt }
@@ -122,7 +129,7 @@ async function start(
     }
     const path = e.argv[3]
     const rows = path ? transcripts[path] : undefined
-    return { value: { exitCode: rows ? 0 : 2, stdout: rows ? stdout(rows) : '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    return { value: { exitCode: options.jqExitCode ?? (rows ? 0 : 2), stdout: rows ? stdout(rows) : '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('command.register', () => ({ value: { command: 'ledger' } }))
   on('command.run', { command: 'rename' }, (_, e) => {
@@ -162,7 +169,7 @@ async function start(
     surface: 'terminal',
     isInteractive: options.interactive ?? true,
   })
-  return { transcripts, processCalls, writes, modelCalls, renameCalls, toasts, logs, panes, get sessionMessagesCalls() { return sessionMessagesCalls } }
+  return { transcripts, processCalls, writes, modelCalls, renameCalls, toasts, logs, panes, get annotationReads() { return annotationReads }, get sessionMessagesCalls() { return sessionMessagesCalls } }
 }
 
 const binarySnapshot = (text = LEDGER, rows = DEFAULT_ROWS) => toSnapshot(parseLedger(text, rows), rows, 's1', TRANSCRIPT)
@@ -236,6 +243,60 @@ test('an unreachable exchange with a missing binary retains the old toast', asyn
   await pane.unmount()
 })
 
+test('archived item navigation exposes an older collapsed exchange even when search excludes it', async ($, on) => {
+  on('ui.scroll', () => ({ deny: 'not found' }))
+  await start($, on, {}, { binary: command => ({ stdout: command === 'show' ? JSON.stringify(binarySnapshot()) : 'Archived kickoff' }) })
+  const pane = await $.ui.mount(PANE)
+  await $.ui.input({ plugin: 'ledger', key: 'search', text: 'Clean worktrees' })
+  await pane.press({ key: 'ask:a' })
+  expect((await pane.find({ type: 'Markdown' }))?.props.text).toBe('Archived kickoff')
+  expect((await pane.find({ type: 'Button', key: 'x:1' }))?.text).toContain('Kickoff')
+  await pane.unmount()
+})
+
+test('binary-backed amend preserves original title and items', async ($, on) => {
+  const files = { [FILE]: line({ n: 7, prompt_id: 'p7', final_id: 'f7', gist: 'Original', title: 'Original title', items: [{ id: 'keep', on: 'agent', text: 'Keep me' }] }) }
+  const started = await start($, on, files, { binary: () => ({ stdout: JSON.stringify(binarySnapshot()) }) })
+  await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'amend', n: 7, gist: 'Changed' } as never)
+  expect(JSON.parse(files[FILE]!).title).toBe('Original title')
+  expect(JSON.parse(files[FILE]!).items).toEqual([{ id: 'keep', on: 'agent', text: 'Keep me' }])
+  expect(started.writes).toEqual([FILE])
+  expect(started.annotationReads).toBe(1)
+})
+
+test('binary-backed amend refuses an unreadable annotation file without changing any lines', async ($, on) => {
+  const files = { [FILE]: LEDGER }
+  const started = await start($, on, files, { annotationReadError: 'EACCES', binary: () => ({ stdout: JSON.stringify(binarySnapshot()) }) })
+  const result = await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'amend', n: 7, gist: 'Changed' } as never)
+  expect(result.isError).toBe(true)
+  expect(files[FILE]).toBe(LEDGER)
+  expect(started.writes).toEqual([])
+})
+
+test('binary-backed amend fails closed when original replay is unavailable', async ($, on) => {
+  const files = { [FILE]: LEDGER }
+  const started = await start($, on, files, { jqExitCode: 2, binary: () => ({ stdout: JSON.stringify(binarySnapshot()) }) })
+  const result = await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'amend', n: 7, gist: 'Changed' } as never)
+  expect(result.isError).toBe(true)
+  expect(files[FILE]).toBe(LEDGER)
+  expect(started.writes).toEqual([])
+})
+
+test('binary-backed backfill fetches full exchange text on demand', async ($, on) => {
+  const rows: TranscriptRow[] = [{ uuid: 'p1', kind: 'prompt', text: 'Pending prompt' }]
+  const snapshot = binarySnapshot('', rows)
+  const started = await start($, on, {}, {
+    rows,
+    binary: command => ({ stdout: command === 'show' ? JSON.stringify(snapshot) : '## #1 prompt\nFull prompt\n\n## reply\nFull archived answer' }),
+    modelResponse: () => ({ text: '[{"n":1,"gist":"Recovered","thread":"Archive"}]' }),
+  })
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'backfill' })
+  expect(started.modelCalls[0]!.prompt).toContain('Full archived answer')
+  expect(started.processCalls.some(call => call.argv[0] === 'jq')).toBe(false)
+  await pane.unmount()
+})
+
 test('the ledger exchange tool returns full CLI text and reports unavailable binaries as errors', async ($, on) => {
   let available = true
   const started = await start($, on, {}, { binary: command => {
@@ -285,7 +346,7 @@ test('change band counts latest-exchange history closures, omits zeros, and uses
     { id: 'dropped', n: 1, changedN: 7, on: 'dropped', text: 'Declined', history: [{ n: 1, on: 'agent' }, { n: 7, on: 'dropped' }] },
     { id: 'old', n: 1, changedN: 6, on: 'done', text: 'Old', history: [{ n: 1, on: 'agent' }, { n: 6, on: 'done' }, { n: 7, text: 'Text-only edit' }] },
   ]
-  await start($, on, {}, { binary: () => ({ stdout: JSON.stringify(snapshot) }) })
+  const started = await start($, on, {}, { binary: () => ({ stdout: JSON.stringify(snapshot) }) })
   await completeTurn($)
   const band = await $.ui.mount(BAND)
   const text = () => band.findAll({ type: 'Text' }).then(items => items.map(item => item.text ?? '').join('\n'))
@@ -296,9 +357,11 @@ test('change band counts latest-exchange history closures, omits zeros, and uses
   expect(await text()).toContain(' · ✗1 this turn')
   expect((await text()).includes('✓0')).toBe(false)
   expect((await text()).includes('untracked question?')).toBe(false)
-  snapshot.items[1]!.history = [{ n: 1, on: 'agent' }]
+  snapshot.items[1]!.history = [{ n: 1, on: 'agent' }, { n: 6, on: 'dropped' }]
+  snapshot.items[1]!.changedN = 6
   await completeTurn($)
   expect((await text()).includes('this turn')).toBe(false)
+  expect(started.processCalls.some(call => call.argv[0] === 'jq')).toBe(false)
   await band.unmount()
 })
 

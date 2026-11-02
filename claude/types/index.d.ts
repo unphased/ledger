@@ -25,6 +25,8 @@ export type Exchange = {
   promptText?: string
   prompt: string
   finalText: string
+  /** Last visible reply line; snapshots do not carry full reply text. */
+  finalLast?: string
 }
 
 export type TranscriptRow = {
@@ -65,6 +67,24 @@ export type ClosedAsk = Omit<OpenAsk, 'on'> & {
   closedFinalId?: string
 }
 
+export type SnapshotItem = {
+  id: string
+  on: ItemState
+  text: string
+  n: number
+  changedN: number
+  history: ({ n: number } & Omit<ItemEvent, 'id'>)[]
+}
+
+export type Snapshot = {
+  v: number
+  session: { id: string; harness: string; transcript: string; title?: string }
+  exchanges: { n: number; promptId: string; finalId: string | null; prompt: string; gist: string; thread?: string; pending: boolean; finalLast?: string }[]
+  items: SnapshotItem[]
+  compactions: Compaction[]
+  titles: TitleChange[]
+}
+
 export type Ledger = {
   title: string | null
   count: number
@@ -74,6 +94,8 @@ export type Ledger = {
   titles: TitleChange[]
   open: OpenAsk[]
   closed: ClosedAsk[]
+  /** Normalized item history (also available for the legacy engine). */
+  items?: SnapshotItem[]
 }
 
 declare module 'claude-code' {
@@ -87,6 +109,8 @@ declare module 'claude-code' {
       search: string
       /** Tags whose members stay highlighted in the pane until a pane press. */
       pinned: string[]
+      /** At most one archived exchange is expanded inline. */
+      expanded: number | null
     }
   }
 }

@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Annotation, ClosedAsk, Item, Ledger, Thread } from '../types'
-import { buildAutoTagPrompt, buildBackfillPrompt, buildTagPrompt, filterLedger, replaceTags, ledgerPath, mergeAutoTags, mergeTags, parseFilteredRows, parseLedger, parseTagDocument, selectUntaggedItems, stripLedgerTrailer, tagColor, tagScope, tagsPath, transcriptPath, TRANSCRIPT_FILTER, validateAutoTagOutput, validateBackfillOutput, validateTagOutput } from './ledger'
+import { buildAutoTagPrompt, buildBackfillPrompt, buildTagPrompt, filterLedger, fromSnapshot, toSnapshot, replaceTags, ledgerPath, mergeAutoTags, mergeTags, parseFilteredRows, parseLedger, parseTagDocument, selectUntaggedItems, stripLedgerTrailer, tagColor, tagScope, tagsPath, transcriptPath, TRANSCRIPT_FILTER, validateAutoTagOutput, validateBackfillOutput, validateTagOutput } from './ledger'
 import type { ReviewedItems, SemanticTag, TagInput } from './ledger'
 export { stripLedgerTrailer } from './ledger'
 
@@ -12,6 +12,7 @@ const appliedTitle = atom({ plugin: 'ledger', key: 'appliedTitle' } as const, nu
 const interactive = atom({ plugin: 'ledger', key: 'interactive' } as const, false)
 const search = atom({ plugin: 'ledger', key: 'search' } as const, '')
 const pinned = atom({ plugin: 'ledger', key: 'pinned' } as const, [])
+const expanded = atom({ plugin: 'ledger', key: 'expanded' } as const, null)
 
 // Transcript-derived data stays in memory; render hooks never access it through state APIs.
 let currentLedger: Ledger | null = null
@@ -25,8 +26,12 @@ let tagRunning = false
 let tagProgress: string | null = null
 let questionHint = false
 let autoTagEnabled = false
+let legacyReason: string | null = null
+let changeSummary = ''
+let expandedText: { n: number; text: string } | null = null
+let revealVersion = 0
 
-type ToolInput = Omit<Annotation, 'items' | 'asks' | 'updates'> & { items?: Item[]; action?: 'show' | 'amend' | 'tags' | 'set_tags'; n?: number; tags?: TagInput[] }
+type ToolInput = Omit<Annotation, 'items' | 'asks' | 'updates'> & { items?: Item[]; action?: 'show' | 'exchange' | 'amend' | 'tags' | 'set_tags'; n?: number; tags?: TagInput[] }
 type FileLine = Annotation & { v: number; n: number; prompt_id: string; final_id?: string | null }
 
 async function pathsFor($: EngineInterface) {
@@ -44,10 +49,11 @@ async function pathFor($: EngineInterface) {
   return (await pathsFor($)).ledger
 }
 
-async function readFile($: EngineInterface, path: string) {
+async function readFile($: EngineInterface, path: string, strict = false) {
   try {
     return await $.fs.read(path)
-  } catch {
+  } catch (error) {
+    if (strict && await $.fs.exists(path)) throw error
     return ''
   }
 }
@@ -86,19 +92,50 @@ async function transcriptFile($: EngineInterface) {
   return primary
 }
 
-/** Reads the small annotation file and jq's bounded rows from Claude's transcript. */
+async function runLedger($: EngineInterface, args: string[]) {
+  const binary = (await $.env.get('AGENT_LEDGER_BIN')) || 'agent-ledger'
+  const result = await $.process.run([binary, ...args], { timeoutMs: 30_000 })
+  if (result.exitCode !== 0) throw new Error(`${binary} exited ${result.exitCode}: ${result.stderr.trim()}`)
+  if (result.isStdoutTruncated) throw new Error(`${binary} output was truncated`)
+  return result.stdout
+}
+
+async function exchangeText($: EngineInterface, n: number) {
+  const [transcript, path] = await Promise.all([transcriptFile($), pathFor($)])
+  return runLedger($, ['exchange', transcript, String(n), '--log', path])
+}
+
+/** Kept intact as the fallback, and for amend's original per-exchange annotations. */
+async function legacyLedger($: EngineInterface, ledgerFile: string, transcript: string, originalText?: string) {
+  const [text, result] = await Promise.all([
+    originalText ?? readFile($, ledgerFile),
+    $.process.run(['jq', '-c', TRANSCRIPT_FILTER, transcript], { timeoutMs: 30_000 }).catch(() => null),
+  ])
+  if (originalText !== undefined && (!result || result.exitCode !== 0 || result.isStdoutTruncated)) {
+    throw new Error('Cannot safely replay the original annotations with jq.')
+  }
+  const rows = parseFilteredRows(result?.stdout ?? '')
+  const parsed = parseLedger(text, rows)
+  parsed.items = toSnapshot(parsed, rows, '', transcript).items
+  return parsed
+}
+
+/** Regular loads use only the CLI snapshot and the separate tags file. */
 async function load($: EngineInterface) {
   const version = ++loadVersion
   const [{ ledger: ledgerFile, tags: tagsFile }, transcript] = await Promise.all([pathsFor($), transcriptFile($)])
-  const [text, tagsText, result] = await Promise.all([
-    readFile($, ledgerFile),
-    readFile($, tagsFile),
-    $.process.run(['jq', '-c', TRANSCRIPT_FILTER, transcript], { timeoutMs: 30_000 }).catch(() => null),
-  ])
+  const tagsText = await readFile($, tagsFile)
+  let parsed: Ledger
+  let reason: string | null = null
+  try {
+    parsed = fromSnapshot(JSON.parse(await runLedger($, ['show', '--json', transcript, '--log', ledgerFile])))
+  } catch (error) {
+    reason = error instanceof Error ? error.message : String(error)
+    parsed = await legacyLedger($, ledgerFile, transcript)
+  }
   if (version !== loadVersion) return
-
-  const rows = parseFilteredRows(result?.stdout ?? '')
-  const parsed = parseLedger(text, rows)
+  if (reason !== null && reason !== legacyReason) $.ui.log(`ledger · legacy engine: ${reason}`, { to: 'debug' })
+  legacyReason = reason
   const exchanges = parsed.threads.flatMap(thread => thread.exchanges)
   const asks = [...parsed.open, ...parsed.closed]
   const tagDocument = parseTagDocument(tagsText, exchanges.map(exchange => exchange.n), asks.map(ask => ask.id))
@@ -126,11 +163,12 @@ async function backfill($: EngineInterface) {
       const batch = pending.slice(offset, offset + 5)
       const result = await $.model.complete({
         model: 'haiku',
-        prompt: buildBackfillPrompt(batch.map(exchange => ({
+        prompt: buildBackfillPrompt(await Promise.all(batch.map(async exchange => ({
           n: exchange.n,
           prompt: exchange.prompt,
-          finalText: exchange.finalText,
-        })), previousThread),
+          // A snapshot has no full reply; fetch archived prompt + reply only on demand.
+          finalText: legacyReason === null ? await exchangeText($, exchange.n) : exchange.finalText,
+        }))), previousThread),
         effort: 'low',
       })
       if (!result.isAnswered) throw new Error(result.reason)
@@ -374,10 +412,35 @@ const isOpen = (l: Ledger, thread: Thread, flipped: number[]) =>
   (thread === l.threads[l.threads.length - 1]!) !== flipped.includes(thread.exchanges[0]!.n)
 
 async function reveal($: EngineInterface, n: number, messageId: string, fallbackId?: string) {
-  const first = await $.ui.scroll({ to: { requestId: messageId }, block: 'start' })
+  const version = ++revealVersion
+  if ((await read($, expanded)) === n && expandedText?.n === n) {
+    expandedText = null
+    await update($, expanded, () => null)
+    return
+  }
+  const scroll = async (requestId: string) => {
+    try {
+      return await $.ui.scroll({ to: { requestId }, block: 'start' })
+    } catch (error) {
+      return { deny: String(error) }
+    }
+  }
+  const first = await scroll(messageId)
   if (!first.deny) return
-  const fallback = fallbackId && fallbackId !== messageId ? await $.ui.scroll({ to: { requestId: fallbackId }, block: 'start' }) : first
-  if (fallback.deny) $.ui.toast(`#${n} is not in the transcript (${first.deny}${fallback !== first ? `; fallback: ${fallback.deny}` : ''})`)
+  const fallback = fallbackId && fallbackId !== messageId ? await scroll(fallbackId) : first
+  if (!fallback.deny) return
+  try {
+    const text = await exchangeText($, n)
+    if (version !== revealVersion) return
+    expandedText = { n, text }
+    const query = (await read($, search)).trim()
+    if (query && currentLedger && !filterLedger(currentLedger, query).threads.some(thread => thread.exchanges.some(e => e.n === n))) {
+      await update($, search, () => '')
+    }
+    await update($, expanded, () => n)
+  } catch {
+    if (version === revealVersion) $.ui.toast(`#${n} is not in the transcript (${first.deny}${fallback !== first ? `; fallback: ${fallback.deny}` : ''})`)
+  }
 }
 
 const CLOSED_STATUS_GLYPHS: Record<string, string> = {
@@ -479,17 +542,23 @@ export const register: Register = on => {
     tagProgress = null
     questionHint = false
     autoTagEnabled = false
+    currentLedger = null
+    legacyReason = null
+    changeSummary = ''
+    expandedText = null
+    revealVersion++
+    await update($, expanded, () => null)
     await update($, interactive, () => isTopInteractive)
     await $.command.register({ name: 'ledger', description: 'Show this session’s ledger beside the chat' })
     if (isTopInteractive) {
       await $.tool.register({
         name: 'ledger',
-        description: 'Show or amend the session ledger with item state updates, list its tags (tags), or replace the whole tag set (set_tags: each tag is name, optional from, exchanges, asks); not for routine use.',
+        description: 'Show or amend the session ledger with item state updates, retrieve full prompt/reply text by exchange n (exchange, including before compaction), list its tags (tags), or replace the whole tag set (set_tags: each tag is name, optional from, exchanges, asks); not for routine use.',
         inputSchema: {
           type: 'object',
           properties: {
-            action: { type: 'string', enum: ['show', 'amend', 'tags', 'set_tags'] },
-            n: { type: 'number' },
+            action: { type: 'string', enum: ['show', 'exchange', 'amend', 'tags', 'set_tags'] },
+            n: { type: 'integer', minimum: 1, description: 'Exchange number; required for exchange and amend.' },
             gist: { type: 'string' },
             thread: { type: 'string' },
             items: { type: 'array', items: { type: 'object', properties: {
@@ -513,6 +582,18 @@ export const register: Register = on => {
     await load($)
     await applyLoadedTitle($)
     return next(e)
+  })
+
+  on('classic.SessionStart', async ($, e, next) => {
+    const result = await next(e)
+    if (e.source !== 'compact') return result
+    try {
+      const path = await pathFor($)
+      const text = await runLedger($, ['brief', e.transcript_path, '--log', path])
+      return { ...result, additionalContext: [...(result.additionalContext ?? []), text] }
+    } catch {
+      return result
+    }
   })
 
   on('prompt.compose', async ($, e, next) => {
@@ -547,8 +628,16 @@ export const register: Register = on => {
 
   on('tool.call', { tool: 'mcp__ledger__ledger' }, async ($, e) => {
     if (e.agentId !== undefined) return { deny: 'The ledger tool is for the main session.' }
-    await load($)
     const input = e as unknown as ToolInput
+    if (input.action === 'exchange') {
+      if (!Number.isInteger(input.n) || input.n! < 1) return { isError: true, result: 'exchange needs a positive integer n.' }
+      try {
+        return { result: await exchangeText($, input.n!) }
+      } catch (error) {
+        return { isError: true, result: `agent-ledger exchange failed: ${error instanceof Error ? error.message : String(error)}` }
+      }
+    }
+    await load($)
     const current = currentLedger
     if (input.action === 'show') return { result: current ? showLedger(current) : 'No exchanges yet.' }
     if ((input.action === 'tags' || input.action === 'set_tags') && current) {
@@ -566,13 +655,24 @@ export const register: Register = on => {
       return { result: showTags(document.tags, exchangeNs, askIds) }
     }
     if (input.action !== 'amend' || typeof input.n !== 'number' || !current) {
-      return { result: 'Use action show, tags or set_tags, or amend an exchange by n.' }
+      return { result: 'Use action show, exchange with n, tags or set_tags, or amend an exchange by n.' }
     }
     const exchange = current.threads.flatMap(thread => thread.exchanges).find(item => item.n === input.n)
     if (!exchange || !exchange.promptId) return { result: `No exchange #${input.n} with a transcript id.` }
     const path = await pathFor($)
-    const text = await readFile($, path)
-    const annotation = { ...(exchange.annotation ?? {}) }
+    // Snapshots omit original annotations (notably title and backfill provenance).
+    // Read once, fail closed, and replay that same text before an explicit write.
+    let text: string
+    let original = current
+    try {
+      text = await readFile($, path, true)
+      if (legacyReason === null) original = await legacyLedger($, path, await transcriptFile($), text)
+    } catch (error) {
+      return { isError: true, result: String(error) }
+    }
+    const originalExchange = original.threads.flatMap(thread => thread.exchanges).find(item => item.promptId === exchange.promptId)
+    if (!originalExchange) return { isError: true, result: 'Cannot find the original exchange; no amendment written.' }
+    const annotation = { ...(originalExchange.annotation ?? {}) }
     for (const field of ['gist', 'thread', 'items', 'title'] as const) {
       if (input[field] !== undefined) Object.assign(annotation, { [field]: input[field] })
     }
@@ -600,9 +700,12 @@ export const register: Register = on => {
     const result = await next(e)
     await load($)
     const latest = currentLedger?.threads.flatMap(thread => thread.exchanges).at(-1)
-    const finalLines = stripLedgerTrailer(latest?.finalText ?? '').split(/\r?\n/).filter(line => line.trim())
-    questionHint = finalLines.at(-1)?.trimEnd().endsWith('?') === true &&
-      !(latest?.annotation?.items ?? []).some(item => item.on === 'user')
+    const items = currentLedger?.items ?? []
+    questionHint = latest?.finalLast?.endsWith('?') === true &&
+      !items.some(item => item.history.some(event => event.n === latest.n && event.on === 'user'))
+    const done = items.filter(item => item.history.some(event => event.n === latest?.n && event.on === 'done')).length
+    const dropped = items.filter(item => item.history.some(event => event.n === latest?.n && event.on === 'dropped')).length
+    changeSummary = done || dropped ? ` · ${[done ? `✓${done}` : '', dropped ? `✗${dropped}` : ''].filter(Boolean).join(' ')} this turn` : ''
     await applyLoadedTitle($)
     await runAutoTag($)
     return result
@@ -649,7 +752,7 @@ export const register: Register = on => {
       <Box>
         <Text dimColor>
           ledger · {l.count} exchanges · {threadCount} · {l.open.length} open
-          {backfillProgress ? ` · backfilling ${backfillProgress.done}/${backfillProgress.total}` : ''}{tagProgress ? ` · ${tagProgress}` : ''}{questionHint ? ' · untracked question?' : ''}{' '}
+          {backfillProgress ? ` · backfilling ${backfillProgress.done}/${backfillProgress.total}` : ''}{tagProgress ? ` · ${tagProgress}` : ''}{questionHint ? ' · untracked question?' : ''}{changeSummary}{legacyReason !== null ? ' · legacy engine' : ''}{' '}
         </Text>
         <Button
           key="open"
@@ -693,7 +796,7 @@ export const register: Register = on => {
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const elements = $.ui.resolve(e)
-    const { Box, Button, Text } = elements
+    const { Box, Button, Markdown, Text } = elements
     const Input = 'Input' in elements ? elements.Input : undefined
     const l = currentLedger
     if (!l) return <Text dimColor>No ledger yet for this session.</Text>
@@ -701,6 +804,7 @@ export const register: Register = on => {
     const flipped = await read($, toggled)
     const query = (await read($, search)).trim()
     const pins = await read($, pinned)
+    const expandedN = await read($, expanded)
     // A search shows only matching rows, with every section holding a match opened.
     const v = query ? filterLedger(l, query) : l
     // Pinned tags open the sections holding their members, so scrolling shows every hit.
@@ -708,7 +812,7 @@ export const register: Register = on => {
     const pinnedNs = new Set(pinnedTags.flatMap(tag => tag.exchanges))
     const pinnedAsks = new Set(pinnedTags.flatMap(tag => tag.asks))
     const closedOpen = query || v.closed.some(ask => pinnedAsks.has(ask.id)) ? true : flipped.includes(0)
-    const threadOpen = (thread: Thread) => query || thread.exchanges.some(exchange => pinnedNs.has(exchange.n)) ? true : isOpen(l, thread, flipped)
+    const threadOpen = (thread: Thread) => query || thread.exchanges.some(exchange => pinnedNs.has(exchange.n) || exchange.n === expandedN) ? true : isOpen(l, thread, flipped)
     const closedCols = {
       raised: Math.max(0, ...l.closed.map(ask => `${ask.n}`.length)),
       closed: Math.max(0, ...l.closed.map(ask => `${ask.closedN}`.length)),
@@ -929,6 +1033,16 @@ export const register: Register = on => {
                 tagged(item, 'exchange', `${exchange.n}`, tag => tag.exchanges.includes(exchange.n), rowLabel, exchange.pending === true, [
                   { key, start: 0, end: width, onPress },
                 ]),
+                ...(expandedN === exchange.n && expandedText?.n === exchange.n ? [
+                  <Box key={`exchange-inline:${exchange.n}`} flexDirection="column">
+                    <Button key={`exchange-close:${exchange.n}`} label="close" onPress={async () => {
+                      revealVersion++
+                      expandedText = null
+                      await update($, expanded, () => null)
+                    }} />
+                    <Markdown text={expandedText.text} />
+                  </Box>,
+                ] : []),
                 ...l.compactions.flatMap((compact, index) => compact.n === exchange.n ? [<Text key={`compact:${index}`} dimColor>{compactLabel(compact)}</Text>] : []),
                 ...l.titles.flatMap((change, index) => change.n === exchange.n ? [<Text key={`title:${index}`} dimColor>{titleLabel(change)}</Text>] : []),
               ]
