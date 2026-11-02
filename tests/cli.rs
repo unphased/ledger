@@ -136,6 +136,32 @@ fn exchange_returns_full_unclipped_text_and_errors_out_of_range() {
 }
 
 #[test]
+fn exchange_prints_all_turns_or_one_selected_turn() {
+    let trigger = format!("<task-notification>{}", "🦀".repeat(350));
+    let s = Session::new(vec![
+        prompt("p1", "Question"),
+        reply("a1", "Answer\n<!-- ledger {\"gist\":\"Answer gist\"} -->"),
+        prompt("n1", &trigger),
+        reply("a2", "Job checks out\n<!-- ledger {\"gist\":\"Job gist\"} -->"),
+        prompt("i1", "[Request interrupted by user]"),
+        prompt("n2", "<task-notification>Two"),
+        reply("a3", "Second job"),
+    ]);
+    let first = "## #1 prompt\nQuestion\n\n## reply\nAnswer";
+    let second = format!("## #1·2 notification\n{}\n\n## reply\nJob checks out", trigger.chars().take(300).collect::<String>());
+    let third = "## #1·3 notification\n<task-notification>Two\n\n## reply\nSecond job";
+    assert_eq!(stdout(s.run("exchange", &["1"])), format!("{first}\n\n{second}\n\n{third}\n"));
+    for (k, expected) in [("1", first), ("2", second.as_str()), ("3", third)] {
+        assert_eq!(stdout(s.run("exchange", &["1", "--turn", k])), format!("{expected}\n"));
+    }
+    for k in ["0", "4", "no"] {
+        let out = s.run("exchange", &["1", "--turn", k]);
+        assert_eq!(out.status.code(), Some(1));
+        assert!(String::from_utf8_lossy(&out.stderr).contains("turn"));
+    }
+}
+
+#[test]
 fn log_override_default_precedence_and_show_format() {
     let s = Session::new(vec![
         prompt("p1", "Prompt"),

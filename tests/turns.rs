@@ -1,0 +1,109 @@
+use agent_ledger::Ledger;
+use serde_json::{Value, json};
+
+fn prompt(id: &str, text: &str) -> Value {
+    json!({"type":"user","uuid":id,"message":{"role":"user","content":text}})
+}
+fn reply(id: &str, text: &str) -> Value {
+    json!({"type":"assistant","uuid":id,"message":{"role":"assistant","content":[{"type":"text","text":text}]}})
+}
+fn snapshot(rows: Vec<Value>, log: &str) -> Value {
+    let transcript = rows.iter().map(Value::to_string).collect::<Vec<_>>().join("\n");
+    Ledger::replay(&transcript, log).snapshot("session", "session.jsonl")
+}
+
+#[test]
+fn notification_preserves_answer_and_owns_its_gist_and_item_events() {
+    let s = snapshot(vec![
+        prompt("p1", "Question"),
+        reply("a0", "Working\n<!-- ledger {\"gist\":\"First\",\"thread\":\"Topic\"} -->"),
+        reply("a1", "The answer\n<!-- ledger {\"gist\":\"Ignored\"} -->"),
+        prompt("n1", "<task-notification>Job done</task-notification>"),
+        reply("a2", "Job checks out\n<!-- ledger {\"gist\":\"Job gist\",\"thread\":\"Ignored topic\",\"items\":[{\"id\":\"job\",\"on\":\"done\",\"text\":\"Finished\"}]} -->"),
+        prompt("p2", "Next question"),
+    ], "");
+    assert_eq!(s["exchanges"].as_array().unwrap().len(), 2);
+    let e = &s["exchanges"][0];
+    assert_eq!(e["promptId"], "p1");
+    assert_eq!(e["gist"], "First");
+    assert_eq!(e["thread"], "Topic");
+    assert_eq!(e["finalId"], "a1");
+    assert_eq!(e["finalLast"], "The answer");
+    assert_eq!(e["turns"], json!([
+        {"k":1,"trigger":"you","startId":"p1","finalId":"a1","gist":"First","finalLast":"The answer"},
+        {"k":2,"trigger":"notification","startId":"n1","finalId":"a2","gist":"Job gist","finalLast":"Job checks out"}
+    ]));
+    assert_eq!(s["items"][0]["history"][0]["k"], 2);
+    assert_eq!(s["exchanges"][1]["turns"], json!([
+        {"k":1,"trigger":"you","startId":"p2","finalId":null}
+    ]));
+    assert!(s.get("anomalies").is_none());
+}
+
+#[test]
+fn unanswered_interrupt_is_not_a_turn_and_two_notifications_are_numbered_contiguously() {
+    let mut meta = prompt("n2", "Agent says [SYSTEM NOTIFICATION: completed]");
+    meta["isMeta"] = json!(true);
+    let s = snapshot(vec![
+        prompt("p1", "Question"), reply("a1", "Answer"),
+        prompt("i1", "[Request interrupted by user]"),
+        prompt("n1", "<task-notification>One</task-notification>"), reply("a2", "One"),
+        meta, reply("a3", "Two"),
+    ], "");
+    let turns = s["exchanges"][0]["turns"].as_array().unwrap();
+    assert_eq!(turns.len(), 3);
+    assert_eq!(turns.iter().map(|t| (&t["k"], &t["trigger"], &t["startId"])).collect::<Vec<_>>(),
+        vec![(&json!(1), &json!("you"), &json!("p1")), (&json!(2), &json!("notification"), &json!("n1")), (&json!(3), &json!("notification"), &json!("n2"))]);
+    assert_eq!(s["exchanges"][0]["finalId"], "a1");
+}
+
+#[test]
+fn answered_interrupt_and_other_ignored_prompts_start_turns_without_changing_spine() {
+    let mut meta = prompt("m1", "Injected context");
+    meta["isMeta"] = json!(true);
+    let s = snapshot(vec![
+        prompt("p1", "Question"),
+        prompt("i1", "[Request interrupted by user]"), reply("a1", "Interrupted"),
+        prompt("s1", "<system-reminder>Context</system-reminder>"), reply("a2", "Noted"),
+        meta, reply("a3", "More"),
+    ], "");
+    let e = &s["exchanges"][0];
+    assert_eq!(e["finalId"], Value::Null);
+    assert!(e.get("finalLast").is_none());
+    assert_eq!(e["turns"].as_array().unwrap().iter().map(|t| t["trigger"].as_str().unwrap()).collect::<Vec<_>>(), vec!["you", "interrupt", "other", "other"]);
+    assert!(s.get("anomalies").is_none(), "no reply means no missing-trailer anomaly");
+}
+
+#[test]
+fn missing_answer_trailer_requires_later_prompt_and_no_log_annotation() {
+    let rows = vec![prompt("p1", "Question"), reply("a1", "Answer")];
+    assert!(snapshot(rows.clone(), "").get("anomalies").is_none());
+    let mut complete = rows.clone();
+    complete.push(prompt("i1", "[Request interrupted by user]"));
+    let s = snapshot(complete.clone(), "");
+    let anomalies = s["anomalies"].as_array().unwrap();
+    assert_eq!(anomalies.len(), 1);
+    assert_eq!(anomalies[0]["n"], 1);
+    assert_eq!(anomalies[0]["kind"], "answer-without-trailer");
+    for log in [json!({"prompt_id":"p1","gist":"Legacy"}), json!({"prompt_id":"p1","source":"backfill"})] {
+        assert!(snapshot(complete.clone(), &log.to_string()).get("anomalies").is_none());
+    }
+    complete.push(prompt("n1", "<task-notification>Done</task-notification>"));
+    complete.push(reply("a2", "<!-- ledger {\"gist\":\"Notification only\"} -->"));
+    assert_eq!(snapshot(complete, "")["anomalies"][0]["kind"], "answer-without-trailer");
+    let mut valid = rows;
+    valid.push(reply("a2", "<!-- ledger {} -->"));
+    valid.push(prompt("p2", "Next"));
+    assert!(snapshot(valid, "").get("anomalies").is_none());
+}
+
+#[test]
+fn log_events_have_no_turn_but_backfilled_trailer_events_do() {
+    let rows = vec![prompt("p1", "Question"), reply("a1", "Answer\n<!-- ledger {\"gist\":\"Own gist\",\"items\":[{\"id\":\"task\",\"on\":\"done\"}]} -->")];
+    let log = json!({"prompt_id":"p1","source":"backfill","gist":"Backfill gist","items":[{"id":"task","on":"agent","text":"Task"}]}).to_string();
+    let s = snapshot(rows, &log);
+    let history = s["items"][0]["history"].as_array().unwrap();
+    assert!(history[0].get("k").is_none());
+    assert_eq!(history[1]["k"], 1);
+    assert_eq!(s["exchanges"][0]["turns"][0]["gist"], "Own gist");
+}
