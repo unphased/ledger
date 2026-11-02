@@ -217,11 +217,13 @@ const inputSnapshot = () => {
 const completeTurn = ($: Engine) => $.turn.complete({ answer: 'Done', isAborted: false, reason: 'answer', turnId: 'binary-turn', durationMs: 1 } as never)
 const openPane = ($: Engine) => $.command.run({ command: 'ledger', args: '' } as never)
 // find(Button) omits hover; inspect serialized children of the root Box instead.
+type RenderNode = { type: string; props?: Record<string, unknown>; hover?: TextHoverProps; children?: RenderNode[]; text?: string }
+const serializedTree = async (pane: { findAll: (query: { type: string }) => Promise<unknown[]> }) =>
+  (await pane.findAll({ type: 'Box' }))[0] as RenderNode
+const visitTree = (node: RenderNode): RenderNode[] => [node, ...(node.children ?? []).flatMap(visitTree)]
 const hoverButtons = async (pane: { findAll: (query: { type: string }) => Promise<unknown[]> }) => {
-  type Node = { type: string; props?: { key?: string; bold?: boolean }; hover?: TextHoverProps; children?: Node[] }
-  const root = (await pane.findAll({ type: 'Box' }))[0] as Node
-  const visit = (node: Node): Node[] => [node, ...(node.children ?? []).flatMap(visit)]
-  return visit(root).filter(node => node.type === 'Button').map(node => ({ key: node.props?.key, hover: node.hover, children: node.children }))
+  const root = await serializedTree(pane)
+  return visitTree(root).filter(node => node.type === 'Button').map(node => ({ key: node.props?.key, hover: node.hover, children: node.children }))
 }
 const openReply = async (pane: { press: (input: { key: string }) => Promise<unknown> }, n: number, k = 1) => {
   await pane.press({ key: `x:${n}` })
@@ -386,15 +388,19 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await pane.press({ key: 'x:7' })
     for (const key of ['7:1:input:0', '7:1:input:2']) await pane.press({ key: `turn:${key}` })
     expect(started.processCalls.filter(call => call.argv[1] === 'exchange')).toHaveLength(0)
-    expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual(
-      snapshot.exchanges.at(-1)!.turns[0]!.inputs.filter(input => input.kind === 'you').map(input => input.text))
-    expect((await pane.find({ key: 'turn-panel:7:1:input:0' }))?.props.backgroundColor).toBe('#3a2a52')
+    expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual([])
+    const inputBody = snapshot.exchanges.at(-1)!.turns[0]!.inputs[0]!.text
+    const inputText = (await pane.findAll({ type: 'Text' })).find(node => node.text === inputBody)
+    expect(inputText?.props.color).toBe('#d8b4fe')
+    expect((await pane.find({ key: 'turn-panel:7:1:input:0' }))?.props.backgroundColor).toBeUndefined()
     await pane.press({ key: 'turn:7:1:prompt' })
     await pane.press({ key: 'turn:7:1:reply' })
     const bodies = (await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)
-    expect(bodies).toHaveLength(4)
-    expect(bodies[0]).toBe('Prompt body\nwith --- inside a line')
-    expect(bodies.some(text => String(text).includes('Repeated mid-turn input'))).toBe(false)
+    expect(bodies).toEqual(['Reply body'])
+    const promptText = (await pane.findAll({ type: 'Text' })).find(node => node.text === 'Prompt body\nwith --- inside a line')
+    expect(promptText?.props.color).toBe('#d8b4fe')
+    expect((await pane.find({ key: 'turn-panel:7:1:prompt' }))?.props.backgroundColor).toBeUndefined()
+    expect((await pane.findAll({ type: 'Text' })).some(node => node.text?.includes('Repeated mid-turn input'))).toBe(false)
     expect(started.processCalls.filter(call => call.argv[1] === 'exchange')).toHaveLength(2)
     await pane.press({ key: 'turn-jump:7:1:input:0' })
     expect(started.toasts).toEqual(['#7 is no longer in the transcript (before a compaction)'])
@@ -451,12 +457,21 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await pane.press({ key: 'turn:7:1:prompt' })
     await pane.press({ key: 'turn:7:1:reply' })
     await pane.press({ key: 'turn:7:2:reply' })
-    expect((await pane.find({ type: 'Box', key: 'turn-panel:7:1:prompt' }))?.props.backgroundColor).toBe('#3a2a52')
-    expect((await pane.find({ type: 'Box', key: 'turn-panel:7:1:reply' }))?.props.backgroundColor).toBe('#1d3d47')
-    expect((await pane.find({ type: 'Box', key: 'turn-panel:7:2:reply' }))?.props.backgroundColor).toBe('#1a3038')
+    expect((await pane.find({ type: 'Box', key: 'turn-panel:7:1:prompt' }))?.props.backgroundColor).toBeUndefined()
     expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual([
-      'First prompt body', 'Reply body for turn 1', 'Reply body for turn 2',
+      'Reply body for turn 1', 'Reply body for turn 2',
     ])
+    const promptText = (await pane.findAll({ type: 'Text' })).find(node => node.text === 'First prompt body')
+    expect(promptText?.props.color).toBe('#d8b4fe')
+    for (const [key, color, dim] of [
+      ['turn-panel:7:1:reply', '#67e8f9', false], ['turn-panel:7:2:reply', '#67e8f9', true],
+    ] as const) {
+      const panel = await pane.find({ type: 'Box', key })
+      expect(panel?.props.backgroundColor).toBeUndefined()
+      expect(panel?.props.borderStyle).toBe('round')
+      expect(panel?.props.borderColor).toBe(color)
+      expect(panel?.props.dimBorderColor).toBe(dim)
+    }
     expect(started.processCalls.filter(call => call.argv[1] === 'exchange').map(call => call.argv)).toEqual([
       ['agent-ledger', 'exchange', TRANSCRIPT, '7', '--log', FILE, '--turn', '1', '--part', 'prompt'],
       ['agent-ledger', 'exchange', TRANSCRIPT, '7', '--log', FILE, '--turn', '1', '--part', 'reply'],
@@ -543,7 +558,7 @@ for (const tagged of [false, true]) {
     const pane = await $.ui.mount({ ...PANE, surface: 'desktop', props: { ...PANE.props, bodyColumns: 0 } })
     expect((await pane.find({ type: 'Button', key: 'x:7' }))?.props.label).toBe(`   #7 ${label}`)
     expect((await pane.find({ type: 'Button', key: 'ask:open' }))?.props.label).toBe(`○ #1 ${label}`)
-    await pane.press({ key: 'closed-section-toggle' })
+    await pane.press({ key: 'archived-section-toggle' })
     expect((await pane.find({ type: 'Button', key: 'closed:done:text' }))?.props.label).toBe(` ${label}`)
     const band = await $.ui.mount({ ...BAND, surface: 'desktop' })
     if (tagged) {
@@ -572,7 +587,7 @@ test('inline tables wait as Markdown then draw styled non-wrapping Text lines', 
   expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual(['Before\n\n', table, '\nAfter'])
   const calls = started.processCalls.filter(call => call.argv[1] === 'table')
   expect(calls).toHaveLength(1)
-  expect(calls[0]!.argv).toEqual(['agent-ledger', 'table', '--width', '58'])
+  expect(calls[0]!.argv).toEqual(['agent-ledger', 'table', '--width', '56'])
   expect(calls[0]!.init?.stdin).toBe(table)
   await clock.advance(10)
   expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual(['Before\n\n', '\nAfter'])
@@ -625,7 +640,7 @@ test('inline table cache includes the pane content width', async ($, on) => {
   await narrow.unmount()
   const wide = await $.ui.mount(PANE)
   await wide.findAll({ type: 'Text' })
-  expect(started.processCalls.filter(call => call.argv[1] === 'table').map(call => call.argv.at(-1))).toEqual(['58', '28'])
+  expect(started.processCalls.filter(call => call.argv[1] === 'table').map(call => call.argv.at(-1))).toEqual(['56', '26'])
   await wide.unmount()
 })
 
@@ -775,6 +790,109 @@ const itemBinary = (command: string, argv: readonly string[]) => ({ stdout: comm
   ? JSON.stringify(binarySnapshot(ITEM_LEDGER)) : `Exchange ${argv[3]} context` })
 
 for (const surface of ['terminal', 'desktop'] as const) {
+  test(`${surface} turn item links are dim plain buttons after turn rows and open archived inspectors`, async ($, on) => {
+    const scrolls = itemScrollSpy(on)
+    const snapshot = binarySnapshot()
+    snapshot.exchanges.at(-1)!.turns = [
+      { k: 1, trigger: 'you', startId: 'p7-1', finalId: 'f7-1' },
+      { k: 2, trigger: 'you', startId: 'p7-2', finalId: null },
+      { k: 3, trigger: 'you', startId: 'p7-3', finalId: 'f7-3' },
+    ]
+    snapshot.items = [
+      { id: 'raised', n: 7, changedN: 7, on: 'agent', text: 'New work', history: [{ n: 7, k: 1, on: 'agent', text: 'New work' }, { n: 7, k: 1, on: 'agent', text: 'New work' }] },
+      { id: 'done', n: 1, changedN: 7, on: 'done', text: 'Finished', history: [{ n: 1, k: 1, on: 'agent', text: 'Finish this' }, { n: 7, k: 2, on: 'done' }] },
+      { id: 'dropped', n: 1, changedN: 7, on: 'dropped', text: 'Dropped', history: [{ n: 1, k: 1, on: 'agent', text: 'Drop this' }, { n: 7, k: 2, on: 'dropped' }] },
+      { id: 'waiting', n: 1, changedN: 7, on: 'user', text: 'Waiting', history: [{ n: 1, k: 1, on: 'agent', text: 'Wait' }, { n: 7, k: 1, on: 'user' }] },
+      { id: 'edited', n: 1, changedN: 7, on: 'agent', text: 'New wording', history: [{ n: 1, k: 1, on: 'agent', text: 'Old wording' }, { n: 7, k: 3, on: 'agent', text: 'New wording' }] },
+    ]
+    await start($, on, {}, { binary: () => ({ stdout: JSON.stringify(snapshot) }) })
+    const pane = await $.ui.mount({ ...PANE, surface })
+    await pane.press({ key: 'x:7' })
+    const keys = ['turn-item:7:1:raised', 'turn-item:7:1:waiting', 'turn-item:7:2:done', 'turn-item:7:2:dropped', 'turn-item:7:3:edited']
+    const buttons = await pane.findAll({ type: 'Button' })
+    expect(buttons.filter(button => button.key?.startsWith('turn-item:')).map(button => button.key)).toEqual(keys)
+    for (const key of keys) {
+      const button = buttons.find(item => item.key === key)!
+      expect(button.props.plain).toBe(true)
+      expect(button.props.dimColor).toBe(true)
+    }
+    const label = (key: string) => String(buttons.find(button => button.key === key)?.props.label)
+    expect(label(keys[0]!).startsWith('+')).toBe(true)
+    expect(label(keys[1]!)).toContain('→')
+    expect(label(keys[1]!)).toContain('user')
+    expect(label(keys[2]!)).toContain('✓')
+    expect(label(keys[3]!)).toContain('✗')
+    expect(label(keys[4]!)).toContain('✎')
+    expect(label(keys[4]!)).toContain('New wording')
+    const tree = visitTree(await serializedTree(pane))
+    for (const [turn, item] of [['7:1:reply', keys[0]], ['7:2:prompt', keys[2]], ['7:3:reply', keys[4]]] as const) {
+      expect(tree.findIndex(node => node.props?.key === `turn:${turn}`)).toBeLessThan(tree.findIndex(node => node.props?.key === item))
+    }
+    await pane.press({ key: keys[2]! })
+    expect((await pane.find({ key: 'archived-section-toggle' }))?.props.label).toContain('Archived')
+    expect(await pane.find({ type: 'Button', key: 'closed:done:text' })).not.toBeUndefined()
+    expect(await pane.find({ type: 'Box', key: 'item-inline:done' })).not.toBeUndefined()
+    expect(scrolls).toContainEqual({ to: { key: 'closed:done' }, in: 'ledger', block: 'nearest' })
+    expect((await pane.find({ type: 'Button', key: 'item-jump:done' }))?.props.plain).not.toBe(true)
+    await pane.unmount()
+  })
+
+  test(`${surface} item focus filters by the union of inspected raw history exchanges`, async ($, on) => {
+    const ledger = Array.from({ length: 7 }, (_, index) => {
+      const n = index + 1
+      return line({ n, prompt_id: `p${n}`, gist: `Exchange ${n}`, thread: n <= 3 ? 'Alpha' : 'Beta' })
+    }).join('\n')
+    const snapshot = binarySnapshot(ledger)
+    snapshot.items = [
+      { id: 'focus-a', n: 2, changedN: 2, on: 'agent', text: 'A', history: [{ n: 2, k: 1, on: 'agent', text: 'A' }] },
+      { id: 'focus-b', n: 6, changedN: 6, on: 'agent', text: 'B', history: [{ n: 6, k: 1, on: 'agent', text: 'B' }] },
+    ]
+    await start($, on, {}, { binary: () => ({ stdout: JSON.stringify(snapshot) }) })
+    const pane = await $.ui.mount({ ...PANE, surface, props: { ...PANE.props, scroll: { offset: 0, bodyRows: 2 } } })
+    expect(await pane.find({ key: 'focus-show-all' })).toBeUndefined()
+    await pane.press({ key: 'ask:focus-a' })
+    await pane.press({ key: 'ask:focus-b' })
+    expect((await pane.find({ type: 'Text', text: /filtered to 2 exchanges of 2, 6 ·/ }))?.text).toContain('filtered to 2 exchanges of 2, 6 ·')
+    expect(await pane.find({ key: 'x:1' })).toBeUndefined()
+    expect(await pane.find({ key: 'x:2' })).not.toBeUndefined()
+    expect(await pane.find({ key: 'x:6' })).not.toBeUndefined()
+    expect(await pane.find({ key: 'thread:1' })).not.toBeUndefined()
+    expect(await pane.find({ key: 'thread:4' })).not.toBeUndefined()
+    const gap = await pane.find({ type: 'Button', key: 'focus-gap:3:5' })
+    expect(gap?.props.label).toContain('⋯ #3–#5')
+    expect(gap?.props.label).toContain('3')
+    await pane.press({ key: 'focus-gap:3:5' })
+    for (let n = 1; n <= 7; n++) expect(await pane.find({ key: `x:${n}` })).not.toBeUndefined()
+    expect(await pane.find({ key: 'focus-gap:3:5' })).toBeUndefined()
+    await pane.press({ key: 'focus-show-all' })
+    expect((await pane.find({ key: 'focus-show-all' }))?.props.disabled).toBe(true)
+    await pane.press({ key: 'ask:focus-b' })
+    expect((await pane.find({ key: 'focus-show-all' }))?.props.disabled).not.toBe(true)
+    expect((await pane.find({ type: 'Text', text: /filtered to 1 exchange of 2 ·/ }))?.text).toContain('filtered to 1 exchange of 2 ·')
+    await pane.press({ key: 'focus-show-all' })
+    expect(await pane.find({ key: 'focus-show-all' })).toBeUndefined()
+    await pane.unmount()
+  })
+
+  test(`${surface} expanded item focus fits the viewport when possible`, async ($, on) => {
+    const scrolls = itemScrollSpy(on)
+    const snapshot = binarySnapshot()
+    snapshot.items = [{ id: 'fit', n: 6, changedN: 6, on: 'agent', text: 'Short', history: [{ n: 6, k: 1, on: 'agent', text: 'Short' }] }]
+    await start($, on, {}, { binary: () => ({ stdout: JSON.stringify(snapshot) }) })
+    const pane = await $.ui.mount({ ...PANE, surface, props: { ...PANE.props, scroll: { offset: 0, bodyRows: 100 } } })
+    await pane.press({ key: 'ask:fit' })
+    if (surface === 'terminal') {
+      expect(await pane.find({ type: 'Text', text: /filtered to/ })).toBeUndefined()
+      for (let n = 1; n <= 7; n++) expect(await pane.find({ key: `x:${n}` })).not.toBeUndefined()
+      expect(scrolls).toContainEqual({ to: { key: 'x:6' }, in: 'ledger', block: 'nearest' })
+    } else {
+      expect((await pane.find({ type: 'Text', text: /filtered to 1 exchange of 6 ·/ }))?.text).toContain('filtered to 1 exchange of 6 ·')
+    }
+    await pane.unmount()
+  })
+}
+
+for (const surface of ['terminal', 'desktop'] as const) {
   test(`pane sections and items run from oldest to newest with user work last on ${surface}`, async ($, on) => {
     const ledger = [
       line({ n: 1, prompt_id: 'p1', items: [
@@ -797,12 +915,12 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const original = JSON.stringify(snapshot)
     await start($, on, {}, { binary: () => ({ stdout: original }) })
     const pane = await $.ui.mount({ ...PANE, surface })
-    await pane.press({ key: 'closed-section-toggle' })
+    await pane.press({ key: 'archived-section-toggle' })
     const keys = (await pane.findAll({ type: 'Button' })).map(button => button.key)
-      .filter(key => key === 'tag-auto' || key === 'expand-all' || key === 'closed-section-toggle' ||
+      .filter(key => key === 'tag-auto' || key === 'expand-all' || key === 'archived-section-toggle' ||
         key?.startsWith('closed:') && key.endsWith(':text') || key?.startsWith('ask:'))
     expect(keys).toEqual([
-      'tag-auto', 'expand-all', 'closed-section-toggle',
+      'tag-auto', 'expand-all', 'archived-section-toggle',
       'closed:closed-old:text', 'closed:closed-tie:text', 'closed:closed-new:text',
       'ask:agent-old', 'ask:agent-new', 'ask:user-old', 'ask:user-new',
     ])
@@ -816,7 +934,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
   })
 
   for (const state of ['agent', 'user', 'both'] as const) {
-    test(`${surface} Open items counts and legends reflect ${state} states with one blank row after Closed`, async ($, on) => {
+    test(`${surface} Open items counts and legends reflect ${state} states with one blank row after Archived`, async ($, on) => {
       const snapshot = binarySnapshot(ITEM_LEDGER)
       const open = snapshot.items.find(item => item.id === 'open')!
       if (state === 'user') open.on = 'user'
@@ -825,7 +943,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
       await start($, on, {}, { binary: () => ({ stdout: JSON.stringify(snapshot) }) })
       const pane = await $.ui.mount({ ...PANE, surface })
       for (const expanded of [false, true]) {
-        if (expanded) await pane.press({ key: 'closed-section-toggle' })
+        if (expanded) await pane.press({ key: 'archived-section-toggle' })
         expect((await pane.find({ type: 'Text', text: `Open items (${state === 'both' ? 2 : 1})` }))?.props.weight).toBe('bold')
         const legend = ` · ${state === 'agent' ? '○ on agent' : state === 'user' ? '↩ waits on you' : '○ on agent ↩ waits on you'}`
         expect((await pane.find({ type: 'Text', text: legend }))?.props.dimColor).toBe(true)
@@ -838,7 +956,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
         expect(children[index - 1]?.children).toEqual([' '])
         const previous = children[index - 2]!
         const keys = (node: Node): (string | undefined)[] => [node.props?.key, ...(node.children ?? []).flatMap(child => typeof child === 'string' ? [] : keys(child))]
-        expect(keys(previous)).toContain(expanded ? 'closed-section-collapse' : 'closed-section-toggle')
+        expect(keys(previous)).toContain('archived-section-toggle')
       }
       await pane.unmount()
     })
@@ -900,13 +1018,13 @@ for (const surface of ['terminal', 'desktop'] as const) {
     })
   }
 
-  test(`${surface} closes only an inspector whose selected event vanished`, async ($, on) => {
+  test(`${surface} clears only a vanished item event preview and keeps surviving inspectors`, async ($, on) => {
     let snapshot = binarySnapshot(ITEM_LEDGER)
     await start($, on, {}, { binary: (command, argv) => ({ stdout: command === 'show'
       ? JSON.stringify(snapshot) : `Exchange ${argv[3]} context` }) })
     const pane = await $.ui.mount({ ...PANE, surface })
     await pane.press({ key: 'ask:open' })
-    await pane.press({ key: 'closed-section-toggle' })
+    await pane.press({ key: 'archived-section-toggle' })
     await pane.press({ key: 'closed:closed:text' })
     await openPane($)
     await completeTurn($)
@@ -915,9 +1033,12 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const open = snapshot.items.find(item => item.id === 'open')!
     open.history = open.history.filter(event => event.n !== 7)
     await completeTurn($)
-    expect(await pane.find({ type: 'Box', key: 'item-inline:open' })).toBeUndefined()
+    expect(await pane.find({ type: 'Box', key: 'item-inline:open' })).not.toBeUndefined()
     expect(await pane.find({ type: 'Box', key: 'item-inline:closed' })).not.toBeUndefined()
+    expect(await pane.findAll({ type: 'Markdown' })).toHaveLength(1)
     snapshot = binarySnapshot(ITEM_LEDGER)
+    await completeTurn($)
+    snapshot.items = snapshot.items.filter(item => item.id !== 'open')
     await completeTurn($)
     expect(await pane.find({ type: 'Box', key: 'item-inline:open' })).toBeUndefined()
     await pane.unmount()
@@ -1013,12 +1134,14 @@ test(`an open item inspects its history and latest exchange without nesting pane
   const started = await start($, on, {}, { binary: itemBinary })
   const pane = await $.ui.mount({ ...PANE, surface })
   await pane.press({ key: 'ask:open' })
-  const block = await pane.find({ type: 'Box', key: 'item-inline:open' })
-  expect(block?.props.backgroundColor).toBeUndefined()
-  expect(block?.props.paddingX).toBeUndefined()
-  const reply = await pane.find({ type: 'Box', key: 'item-inline:open:reply' })
-  expect(reply?.props.backgroundColor).toBe('#1d3d47')
-  expect(reply?.props.paddingX).toBe(1)
+  const tree = await serializedTree(pane)
+  const block = visitTree(tree).find(node => node.props?.key === 'item-inline:open')
+  expect(block?.props?.backgroundColor).toBeUndefined()
+  expect(block?.hover).toEqual({ backgroundColor: '#262626' })
+  const reply = visitTree(tree).find(node => node.type === 'Box' && node.props?.borderColor === '#67e8f9')
+  expect(reply?.props?.backgroundColor).toBeUndefined()
+  expect(reply?.props?.borderStyle).toBe('round')
+  expect(reply?.props?.borderColor).toBe('#67e8f9')
   const events = (await pane.findAll({ type: 'Button' })).filter(button => button.key?.startsWith('item-event:open:'))
   expect(events.map(button => button.props.label)).toEqual([
     '#1 ○ raised [agent] Original task', '#2 → user, ✎ Handed off', '#6 ✎ Edited task', '#7 → agent',
@@ -1036,22 +1159,27 @@ test(`an open item inspects its history and latest exchange without nesting pane
   await pane.unmount()
 })
 
-test(`item exchanges switch text, remember selection, and a denied jump toasts on ${surface}`, async ($, on) => {
+test(`item timeline events preview independently and collapse from the item header on ${surface}`, async ($, on) => {
   const started = await start($, on, {}, { binary: itemBinary })
   const pane = await $.ui.mount({ ...PANE, surface })
   await pane.press({ key: 'ask:open' })
+  expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual(['Exchange 7 context'])
+  await pane.press({ key: 'item-event:open:1' })
   await pane.press({ key: 'item-event:open:6' })
-  expect((await pane.find({ type: 'Markdown' }))?.props.text).toBe('Exchange 6 context')
+  expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual([
+    'Exchange 1 context', 'Exchange 6 context', 'Exchange 7 context',
+  ])
   expect((await pane.find({ type: 'Button', key: 'item-event:open:6' }))?.props.label).toBe('#6 ✎ Edited task')
-  expect(started.processCalls.at(-1)!.argv).toEqual(['agent-ledger', 'exchange', TRANSCRIPT, '6', '--log', FILE, '--turn', '1'])
-  await pane.press({ key: 'item-jump:open' })
-  expect(started.toasts).toEqual(['#6 is no longer in the transcript (before a compaction)'])
-  await pane.press({ key: 'item-close:open' })
+  expect(started.processCalls.filter(call => call.argv[1] === 'exchange').map(call => call.argv[3])).toEqual(['7', '1', '6'])
+  expect(await pane.find({ type: 'Button', key: 'item-close:open' })).toBeUndefined()
+  expect((await pane.find({ type: 'Button', key: 'open-collapse-all' }))?.props.plain).toBe(true)
+  expect(String((await pane.find({ type: 'Button', key: 'open-collapse-all' }))?.props.label)).toContain('collapse all')
+  expect((await pane.find({ type: 'Button', key: 'item-jump:open' }))?.props.plain).not.toBe(true)
+  await pane.press({ key: 'open-collapse-all' })
   expect(await pane.find({ type: 'Box', key: 'item-inline:open' })).toBeUndefined()
-  await pane.press({ key: 'ask:open' })
-  expect((await pane.find({ type: 'Markdown' }))?.props.text).toBe('Exchange 6 context')
-  await pane.press({ key: 'ask:open' })
   expect(await pane.findAll({ type: 'Markdown' })).toHaveLength(0)
+  await pane.press({ key: 'ask:open' })
+  expect((await pane.findAll({ type: 'Markdown' })).some(node => node.props.text === 'Exchange 7 context')).toBe(true)
   await pane.unmount()
 })
 
@@ -1102,18 +1230,19 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await pane.press({ key: 'turn:7:1:prompt' })
     await pane.press({ key: 'ask:noise' })
     const bodies = (await pane.findAll({ type: 'Markdown' })).map(node => String(node.props.text))
-    expect(bodies).toHaveLength(3)
-    for (const body of bodies.slice(0, 2)) {
-      expect(body).toContain('Prompt body')
-      expect(body).toContain(human)
-      expect(body).toContain('More human input')
-      expect(body).not.toContain('notification (mid-turn)')
-      expect(body).not.toContain('<task-notification>')
-      expect(body).not.toContain('Private notification noise')
-      expect(body).not.toContain('Internal heading')
-      expect(body).not.toContain('#123 Overview')
-    }
-    expect(bodies[2]).toBe(reply)
+    expect(bodies).toEqual([reply])
+    const prompts = (await pane.findAll({ type: 'Text' })).filter(node => node.text?.includes('Prompt body') || node.text?.includes('Human followup'))
+    expect(prompts.length).toBeGreaterThanOrEqual(2)
+    expect(prompts.every(node => node.props.color === '#d8b4fe')).toBe(true)
+    const promptText = prompts.map(node => node.text).join('\n')
+    expect(promptText).toContain('Prompt body')
+    expect(promptText).toContain(human)
+    expect(promptText).toContain('More human input')
+    expect(promptText).not.toContain('notification (mid-turn)')
+    expect(promptText).not.toContain('<task-notification>')
+    expect(promptText).not.toContain('Private notification noise')
+    expect(promptText).not.toContain('Internal heading')
+    expect(promptText).not.toContain('#123 Overview')
     await pane.unmount()
   })
 
@@ -1130,10 +1259,10 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const started = await start($, on, {}, { binary: (command, argv) => {
       if (command === 'show') return { stdout: JSON.stringify(snapshot) }
       const k = argv[argv.indexOf('--turn') + 1]
-      return { stdout: `## #${argv[3]} prompt\nQuestion ${k}\n\n## reply\nReply ${k}` }
+      return { stdout: `## #${argv[3]} prompt\nQuestion ${argv[3]}-${k}\n\n## reply\nReply ${argv[3]}-${k}` }
     } })
     const pane = await $.ui.mount({ ...PANE, surface })
-    await pane.press({ key: 'closed-section-toggle' })
+    await pane.press({ key: 'archived-section-toggle' })
     await pane.press({ key: 'closed:multi:text' })
     const events = (await pane.findAll({ type: 'Button' })).filter(button => button.key?.startsWith('item-event:multi:'))
     expect(events.map(button => button.key)).toEqual([
@@ -1142,18 +1271,21 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(events.map(button => button.props.label)).toEqual([
       '#1 ○ raised [agent] Raised', '#1·2 → user, ✎ Asked again, ✎ Edited in same turn', '#7·2 ✓ done',
     ])
-    expect((await pane.find({ type: 'Box', key: 'item-inline:multi:reply' }))?.props.backgroundColor).toBe('#1a3038')
-    expect(await pane.find({ type: 'Box', key: 'item-inline:multi:prompt' })).toBeUndefined()
+    expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual(['Reply 7-2'])
+    const latestReply = visitTree(await serializedTree(pane)).find(node => node.type === 'Box' && node.props?.borderColor === '#67e8f9')
+    expect(latestReply?.props?.backgroundColor).toBeUndefined()
+    expect(latestReply?.props?.dimBorderColor).toBe(true)
     expect(started.processCalls.at(-1)!.argv).toEqual([
       'agent-ledger', 'exchange', TRANSCRIPT, '7', '--log', FILE, '--turn', '2',
     ])
     await pane.press({ key: 'item-event:multi:1' })
-    expect((await pane.find({ type: 'Box', key: 'item-inline:multi:prompt' }))?.props.backgroundColor).toBe('#3a2a52')
+    expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual(['Reply 1-1', 'Reply 7-2'])
+    expect((await pane.findAll({ type: 'Text' })).some(node => node.text === 'Question 1-1' && node.props.color === '#d8b4fe')).toBe(true)
     expect(started.processCalls.at(-1)!.argv).toEqual([
       'agent-ledger', 'exchange', TRANSCRIPT, '1', '--log', FILE, '--turn', '1',
     ])
     await pane.press({ key: 'item-event:multi:1:2' })
-    expect(await pane.find({ type: 'Box', key: 'item-inline:multi:prompt' })).toBeUndefined()
+    expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual(['Reply 1-1', 'Reply 1-2', 'Reply 7-2'])
     expect(started.processCalls.at(-1)!.argv).toEqual([
       'agent-ledger', 'exchange', TRANSCRIPT, '1', '--log', FILE, '--turn', '2',
     ])
@@ -1172,7 +1304,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const started = await start($, on, {}, { binary: (command, argv) => ({ stdout: command === 'show'
       ? JSON.stringify(snapshot) : `## #${argv[3]} prompt\nQuestion\n\n## reply\nExchange ${argv[3]} answer` }) })
     const pane = await $.ui.mount({ ...PANE, surface })
-    await pane.press({ key: 'closed-section-toggle' })
+    await pane.press({ key: 'archived-section-toggle' })
     await pane.press({ key: 'closed:timeline:text' })
     const lines = (await pane.findAll({ type: 'Button' })).filter(button => button.key?.startsWith('item-event:timeline:'))
     expect(lines.map(button => button.key)).toEqual(['item-event:timeline:1', 'item-event:timeline:6', 'item-event:timeline:7'])
@@ -1180,29 +1312,31 @@ for (const surface of ['terminal', 'desktop'] as const) {
       '#1 ○ raised [agent] Original, ✎ First edit', '#6 → user, ✎ Edited, ✗ dropped', '#7 → agent, ✓ done',
     ])
     expect((await pane.findAll({ type: 'Text' })).find(text => text.text === '#7 → agent, ✓ done')?.props.weight).toBe('bold')
+    expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual(['Exchange 7 answer'])
     const callsBefore = started.processCalls.length
     const writesBefore = stateWrites
     await pane.press({ key: 'item-event:timeline:7' })
     expect(started.processCalls.length).toBe(callsBefore)
     expect(stateWrites).toBe(writesBefore)
+    expect(await pane.findAll({ type: 'Markdown' })).toHaveLength(0)
     await pane.press({ key: 'item-event:timeline:6' })
-    expect((await pane.findAll({ type: 'Markdown' })).some(node => String(node.props.text).includes('Exchange 6 answer'))).toBe(true)
+    expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual(['Exchange 6 answer'])
     expect((await pane.findAll({ type: 'Text' })).find(text => text.text === '#6 → user, ✎ Edited, ✗ dropped')?.props.weight).toBe('bold')
     const selectedCalls = started.processCalls.length
     const selectedWrites = stateWrites
     await pane.press({ key: 'item-event:timeline:6' })
     expect(started.processCalls.length).toBe(selectedCalls)
     expect(stateWrites).toBe(selectedWrites)
-    const outer = await pane.find({ type: 'Box', key: 'item-inline:timeline' })
-    expect(outer?.props.backgroundColor).toBeUndefined()
-    expect(outer?.props.paddingX).toBeUndefined()
-    expect((await pane.find({ type: 'Box', key: 'item-inline:timeline:prompt' }))?.props.backgroundColor).toBe('#3a2a52')
-    expect((await pane.find({ type: 'Box', key: 'item-inline:timeline:reply' }))?.props.backgroundColor).toBe('#1d3d47')
+    expect(await pane.findAll({ type: 'Markdown' })).toHaveLength(0)
+    const outer = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'item-inline:timeline')
+    expect(outer?.props?.backgroundColor).toBeUndefined()
+    expect(outer?.hover).toEqual({ backgroundColor: '#262626' })
+    expect(visitTree(await serializedTree(pane)).some(node => node.hover?.scope === 'item:timeline')).toBe(false)
     await pane.unmount()
   })
 
   for (const multiple of [false, true]) {
-    test(`single-exchange item history (${multiple ? 'many events' : 'one event'}) has no timeline on ${surface}`, async ($, on) => {
+    test(`single-exchange item history (${multiple ? 'many events' : 'one event'}) keeps its event timeline on ${surface}`, async ($, on) => {
       const snapshot = binarySnapshot()
       snapshot.items = [{ id: 'single', n: 7, changedN: 7, on: 'agent', text: 'Only exchange', history: [
         { n: 7, on: 'agent', text: 'Only exchange' }, ...(multiple ? [{ n: 7, text: 'Edited here' }, { n: 7, on: 'agent' as const }] : []),
@@ -1212,12 +1346,15 @@ for (const surface of ['terminal', 'desktop'] as const) {
       const pane = await $.ui.mount({ ...PANE, surface })
       await pane.press({ key: 'ask:single' })
       const buttons = await pane.findAll({ type: 'Button' })
-      expect(buttons.filter(button => button.key?.startsWith('item-event:single:'))).toHaveLength(0)
-      expect(await pane.find({ type: 'Button', key: 'item-close:single' })).not.toBeUndefined()
+      expect(buttons.filter(button => button.key?.startsWith('item-event:single:')).map(button => button.key)).toEqual(['item-event:single:7'])
+      expect(await pane.find({ type: 'Button', key: 'item-close:single' })).toBeUndefined()
       expect(await pane.find({ type: 'Button', key: 'item-jump:single' })).not.toBeUndefined()
-      expect(await pane.findAll({ type: 'Markdown' })).toHaveLength(2)
-      expect((await pane.find({ type: 'Box', key: 'item-inline:single' }))?.props.backgroundColor).toBeUndefined()
-      await pane.press({ key: 'item-close:single' })
+      expect(await pane.findAll({ type: 'Markdown' })).toHaveLength(1)
+      expect(visitTree(await serializedTree(pane)).find(node => node.props?.key === 'item-inline:single')?.hover)
+        .toEqual({ backgroundColor: '#262626' })
+      await pane.press({ key: 'item-event:single:7' })
+      expect(await pane.findAll({ type: 'Markdown' })).toHaveLength(0)
+      await pane.press({ key: 'item-event:single:7' })
       await pane.unmount()
     })
   }
@@ -1228,7 +1365,7 @@ for (const zone of ['raised', 'closed', 'text']) {
     const scrolls = itemScrollSpy(on)
     await start($, on, {}, { binary: itemBinary })
     const pane = await $.ui.mount(PANE)
-    await pane.press({ key: 'closed-section-toggle' })
+    await pane.press({ key: 'archived-section-toggle' })
     await pane.press({ key: `closed:closed:${zone}` })
     expect((await pane.find({ type: 'Markdown' }))?.props.text).toBe('Exchange 6 context')
     expect((await pane.find({ type: 'Button', key: 'item-event:closed:1' }))?.props.label).toBe('#1 ○ raised [user] Closed task')
@@ -1249,16 +1386,16 @@ test('several items are inspected independently of turn panels', async ($, on) =
   await pane.press({ key: 'turn:7:1:reply' })
   await pane.press({ key: 'ask:open' })
   expect(await pane.findAll({ type: 'Markdown' })).toHaveLength(2)
-  await pane.press({ key: 'closed-section-toggle' })
+  await pane.press({ key: 'archived-section-toggle' })
   await pane.press({ key: 'closed:closed:text' })
   expect(await pane.find({ type: 'Box', key: 'item-inline:open' })).not.toBeUndefined()
   expect(await pane.find({ type: 'Box', key: 'item-inline:closed' })).not.toBeUndefined()
   expect(await pane.find({ type: 'Box', key: 'turn-panel:7:1:reply' })).not.toBeUndefined()
   await pane.press({ key: 'turn:7:1:reply' })
   expect((await pane.find({ type: 'Markdown' }))?.props.text).toBe('Exchange 6 context')
-  await pane.press({ key: 'item-close:closed' })
-  expect((await pane.find({ type: 'Markdown' }))?.props.text).toBe('Exchange 7 context')
-  await pane.press({ key: 'item-close:open' })
+  await pane.press({ key: 'closed:closed:text' })
+  expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual(['Exchange 7 context'])
+  await pane.press({ key: 'ask:open' })
   expect(await pane.findAll({ type: 'Markdown' })).toHaveLength(0)
   await pane.unmount()
 })
@@ -1288,11 +1425,14 @@ test('item event fetches arriving after another selection or close are ignored',
   await pane.press({ key: 'item-event:open:6' })
   finish()
   await pressing
-  expect((await pane.find({ type: 'Markdown' }))?.props.text).toBe('Exchange 6 context')
+  expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual([
+    'Exchange 1 context', 'Exchange 6 context', 'Exchange 7 context',
+  ])
+  await pane.press({ key: 'item-event:open:1' })
   waitForFetch()
   pressing = pane.press({ key: 'item-event:open:1' })
   await fetchStarted!
-  await pane.press({ key: 'item-close:open' })
+  await pane.press({ key: 'open-collapse-all' })
   finish()
   await pressing
   expect(await pane.find({ type: 'Box', key: 'item-inline:open' })).toBeUndefined()
@@ -1384,7 +1524,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await start($, on, {}, { binary: itemBinary })
     const pane = await $.ui.mount({ ...PANE, surface })
     await pane.press({ key: 'ask:open' })
-    await pane.press({ key: 'closed-section-toggle' })
+    await pane.press({ key: 'archived-section-toggle' })
     await pane.press({ key: 'closed:closed:text' })
     hold = true
     const older = $.ui.input({ plugin: 'ledger', key: 'search', text: 'no matching rows' })
@@ -1808,11 +1948,11 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const pane = await $.ui.mount({ ...PANE, surface })
     await pane.press({ key: 'expand-all' })
     await pane.press({ key: 'x:7' })
-    await pane.press({ key: 'closed-section-toggle' })
+    await pane.press({ key: 'archived-section-toggle' })
     await pane.press({ key: 'ask:open' })
     const colors: Record<string, string> = {
       'thread:1': '#c0c6dc', 'x:3': '#c0c6dc', 'x:7': '#c0c6dc',
-      'closed-section-toggle': '#c0c6dc', 'closed-section-collapse': '#c0c6dc',
+      'archived-section-toggle': '#c0c6dc',
       'turn:7:1:prompt': '#d8b4fe', 'turn:7:1:reply': '#67e8f9', 'turn:7:2:reply': '#99c9d4',
       'ask:open': '#c4b5fd', 'closed:closed:raised': '#c4b5fd',
       'closed:closed:closed': '#c4b5fd', 'closed:closed:text': '#c4b5fd',
@@ -1832,7 +1972,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
       }
     }
     // Native/control buttons must not acquire row tinting.
-    for (const key of ['expand-all', 'collapse-all', 'tag-auto', 'item-close:open', 'item-jump:open']) {
+    for (const key of ['expand-all', 'collapse-all', 'tag-auto', 'open-collapse-all', 'item-jump:open']) {
       expect(buttons.find(button => button.key === key)?.hover).toBeUndefined()
     }
     await pane.unmount()
@@ -1842,26 +1982,26 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const tags = [0, 1, 2].map(color => ({ name: `Tag${color}`, axis: `axis${color}`, exchanges: [6, 7], asks: [], color }))
     await start($, on, { [TAG_FILE]: JSON.stringify({ tags }) }, { binary: () => ({ stdout: JSON.stringify(binarySnapshot(ITEM_LEDGER)) }) })
     const pane = await $.ui.mount({ ...PANE, surface, props: { ...PANE.props, bodyColumns: 61 } })
-    await pane.press({ key: 'closed-section-toggle' })
+    await pane.press({ key: 'archived-section-toggle' })
     type Node = { type: string; props?: { key?: string; color?: string }; hover?: TextHoverProps; children?: Node[] }
     const visit = (node: Node): Node[] => [node, ...(node.children ?? []).flatMap(visit)]
     const tree = (await pane.findAll({ type: 'Box' }))[0] as Node
     const groups = visit(tree).filter(node => /^(tag|item):/.test(node.hover?.scope ?? ''))
-    expect(groups.length).toBeGreaterThan(10)
+    expect(groups.length).toBeGreaterThan(0)
     for (const node of groups) {
       expect(node.hover?.color).toBeUndefined()
       expect(node.props?.color).toBeUndefined()
       if (node.hover?.scope?.startsWith('item:')) {
-        // Boxes can heat a group but cannot style text; their Text followers invert.
-        expect(node.hover).toEqual(node.type === 'Box' ? { scope: node.hover.scope } : { scope: node.hover.scope, inverse: true })
+        // The header heats the item scope; the engine supplies inversion to followers.
+        expect(node.hover).toEqual(node.type === 'Text' ? { scope: node.hover.scope, inverse: true } : { scope: node.hover.scope })
         expect(node.hover.backgroundColor).toBeUndefined()
       } else expect(Object.keys(node.hover ?? {}).every(key => key === 'scope' || key === 'backgroundColor')).toBe(true)
     }
     for (const n of [6, 7]) {
-      const segments = visit(tree).filter(node => node.props?.key?.startsWith('tag-member:') && node.props.key.endsWith(`:exchange:${n}`))
+      const segments = visit(tree).filter(node => String(node.props?.key ?? '').startsWith('tag-member:') && String(node.props?.key ?? '').endsWith(`:exchange:${n}`))
       expect(segments).toHaveLength(3)
       for (const [index, segment] of segments.entries()) expect(segment.hover?.backgroundColor).toBe(tagColor(index).bg)
-      const buttons = (await hoverButtons(pane)).filter(button => button.key === `x:${n}` || button.key?.startsWith(`x:${n}:segment:`))
+      const buttons = (await hoverButtons(pane)).filter(button => button.key === `x:${n}` || (typeof button.key === 'string' && button.key.startsWith(`x:${n}:segment:`)))
       expect(buttons).toHaveLength(surface === 'terminal' ? 3 : 1)
       for (const [index, button] of buttons.entries()) {
         const tagIndex = surface === 'terminal' ? index : 2
@@ -1876,7 +2016,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     }
     for (const key of ['ask:open', 'closed:closed:raised', 'closed:closed:closed', 'closed:closed:text']) {
       const button = (await hoverButtons(pane)).find(node => node.key === key)!
-      expect(button.hover).toEqual({ scope: key === 'ask:open' ? 'item:open' : 'item:closed', inverse: true })
+      expect(button.hover).toEqual({ scope: key === 'ask:open' ? 'item:open' : 'item:closed' })
       expect(button.children?.[0]?.type).toBe('Text')
       expect(button.children?.[0]?.hover).toEqual({ scope: `row:${key}`, color: hoverTint('#c4b5fd') })
     }
@@ -1893,7 +2033,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const pane = await $.ui.mount({ ...PANE, surface })
     for (const suffix of ['one', 'two']) await pane.press({ key: `ask:${prefix}${suffix}` })
     const buttons = await hoverButtons(pane)
-    const rows = buttons.filter(button => button.key?.startsWith('item-event:') || button.key?.startsWith('thread:'))
+    const rows = buttons.filter(button => typeof button.key === 'string' && (button.key.startsWith('item-event:') || button.key.startsWith('thread:')))
     expect(rows.length).toBeGreaterThan(2)
     const scopes = rows.map(button => button.hover?.scope)
     expect(scopes.every(scope => typeof scope === 'string' && scope.startsWith('row:') && scope.length <= 64)).toBe(true)
@@ -1906,88 +2046,35 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await pane.unmount()
   })
 
-  test(`item hover scopes highlight only history exchanges without replacing exchange tag scopes on ${surface}`, async ($, on) => {
+  test(`item header scopes link exchanges without coloring previews on ${surface}`, async ($, on) => {
     const snapshot = binarySnapshot(ITEM_LEDGER)
-    snapshot.items.find(item => item.id === 'open')!.history.push({ n: 7, text: 'Another edit here' })
     await start($, on, { [TAG_FILE]: JSON.stringify({ tags: [
-      { name: 'Build', axis: 'work', exchanges: [1, 7], asks: ['open', 'closed', 'dropped'], color: 0 },
+      { name: 'Build', axis: 'work', exchanges: [1, 7], asks: ['open', 'closed'], color: 0 },
       { name: 'Urgent', axis: 'priority', exchanges: [7], asks: [], color: 1 },
     ] }) }, { binary: () => ({ stdout: JSON.stringify(snapshot) }) })
     const pane = await $.ui.mount({ ...PANE, surface })
     await pane.press({ key: 'expand-all' })
-    await pane.press({ key: 'closed-section-toggle' })
-    type Rendered = { type: string; props?: Record<string, unknown>; hover?: TextHoverProps; children?: Rendered[] }
-    const tree = (await pane.findAll({ type: 'Box' }))[0] as Rendered
-    const paths: Rendered[][] = []
-    const visit = (node: Rendered, ancestors: Rendered[] = []) => {
-      const path = [...ancestors, node]
-      if (node.type === 'Button') paths.push(path)
-      for (const child of node.children ?? []) visit(child, path)
+    await pane.press({ key: 'archived-section-toggle' })
+    await pane.press({ key: 'ask:open' })
+    const tree = await serializedTree(pane)
+    const nodes = visitTree(tree)
+    const outer = nodes.find(node => node.props?.key === 'item-inline:open')
+    expect(outer?.hover).toEqual({ backgroundColor: '#262626' })
+    const header = nodes.find(node => node.type === 'Button' && node.props?.key === 'ask:open')
+    expect(header?.hover).toEqual({ scope: 'item:open' })
+    expect(nodes.filter(node => node.type === 'Box' && node.hover?.scope?.startsWith('item:'))).toHaveLength(0)
+    const previews = nodes.filter(node => node.type === 'Box' && node.props?.borderStyle === 'round')
+    expect(previews.length).toBeGreaterThan(0)
+    for (const preview of previews) expect(visitTree(preview).some(node => node.hover?.scope === 'item:open')).toBe(false)
+    for (const n of [1, 2, 6, 7]) {
+      const exchange = nodes.find(node => node.type === 'Button' && node.props?.key === `x:${n}`)
+      expect(exchange).not.toBeUndefined()
+      expect(visitTree(exchange!).some(node => node.type === 'Text' && node.hover?.scope === 'item:open' && node.hover.inverse === true)).toBe(true)
     }
-    visit(tree)
-    const scopesFor = (key: string) => {
-      const path = paths.find(path => path.at(-1)?.props?.key === key)!
-      expect(path).not.toBeUndefined()
-      return path.filter(node => node.type === 'Box' && node.hover?.scope)
-    }
-    for (const [id, keys] of [
-      ['open', ['ask:open']],
-      ['closed', ['closed:closed:raised', 'closed:closed:closed', 'closed:closed:text']],
-      ['dropped', ['closed:dropped:raised', 'closed:dropped:closed', 'closed:dropped:text']],
-    ] as const) {
-      for (const key of keys) {
-        const scopes = scopesFor(key)
-        expect(scopes.map(node => node.hover!.scope)).toEqual([`item:${id}`])
-        expect(scopes[0]!.props?.key).not.toBeUndefined()
-        expect(scopes[0]!.hover).toEqual({ scope: `item:${id}` })
-        expect(paths.find(path => path.at(-1)?.props?.key === key)!.at(-1)!.hover)
-          .toEqual({ scope: `item:${id}`, inverse: true })
-      }
-    }
-    for (const [n, ids] of [
-      [1, ['open', 'closed', 'dropped']], [2, ['open']], [3, []],
-      [6, ['open', 'closed']], [7, ['open', 'dropped']],
-    ] as const) {
-      const scopes = scopesFor(`x:${n}`)
-      const items = scopes.filter(node => node.hover!.scope!.startsWith('item:'))
-      expect(items.map(node => node.hover!.scope).sort()).toEqual(ids.map(id => `item:${id}`).sort())
-      for (const node of items) {
-        expect(typeof node.props?.key).toBe('string')
-        expect(node.hover).toEqual({ scope: node.hover!.scope })
-      }
-      const descendants = (node: Rendered): Rendered[] => [node, ...(node.children ?? []).flatMap(descendants)]
-      const button = paths.find(path => path.at(-1)?.props?.key === `x:${n}`)!.at(-1)!
-      const followers = descendants(button).filter(node => node.type === 'Text' && node.hover?.scope?.startsWith('item:'))
-      expect(followers.map(node => node.hover!.scope).sort()).toEqual(ids.map(id => `item:${id}`).sort())
-      for (const follower of followers) expect(follower.hover).toEqual({ scope: follower.hover!.scope, inverse: true })
-      const tags = scopes.filter(node => node.hover!.scope!.startsWith('tag:'))
-      expect(tags.length).toBe(n === 1 ? 1 : n === 7 ? surface === 'terminal' ? 1 : 2 : 0)
-      // Item scopes stay outside the keyed tag scopes: the innermost scope still heats the tag.
-      if (tags.length > 0) expect(scopes.at(-1)!.hover!.scope!.startsWith('tag:')).toBe(true)
-      for (const tag of tags) {
-        expect(tag.hover!.backgroundColor).toBe(tag.hover!.scope === 'tag:Build' ? tagColor(0).bg : tagColor(1).bg)
-      }
-    }
-    // Each terminal stripe joins its own tag; desktop keeps a single native row
-    // in the innermost (last) tag. Neither may replace group hover with row hover.
-    for (const [n, ids] of [[1, ['open', 'closed', 'dropped']], [2, ['open']], [3, []], [6, ['open', 'closed']], [7, ['open', 'dropped']]] as const) {
-      const buttons = (await hoverButtons(pane)).filter(button => button.key === `x:${n}` || button.key?.startsWith(`x:${n}:segment:`))
-      for (const [index, button] of buttons.entries()) {
-        const tagged = n === 1 || n === 7
-        const tagIndex = surface === 'desktop' && n === 7 ? 1 : index
-        const color = hoverTint(tagged ? tagColor(tagIndex).fg : '#c0c6dc')
-        if (tagged || ids.length) {
-          expect(button.hover?.color).toBeUndefined()
-          expect(button.children?.[0]?.type).toBe('Text')
-          expect(button.children?.[0]?.hover).toEqual({ scope: `row:${button.key}`, color })
-        } else expect(button.hover?.color).toBe(color)
-        if (tagged) expect(button.hover).toEqual({ scope: tagIndex === 0 ? 'tag:Build' : 'tag:Urgent', backgroundColor: tagColor(tagIndex).bg })
-        else if (ids.length) expect(button.hover).toEqual({ scope: `item:${ids.at(-1)}`, inverse: true })
-        else expect(button.hover?.scope?.startsWith('row:')).toBe(true)
-      }
-    }
-    expect(await pane.find({ type: 'Box', key: 'tag-member:Build:exchange:7' })).not.toBeUndefined()
-    expect(await pane.find({ type: 'Box', key: 'tag-member:Urgent:exchange:7' })).not.toBeUndefined()
+    const unrelated = nodes.find(node => node.type === 'Button' && node.props?.key === 'x:3')
+    expect(visitTree(unrelated!).some(node => node.hover?.scope === 'item:open')).toBe(false)
+    expect(nodes.find(node => node.props?.key === 'tag-member:Build:exchange:7')?.hover?.backgroundColor).toBe(tagColor(0).bg)
+    expect(nodes.find(node => node.props?.key === 'tag-member:Urgent:exchange:7')?.hover?.backgroundColor).toBe(tagColor(1).bg)
     await pane.unmount()
   })
 }
@@ -2006,7 +2093,7 @@ test('exchange rows retain striped tag scopes while item rows do not carry tags'
   await start($, on, files)
   const pane = await $.ui.mount(PANE)
   await pane.press({ key: 'thread:1' })
-  await pane.press({ key: 'closed-section-toggle' })
+  await pane.press({ key: 'archived-section-toggle' })
   type Rendered = { type: string; props?: Record<string, unknown>; hover?: { scope?: string; backgroundColor?: string }; children?: Rendered[] }
   const tree = (await pane.findAll({ type: 'Box' }))[0] as Rendered
   const visit = (node: Rendered): Rendered[] => [node, ...(node.children ?? []).flatMap(visit)]
@@ -2072,13 +2159,13 @@ test(`the ${surface} pane lists open asks, collapses older threads and expands t
   expect(buttons.some(t => t.includes('▼') && t.includes('Now'))).toBe(true)
   expect(buttons.some(t => t.includes('Build the mod'))).toBe(true)
   expect(buttons.some(t => t.includes('More old'))).toBe(false)
-  expect((await ui.find({ type: 'Text', text: 'Closed' }))).toBeUndefined()
+  expect((await ui.find({ type: 'Text', text: 'Archived' }))).toBeUndefined()
   await ui.unmount()
 })
 
 }
 
-test('expand-all and collapse-all control every thread without changing Closed', async ($, on) => {
+test('expand-all and collapse-all control every thread without changing Archived', async ($, on) => {
   const files = { [FILE]: [
     line({ n: 1, prompt_id: 'p1', gist: 'Kickoff', thread: 'Old', asks: [{ id: 'done', text: 'Closed ask' }] }),
     line({ n: 2, prompt_id: 'p2', gist: 'More old', thread: 'Old', updates: [{ id: 'done', status: 'done' }] }),
@@ -2090,19 +2177,19 @@ test('expand-all and collapse-all control every thread without changing Closed',
 
   expect((await ui.find({ type: 'Button', key: 'expand-all' }))?.props.hotkey).toBe('e')
   expect((await ui.find({ type: 'Button', key: 'collapse-all' }))?.props.hotkey).toBe('c')
-  await ui.press({ key: 'closed-section-toggle' })
+  await ui.press({ key: 'archived-section-toggle' })
   await ui.press({ key: 'expand-all' })
   let labels = await texts(ui)
   expect(labels.some(label => label.startsWith('▼ Old'))).toBe(true)
   expect(labels.some(label => label.startsWith('▼ Now'))).toBe(true)
-  expect(labels.some(label => label.startsWith('▼ Closed'))).toBe(true)
+  expect(labels.some(label => label.startsWith('▼ Archived'))).toBe(true)
   expect(labels.some(label => label.includes('More old'))).toBe(true)
 
   await ui.press({ key: 'collapse-all' })
   labels = await texts(ui)
   expect(labels.some(label => label.startsWith('▶ Old'))).toBe(true)
   expect(labels.some(label => label.startsWith('▶ Now'))).toBe(true)
-  expect(labels.some(label => label.startsWith('▼ Closed'))).toBe(true)
+  expect(labels.some(label => label.startsWith('▼ Archived'))).toBe(true)
   expect(labels.some(label => label.includes('More old'))).toBe(false)
   await ui.unmount()
 })
@@ -2128,13 +2215,13 @@ test('the pane lists closed asks dimmed oldest first under a collapsed header', 
   await start($, on, files)
   const ui = await $.ui.mount(PANE)
 
-  const header = await ui.find({ type: 'Button', key: 'closed-section-toggle' })
-  expect(header?.text).toBe('▶ Closed (2)')
+  const header = await ui.find({ type: 'Button', key: 'archived-section-toggle' })
+  expect(header?.text).toBe('▶ Archived (2)')
   expect((await ui.findAll({ type: 'Text' })).map(text => text.text)).toContain(' · ✓ done')
   expect(await ui.find({ type: 'Button', key: 'closed:older:raised' })).toBeUndefined()
-  await ui.press({ key: 'closed-section-toggle' })
-  const expandedHeader = await ui.find({ type: 'Button', key: 'closed-section-toggle' })
-  expect(expandedHeader?.text).toBe('▼ Closed (2)')
+  await ui.press({ key: 'archived-section-toggle' })
+  const expandedHeader = await ui.find({ type: 'Button', key: 'archived-section-toggle' })
+  expect(expandedHeader?.text).toBe('▼ Archived (2)')
   const closedButtons = (await ui.findAll({ type: 'Button' })).filter(button =>
     typeof button.props.key === 'string' && (button.props.key.startsWith('closed:newer:') || button.props.key.startsWith('closed:older:')),
   )
@@ -2163,30 +2250,45 @@ test('the pane lists closed asks dimmed oldest first under a collapsed header', 
     raised: { n: 2, promptId: 'p2' },
     closed: { n: 3, promptId: 'p3' },
   })
-  await ui.press({ key: 'closed-section-toggle' })
+  await ui.press({ key: 'archived-section-toggle' })
   expect(await ui.find({ type: 'Button', key: 'closed:newer:raised' })).toBeUndefined()
   await ui.unmount()
 })
 
 for (const surface of ['terminal', 'desktop'] as const) {
-  test(`${surface} the bottom Closed button appears last and collapses the list`, async ($, on) => {
-    await start($, on, {}, { binary: itemBinary })
+  test(`${surface} Archived pages newest items oldest-first, adds older pages, and resets on collapse`, async ($, on) => {
+    const snapshot = binarySnapshot()
+    snapshot.items = Array.from({ length: 34 }, (_, index) => {
+      const n = index + 1
+      const id = `archived-${n}`
+      const text = n === 2 ? 'unique old archive entry' : `Archive entry ${n}`
+      return { id, n, changedN: n + 1, on: 'done', text,
+        history: [{ n, k: 1, on: 'agent', text }, { n: n + 1, k: 1, on: 'done' }] } as SnapshotItem
+    })
+    await start($, on, {}, { binary: () => ({ stdout: JSON.stringify(snapshot) }) })
     const pane = await $.ui.mount({ ...PANE, surface })
-    expect(await pane.find({ key: 'closed-section-collapse' })).toBeUndefined()
-    await pane.press({ key: 'closed-section-toggle' })
-    const collapse = await pane.find({ type: 'Button', key: 'closed-section-collapse' })
-    expect(collapse?.props.label).toBe('▲ collapse Closed (2)')
-    expect(collapse?.props.plain).toBe(true)
-    const keys = (await pane.findAll({ type: 'Button' })).map(button => button.key)
-    const bottom = keys.indexOf('closed-section-collapse')
-    expect(bottom).toBeGreaterThan(keys.indexOf('closed:dropped:text'))
-    expect(bottom).toBeLessThan(keys.indexOf('ask:open'))
-    await pane.press({ key: 'closed-section-collapse' })
-    expect(await pane.find({ key: 'closed-section-collapse' })).toBeUndefined()
-    expect(await pane.find({ key: 'closed:dropped:text' })).toBeUndefined()
-    expect((await pane.find({ key: 'closed-section-toggle' }))?.props.label).toBe('▶ Closed (2)')
-    await pane.press({ key: 'closed-section-toggle' })
-    expect(await pane.find({ key: 'closed-section-collapse' })).not.toBeUndefined()
+    await pane.press({ key: 'archived-section-toggle' })
+    const archivedKeys = async () => (await pane.findAll({ type: 'Button' })).map(button => button.key)
+      .filter(key => key?.startsWith('closed:archived-') && key.endsWith(':text'))
+    const first = await archivedKeys()
+    expect(first).toHaveLength(15)
+    expect(first).toEqual(Array.from({ length: 15 }, (_, index) => `closed:archived-${index + 20}:text`))
+    expect((await pane.find({ type: 'Button', key: 'archived-older' }))?.props.label).toBe('▲ 15 older')
+    await pane.press({ key: 'archived-older' })
+    const second = await archivedKeys()
+    expect(second).toHaveLength(30)
+    expect(second[0]).toBe('closed:archived-5:text')
+    expect(second.at(-1)).toBe('closed:archived-34:text')
+    expect((await pane.find({ type: 'Button', key: 'archived-older' }))?.props.label).toBe('▲ 15 older')
+    await pane.press({ key: 'archived-older' })
+    expect(await archivedKeys()).toHaveLength(34)
+    expect(await pane.find({ key: 'archived-older' })).toBeUndefined()
+    await pane.press({ key: 'archived-section-toggle' })
+    await pane.press({ key: 'archived-section-toggle' })
+    expect(await archivedKeys()).toHaveLength(15)
+    await $.ui.input({ plugin: 'ledger', key: 'search', text: 'unique old archive entry' })
+    expect(await pane.find({ key: 'closed:archived-2:text' })).not.toBeUndefined()
+    expect(await pane.find({ key: 'archived-older' })).toBeUndefined()
     await pane.unmount()
   })
 }
@@ -2777,7 +2879,7 @@ test('open user items render last with a return marker and dropped items use the
   expect(labels).toContain('○ #1 Wait for user')
   expect(labels).not.toContain('↩ ○ #1 Wait for user')
   expect(paneText).toContain('Open items (3)')
-  expect(labels).toContain('▶ Closed (1)')
+  expect(labels).toContain('▶ Archived (1)')
   expect(paneText).toContain(' · ✗ dropped')
   await pane.unmount()
 })
