@@ -38,7 +38,7 @@ type Hook = (engine: EngineInterface, event: any, next: (event: any) => Promise<
 type StateKey = 'openExchanges' | 'openTurns' | 'inspected'
 
 // The native test kit's ui.scroll notification cannot observe direct $.ui.scroll calls.
-async function harness(surface: 'terminal' | 'desktop') {
+async function harness(surface: 'terminal' | 'desktop', bodyRows = 30) {
   const hooks = new Map<string, Hook>()
   const values = new Map<string, unknown>()
   const versions = new Map<string, number>()
@@ -46,6 +46,7 @@ async function harness(surface: 'terminal' | 'desktop') {
   const placedAtScroll: boolean[] = []
   const processCalls: string[][] = []
   let currentSnapshot = snapshot()
+  let exchangeText = ''
   let placed = false
   let failScroll = false
   let beforeRead: ((key: string) => Promise<void>) | undefined
@@ -71,7 +72,7 @@ async function harness(surface: 'terminal' | 'desktop') {
     fs: { read: async () => '', exists: async () => true, list: async () => [] },
     process: { run: async (argv: readonly string[]) => {
       processCalls.push([...argv])
-      return { exitCode: 0, stdout: argv[1] === 'show' ? currentSnapshot : '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
+      return { exitCode: 0, stdout: argv[1] === 'show' ? currentSnapshot : exchangeText, stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
     } },
     command: { register: async () => ({ command: 'ledger' }) },
     tool: { register: async () => ({ tool: 'mcp__ledger__ledger' }) },
@@ -93,13 +94,15 @@ async function harness(surface: 'terminal' | 'desktop') {
     return result
   })
   await invoke('session.start', { cwd: '/work/demo', surface, isInteractive: true }, { cwd: '/work/demo' })
+  const render = () => invoke('ui.render', { surface, props: { bodyColumns: 60, scroll: { offset: 0, bodyRows } } })
   return {
+    render,
     scrolls,
     placedAtScroll,
     processCalls,
     invoke,
     press: async (key: string) => {
-      const tree = await invoke('ui.render', { surface, props: { bodyColumns: 60 } })
+      const tree = await render()
       const find = (node: any): any => {
         if (!node || typeof node !== 'object') return undefined
         if ((node.key ?? node.props?.key) === key) return node
@@ -114,6 +117,7 @@ async function harness(surface: 'terminal' | 'desktop') {
       await button.onPress()
     },
     setSnapshot: (value: string) => { currentSnapshot = value },
+    setExchangeText: (value: string) => { exchangeText = value },
     setState: async (key: StateKey, value: readonly (number | string)[]) => { await engine.state.set({ plugin: 'ledger', key }, value as number[] | string[]) },
     state: async (key: StateKey) => (await engine.state.get({ plugin: 'ledger', key })).value,
     failScroll: (value: boolean) => { failScroll = value },
@@ -221,7 +225,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     })
   }
 
-  test(`bottom Closed collapse scrolls its header into view and swallows scroll errors on ${surface}`, async () => {
+  test(`bottom Archived collapse scrolls its header into view and swallows scroll errors on ${surface}`, async () => {
     const h = await harness(surface)
     const value = JSON.parse(snapshot())
     value.items[0].on = 'done'
@@ -232,14 +236,54 @@ for (const surface of ['terminal', 'desktop'] as const) {
     h.scrolls.length = 0
     for (const fail of [false, true]) {
       h.failScroll(fail)
-      await h.press('closed-section-toggle')
-      await h.press('closed-section-collapse')
+      await h.press('archived-section-toggle')
+      await h.press('archived-section-collapse')
     }
     expect(h.scrolls).toEqual([
-      { to: { key: 'closed-section-toggle' }, in: 'ledger', block: 'nearest' },
-      { to: { key: 'closed-section-toggle' }, in: 'ledger', block: 'nearest' },
+      { to: { key: 'archived-section-toggle' }, in: 'ledger', block: 'nearest' },
+      { to: { key: 'archived-section-toggle' }, in: 'ledger', block: 'nearest' },
     ])
   })
+
+  test(`turn item links inspect without toggling and scroll to their own pane on ${surface}`, async () => {
+    const h = await harness(surface, 2)
+    const value = JSON.parse(snapshot())
+    value.items[0].on = 'done'
+    value.items[0].changedN = 2
+    value.items[0].history.push({ n: 2, k: 1, on: 'done' })
+    h.setSnapshot(JSON.stringify(value))
+    await h.invoke('turn.complete', turn('answer'))
+    await h.press('x:2')
+    h.scrolls.length = 0
+    for (let repeat = 0; repeat < 2; repeat++) await h.press('turn-item:2:1:item-1')
+    expect(await h.state('inspected')).toEqual(['item-1'])
+    expect(h.scrolls).toEqual([
+      { to: { key: 'closed:item-1' }, in: 'ledger', block: 'nearest' },
+      { to: { key: 'closed:item-1' }, in: 'ledger', block: 'nearest' },
+    ])
+    await h.press('turn-item:2:1:item-2')
+    expect(await h.state('inspected')).toEqual(['item-1', 'item-2'])
+    expect(h.scrolls.at(-1)).toEqual({ to: { key: 'ask:item-2' }, in: 'ledger', block: 'nearest' })
+  })
+
+  for (const { rows, text, fits } of [
+    { rows: 10, text: '', fits: true },
+    { rows: 9, text: '', fits: false },
+    { rows: 10, text: 'a'.repeat(113), fits: false },
+    { rows: 100, text: '```mermaid\nflowchart LR\nA-->B\n```', fits: false },
+  ]) {
+    test(`focus span uses viewport and wrapped bordered reply rows (${rows}, ${text.length}) on ${surface}`, async () => {
+      const h = await harness(surface, rows)
+      h.setExchangeText(text)
+      await h.press('ask:item-1')
+      h.scrolls.length = 0
+      await h.render()
+      expect(h.scrolls).toEqual(surface === 'terminal' && fits
+        ? [{ to: { key: 'x:1' }, in: 'ledger', block: 'start' }] : [])
+      await h.render()
+      expect(h.scrolls).toHaveLength(surface === 'terminal' && fits ? 1 : 0)
+    })
+  }
 
   test(`input panels alone suppress following, survive reload, clean vanished keys and jump to their UUID on ${surface}`, async () => {
     const h = await harness(surface)
