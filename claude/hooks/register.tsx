@@ -33,6 +33,7 @@ let expandedText: { n: number; text: string } | null = null
 /** aghist's turn colours, dimmed: purple for the user's prompt, cyan for the reply. */
 const PROMPT_BACKGROUND = '#3a2a52'
 const REPLY_BACKGROUND = '#1d3d47'
+const ITEM_BACKGROUND = '#30263f'
 let revealVersion = 0
 let inspectVersion = 0
 let inspectedText: { n: number; text: string | null } | null = null
@@ -1387,10 +1388,19 @@ export const register: Register = on => {
               const rowLabel = `   #${exchange.n} ${label}`
               const onPress = () => expandInline($, exchange.n)
               const item = row(key, rowLabel, onPress, exchange.pending)
+              const taggedRow = tagged(item, 'exchange', `${exchange.n}`, tag => tag.exchanges.includes(exchange.n), rowLabel, exchange.pending === true, [
+                { key, start: 0, end: width, onPress },
+              ])
+              // Keep keyed tag scopes innermost, so exchange hover still heats its tags, not its items.
+              const highlighted = (l.items ?? []).filter(item => item.history.some(event => event.n === exchange.n))
+                .reduceRight((child, item) => (
+                  <Box key={`item-member:${encodeURIComponent(item.id)}:exchange:${exchange.n}`} flexDirection="column"
+                    hover={{ scope: `item:${item.id}`, backgroundColor: ITEM_BACKGROUND }}>
+                    {child}
+                  </Box>
+                ), taggedRow)
               return [
-                tagged(item, 'exchange', `${exchange.n}`, tag => tag.exchanges.includes(exchange.n), rowLabel, exchange.pending === true, [
-                  { key, start: 0, end: width, onPress },
-                ]),
+                highlighted,
                 ...(expandedN === exchange.n && inlineText !== null ? [
                   <Box key={`exchange-inline:${exchange.n}`} flexDirection="column">
                     <Box flexDirection="row" columnGap={1} paddingX={1}>
@@ -1430,9 +1440,9 @@ export const register: Register = on => {
         {closedOpen && [...v.closed].sort((a, b) => a.closedN - b.closedN || a.n - b.n).map(ask => {
           const onPress = () => inspectItem($, ask.id)
           const prefix = closedCols.raised + closedCols.closed + 4
-          const closedLabel = `${ask.n.toString().padStart(closedCols.raised)} ${closedAskStatusGlyph(ask.status)} ${ask.closedN.toString().padStart(closedCols.closed)}${rowLabel(` ${ask.text}`, Math.max(0, width - prefix))}`
           const item = (
-            <Box key={`closed:${ask.id}`} flexDirection="row">
+            <Box key={`closed:${ask.id}`} flexDirection="row"
+              hover={{ scope: `item:${ask.id}`, backgroundColor: ITEM_BACKGROUND }}>
               <Button
                 key={`closed:${ask.id}:raised`}
                 plain
@@ -1458,11 +1468,7 @@ export const register: Register = on => {
             </Box>
           )
           return <Box key={`closed:${ask.id}`} flexDirection="column">
-            {tagged(item, 'ask', ask.id, tag => tag.asks.includes(ask.id), closedLabel, true, [
-              { key: `closed:${ask.id}:raised`, start: 0, end: closedCols.raised, onPress },
-              { key: `closed:${ask.id}:closed`, start: closedCols.raised + 3, end: closedCols.raised + 3 + closedCols.closed, onPress },
-              { key: `closed:${ask.id}:text`, start: prefix, end: width, onPress },
-            ])}
+            {item}
             {itemInspector(ask.id)}
           </Box>
         })}
@@ -1473,10 +1479,9 @@ export const register: Register = on => {
           const label = `${ask.on === 'user' ? '↩ ' : ''}○ #${ask.n} ${ask.text}`
           const onPress = () => inspectItem($, ask.id)
           const item = row(key, label, onPress)
-          return <Box key={key} flexDirection="column">
-            {tagged(item, 'ask', ask.id, tag => tag.asks.includes(ask.id), label, false, [
-              { key, start: 0, end: width, onPress },
-            ])}
+          return <Box key={key} flexDirection="column"
+            hover={{ scope: `item:${ask.id}`, backgroundColor: ITEM_BACKGROUND }}>
+            {item}
             {itemInspector(ask.id)}
           </Box>
         })}
