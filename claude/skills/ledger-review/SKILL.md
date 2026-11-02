@@ -10,6 +10,7 @@ description: Review open items, thread labels, tags, and loose ends when the use
 3. Classify each open item:
    - **done / answered** → `on: "done"` with evidence.
    - **superseded / declined** → `on: "dropped"`; text may point to `→ other-id`.
+   - **in progress now** → `on: "working"` (this turn or a running background job).
    - **needs the user's call** → `on: "user"`.
    - **unchanged** → still open; leave its state alone.
 4. Keep ids stable. Tighten vague text, merge duplicates, and reopen an item with its existing id if later work shows it is unfinished.

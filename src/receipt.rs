@@ -109,6 +109,7 @@ pub fn deliver(
                         let archived_by_you =
                             matches!(now.on.as_str(), "done" | "dropped") && changed_by_you;
                         let mut change = match now.on.as_str() {
+                            "working" => format!("◐ {id}"),
                             "done" => format!("✓ {id}"),
                             "dropped" => format!("✗ {id}"),
                             _ => format!("→ {id} [{}]", now.on),
@@ -156,11 +157,24 @@ pub fn deliver(
                 let open = current
                     .items
                     .values()
-                    .filter(|i| matches!(i.on.as_str(), "agent" | "user"))
+                    .filter(|i| matches!(i.on.as_str(), "agent" | "working" | "user"))
                     .count();
+                let working = current.items.values().filter(|i| i.on == "working").count();
                 let user = current.items.values().filter(|i| i.on == "user").count();
+                let mut parts = vec![];
+                if working > 0 {
+                    parts.push(format!("◐{working}"));
+                }
+                if user > 0 {
+                    parts.push(format!("↩{user}"));
+                }
+                let summary = if parts.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({})", parts.join(" "))
+                };
                 lines.push(format!(
-                    "Open {open} (↩{user}). Drill down: ledger show | brief | exchange <n>"
+                    "Open {open}{summary}. Drill down: ledger show | brief | exchange <n>"
                 ));
             }
         }

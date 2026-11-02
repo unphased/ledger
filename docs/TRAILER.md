@@ -22,6 +22,13 @@ required:
 stateDiagram-v2
   [*] --> agent
   [*] --> user
+  [*] --> working
+  agent --> working
+  working --> agent
+  working --> user
+  user --> working
+  working --> done
+  working --> dropped
   agent --> user
   user --> agent
   agent --> done
@@ -30,11 +37,16 @@ stateDiagram-v2
   user --> dropped
   done --> agent: reopen
   done --> user: reopen
+  done --> working: reopen
   dropped --> agent: reopen
   dropped --> user: reopen
+  dropped --> working: reopen
 ```
 
+Open states can change freely; closed items can reopen, including to `working`.
+
 - **`agent`:** the agent owes the work.
+- **`working`:** in progress now, this turn or in a running background job (open).
 - **`user`:** waiting on the user (a question, an offer, a decision).
 - **`done` / `dropped`:** closed. Only on evidence, or on the user's word.
 - **`id`:** unique kebab-case, stable for the life of the session.

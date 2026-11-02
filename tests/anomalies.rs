@@ -152,6 +152,49 @@ fn closed_unknown_id_distance_threshold_and_first_event_only() {
 }
 
 #[test]
+fn closure_checks_first_event_even_if_it_did_not_materialize_an_item() {
+    for first in [
+        json!({"id":"task","on":"working"}),
+        json!({"id":"task","text":"Legacy edit"}),
+    ] {
+        // Text-only events are normalized only through the legacy updates field.
+        let value = if first.get("on").is_some() {
+            json!({"items":[first, {"id":"task","on":"done","text":"Closed"}]})
+        } else {
+            json!({"updates":[first, {"id":"task","status":"done","text":"Closed"}]})
+        };
+        let s = snapshot(&format!("<!-- ledger {value} -->"), "");
+        assert!(
+            !s["anomalies"].as_array().is_some_and(|anomalies| anomalies
+                .iter()
+                .any(|a| a["kind"] == "closed-unknown-id"))
+        );
+    }
+}
+
+#[test]
+fn closed_unknown_id_uses_closest_existing_id_not_a_future_or_first_candidate() {
+    let s = snapshot(
+        &format!(
+            "<!-- ledger {} -->",
+            json!({"items":[
+                {"id":"test-name","on":"agent","text":"Farther"},
+                {"id":"task-names","on":"user","text":"Nearest"},
+                {"id":"task-name","on":"dropped"},
+                {"id":"task-name","on":"working","text":"Future exact match"}
+            ]})
+        ),
+        "",
+    );
+    let a = s["anomalies"].as_array().unwrap();
+    assert_eq!(a.len(), 1);
+    assert_eq!(
+        a[0]["detail"],
+        "\"task-name\" was closed but never opened. Did you mean task-names?"
+    );
+}
+
+#[test]
 fn existing_id_without_text_is_valid_and_empty_anomalies_omitted() {
     let s = snapshot(
         "<!-- ledger {\"items\":[{\"id\":\"a\",\"on\":\"agent\",\"text\":\"Do it\"},{\"id\":\"a\",\"on\":\"done\"}]} -->",

@@ -1,6 +1,11 @@
 use serde::Serialize;
 use serde_json::{Value, json};
-use std::{collections::HashMap, env, ffi::OsString, path::PathBuf};
+use std::{
+    collections::{HashMap, HashSet},
+    env,
+    ffi::OsString,
+    path::PathBuf,
+};
 
 #[derive(Clone, Debug, Default, Serialize)]
 struct Event {
@@ -178,11 +183,28 @@ fn array<'a>(value: &'a Value, key: &str) -> &'a [Value] {
 }
 
 fn state(text: &str) -> bool {
-    matches!(text, "agent" | "user" | "done" | "dropped")
+    matches!(text, "agent" | "working" | "user" | "done" | "dropped")
 }
 
 fn is_open(on: &str) -> bool {
-    matches!(on, "agent" | "user")
+    matches!(on, "agent" | "working" | "user")
+}
+
+fn edit_distance(a: &str, b: &str) -> usize {
+    let b: Vec<_> = b.chars().collect();
+    let mut row: Vec<_> = (0..=b.len()).collect();
+    for (i, a) in a.chars().enumerate() {
+        let mut diagonal = row[0];
+        row[0] = i + 1;
+        for (j, &b) in b.iter().enumerate() {
+            let above = row[j + 1];
+            row[j + 1] = (above + 1)
+                .min(row[j] + 1)
+                .min(diagonal + usize::from(a != b));
+            diagonal = above;
+        }
+    }
+    row[b.len()]
 }
 
 fn annotation(value: &Value) -> Annotation {
@@ -213,7 +235,7 @@ fn annotation(value: &Value) -> Annotation {
                 kind: "invalid-on".into(),
                 id: id.clone(),
                 detail: format!(
-                    "{label} has invalid on value {value}; expected agent, user, done, or dropped."
+                    "{label} has invalid on value {value}; expected agent, working, user, done, or dropped."
                 ),
             });
         }
@@ -856,8 +878,29 @@ impl Ledger {
             .titles
             .sort_by_key(|v| (v["n"].as_u64().unwrap_or(0), v["k"].as_u64().unwrap_or(0)));
         let mut indices = HashMap::new();
+        let mut seen = HashSet::new();
         for e in &mut result.exchanges {
             for event in &e.annotation.items {
+                let closed_unknown = seen.insert(event.id.clone())
+                    && event.on.as_deref().is_some_and(|on| !is_open(on));
+                if closed_unknown {
+                    let nearest = result
+                        .items
+                        .iter()
+                        .map(|item| (&item.id, edit_distance(&event.id, &item.id)))
+                        .filter(|(_, distance)| *distance <= 3)
+                        .min_by_key(|(_, distance)| *distance);
+                    let mut detail = format!("{:?} was closed but never opened.", event.id);
+                    if let Some((id, _)) = nearest {
+                        detail.push_str(&format!(" Did you mean {id}?"));
+                    }
+                    e.anomalies.push(Anomaly {
+                        n: e.n,
+                        kind: "closed-unknown-id".into(),
+                        id: Some(event.id.clone()),
+                        detail,
+                    });
+                }
                 let index = if let Some(&index) = indices.get(&event.id) {
                     index
                 } else {
@@ -865,6 +908,9 @@ impl Ledger {
                         continue;
                     };
                     let Some(text) = &event.text else {
+                        if closed_unknown {
+                            continue;
+                        }
                         e.anomalies.push(Anomaly {
                             n: e.n,
                             kind: "new-id-without-text".into(),
@@ -981,7 +1027,11 @@ impl Ledger {
             lines.push(format!("Open items (now at #{now}):"));
             for &i in &self.open {
                 let item = &self.items[i];
-                let prefix = if item.on == "user" { "↩ " } else { "" };
+                let prefix = match item.on.as_str() {
+                    "working" => "◐ ",
+                    "user" => "↩ ",
+                    _ => "",
+                };
                 lines.push(format!(
                     "- {prefix}{} (raised #{}, {} exchanges ago): {}",
                     item.id,
@@ -1020,7 +1070,7 @@ impl Ledger {
             lines.push("Open items: none".into());
         } else {
             lines.push("Open items:".into());
-            for on in ["user", "agent"] {
+            for on in ["working", "user", "agent"] {
                 for &i in &self.open {
                     let item = &self.items[i];
                     if item.on == on {

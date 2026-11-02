@@ -602,7 +602,7 @@ function linesFrom(text: string): Map<string, Line> {
 }
 
 const isItemState = (value: unknown): value is ItemState =>
-  value === 'agent' || value === 'user' || value === 'done' || value === 'dropped'
+  value === 'agent' || value === 'working' || value === 'user' || value === 'done' || value === 'dropped'
 
 function annotationOf(value: Record<string, unknown>): Annotation {
   const items: ItemEvent[] = []
@@ -694,7 +694,7 @@ function threadsOf(exchanges: Exchange[]): Thread[] {
   return threads
 }
 
-/** Replays item state events; open items can move between agent and user or reopen. */
+/** Replays item state events; agent, working, and user are open states. */
 function replay(exchanges: Exchange[]): Pick<Ledger, 'open' | 'closed' | 'title'> {
   const open = new Map<string, OpenAsk>()
   const closed = new Map<string, Ledger['closed'][number]>()
@@ -714,7 +714,7 @@ function replay(exchanges: Exchange[]): Pick<Ledger, 'open' | 'closed' | 'title'
         else if (currentClosed) closed.set(item.id, { ...currentClosed, text })
         continue
       }
-      if (item.on === 'agent' || item.on === 'user') {
+      if (item.on === 'agent' || item.on === 'working' || item.on === 'user') {
         closed.delete(item.id)
         open.set(item.id, {
           id: item.id,
@@ -872,7 +872,7 @@ export function fromSnapshot(value: unknown): Ledger {
           (event.on !== undefined && !isItemState(event.on)) || !optionalText(event.text)) {
         throw new Error('Invalid snapshot item history')
       }
-      if (event.on === 'agent' || event.on === 'user') {
+      if (event.on === 'agent' || event.on === 'working' || event.on === 'user') {
         if (closedN !== undefined) raisedN = event.n
         closedN = undefined
       } else if (event.on) closedN = event.n
@@ -880,7 +880,7 @@ export function fromSnapshot(value: unknown): Ledger {
     const raised = byN.get(raisedN)
     if (!raised) throw new Error('Invalid snapshot raising exchange')
     const base = { id: item.id, text: item.text, n: raisedN, promptId: raised.promptId }
-    if (item.on === 'agent' || item.on === 'user') open.push({ ...base, on: item.on })
+    if (item.on === 'agent' || item.on === 'working' || item.on === 'user') open.push({ ...base, on: item.on })
     else {
       const resolving = byN.get(closedN!)
       if (!resolving) throw new Error('Invalid snapshot closing exchange')

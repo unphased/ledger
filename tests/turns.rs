@@ -271,7 +271,13 @@ fn notification_preserves_answer_and_owns_its_gist_and_item_events() {
             {"k":1,"trigger":"you","startId":"p2","finalId":null}
         ])
     );
-    assert!(s.get("anomalies").is_none());
+    assert_eq!(
+        s["anomalies"],
+        json!([{
+            "n":1, "kind":"closed-unknown-id", "id":"job",
+            "detail":"\"job\" was closed but never opened."
+        }])
+    );
 }
 
 #[test]

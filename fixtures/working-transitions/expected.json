@@ -40,10 +40,10 @@
   "items": [
     {
       "id": "task",
-      "on": "user",
+      "on": "working",
       "text": "Do the work",
       "n": 1,
-      "changedN": 2,
+      "changedN": 3,
       "history": [
         {
           "n": 1,
@@ -51,8 +51,54 @@
           "text": "Do the work"
         },
         {
+          "n": 1,
+          "on": "working"
+        },
+        {
           "n": 2,
           "on": "user"
+        },
+        {
+          "n": 3,
+          "on": "working"
+        }
+      ]
+    },
+    {
+      "id": "job",
+      "on": "working",
+      "text": "Background job",
+      "n": 1,
+      "changedN": 3,
+      "history": [
+        {
+          "n": 1,
+          "on": "working",
+          "text": "Background job"
+        },
+        {
+          "n": 2,
+          "on": "agent"
+        },
+        {
+          "n": 2,
+          "on": "working"
+        },
+        {
+          "n": 2,
+          "on": "done"
+        },
+        {
+          "n": 3,
+          "on": "working"
+        },
+        {
+          "n": 3,
+          "on": "dropped"
+        },
+        {
+          "n": 3,
+          "on": "working"
         }
       ]
     }

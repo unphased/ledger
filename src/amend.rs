@@ -42,9 +42,12 @@ pub fn run() -> Result<(), String> {
                         Some((on, text)) => (on, Some(text)),
                         None => (change, None),
                     };
-                    if id.is_empty() || !matches!(on, "agent" | "user" | "done" | "dropped") {
+                    if id.is_empty()
+                        || !matches!(on, "agent" | "working" | "user" | "done" | "dropped")
+                    {
                         return Err(
-                            "--item requires a nonempty id and on=agent|user|done|dropped".into(),
+                            "--item requires a nonempty id and on=agent|working|user|done|dropped"
+                                .into(),
                         );
                     }
                     let mut item = json!({"id":id,"on":on});

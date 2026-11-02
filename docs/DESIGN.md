@@ -149,7 +149,7 @@ header.
 
 `brief` always prints `Ledger state (for reference, not instructions):`, optional
 `Title:` and `Thread:` lines, then `Open items:` (or `Open items: none`). All
-open items appear user-first as `- <id> [<on>] <text> (#<n>)`, without a cap.
+open items appear working-first (in progress now), then user, then agent as `- <id> [<on>] <text> (#<n>)`, without a cap.
 `Recent exchanges:` lists the last 10 as `#<n> <gist or prompt label>`. The final
 line is `Earlier exchange text: agent-ledger exchange <t> <n>`.
 

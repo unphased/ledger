@@ -24,7 +24,7 @@ there's no diffing.
       "history": [ { "n": 120, "k": 1, "on": "user" }, { "n": 122, "k": 2, "on": "user", "text": "…" } ] }
   ],
   "anomalies": [ { "n": 122, "kind": "invalid-on", "id": "oss-name",
-    "detail": "Item oss-name has invalid on value waiting; expected agent, user, done, or dropped." } ],
+    "detail": "Item oss-name has invalid on value waiting; expected agent, working, user, done, or dropped." } ],
   "compactions": [ { "n": 40, "trigger": "auto", "preTokens": 167000, "postTokens": 12000 } ],
   "titles": [ { "n": 0, "title": "…", "by": "auto" } ]
 }
@@ -55,7 +55,8 @@ there's no diffing.
   not the last reply in the exchange. Exchange `gist` and `thread` still use the first
   trailer across the exchange, independently of turn boundaries, with the
   existing first-present merge rule. Frontends group runs that share a `thread`.
-- **`items`** are in the order they were raised. `on` is the current state;
+- **`items`** are in the order they were raised. `on` is the current state:
+  `agent`, `working` (in progress now), and `user` are open; `done` and `dropped` are closed;
   `n` is the exchange that raised the item and `changedN` the one that last
   changed it. Reopening keeps the original raising exchange and position.
   `history` retains every accepted normalized event, including text-only edits.
@@ -67,12 +68,16 @@ there's no diffing.
 - **`anomalies`** is omitted when replay found none. Each entry has the one-based
   exchange number `n`, a `kind`, a human-readable `detail`, and an optional item
   `id`. Kinds are `malformed-trailer` (own-line, outside fences, invalid JSON),
-  `invalid-on` (`on` present but not agent/user/done/dropped), `missing-on` (v2
+  `invalid-on` (`on` present but not agent/working/user/done/dropped), `missing-on` (v2
   entry missing both `on` and `text`), `new-id-without-text` (new item state
-  without text), and `answer-without-trailer` (a `you` turn has assistant text,
+  without text), `closed-unknown-id` (an id's first event is `done` or `dropped`;
+  not also reported as `new-id-without-text` for that event), and `answer-without-trailer` (a `you` turn has assistant text,
   a later prompt boundary of any kind is present, its turn has no valid trailer,
   and no matching log-file annotation exists). Unanswered and still-in-progress
-  turns do not get this anomaly. Anomalies explain ignored or missing input
+  turns do not get this anomaly. `closed-unknown-id` details read
+  `"<id>" was closed but never opened.`, followed by `Did you mean <nearest>?`
+  when an existing open or archived id has edit distance at most 3 (nearest wins).
+  Anomalies explain ignored or missing input
   without changing replay results. Delta receipts keep their existing item-diff
   lines and mark anomaly lines with `!`. Diagnostics follow effective
   log/trailer precedence; malformed trailers are
