@@ -636,9 +636,9 @@ test('session renames appear as dividers after the exchange they follow, with wh
   const labels = (await ui.findAll({ type: 'Text' })).map(item => item.text ?? '').filter(text => text.includes('✎'))
 
   expect(labels).toEqual([
-    '── ✎ Auto named (auto) ──',
-    '── ✎ Ledger named (ledger) ──',
-    '── ✎ Hand named (you) ──',
+    '── ✎ [auto] Auto named ──',
+    '── ✎ [agent] Ledger named ──',
+    '── ✎ [you] Hand named ──',
   ])
   await ui.unmount()
 })
