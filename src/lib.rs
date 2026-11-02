@@ -6,6 +6,8 @@ use std::{collections::HashMap, env, ffi::OsString, path::PathBuf};
 struct Event {
     id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    k: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     on: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     text: Option<String>,
@@ -18,6 +20,22 @@ struct Annotation {
     title: Option<String>,
     items: Vec<Event>,
     diagnostics: Vec<Diagnostic>,
+}
+
+impl Annotation {
+    fn merge(&mut self, other: Self) {
+        if self.gist.is_none() {
+            self.gist = other.gist;
+        }
+        if self.thread.is_none() {
+            self.thread = other.thread;
+        }
+        if other.title.is_some() {
+            self.title = other.title;
+        }
+        self.items.extend(other.items);
+        self.diagnostics.extend(other.diagnostics);
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -42,6 +60,7 @@ enum Row {
         id: String,
         text: String,
         full: String,
+        trigger: &'static str,
     },
     Assistant {
         id: String,
@@ -56,15 +75,29 @@ enum Row {
     },
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Turn {
+    k: usize,
+    trigger: &'static str,
+    start_id: String,
+    final_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    gist: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    final_last: Option<String>,
+    #[serde(skip)]
+    prompt: String,
+    #[serde(skip)]
+    reply: String,
+}
+
 #[derive(Debug)]
 struct Exchange {
     n: usize,
     prompt_id: String,
-    final_id: Option<String>,
     label: String,
-    prompt: String,
-    reply: String,
-    final_text: String,
+    turns: Vec<Turn>,
     thread: String,
     annotation: Annotation,
     anomalies: Vec<Anomaly>,
@@ -74,6 +107,8 @@ struct Exchange {
 #[derive(Serialize)]
 struct Change {
     n: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    k: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     on: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -165,6 +200,7 @@ fn annotation(value: &Value) -> Annotation {
         {
             result.items.push(Event {
                 id,
+                k: None,
                 on: Some(on),
                 text: string(entry, "text"),
             });
@@ -174,6 +210,7 @@ fn annotation(value: &Value) -> Annotation {
         if let (Some(id), Some(text)) = (string(entry, "id"), string(entry, "text")) {
             result.items.push(Event {
                 id,
+                k: None,
                 on: Some("agent".into()),
                 text: Some(text),
             });
@@ -193,7 +230,12 @@ fn annotation(value: &Value) -> Annotation {
             Some("declined" | "superseded") => Some("dropped".into()),
             _ => None,
         };
-        result.items.push(Event { id, on, text });
+        result.items.push(Event {
+            id,
+            k: None,
+            on,
+            text,
+        });
     }
     result
 }
@@ -284,11 +326,7 @@ fn rows(transcript: &str) -> Vec<Row> {
             .filter(|b| b["type"] == "text")
             .filter_map(|b| b["text"].as_str())
             .collect();
-        if kind == "user"
-            && message["role"] == "user"
-            && !truthy(&v["isMeta"])
-            && !truthy(&v["isCompactSummary"])
-        {
+        if kind == "user" && message["role"] == "user" {
             let attachment = blocks
                 .iter()
                 .any(|b| matches!(b["type"].as_str(), Some("image" | "document")));
@@ -307,23 +345,34 @@ fn rows(transcript: &str) -> Vec<Row> {
             } else {
                 full
             };
-            if [
-                "<task-notification>",
-                "<system-reminder>",
-                "<local-command",
-                "<command-",
-                "<bash-",
-                "[Request interrupted",
-            ]
-            .iter()
-            .any(|prefix| full.starts_with(prefix))
+            let ignored = truthy(&v["isMeta"])
+                || truthy(&v["isCompactSummary"])
+                || [
+                    "<task-notification>",
+                    "<system-reminder>",
+                    "<local-command",
+                    "<command-",
+                    "<bash-",
+                    "[Request interrupted",
+                ]
+                .iter()
+                .any(|prefix| full.starts_with(prefix));
+            let trigger = if !ignored {
+                "you"
+            } else if full.starts_with("<task-notification>")
+                || full.contains("[SYSTEM NOTIFICATION")
             {
-                continue;
-            }
+                "notification"
+            } else if full.starts_with("[Request interrupted") {
+                "interrupt"
+            } else {
+                "other"
+            };
             result.push(Row::Prompt {
                 id,
                 text: first_chars(&full, 300),
                 full,
+                trigger,
             });
         } else if kind == "assistant" && message["role"] == "assistant" && !texts.is_empty() {
             let full = texts.concat();
@@ -343,7 +392,7 @@ fn rows(transcript: &str) -> Vec<Row> {
     result
 }
 
-fn trailer(rows: &[Row]) -> (Option<Annotation>, Vec<Diagnostic>) {
+fn trailer(rows: &[Row], full_text_only: bool) -> (Option<Annotation>, Vec<Diagnostic>) {
     let mut merged = Annotation::default();
     let mut diagnostics = vec![];
     let mut found = false;
@@ -352,7 +401,13 @@ fn trailer(rows: &[Row]) -> (Option<Annotation>, Vec<Diagnostic>) {
             continue;
         };
         let mut fenced = false;
-        for line in ledger.as_deref().unwrap_or(text).split('\n') {
+        // Keep the clipped fallback for legacy exchange aggregation, but a
+        // turn's own gist/validity must not mistake a clipped fenced example
+        // for an outside-fence trailer.
+        let source = ledger
+            .as_deref()
+            .unwrap_or(if full_text_only { "" } else { text });
+        for line in source.split('\n') {
             let line = trim(line);
             if line.starts_with("```") {
                 fenced = !fenced;
@@ -386,18 +441,7 @@ fn trailer(rows: &[Row]) -> (Option<Annotation>, Vec<Diagnostic>) {
                 continue;
             }
             found = true;
-            let a = annotation(&value);
-            if merged.gist.is_none() {
-                merged.gist = a.gist;
-            }
-            if merged.thread.is_none() {
-                merged.thread = a.thread;
-            }
-            if a.title.is_some() {
-                merged.title = a.title;
-            }
-            merged.items.extend(a.items);
-            merged.diagnostics.extend(a.diagnostics);
+            merged.merge(annotation(&value));
         }
     }
     (found.then_some(merged), diagnostics)
@@ -448,6 +492,14 @@ pub fn strip_ledger_trailer(text: &str) -> String {
     visible.join("\n")
 }
 
+fn final_last(text: &str) -> Option<String> {
+    strip_ledger_trailer(text)
+        .split('\n')
+        .map(trim)
+        .rfind(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
 impl Ledger {
     pub fn replay(transcript: &str, log: &str) -> Self {
         let rows = rows(transcript);
@@ -476,15 +528,81 @@ impl Ledger {
                     value["n"] = json!(result.exchanges.len());
                     result.compactions.push(value);
                 }
-                Row::Prompt { id, text, full } => {
+                Row::Prompt {
+                    id,
+                    text,
+                    trigger: "you",
+                    ..
+                } => {
                     let end = rows[i + 1..]
                         .iter()
-                        .position(|r| matches!(r, Row::Prompt { .. }))
+                        .position(|r| matches!(r, Row::Prompt { trigger: "you", .. }))
                         .map(|offset| i + 1 + offset)
                         .unwrap_or(rows.len());
-                    let exchange_rows = &rows[i + 1..end];
-                    let (trailer, mut diagnostics) = trailer(exchange_rows);
                     let file = by_prompt.get(id);
+                    let n = result.exchanges.len() + 1;
+                    let mut turns = vec![];
+                    let mut merged = Annotation::default();
+                    let mut found_trailer = false;
+                    let mut diagnostics = vec![];
+                    for start in i..end {
+                        let Row::Prompt {
+                            id, full, trigger, ..
+                        } = &rows[start]
+                        else {
+                            continue;
+                        };
+                        let turn_end = rows[start + 1..end]
+                            .iter()
+                            .position(|r| matches!(r, Row::Prompt { .. }))
+                            .map(|offset| start + 1 + offset)
+                            .unwrap_or(end);
+                        let turn_rows = &rows[start + 1..turn_end];
+                        let last = turn_rows.iter().rev().find_map(|row| match row {
+                            Row::Assistant { id, text, full, .. } => Some((id, text, full)),
+                            _ => None,
+                        });
+                        // Turn 1 always exists; injected prompts need an assistant text
+                        // before the next prompt to become addressable turns.
+                        if start != i && last.is_none() {
+                            continue;
+                        }
+                        let k = turns.len() + 1;
+                        let (own_trailer, _) = trailer(turn_rows, true);
+                        let (legacy_trailer, errors) = trailer(turn_rows, false);
+                        diagnostics.extend(errors);
+                        if *trigger == "you"
+                            && last.is_some()
+                            && own_trailer.is_none()
+                            && turn_end < rows.len()
+                            && file.is_none()
+                        {
+                            diagnostics.push(Diagnostic {
+                                kind: "answer-without-trailer".into(),
+                                id: None,
+                                detail: format!("Answer in #{n}·{k} has no ledger trailer."),
+                            });
+                        }
+                        let gist = own_trailer.as_ref().and_then(|a| a.gist.clone());
+                        if let Some(mut a) = legacy_trailer {
+                            found_trailer = true;
+                            for event in &mut a.items {
+                                event.k = Some(k);
+                            }
+                            merged.merge(a);
+                        }
+                        turns.push(Turn {
+                            k,
+                            trigger,
+                            start_id: id.clone(),
+                            final_id: last.map(|(id, _, _)| id.clone()),
+                            gist,
+                            final_last: last.and_then(|(_, text, _)| final_last(text)),
+                            prompt: full.clone(),
+                            reply: last.map(|(_, _, full)| full.clone()).unwrap_or_default(),
+                        });
+                    }
+                    let trailer = found_trailer.then_some(merged);
                     let pending = file.is_none() && trailer.is_none();
                     let a = match file {
                         Some(file) => {
@@ -509,7 +627,6 @@ impl Ledger {
                         None => trailer.unwrap_or_default(),
                     };
                     diagnostics.extend(a.diagnostics.iter().cloned());
-                    let n = result.exchanges.len() + 1;
                     let anomalies = diagnostics
                         .into_iter()
                         .map(|diagnostic| Anomaly {
@@ -522,31 +639,21 @@ impl Ledger {
                     if let Some(thread) = &a.thread {
                         carried_thread = thread.clone();
                     }
-                    let mut e = Exchange {
+                    let e = Exchange {
                         n,
                         prompt_id: id.clone(),
-                        final_id: None,
                         label: text
                             .split('\n')
                             .map(trim)
                             .find(|s| !s.is_empty())
                             .unwrap_or("")
                             .into(),
-                        prompt: full.clone(),
-                        reply: String::new(),
-                        final_text: String::new(),
+                        turns,
                         thread: carried_thread.clone(),
                         annotation: a,
                         anomalies,
                         pending,
                     };
-                    for candidate in exchange_rows {
-                        if let Row::Assistant { id, text, full, .. } = candidate {
-                            e.final_id = Some(id.clone());
-                            e.final_text = text.clone();
-                            e.reply = full.clone();
-                        }
-                    }
                     result.exchanges.push(e);
                 }
                 _ => {}
@@ -555,7 +662,7 @@ impl Ledger {
         let (mut n, mut custom, mut auto) = (0, None, None);
         for row in &rows {
             match row {
-                Row::Prompt { .. } => n += 1,
+                Row::Prompt { trigger: "you", .. } => n += 1,
                 Row::Title {
                     title,
                     custom: is_custom,
@@ -642,6 +749,7 @@ impl Ledger {
                 item.changed_n = e.n;
                 item.history.push(Change {
                     n: e.n,
+                    k: event.k,
                     on: event.on.clone(),
                     text: event.text.clone(),
                 });
@@ -665,9 +773,9 @@ impl Ledger {
             session["title"] = json!(title);
         }
         let exchanges: Vec<_> = self.exchanges.iter().map(|e| {
-            let mut value = json!({"n":e.n,"promptId":e.prompt_id,"finalId":e.final_id,"prompt":e.label,"gist":e.annotation.gist.as_deref().unwrap_or(""),"thread":e.thread,"pending":e.pending});
-            let stripped = strip_ledger_trailer(&e.final_text);
-            if let Some(last) = stripped.split('\n').map(trim).rfind(|s| !s.is_empty()) { value["finalLast"] = json!(last); }
+            let first = &e.turns[0];
+            let mut value = json!({"n":e.n,"promptId":e.prompt_id,"finalId":first.final_id,"prompt":e.label,"gist":e.annotation.gist.as_deref().unwrap_or(""),"thread":e.thread,"pending":e.pending,"turns":e.turns});
+            if let Some(last) = &first.final_last { value["finalLast"] = json!(last); }
             value
         }).collect();
         let mut snapshot = json!({"v":1,"session":session,"exchanges":exchanges,"items":self.items,"compactions":self.compactions,"titles":self.titles});
@@ -777,12 +885,35 @@ impl Ledger {
     }
 
     pub fn exchange(&self, n: usize) -> Option<String> {
+        self.exchange_turn(n, None)
+    }
+
+    pub fn exchange_turn(&self, n: usize, k: Option<usize>) -> Option<String> {
         let e = self.exchanges.get(n.checked_sub(1)?)?;
-        Some(format!(
-            "## #{n} prompt\n{}\n\n## reply\n{}",
-            e.prompt,
-            strip_ledger_trailer(&e.reply)
-        ))
+        let turns = match k {
+            Some(k) => std::slice::from_ref(e.turns.get(k.checked_sub(1)?)?),
+            None => &e.turns,
+        };
+        Some(
+            turns
+                .iter()
+                .map(|turn| {
+                    let (heading, prompt) = if turn.k == 1 {
+                        (format!("## #{n} prompt"), turn.prompt.clone())
+                    } else {
+                        (
+                            format!("## #{n}·{} {}", turn.k, turn.trigger),
+                            first_chars(&turn.prompt, 300),
+                        )
+                    };
+                    format!(
+                        "{heading}\n{prompt}\n\n## reply\n{}",
+                        strip_ledger_trailer(&turn.reply)
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n\n"),
+        )
     }
 }
 

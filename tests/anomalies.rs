@@ -63,9 +63,13 @@ fn rejected_item_events_are_reported_without_changing_replay() {
             assert_eq!(a["n"], 1);
             assert!(!a["detail"].as_str().unwrap().is_empty());
         }
+        let mut event = json!({"n":1,"on":"agent","text":"Original"});
+        if !log_source {
+            event["k"] = json!(1);
+        }
         assert_eq!(
             s["items"],
-            json!([{"id":"kept","on":"agent","text":"Original","n":1,"changedN":1,"history":[{"n":1,"on":"agent","text":"Original"}]}])
+            json!([{"id":"kept","on":"agent","text":"Original","n":1,"changedN":1,"history":[event]}])
         );
     }
 }

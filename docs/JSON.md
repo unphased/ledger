@@ -10,12 +10,17 @@ there's no diffing.
   "session": { "id": "a183…", "harness": "claude", "transcript": "/…/a183….jsonl", "title": "Ledger as a task engine" },
   "exchanges": [
     { "n": 1, "promptId": "…", "finalId": "…", "prompt": "first line of the prompt…",
-      "gist": "…", "thread": "…", "pending": false, "finalLast": "Last visible reply line" }
+      "gist": "…", "thread": "…", "pending": false, "finalLast": "Last visible reply line",
+      "turns": [
+        { "k": 1, "trigger": "you", "startId": "…", "finalId": "…",
+          "gist": "…", "finalLast": "Last visible reply line" },
+        { "k": 2, "trigger": "notification", "startId": "…", "finalId": "…" }
+      ] }
   ],
   "items": [
     { "id": "oss-name", "on": "user", "text": "Confirm agent-ledger as name",
       "n": 120, "changedN": 122,
-      "history": [ { "n": 120, "on": "user" }, { "n": 122, "on": "user", "text": "…" } ] }
+      "history": [ { "n": 120, "k": 1, "on": "user" }, { "n": 122, "k": 2, "on": "user", "text": "…" } ] }
   ],
   "anomalies": [ { "n": 122, "kind": "invalid-on", "id": "oss-name",
     "detail": "Item oss-name has invalid on value waiting; expected agent, user, done, or dropped." } ],
@@ -25,25 +30,44 @@ there's no diffing.
 ```
 
 - **`exchanges`** are in order. `prompt` is clipped; `exchange <s> <n>` returns
-  the full text. Frontends group runs that share a `thread`. `finalLast` is the
-  last non-empty, trimmed line of the final reply with trailers stripped (from
-  the replay's clipped reply text); it is omitted when there is no such line.
-  Absent optional fields are omitted; `finalId` alone may be null.
+  the full exchange, and `--turn k` selects one turn. Each exchange has a
+  `turns` array in transcript order, with one-based `k`. Turn 1 starts at the user prompt,
+  even if unanswered; a later turn is included only when assistant text follows
+  its prompt before the next prompt. `trigger` is `you`, `notification`,
+  `interrupt`, or `other`; `startId` is that prompt's UUID, and turn `finalId`
+  is the last assistant-text UUID in that turn or null. A turn's optional
+  `gist` is its first trailer gist; `finalLast` uses the same last-1,500-character
+  reply tail as before: the last non-empty, trimmed line with trailers stripped,
+  omitted when absent.
+  Exchange numbering and `promptId` are unchanged. **Deliberate behavior change:**
+  exchange `finalId` and `finalLast` now describe turn 1 (the answer to the user),
+  not the last reply in the exchange. Exchange `gist` and `thread` still use the first
+  trailer across the exchange, independently of turn boundaries, with the
+  existing first-present merge rule. Frontends group runs that share a `thread`.
 - **`items`** are in the order they were raised. `on` is the current state;
   `n` is the exchange that raised the item and `changedN` the one that last
   changed it. Reopening keeps the original raising exchange and position.
   `history` retains every accepted normalized event, including text-only edits.
+  Trailer-originated events carry `k`, the one-based turn number within `n`;
+  log-file annotation events have no `k`. When backfill annotations merge with
+  live trailers, only the trailer events carry `k`.
 - **`anomalies`** is omitted when replay found none. Each entry has the one-based
   exchange number `n`, a `kind`, a human-readable `detail`, and an optional item
   `id`. Kinds are `malformed-trailer` (own-line, outside fences, invalid JSON),
   `invalid-on` (`on` present but not agent/user/done/dropped), `missing-on` (v2
-  entry missing both `on` and `text`), and `new-id-without-text` (new item state
-  without text). They explain ignored input without changing replay results.
-  Diagnostics follow effective log/trailer precedence; malformed trailers are
+  entry missing both `on` and `text`), `new-id-without-text` (new item state
+  without text), and `answer-without-trailer` (a `you` turn has assistant text,
+  a later prompt boundary of any kind is present, its turn has no valid trailer,
+  and no matching log-file annotation exists). Unanswered and still-in-progress
+  turns do not get this anomaly. Anomalies explain ignored or missing input
+  without changing replay results. Delta receipts keep their existing item-diff
+  lines and mark anomaly lines with `!`. Diagnostics follow effective
+  log/trailer precedence; malformed trailers are
   reported even when a log entry overrides them.
 - **`titles[].by`:**
   - `auto`: the harness named the session;
   - `agent`: a trailer set the title;
   - `you`: the user renamed it.
-- **Compatibility:** fields are only ever added. Removing or changing one
-  bumps `v`.
+- **Compatibility:** consumers must tolerate added fields. The turn-1 meaning of
+  exchange `finalId`/`finalLast` is an intentional behavior change within v1;
+  other removals or semantic changes bump `v`.

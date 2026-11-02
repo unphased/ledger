@@ -142,17 +142,29 @@ fn exchange_prints_all_turns_or_one_selected_turn() {
         prompt("p1", "Question"),
         reply("a1", "Answer\n<!-- ledger {\"gist\":\"Answer gist\"} -->"),
         prompt("n1", &trigger),
-        reply("a2", "Job checks out\n<!-- ledger {\"gist\":\"Job gist\"} -->"),
+        reply(
+            "a2",
+            "Job checks out\n<!-- ledger {\"gist\":\"Job gist\"} -->",
+        ),
         prompt("i1", "[Request interrupted by user]"),
         prompt("n2", "<task-notification>Two"),
         reply("a3", "Second job"),
     ]);
     let first = "## #1 prompt\nQuestion\n\n## reply\nAnswer";
-    let second = format!("## #1·2 notification\n{}\n\n## reply\nJob checks out", trigger.chars().take(300).collect::<String>());
+    let second = format!(
+        "## #1·2 notification\n{}\n\n## reply\nJob checks out",
+        trigger.chars().take(300).collect::<String>()
+    );
     let third = "## #1·3 notification\n<task-notification>Two\n\n## reply\nSecond job";
-    assert_eq!(stdout(s.run("exchange", &["1"])), format!("{first}\n\n{second}\n\n{third}\n"));
+    assert_eq!(
+        stdout(s.run("exchange", &["1"])),
+        format!("{first}\n\n{second}\n\n{third}\n")
+    );
     for (k, expected) in [("1", first), ("2", second.as_str()), ("3", third)] {
-        assert_eq!(stdout(s.run("exchange", &["1", "--turn", k])), format!("{expected}\n"));
+        assert_eq!(
+            stdout(s.run("exchange", &["1", "--turn", k])),
+            format!("{expected}\n")
+        );
     }
     for k in ["0", "4", "no"] {
         let out = s.run("exchange", &["1", "--turn", k]);
@@ -254,6 +266,35 @@ impl Session {
             .unwrap();
         child.wait_with_output().unwrap()
     }
+}
+
+#[test]
+fn delta_reports_notification_items_and_completed_answer_anomaly_once() {
+    let s = Session::new(vec![prompt("p1", "Question"), reply("a1", "Answer")]);
+    let state = s.dir.join("delivered.json");
+    let args = ["--state", state.to_str().unwrap()];
+    assert_eq!(stdout(s.run("delta", &args)), "");
+    s.append(vec![
+        prompt("n1", "<task-notification>Job complete"),
+        reply("a2", "Done\n<!-- ledger {\"items\":[{\"id\":\"job\",\"on\":\"done\",\"text\":\"Finished\"}]} -->"),
+    ]);
+    let receipt = stdout(s.run("delta", &args));
+    assert!(receipt.starts_with("Ledger receipt since #1"), "{receipt}");
+    assert!(receipt.contains("+ job [done] Finished\n"), "{receipt}");
+    assert!(
+        receipt.contains("! #1: Answer in #1·1 has no ledger trailer.\n"),
+        "{receipt}"
+    );
+    assert_eq!(stdout(s.run("delta", &args)), "");
+    s.append(vec![
+        prompt("n2", "<task-notification>Job still complete"),
+        reply(
+            "a3",
+            "<!-- ledger {\"items\":[{\"id\":\"job\",\"on\":\"done\"}]} -->",
+        ),
+    ]);
+    // A new history event/turn alone is not an item state/text delta.
+    assert_eq!(stdout(s.run("delta", &args)), "");
 }
 
 #[test]

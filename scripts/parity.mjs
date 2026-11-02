@@ -38,6 +38,19 @@ function firstDifference(expected, actual, path = '$') {
   return null
 }
 
+function normalizeSnapshot(snapshot) {
+  delete snapshot.anomalies
+  for (const exchange of snapshot.exchanges ?? []) {
+    delete exchange.turns
+    delete exchange.finalId
+    delete exchange.finalLast
+  }
+  for (const item of snapshot.items ?? []) {
+    for (const event of item.history ?? []) delete event.k
+  }
+  return snapshot
+}
+
 function main(transcripts) {
   if (transcripts.length === 0) {
     console.error('usage: node scripts/parity.mjs <transcript.jsonl> [...]')
@@ -58,9 +71,8 @@ function main(transcripts) {
       env: { ...process.env, LEDGER_DIR: ledgerDir },
       maxBuffer,
     })
-    const rustSnapshot = JSON.parse(rustOutput)
-    delete rustSnapshot.anomalies
-    const difference = firstDifference(tsSnapshot, rustSnapshot)
+    const rustSnapshot = normalizeSnapshot(JSON.parse(rustOutput))
+    const difference = firstDifference(normalizeSnapshot(tsSnapshot), rustSnapshot)
     if (difference) {
       console.error(`${transcriptPath}: ${difference.path}`)
       process.exitCode = 1

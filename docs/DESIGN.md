@@ -37,6 +37,23 @@ flowchart LR
   | Receipts + brief | a settings `UserPromptSubmit` command hook; manual `agent-ledger brief` works everywhere |
   | Frontend | a mod or extension that spawns `agent-ledger watch` |
 
+### Turns, exchanges, and UUIDs
+
+Exchanges remain the chronological spine; turns are the event granularity
+inside each exchange. Prompt and reply UUIDs are the join keys to transcript
+records and aghist:
+
+```mermaid
+flowchart LR
+  E["exchange #n · promptId"] --> T1["turn 1 · you"]
+  E --> T2["turn k · notification"]
+  T1 -. startId / finalId UUIDs .-> A[transcript / aghist]
+  T2 -. startId / finalId UUIDs .-> A
+```
+
+The diagram shows that turn numbering is local to an exchange; UUIDs link each
+turn back to the source transcript and aghist.
+
 ## The loop: write by trailer, receipts on change
 
 The agent writes items through trailers. On the next user prompt, a plain
@@ -115,7 +132,7 @@ header.
 | Command | Purpose |
 | --- | --- |
 | `show <s> [--json]` | open items and recent exchanges; `--json` gives the snapshot ([JSON.md](JSON.md)) |
-| `exchange <s> <n>` | the full prompt and final reply of exchange n, before compactions too |
+| `exchange <s> <n> [--turn k]` | the full exchange, or one selected turn; works before compactions too |
 | `brief <s> [--log PATH]` | the state handed over after a compaction: title, thread, all open items, last 10 gists |
 | `delta <s> [--log PATH] [--state PATH] [--dry-run]` | silent baseline, then receipts on item/anomaly changes; full brief after compaction |
 | `hook claude-prompt` | fail-open settings hook: stdin hook JSON, stdout additionalContext only on change |

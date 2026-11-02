@@ -626,6 +626,25 @@ test('fromSnapshot ignores anomaly metadata', async () => {
   expect(fromSnapshot(withAnomalies)).toEqual(fromSnapshot(snapshot))
 })
 
+test('fromSnapshot tolerates turn details and turn-numbered item history', async () => {
+  const snapshot = snapshotFixtures.find(([, value]) => value.items.length > 0)![1]
+  const withTurns = {
+    ...snapshot,
+    exchanges: snapshot.exchanges.map(exchange => ({
+      ...exchange,
+      turns: [{ k: 1, trigger: 'you' as const, startId: exchange.promptId, finalId: exchange.finalId }],
+    })),
+    items: snapshot.items.map(item => ({
+      ...item,
+      history: item.history.map(event => ({ ...event, k: 1 })),
+    })),
+  }
+
+  const restored = fromSnapshot(withTurns)
+  expect(restored.count).toBe(snapshot.exchanges.length)
+  expect(restored.items?.[0]?.history[0]?.n).toBe(snapshot.items[0]?.history[0]?.n)
+})
+
 for (const [name, snapshot] of snapshotFixtures) {
   test(`fromSnapshot restores pane state and round-trips ${name}`, async () => {
     const ledger = fromSnapshot(snapshot) as ReturnType<typeof parseLedger>

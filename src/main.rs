@@ -12,7 +12,7 @@ mod diagram;
 mod receipt;
 mod table;
 
-const USAGE: &str = "usage: agent-ledger show <transcript> [--json] [--log PATH]\n       agent-ledger exchange <transcript> <n> [--log PATH]\n       agent-ledger brief <transcript> [--log PATH]\n       agent-ledger delta <transcript> [--log PATH] [--state PATH] [--dry-run]\n       agent-ledger hook claude-prompt\n       agent-ledger table --width N < table.md\n       agent-ledger diagram [--background CSS] [--theme THEME]";
+const USAGE: &str = "usage: agent-ledger show <transcript> [--json] [--log PATH]\n       agent-ledger exchange <transcript> <n> [--turn k] [--log PATH]\n       agent-ledger brief <transcript> [--log PATH]\n       agent-ledger delta <transcript> [--log PATH] [--state PATH] [--dry-run]\n       agent-ledger hook claude-prompt\n       agent-ledger table --width N < table.md\n       agent-ledger diagram [--background CSS] [--theme THEME]";
 
 fn run() -> Result<(), String> {
     let mut args = env::args_os().skip(1);
@@ -26,9 +26,17 @@ fn run() -> Result<(), String> {
     }
     let mut positional: Vec<OsString> = vec![];
     let (mut json, mut log, mut state, mut dry_run) = (false, None, None, false);
+    let mut turn = None;
     while let Some(arg) = args.next() {
         if arg == "--json" && command == "show" {
             json = true;
+        } else if arg == "--turn" && command == "exchange" {
+            turn = Some(
+                args.next()
+                    .and_then(|s| s.to_str().and_then(|s| s.parse::<usize>().ok()))
+                    .filter(|&k| k > 0)
+                    .ok_or("turn number must be a positive integer")?,
+            );
         } else if arg == "--log" {
             log = Some(PathBuf::from(args.next().ok_or("--log requires a path")?));
         } else if arg == "--state" && command == "delta" {
@@ -87,9 +95,10 @@ fn run() -> Result<(), String> {
             .to_str()
             .and_then(|s| s.parse().ok())
             .ok_or("exchange number must be a positive integer")?;
-        ledger
-            .exchange(n)
-            .ok_or_else(|| format!("exchange #{n} is out of range"))?
+        ledger.exchange_turn(n, turn).ok_or_else(|| match turn {
+            Some(k) => format!("exchange #{n} or turn #{n}·{k} is out of range"),
+            None => format!("exchange #{n} is out of range"),
+        })?
     };
     let result = writeln!(io::stdout().lock(), "{output}");
     match result {
