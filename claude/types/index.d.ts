@@ -32,7 +32,7 @@ export type TranscriptRow = {
 export type Compaction = { n: number; trigger: 'auto' | 'manual'; preTokens: number; postTokens: number }
 
 /** A change of session title, positioned after exchange n; by says who set it. */
-export type TitleChange = { n: number; title: string; by: 'auto' | 'ledger' | 'you' }
+export type TitleChange = { n: number; title: string; by: 'auto' | 'agent' | 'you' }
 
 /** A run of consecutive exchanges sharing one thread label. */
 export type Thread = { label: string; exchanges: Exchange[] }

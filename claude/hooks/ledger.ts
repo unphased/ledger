@@ -677,7 +677,7 @@ function titleChanges(rows: readonly TranscriptRow[], exchanges: readonly Exchan
     const title = custom ?? auto!
     if (title === changes[changes.length - 1]?.title) continue
     const byLedger = row.source === 'custom' && exchanges.some(exchange => exchange.n <= n && exchange.annotation?.title === title)
-    changes.push({ n, title, by: row.source === 'ai' && custom === null ? 'auto' : byLedger ? 'ledger' : 'you' })
+    changes.push({ n, title, by: row.source === 'ai' && custom === null ? 'auto' : byLedger ? 'agent' : 'you' })
   }
   return changes
 }

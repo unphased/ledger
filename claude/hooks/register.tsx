@@ -364,7 +364,7 @@ const span = (thread: Thread) => {
 }
 
 const tokenLabel = (tokens: number) => tokens >= 1000 ? `${Math.round(tokens / 1000)}k` : `${tokens}`
-const titleLabel = (change: Ledger['titles'][number]) => `── ✎ ${change.title} (${change.by}) ──`
+const titleLabel = (change: Ledger['titles'][number]) => `── ✎ [${change.by}] ${change.title} ──`
 const compactLabel = (compact: Ledger['compactions'][number]) =>
   `── compacted (${compact.trigger}) ${tokenLabel(compact.preTokens)}→${tokenLabel(compact.postTokens)} ──`
 
