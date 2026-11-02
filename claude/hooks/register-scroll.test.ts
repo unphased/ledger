@@ -97,6 +97,16 @@ async function harness(surface: 'terminal' | 'desktop', bodyRows = 30) {
   const render = () => invoke('ui.render', { surface, props: { bodyColumns: 60, scroll: { offset: 0, bodyRows } } })
   return {
     render,
+    hasKey: async (key: string) => {
+      const tree = await render()
+      const visit = (node: any): boolean => {
+        if (!node || typeof node !== 'object') return false
+        if ((node.key ?? node.props?.key) === key) return true
+        const children = Array.isArray(node) ? node : node.props?.children ?? node.children ?? []
+        return (Array.isArray(children) ? children : [children]).some(visit)
+      }
+      return visit(tree)
+    },
     scrolls,
     placedAtScroll,
     processCalls,
@@ -261,6 +271,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
       h.failScroll(key === 'open-collapse-all')
       await h.press(key)
       expect(h.scrolls).toEqual([{ to: { key }, in: 'ledger', block: 'nearest' }])
+      expect(await h.hasKey(key)).toBe(true)
       await h.render()
       expect(h.scrolls).toHaveLength(1)
     }
@@ -279,6 +290,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
       h.scrolls.length = 0
       await h.press(key)
       expect(h.scrolls).toEqual([{ to: { key }, in: 'ledger', block: 'nearest' }])
+      expect(await h.hasKey(key)).toBe(true)
     }
   })
 
