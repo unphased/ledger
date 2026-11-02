@@ -280,7 +280,7 @@ for (const exitCode of [3, 4]) {
     const pane = await $.ui.mount(PANE)
     await pane.press({ key: 'x:7' })
     expect((await pane.find({ type: 'Markdown' }))?.props.text).toBe(fence)
-    await $.ui.invalidate('ui.render')
+    await pane.press({ key: 'thread:1' })
     await pane.press({ key: 'exchange-close:7' })
     await pane.press({ key: 'x:7' })
     expect((await pane.find({ type: 'Markdown' }))?.props.text).toBe(fence)
@@ -291,7 +291,7 @@ for (const exitCode of [3, 4]) {
 }
 
 test('non-Mermaid and nested Mermaid fences stay untouched', async ($, on) => {
-  const text = '```typescript\nconst x = 1\n```\n\n````markdown\n```mermaid\nA-->B\n```\n````\n\n~~~text\n```mermaid\nC-->D\n```\n~~~'
+  const text = '```typescript\nconst x = 1\n```\n\n````markdown\n```mermaid\nA-->B\n```\n````\n\n~~~text\n```mermaid\nC-->D\n```\n~~~\n\n- item\n\n  ```mermaid\n  E-->F\n  ```'
   on('ui.scroll', () => ({ deny: 'not found' }))
   const started = await start($, on, {}, { binary: command => ({ stdout: command === 'show' ? JSON.stringify(binarySnapshot()) : text }) })
   const pane = await $.ui.mount(PANE)

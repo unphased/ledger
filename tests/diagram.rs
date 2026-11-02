@@ -190,15 +190,20 @@ fn missing_renderer_exits_three_with_unavailable_message() {
 #[test]
 fn invalid_ihdr_is_not_used_as_a_cache_hit() {
     let sandbox = Sandbox::new();
-    sandbox.write_cached_png(ZERO_WIDTH_PNG);
-
-    let output = sandbox.run(&[], SOURCE, None);
-    assert_eq!(output.status.code(), Some(3));
-    assert!(
-        String::from_utf8_lossy(&output.stderr).contains("renderer unavailable"),
-        "an invalid IHDR was accepted as a cache hit: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    for invalid in [
+        ZERO_WIDTH_PNG,
+        &TINY_PNG[..33],
+        &TINY_PNG[..TINY_PNG.len() - 1],
+    ] {
+        sandbox.write_cached_png(invalid);
+        let output = sandbox.run(&[], SOURCE, None);
+        assert_eq!(output.status.code(), Some(3));
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("renderer unavailable"),
+            "an invalid PNG was accepted as a cache hit: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 }
 
 #[cfg(unix)]

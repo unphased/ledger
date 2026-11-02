@@ -32,6 +32,8 @@ let expandedText: { n: number; text: string } | null = null
 /** A muted panel behind inline exchange text, matching the dark tag palette. */
 const INLINE_BACKGROUND = '#262637'
 let revealVersion = 0
+const mermaidCache = new Map<string, { path: string; width: number; height: number } | null>()
+const mermaidRunning = new Set<string>()
 
 type ToolInput = Omit<Annotation, 'items' | 'asks' | 'updates'> & { items?: Item[]; action?: 'show' | 'exchange' | 'amend' | 'tags' | 'set_tags'; n?: number; tags?: TagInput[] }
 type FileLine = Annotation & { v: number; n: number; prompt_id: string; final_id?: string | null }
@@ -94,9 +96,9 @@ async function transcriptFile($: EngineInterface) {
   return primary
 }
 
-async function runLedger($: EngineInterface, args: string[]) {
+async function runLedger($: EngineInterface, args: string[], stdin?: string) {
   const binary = (await $.env.get('AGENT_LEDGER_BIN')) || 'agent-ledger'
-  const result = await $.process.run([binary, ...args], { timeoutMs: 30_000 })
+  const result = await $.process.run([binary, ...args], { timeoutMs: 30_000, ...(stdin === undefined ? {} : { stdin }) })
   if (result.exitCode !== 0) throw new Error(`${binary} exited ${result.exitCode}: ${result.stderr.trim()}`)
   if (result.isStdoutTruncated) throw new Error(`${binary} output was truncated`)
   return result.stdout
@@ -393,6 +395,83 @@ async function toggleAutoTag($: EngineInterface) {
   } catch (error) {
     $.ui.toast(`Auto-tag setting failed: ${error instanceof Error ? error.message : String(error)}`)
   }
+}
+
+type MermaidChunk = { markdown: string; source?: string }
+
+function splitMermaid(text: string): MermaidChunk[] | null {
+  const blocks: { start: number; end: number; source: string }[] = []
+  let position = 0
+  while (position < text.length) {
+    const lineEnd = text.indexOf('\n', position)
+    const next = lineEnd < 0 ? text.length : lineEnd + 1
+    const line = text.slice(position, lineEnd < 0 ? text.length : lineEnd).replace(/\r$/, '')
+    const opening = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/)
+    if (!opening) {
+      position = next
+      continue
+    }
+    const marker = opening[1]!
+    const info = opening[2]!.trim()
+    let cursor = next
+    let closeStart = -1
+    let closeEnd = -1
+    while (cursor < text.length) {
+      const end = text.indexOf('\n', cursor)
+      const after = end < 0 ? text.length : end + 1
+      const candidate = text.slice(cursor, end < 0 ? text.length : end).replace(/\r$/, '')
+      const closing = candidate.match(/^ {0,3}(`+|~+)[ \t]*$/)
+      if (closing && closing[1]![0] === marker[0] && closing[1]!.length >= marker.length) {
+        closeStart = cursor
+        closeEnd = after
+        break
+      }
+      cursor = after
+    }
+    if (closeStart < 0) break
+    // Only column-zero fences are standalone; indented fences may belong to a list.
+    if (line.startsWith(marker) && info.toLowerCase() === 'mermaid') blocks.push({ start: position, end: closeEnd, source: text.slice(next, closeStart) })
+    position = closeEnd
+  }
+  if (blocks.length === 0) return null
+  const chunks: MermaidChunk[] = []
+  let start = 0
+  for (const block of blocks) {
+    if (block.start > start) chunks.push({ markdown: text.slice(start, block.start) })
+    chunks.push({ markdown: text.slice(block.start, block.end), source: block.source })
+    start = block.end
+  }
+  if (start < text.length) chunks.push({ markdown: text.slice(start) })
+  return chunks
+}
+
+function absolutePath(path: unknown): path is string {
+  return typeof path === 'string' && path.length > 0 && (
+    path.startsWith('/') || /^[A-Za-z]:[\\/]/.test(path) || /^\\\\[^\\]+\\[^\\]+/.test(path)
+  )
+}
+
+function renderMermaid($: EngineInterface, source: string, text: string, version: number) {
+  if (mermaidCache.has(source) || mermaidRunning.has(source)) return
+  mermaidRunning.add(source)
+  void (async () => {
+    let diagram: { path: string; width: number; height: number } | null = null
+    try {
+      const value: unknown = JSON.parse(await runLedger($, ['diagram'], source))
+      if (value === null || typeof value !== 'object') throw new Error('Invalid Mermaid result')
+      const result = value as Record<string, unknown>
+      if (!absolutePath(result.path) || typeof result.width !== 'number' || !Number.isFinite(result.width) || result.width <= 0 ||
+        typeof result.height !== 'number' || !Number.isFinite(result.height) || result.height <= 0) {
+        throw new Error('Invalid Mermaid result')
+      }
+      diagram = { path: result.path, width: result.width, height: result.height }
+    } catch {
+      // Keep the Markdown fence when rendering is unavailable or returns invalid metadata.
+    }
+    mermaidRunning.delete(source)
+    if (version === revealVersion && expandedText?.text === text) mermaidCache.set(source, diagram)
+    $.ui.invalidate('ui.render')
+  })()
 }
 
 const clip = (text: string, width: number) =>
@@ -807,6 +886,7 @@ export const register: Register = on => {
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const elements = $.ui.resolve(e)
     const { Box, Button, Markdown, Text } = elements
+    const Image = 'Image' in elements ? elements.Image : undefined
     const Input = 'Input' in elements ? elements.Input : undefined
     const l = currentLedger
     if (!l) return <Text dimColor>No ledger yet for this session.</Text>
@@ -815,6 +895,7 @@ export const register: Register = on => {
     const query = (await read($, search)).trim()
     const pins = await read($, pinned)
     const expandedN = await read($, expanded)
+    const inlineText = expandedText?.n === expandedN ? expandedText.text : null
     // A search shows only matching rows, with every section holding a match opened.
     const v = query ? filterLedger(l, query) : l
     // Pinned tags open the sections holding their members, so scrolling shows every hit.
@@ -1043,14 +1124,28 @@ export const register: Register = on => {
                 tagged(item, 'exchange', `${exchange.n}`, tag => tag.exchanges.includes(exchange.n), rowLabel, exchange.pending === true, [
                   { key, start: 0, end: width, onPress },
                 ]),
-                ...(expandedN === exchange.n && expandedText?.n === exchange.n ? [
+                ...(expandedN === exchange.n && inlineText !== null ? [
                   <Box key={`exchange-inline:${exchange.n}`} flexDirection="column" backgroundColor={INLINE_BACKGROUND} paddingX={1}>
                     <Button key={`exchange-close:${exchange.n}`} label="close" onPress={async () => {
                       revealVersion++
                       expandedText = null
                       await update($, expanded, () => null)
                     }} />
-                    <Markdown text={expandedText.text} />
+                    {(() => {
+                      const chunks = splitMermaid(inlineText)
+                      if (!chunks) return <Markdown text={inlineText} />
+                      return chunks.map((chunk, index) => {
+                        if (chunk.source === undefined) return chunk.markdown ? <Markdown key={`exchange-inline:${exchange.n}:markdown:${index}`} text={chunk.markdown} /> : null
+                        const diagram = mermaidCache.get(chunk.source)
+                        if (!diagram || !Image) {
+                          renderMermaid($, chunk.source, inlineText, revealVersion)
+                          return <Markdown key={`exchange-inline:${exchange.n}:markdown:${index}`} text={chunk.markdown} />
+                        }
+                        const columns = Math.max(1, Math.min(512, Math.max(1, width - 2), Math.ceil(diagram.width / 16)))
+                        const rows = Math.max(1, Math.min(255, Math.round(columns * diagram.height / diagram.width / 2)))
+                        return <Image key={`exchange-inline:${exchange.n}:diagram:${index}`} source={{ file: diagram.path, format: 'png' }} columns={columns} rows={rows} alt="diagram" />
+                      })
+                    })()}
                   </Box>,
                 ] : []),
                 ...l.compactions.flatMap((compact, index) => compact.n === exchange.n ? [<Text key={`compact:${index}`} dimColor>{compactLabel(compact)}</Text>] : []),

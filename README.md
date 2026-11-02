@@ -41,9 +41,12 @@ override the default `agent-ledger` command.
 
 The Claude mod loads the pane and band with `show --json`. Exchanges that can
 no longer be scrolled to expand inline with full Markdown text; the `ledger`
-tool also accepts `action: "exchange", n: 1`. After compaction, `brief` restores
-ledger context automatically. The band quietly counts items completed or
-dropped this turn.
+tool also accepts `action: "exchange", n: 1`. Mermaid fences render inline when
+`mmdc` is available; set `AGENT_LEDGER_MMDC` to override its path. Rendered
+images cache in `<cache>/agent-ledger/diagrams/`, where `<cache>` is
+`$XDG_CACHE_HOME`, otherwise `~/.cache` (`%LOCALAPPDATA%` on Windows).
+After compaction, `brief` restores ledger context automatically. The band quietly
+counts items completed or dropped this turn.
 
 If the binary is missing, fails, or returns an invalid snapshot, the mod falls
 back to its existing jq + TypeScript engine and labels the band `legacy engine`.
