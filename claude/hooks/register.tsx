@@ -56,11 +56,11 @@ const rowHover = (key: string, color = ROW_HOVER): TextHoverProps => {
   for (const character of key) hash = BigInt.asUintN(64, (hash ^ BigInt(character.codePointAt(0)!)) * 0x100000001b3n)
   return { scope: `row:${hash.toString(16)}`, color: hoverTint(color) }
 }
-const itemHover = (id: string, color = ITEM_HOVER): TextHoverProps => ({
-  scope: `item:${id}`, backgroundColor: ITEM_BACKGROUND, color: hoverTint(color),
+const itemHover = (id: string): TextHoverProps => ({
+  scope: `item:${id}`, backgroundColor: ITEM_BACKGROUND,
 })
-const tagHover = (tag: SemanticTag, color = tagColor(tag.color ?? 0).fg): TextHoverProps => ({
-  scope: tagScope(tag.name), backgroundColor: tagColor(tag.color ?? 0).bg, color: hoverTint(color),
+const tagHover = (tag: SemanticTag): TextHoverProps => ({
+  scope: tagScope(tag.name), backgroundColor: tagColor(tag.color ?? 0).bg,
 })
 const inspectedText = new Map<string, { n: number; k: number; text?: string | null }>()
 const itemRequests = new Map<string, symbol>()
@@ -1295,8 +1295,10 @@ export const register: Register = on => {
     }
     const pendingCount = l.threads.flatMap(thread => thread.exchanges).filter(exchange => exchange.pending).length
     const threadCount = `${l.threads.length} ${l.threads.length === 1 ? 'thread' : 'threads'}`
-    const row = (key: string, label: string, onPress: () => void, dim = false, hover = rowHover(key)) => (
-      <Button key={key} plain label={rowLabel(label)} dimColor={dim || undefined} hover={hover} onPress={onPress} />
+    const row = (key: string, label: string, onPress: () => void, dim = false, hover = rowHover(key), color = ROW_HOVER) => (
+      <Button key={key} plain label={rowLabel(label)} dimColor={dim || undefined} hover={hover} onPress={onPress}>
+        {hover.backgroundColor ? <Text hover={rowHover(key, color)}>{rowLabel(label)}</Text> : undefined}
+      </Button>
     )
     const tagged = (
       node: ReturnType<typeof row>,
@@ -1320,19 +1322,16 @@ export const register: Register = on => {
           {child}
         </Box>
       ), node)
-      // Use the native row's innermost tag tint for every stripe, not one tint per tag.
-      const rowColor = tagColor(tags.at(-1)!.color ?? 0).fg
-      const color = hoverTint(rowColor)
       const text = clip(label, width).padEnd(width)
       const segmentWidth = Math.floor(width / tags.length)
       const actionParts = new Map<string, number>()
       // Lights a slice when the row's other tags are lit. Text nested in Text follows a scope
       // without heating it, so hovering a segment still lights only that segment's own tag.
-      const follow = (tag: SemanticTag, slice: string, key?: string) => {
+      const follow = (tag: SemanticTag, slice: string, key?: string, hover: TextHoverProps = { scope: tagScope(tag.name) }) => {
         const bg = tagColor(tag.color ?? 0).bg
         const inner = tags.filter(other => other !== tag)
-          .reduce<JSX.Element | string>((child, other) => <Text hover={{ scope: tagScope(other.name), backgroundColor: bg, color }}>{child}</Text>, slice)
-        return <Text key={key} dimColor={dim || undefined} hover={{ scope: tagScope(tag.name), color }}>{inner}</Text>
+          .reduce<JSX.Element | string>((child, other) => <Text hover={{ scope: tagScope(other.name), backgroundColor: bg }}>{child}</Text>, slice)
+        return <Text key={key} dimColor={dim || undefined} hover={hover}>{inner}</Text>
       }
       return (
         <Box flexDirection="row">
@@ -1348,16 +1347,17 @@ export const register: Register = on => {
               if (cursor < actionStart) pieces.push(follow(tag, text.slice(cursor, actionStart), `text:${cursor}`))
               const part = actionParts.get(action.key) ?? 0
               actionParts.set(action.key, part + 1)
+              const key = part === 0 ? action.key : `${action.key}:segment:${part}`
               pieces.push(
                 <Button
-                  key={part === 0 ? action.key : `${action.key}:segment:${part}`}
+                  key={key}
                   plain
                   label={text.slice(actionStart, actionEnd)}
-                  hover={tagHover(tag, rowColor)}
+                  hover={tagHover(tag)}
                   dimColor={dim || undefined}
                   onPress={action.onPress}
                 >
-                  {follow(tag, text.slice(actionStart, actionEnd))}
+                  {follow(tag, text.slice(actionStart, actionEnd), undefined, rowHover(key, tagColor(tag.color ?? 0).fg))}
                 </Button>,
               )
               cursor = actionEnd
@@ -1456,8 +1456,8 @@ export const register: Register = on => {
               const nearestItem = historyItems.at(-1)
               const nearestTag = currentTags.filter(tag => tag.exchanges.includes(exchange.n)).at(-1)
               // Join the innermost existing group, rather than heating a new row scope.
-              const hover = nearestTag ? tagHover(nearestTag) : nearestItem ? itemHover(nearestItem.id, ROW_HOVER) : rowHover(key)
-              const item = row(key, exchangeLabel, onPress, exchange.pending, hover)
+              const hover = nearestTag ? tagHover(nearestTag) : nearestItem ? itemHover(nearestItem.id) : rowHover(key)
+              const item = row(key, exchangeLabel, onPress, exchange.pending, hover, nearestTag ? tagColor(nearestTag.color ?? 0).fg : ROW_HOVER)
               const taggedRow = tagged(item, 'exchange', `${exchange.n}`, tag => tag.exchanges.includes(exchange.n), exchangeLabel, exchange.pending === true, [
                 { key, start: 0, end: width, onPress },
               ])
@@ -1524,34 +1524,43 @@ export const register: Register = on => {
         {closedOpen && [...v.closed].sort((a, b) => a.closedN - b.closedN || a.n - b.n).map(ask => {
           const onPress = () => inspectItem($, ask.id)
           const prefix = closedCols.raised + closedCols.closed + 4
+          const raisedLabel = `${ask.n}`.padStart(closedCols.raised)
+          const closedLabel = `${ask.closedN}`.padStart(closedCols.closed)
+          const textLabel = rowLabel(` ${ask.text}`, Math.max(0, width - prefix))
           const item = (
             <Box key={`closed:${ask.id}`} flexDirection="row"
               hover={{ scope: `item:${ask.id}`, backgroundColor: ITEM_BACKGROUND }}>
               <Button
                 key={`closed:${ask.id}:raised`}
                 plain
-                label={`${ask.n}`.padStart(closedCols.raised)}
+                label={raisedLabel}
                 hover={itemHover(ask.id)}
                 dimColor
                 onPress={onPress}
-              />
+              >
+                <Text hover={rowHover(`closed:${ask.id}:raised`, ITEM_HOVER)}>{raisedLabel}</Text>
+              </Button>
               <Text dimColor>{` ${closedAskStatusGlyph(ask.status)} `}</Text>
               <Button
                 key={`closed:${ask.id}:closed`}
                 plain
-                label={`${ask.closedN}`.padStart(closedCols.closed)}
+                label={closedLabel}
                 hover={itemHover(ask.id)}
                 dimColor
                 onPress={onPress}
-              />
+              >
+                <Text hover={rowHover(`closed:${ask.id}:closed`, ITEM_HOVER)}>{closedLabel}</Text>
+              </Button>
               <Button
                 key={`closed:${ask.id}:text`}
                 plain
-                label={rowLabel(` ${ask.text}`, Math.max(0, width - prefix))}
+                label={textLabel}
                 hover={itemHover(ask.id)}
                 dimColor
                 onPress={onPress}
-              />
+              >
+                <Text hover={rowHover(`closed:${ask.id}:text`, ITEM_HOVER)}>{textLabel}</Text>
+              </Button>
             </Box>
           )
           return <Box key={`closed:${ask.id}`} flexDirection="column">
@@ -1579,7 +1588,7 @@ export const register: Register = on => {
           const key = `ask:${ask.id}`
           const label = `${ask.on === 'user' ? '↩ ' : ''}○ #${ask.n} ${ask.text}`
           const onPress = () => inspectItem($, ask.id)
-          const item = row(key, label, onPress, false, itemHover(ask.id))
+          const item = row(key, label, onPress, false, itemHover(ask.id), ITEM_HOVER)
           return <Box key={key} flexDirection="column"
             hover={{ scope: `item:${ask.id}`, backgroundColor: ITEM_BACKGROUND }}>
             {item}
