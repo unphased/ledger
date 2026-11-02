@@ -58,6 +58,7 @@ struct Anomaly {
 enum Row {
     Prompt {
         id: String,
+        prompt_id: Option<String>,
         text: String,
         full: String,
         trigger: &'static str,
@@ -378,6 +379,32 @@ fn rows(transcript: &str) -> Vec<Row> {
             } else {
                 full
             };
+            let companion = v["turnCompanion"] == true;
+            if companion || (v["isMeta"] == true && full.contains("[Image: source: ")) {
+                if let Some(Row::Prompt {
+                    full: prompt,
+                    prompt_id,
+                    ..
+                }) = result
+                    .iter_mut()
+                    .rev()
+                    .find(|r| matches!(r, Row::Prompt { .. }))
+                    && (companion
+                        || prompt_id
+                            .as_deref()
+                            .is_some_and(|id| v["promptId"].as_str() == Some(id)))
+                {
+                    // Companions (images, skill expansions, etc.) extend the prompt,
+                    // not the turn sequence. Keep its ID and display label intact.
+                    prompt.push('\n');
+                    prompt.push_str(&full);
+                    continue;
+                }
+                // An explicit companion without a preceding prompt is not a turn either.
+                if companion {
+                    continue;
+                }
+            }
             let ignored = truthy(&v["isMeta"])
                 || truthy(&v["isCompactSummary"])
                 || [
@@ -403,6 +430,7 @@ fn rows(transcript: &str) -> Vec<Row> {
             };
             result.push(Row::Prompt {
                 id,
+                prompt_id: string(&v, "promptId"),
                 text: first_chars(&full, 300),
                 full,
                 trigger,
