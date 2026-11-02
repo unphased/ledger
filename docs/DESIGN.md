@@ -34,7 +34,7 @@ flowchart LR
   | Level | What the harness needs |
   | --- | --- |
   | Capture only | the instruction in `AGENTS.md` / `CLAUDE.md` (`agent-ledger init`) |
-  | Brief | a plain session-start hook running `agent-ledger brief` |
+  | Brief | nothing extra: the instruction says to pull `agent-ledger brief` after a compaction |
   | Frontend | a mod or extension that spawns `agent-ledger watch` |
 
 ## The loop: write by trailer, read on demand
@@ -50,16 +50,16 @@ sequenceDiagram
   participant L as agent-ledger
   A->>H: reply + trailer (every turn)
   Note over H: compaction
-  H->>L: brief
-  L-->>H: title · thread · all open items · last 10 gists
-  H->>A: brief as context, once
+  A->>L: ledger brief (taught by the instruction)
+  L-->>A: title · thread · all open items · last 10 gists
   A->>L: skill: show / exchange n, when needed
 ```
 
-- **The brief** is injected once, through the harness's session-start context
-  after a compaction. Claude: `SessionStart` with source `compact`,
-  `additionalContext`. (A resume replays the brief from the transcript.) It works from a mod or from a plain
-  settings hook, so the setup with no extension gets it too.
+- **The brief** is pulled once: the instruction says "after a compaction, call
+  `ledger` `brief`". Pulling works everywhere. Pushing it in at session start
+  does not: Team/Enterprise orgs ship `cc-plugin-sec-default`, which skips
+  user mods' `classic.*`, `prompt.compose` and `prompt.context` hooks. The
+  setup with no extension uses `agent-ledger brief` through the skill.
 - **The skill** handles the rest: `show`, `exchange <n>` (text from before a
   compaction) and auditing.
 - **Board decisions** (later) are handed to the agent as a one-off delta on the
@@ -176,7 +176,7 @@ brief. Everything else above is the target, not yet built.
 | `show [--json]`, `exchange`, `brief`, taking a transcript path only | session-id lookup, log header, `amend` (the mod's TS amend stays), `init` |
 | the pane runs `show --json` each turn instead of jq + the TS replay, and falls back to the old path if the binary fails | shadow toasts (fixtures plus parity do that job) |
 | a click on an exchange gone from the transcript shows `exchange` text inline | the board, Pi, the skill (the mod's `ledger` tool gains an `exchange` action meanwhile) |
-| `brief` on `SessionStart` compact | Windows CI, publishing |
+| `brief`, pulled through the `ledger` tool after a compaction | Windows CI, publishing |
 
 The log stays at today's `<state>/ledger/<sid>.jsonl`, with no header.
 

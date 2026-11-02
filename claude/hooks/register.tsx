@@ -35,7 +35,7 @@ let revealVersion = 0
 const mermaidCache = new Map<string, { path: string; width: number; height: number } | null>()
 const mermaidRunning = new Set<string>()
 
-type ToolInput = Omit<Annotation, 'items' | 'asks' | 'updates'> & { items?: Item[]; action?: 'show' | 'exchange' | 'amend' | 'tags' | 'set_tags'; n?: number; tags?: TagInput[] }
+type ToolInput = Omit<Annotation, 'items' | 'asks' | 'updates'> & { items?: Item[]; action?: 'show' | 'brief' | 'exchange' | 'amend' | 'tags' | 'set_tags'; n?: number; tags?: TagInput[] }
 type FileLine = Annotation & { v: number; n: number; prompt_id: string; final_id?: string | null }
 
 async function pathsFor($: EngineInterface) {
@@ -638,11 +638,11 @@ export const register: Register = on => {
     if (isTopInteractive) {
       await $.tool.register({
         name: 'ledger',
-        description: 'Show or amend the session ledger with item state updates, retrieve full prompt/reply text by exchange n (exchange, including before compaction), list its tags (tags), or replace the whole tag set (set_tags: each tag is name, optional from, exchanges, asks); not for routine use.',
+        description: 'Session ledger. brief: the state to reload after a compaction (title, thread, open items, recent gists). Show or amend it with item state updates, retrieve full prompt/reply text by exchange n (exchange, including before compaction), list its tags (tags), or replace the whole tag set (set_tags: each tag is name, optional from, exchanges, asks); not for routine use.',
         inputSchema: {
           type: 'object',
           properties: {
-            action: { type: 'string', enum: ['show', 'exchange', 'amend', 'tags', 'set_tags'] },
+            action: { type: 'string', enum: ['show', 'brief', 'exchange', 'amend', 'tags', 'set_tags'] },
             n: { type: 'integer', minimum: 1, description: 'Exchange number; required for exchange and amend.' },
             gist: { type: 'string' },
             thread: { type: 'string' },
@@ -669,34 +669,15 @@ export const register: Register = on => {
     return next(e)
   })
 
-  on('classic.SessionStart', async ($, e, next) => {
-    const result = await next(e)
-    if (e.source !== 'compact') return result
-    try {
-      const path = await pathFor($)
-      const text = await runLedger($, ['brief', e.transcript_path, '--log', path])
-      return { ...result, additionalContext: [...(result.additionalContext ?? []), text] }
-    } catch {
-      return result
-    }
-  })
-
   on('prompt.compose', async ($, e, next) => {
     const result = await next(e)
     if (!(await read($, interactive)) || e.traits.includes('print') || e.traits.includes('teammate') || e.traits.includes('analysis')) return result
+    // The launch shim already appended the instruction (it works even where org policy skips this hook).
+    if ((await $.env.get('LEDGER_INSTRUCTION')) === 'shim') return result
     const text = await readFile($, `${$.plugin.root}/INSTRUCTION.md`)
     if (!text) return result
     const section = { id: 'ledger:session-ledger', text, scope: 'session' as const }
     return { sections: [...result.sections.filter(item => item.id !== section.id), section] }
-  })
-
-  on('prompt.context', async ($, e, next) => {
-    const result = await next(e)
-    const open = currentLedger?.open ?? []
-    if (!(await read($, interactive)) || open.length === 0) return result
-    const text = `Open session items; keep these ids stable:\n${open.map(ask => `${ask.id}: ${ask.text}`).join('\n')}`
-    const block = { name: 'ledger:open-asks', text }
-    return { ...result, blocks: [...result.blocks.filter(item => item.name !== block.name), block] }
   })
 
   on('command.run', { command: 'ledger' }, async ($, e) => {
@@ -714,6 +695,14 @@ export const register: Register = on => {
   on('tool.call', { tool: 'mcp__ledger__ledger' }, async ($, e) => {
     if (e.agentId !== undefined) return { deny: 'The ledger tool is for the main session.' }
     const input = e as unknown as ToolInput
+    if (input.action === 'brief') {
+      try {
+        const [transcript, path] = await Promise.all([transcriptFile($), pathFor($)])
+        return { result: await runLedger($, ['brief', transcript, '--log', path]) }
+      } catch (error) {
+        return { isError: true, result: `agent-ledger brief failed: ${error instanceof Error ? error.message : String(error)}` }
+      }
+    }
     if (input.action === 'exchange') {
       if (!Number.isInteger(input.n) || input.n! < 1) return { isError: true, result: 'exchange needs a positive integer n.' }
       try {
