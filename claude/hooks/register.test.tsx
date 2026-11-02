@@ -1338,7 +1338,66 @@ test('reviewed items survive auto-toggle and tag removal writes', async ($, on) 
   await pane.unmount()
 })
 
-test('exchange and ask member rows carry striped hover scopes per matching tag', async ($, on) => {
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`item hover scopes highlight only history exchanges without replacing exchange tag scopes on ${surface}`, async ($, on) => {
+    const snapshot = binarySnapshot(ITEM_LEDGER)
+    snapshot.items.find(item => item.id === 'open')!.history.push({ n: 7, text: 'Another edit here' })
+    await start($, on, { [TAG_FILE]: JSON.stringify({ tags: [
+      { name: 'Build', axis: 'work', exchanges: [1, 7], asks: ['open', 'closed', 'dropped'], color: 0 },
+      { name: 'Urgent', axis: 'priority', exchanges: [7], asks: [], color: 1 },
+    ] }) }, { binary: () => ({ stdout: JSON.stringify(snapshot) }) })
+    const pane = await $.ui.mount({ ...PANE, surface })
+    await pane.press({ key: 'expand-all' })
+    await pane.press({ key: 'closed-section-toggle' })
+    type Rendered = { type: string; props?: Record<string, unknown>; hover?: { scope?: string; backgroundColor?: string }; children?: Rendered[] }
+    const tree = (await pane.findAll({ type: 'Box' }))[0] as Rendered
+    const paths: Rendered[][] = []
+    const visit = (node: Rendered, ancestors: Rendered[] = []) => {
+      const path = [...ancestors, node]
+      if (node.type === 'Button') paths.push(path)
+      for (const child of node.children ?? []) visit(child, path)
+    }
+    visit(tree)
+    const scopesFor = (key: string) => {
+      const path = paths.find(path => path.at(-1)?.props?.key === key)!
+      expect(path).not.toBeUndefined()
+      return path.filter(node => node.type === 'Box' && node.hover?.scope)
+    }
+    for (const [id, keys] of [
+      ['open', ['ask:open']],
+      ['closed', ['closed:closed:raised', 'closed:closed:closed', 'closed:closed:text']],
+      ['dropped', ['closed:dropped:raised', 'closed:dropped:closed', 'closed:dropped:text']],
+    ] as const) {
+      for (const key of keys) {
+        const scopes = scopesFor(key)
+        expect(scopes.map(node => node.hover!.scope)).toEqual([`item:${id}`])
+        expect(scopes[0]!.props?.key).not.toBeUndefined()
+        expect(scopes[0]!.hover!.backgroundColor).toBe('#30263f')
+      }
+    }
+    for (const [n, ids] of [
+      [1, ['open', 'closed', 'dropped']], [2, ['open']], [3, []],
+      [6, ['open', 'closed']], [7, ['open', 'dropped']],
+    ] as const) {
+      const scopes = scopesFor(`x:${n}`)
+      const items = scopes.filter(node => node.hover!.scope!.startsWith('item:'))
+      expect(items.map(node => node.hover!.scope).sort()).toEqual(ids.map(id => `item:${id}`).sort())
+      expect(items.every(node => typeof node.props?.key === 'string' && node.hover!.backgroundColor === '#30263f')).toBe(true)
+      const tags = scopes.filter(node => node.hover!.scope!.startsWith('tag:'))
+      expect(tags.length).toBe(n === 1 ? 1 : n === 7 ? surface === 'terminal' ? 1 : 2 : 0)
+      // Item scopes stay outside the keyed tag scopes: the innermost scope still heats the tag.
+      if (tags.length > 0) expect(scopes.at(-1)!.hover!.scope!.startsWith('tag:')).toBe(true)
+      for (const tag of tags) {
+        expect(tag.hover!.backgroundColor).toBe(tag.hover!.scope === 'tag:Build' ? tagColor(0).bg : tagColor(1).bg)
+      }
+    }
+    expect(await pane.find({ type: 'Box', key: 'tag-member:Build:exchange:7' })).not.toBeUndefined()
+    expect(await pane.find({ type: 'Box', key: 'tag-member:Urgent:exchange:7' })).not.toBeUndefined()
+    await pane.unmount()
+  })
+}
+
+test('exchange rows retain striped tag scopes while item rows do not carry tags', async ($, on) => {
   const files = {
     [FILE]: [
       line({ n: 1, prompt_id: 'p1', gist: 'Implement chips', thread: 'Build', asks: [{ id: 'a', text: 'Add tests' }, { id: 'closed', text: 'Finish tests' }] }),
@@ -1364,8 +1423,8 @@ test('exchange and ask member rows carry striped hover scopes per matching tag',
   expect(backgrounds.get('tag-member:Build:exchange:1')).toBe(tagColor(0).bg)
   expect(backgrounds.get('tag-member:Urgent:exchange:1')).toBe(tagColor(1).bg)
   expect(scopes.get('tag-member:Urgent:exchange:1')).toBe('tag:Urgent')
-  expect(scopes.get('tag-member:Build:ask:a')).toBe('tag:Build')
-  expect(scopes.get('tag-member:Build:ask:closed')).toBe('tag:Build')
+  expect(scopes.has('tag-member:Build:ask:a')).toBe(false)
+  expect(scopes.has('tag-member:Build:ask:closed')).toBe(false)
   expect(scopes.has('tag-member:Urgent:ask:a')).toBe(false)
   // A lit row shows all its tags: each segment also lights, in its own color, when the row's other tags
   // are lit, through Text nested in Text, which follows a scope without heating it. So hovering one
@@ -1387,15 +1446,14 @@ test('exchange and ask member rows carry striped hover scopes per matching tag',
   expect(followers('tag-member:Build:exchange:1').length).toBeGreaterThan(0)
   expect(followers('tag-member:Build:exchange:1').every(f => f.scope === 'tag:Urgent' && f.bg === tagColor(0).bg)).toBe(true)
   expect(followers('tag-member:Urgent:exchange:1').every(f => f.scope === 'tag:Build' && f.bg === tagColor(1).bg)).toBe(true)
-  expect(followers('tag-member:Build:ask:a')).toEqual([])
   const exchangeSegments = memberBoxes.filter(node => node.props!.key === 'tag-member:Build:exchange:1' || node.props!.key === 'tag-member:Urgent:exchange:1')
   expect(exchangeSegments.map(node => visit(node).filter(child => child.type === 'Button').map(child => child.props?.label).join('')).join(''))
     .toBe('   #1 Implement chips'.padEnd(60))
   expect(exchangeSegments.map(node => visit(node).filter(child => child.type === 'Button').map(child => String(child.props?.label ?? '').length).reduce((sum, length) => sum + length, 0))).toEqual([30, 30])
   const exchangeButtons = exchangeSegments.flatMap(node => visit(node).filter(child => child.type === 'Button'))
   expect(exchangeButtons).toHaveLength(2)
-  const closedButtons = visit(memberBoxes.find(node => node.props!.key === 'tag-member:Build:ask:closed')!)
-    .filter(child => child.type === 'Button')
+  const closedButtons = visit(tree).filter(child => child.type === 'Button' &&
+    typeof child.props?.key === 'string' && child.props.key.startsWith('closed:closed:'))
   expect(closedButtons.map(button => button.props?.key)).toEqual([
     'closed:closed:raised',
     'closed:closed:closed',
