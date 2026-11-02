@@ -1792,6 +1792,29 @@ test('the pane lists closed asks dimmed oldest first under a collapsed header', 
   await ui.unmount()
 })
 
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`${surface} the bottom Closed button appears last and collapses the list`, async ($, on) => {
+    await start($, on, {}, { binary: itemBinary })
+    const pane = await $.ui.mount({ ...PANE, surface })
+    expect(await pane.find({ key: 'closed-section-collapse' })).toBeUndefined()
+    await pane.press({ key: 'closed-section-toggle' })
+    const collapse = await pane.find({ type: 'Button', key: 'closed-section-collapse' })
+    expect(collapse?.props.label).toBe('▲ collapse Closed (2)')
+    expect(collapse?.props.plain).toBe(true)
+    const keys = (await pane.findAll({ type: 'Button' })).map(button => button.key)
+    const bottom = keys.indexOf('closed-section-collapse')
+    expect(bottom).toBeGreaterThan(keys.indexOf('closed:dropped:text'))
+    expect(bottom).toBeLessThan(keys.indexOf('ask:open'))
+    await pane.press({ key: 'closed-section-collapse' })
+    expect(await pane.find({ key: 'closed-section-collapse' })).toBeUndefined()
+    expect(await pane.find({ key: 'closed:dropped:text' })).toBeUndefined()
+    expect((await pane.find({ key: 'closed-section-toggle' }))?.props.label).toBe('▶ Closed (2)')
+    await pane.press({ key: 'closed-section-toggle' })
+    expect(await pane.find({ key: 'closed-section-collapse' })).not.toBeUndefined()
+    await pane.unmount()
+  })
+}
+
 test('closed item glyphs cover done and dropped and retain a generic fallback', async () => {
   expect(['done', 'dropped', 'unknown'].map(closedAskStatusGlyph)).toEqual(['✓', '✗', 'u'])
 })

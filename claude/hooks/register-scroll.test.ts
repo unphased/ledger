@@ -221,6 +221,26 @@ for (const surface of ['terminal', 'desktop'] as const) {
     })
   }
 
+  test(`bottom Closed collapse scrolls its header into view and swallows scroll errors on ${surface}`, async () => {
+    const h = await harness(surface)
+    const value = JSON.parse(snapshot())
+    value.items[0].on = 'done'
+    value.items[0].changedN = 2
+    value.items[0].history.push({ n: 2, k: 1, on: 'done' })
+    h.setSnapshot(JSON.stringify(value))
+    await h.invoke('turn.complete', turn('answer'))
+    h.scrolls.length = 0
+    for (const fail of [false, true]) {
+      h.failScroll(fail)
+      await h.press('closed-section-toggle')
+      await h.press('closed-section-collapse')
+    }
+    expect(h.scrolls).toEqual([
+      { to: { key: 'closed-section-toggle' }, in: 'ledger', block: 'nearest' },
+      { to: { key: 'closed-section-toggle' }, in: 'ledger', block: 'nearest' },
+    ])
+  })
+
   test(`turn jumps target the part's message UUID on ${surface}`, async () => {
     const h = await harness(surface)
     const value = JSON.parse(snapshot())
