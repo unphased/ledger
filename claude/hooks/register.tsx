@@ -39,7 +39,7 @@ let revealVersion = 0
 let inspectVersion = 0
 let inspectedText: { n: number; text: string | null } | null = null
 const itemEventIndices = new Map<string, number>()
-const mermaidCache = new Map<string, { path: string; width: number; height: number } | null>()
+const mermaidCache = new Map<string, { path: string; width: number; height: number; source?: string } | null>()
 const mermaidRunning = new Set<string>()
 type TableCell = { text: string; bold?: boolean; italic?: boolean; code?: boolean }
 type TableLine = TableCell[]
@@ -483,7 +483,7 @@ function blockStart(line: string) {
     /^(?:\*[ \t]*){3,}$|^(?:-[ \t]*){3,}$|^(?:_[ \t]*){3,}$/.test(content)
 }
 
-function splitInline(text: string): InlineChunk[] | null {
+function splitInline(text: string, tables = true): InlineChunk[] | null {
   const lines: { start: number; next: number; text: string }[] = []
   for (let start = 0; start < text.length;) {
     const end = text.indexOf('\n', start)
@@ -518,7 +518,7 @@ function splitInline(text: string): InlineChunk[] | null {
 
     const header = lines[i]!
     const delimiter = lines[i + 1]
-    if (delimiter && !blockStart(line) && !blockStart(delimiter.text) && !/^ {0,3}(`{3,}|~{3,})/.test(delimiter.text)) {
+    if (tables && delimiter && !blockStart(line) && !blockStart(delimiter.text) && !/^ {0,3}(`{3,}|~{3,})/.test(delimiter.text)) {
       const pipes = pipePositions(line)
       const headers = tableCells(line, pipes)
       const delimiterPipes = pipePositions(delimiter.text)
@@ -559,25 +559,30 @@ function absolutePath(path: unknown): path is string {
   )
 }
 
-function renderMermaid($: EngineInterface, source: string, isCurrent: () => boolean) {
-  if (mermaidCache.has(source) || mermaidRunning.has(source)) return
-  mermaidRunning.add(source)
+const mermaidCacheKey = (source: string, format: 'png' | 'svg') => JSON.stringify([format, source])
+
+function renderMermaid($: EngineInterface, source: string, format: 'png' | 'svg', isCurrent: () => boolean) {
+  const key = mermaidCacheKey(source, format)
+  if (mermaidCache.has(key) || mermaidRunning.has(key)) return
+  mermaidRunning.add(key)
   void (async () => {
-    let diagram: { path: string; width: number; height: number } | null = null
+    let diagram: { path: string; width: number; height: number; source?: string } | null = null
     try {
-      const value: unknown = JSON.parse(await runLedger($, ['diagram'], source))
+      const value: unknown = JSON.parse(await runLedger($, format === 'svg' ? ['diagram', '--format', 'svg'] : ['diagram'], source))
       if (value === null || typeof value !== 'object') throw new Error('Invalid Mermaid result')
       const result = value as Record<string, unknown>
       if (!absolutePath(result.path) || typeof result.width !== 'number' || !Number.isFinite(result.width) || result.width <= 0 ||
         typeof result.height !== 'number' || !Number.isFinite(result.height) || result.height <= 0) {
         throw new Error('Invalid Mermaid result')
       }
-      diagram = { path: result.path, width: result.width, height: result.height }
+      const markup = format === 'svg' ? await $.fs.read(result.path) : undefined
+      if (markup !== undefined && (!markup.trim() || markup.length > 131072)) throw new Error('Invalid SVG source size')
+      diagram = { path: result.path, width: result.width, height: result.height, source: markup }
     } catch {
       // Keep the Markdown fence when rendering is unavailable or returns invalid metadata.
     }
-    mermaidRunning.delete(source)
-    if (isCurrent()) mermaidCache.set(source, diagram)
+    mermaidRunning.delete(key)
+    if (isCurrent()) mermaidCache.set(key, diagram)
     $.ui.invalidate('ui.render')
   })()
 }
@@ -1063,7 +1068,10 @@ export const register: Register = on => {
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const elements = $.ui.resolve(e)
     const { Box, Button, Markdown, Text } = elements
-    const Image = 'Image' in elements ? elements.Image : undefined
+    const terminal = e.surface === 'terminal'
+    const Image = terminal && 'Image' in elements ? elements.Image : undefined
+    const Svg = !terminal && 'Svg' in elements ? elements.Svg : undefined
+    const diagramFormat = terminal ? 'png' : 'svg'
     const Input = 'Input' in elements ? elements.Input : undefined
     const l = currentLedger
     if (!l) return <Text dimColor>No ledger yet for this session.</Text>
@@ -1094,10 +1102,11 @@ export const register: Register = on => {
     ]
     const width = e.props.bodyColumns > 0 ? e.props.bodyColumns : 40
     const contentWidth = Math.max(1, width - 2)
+    const rowLabel = (text: string, columns = width) => terminal ? clip(text, columns) : text
     const exchangeVersion = revealVersion
     const itemVersion = inspectVersion
     const exchangeBody = (text: string, key: string, isCurrent: () => boolean) => {
-      const chunks = splitInline(text)
+      const chunks = splitInline(text, terminal)
       if (!chunks) return <Markdown text={text} />
       return chunks.map((chunk, index) => {
         if (chunk.kind === 'markdown') return <Markdown key={`${key}:markdown:${index}`} text={chunk.markdown} />
@@ -1120,11 +1129,15 @@ export const register: Register = on => {
             </Box>
           )
         }
-        const diagram = mermaidCache.get(chunk.source)
-        if (!diagram || !Image) {
-          renderMermaid($, chunk.source, isCurrent)
+        const diagram = mermaidCache.get(mermaidCacheKey(chunk.source, diagramFormat))
+        if (!diagram) {
+          renderMermaid($, chunk.source, diagramFormat, isCurrent)
           return <Markdown key={`${key}:markdown:${index}`} text={chunk.markdown} />
         }
+        if (!terminal) return Svg && diagram.source
+          ? <Svg key={`${key}:diagram:${index}`} source={diagram.source} alt="diagram" />
+          : <Markdown key={`${key}:markdown:${index}`} text={chunk.markdown} />
+        if (!Image) return <Markdown key={`${key}:markdown:${index}`} text={chunk.markdown} />
         const columns = Math.max(1, Math.min(512, contentWidth, Math.ceil(diagram.width / 16)))
         const rows = Math.max(1, Math.min(255, Math.round(columns * diagram.height / diagram.width / 2)))
         return <Image key={`${key}:diagram:${index}`} source={{ file: diagram.path, format: 'png' }} columns={columns} rows={rows} alt="diagram" />
@@ -1178,7 +1191,7 @@ export const register: Register = on => {
     const pendingCount = l.threads.flatMap(thread => thread.exchanges).filter(exchange => exchange.pending).length
     const threadCount = `${l.threads.length} ${l.threads.length === 1 ? 'thread' : 'threads'}`
     const row = (key: string, label: string, onPress: () => void, dim = false) => (
-      <Button key={key} plain label={clip(label, width)} dimColor={dim || undefined} onPress={onPress} />
+      <Button key={key} plain label={rowLabel(label)} dimColor={dim || undefined} onPress={onPress} />
     )
     const tagged = (
       node: ReturnType<typeof row>,
@@ -1193,6 +1206,15 @@ export const register: Register = on => {
       if (tags.length === 0) return node
       // A row in a pinned tag stays lit, showing all its tags, as hover does.
       const pinnedLit = tags.some(tag => pins.includes(tag.name))
+      // Graphical surfaces keep one native, flowing row instead of terminal-sized button slices.
+      if (!terminal) return tags.reduceRight((child, tag) => (
+        <Box key={`tag-member:${encodeURIComponent(tag.name)}:${kind}:${encodeURIComponent(id)}`}
+          flexDirection="column" paddingLeft={1}
+          backgroundColor={pinnedLit ? tagColor(tag.color ?? 0).bg : undefined}
+          hover={{ scope: tagScope(tag.name), backgroundColor: tagColor(tag.color ?? 0).bg }}>
+          {child}
+        </Box>
+      ), node)
       const text = clip(label, width).padEnd(width)
       const segmentWidth = Math.floor(width / tags.length)
       const actionParts = new Map<string, number>()
@@ -1250,7 +1272,7 @@ export const register: Register = on => {
 
     return (
       <Box flexDirection="column">
-        {l.title && <Text weight="bold">{clip(l.title, width)}</Text>}
+        {l.title && <Text weight="bold">{rowLabel(l.title)}</Text>}
         <Text dimColor>
           {l.count} exchanges · {threadCount}
         </Text>
@@ -1266,7 +1288,7 @@ export const register: Register = on => {
         {query && (
           <Box flexDirection="row" columnGap={1} backgroundColor="#5d5646">
             <Text color="#f9e2af" weight="bold">
-              {clip(`▶ FILTER "${query}" · ${v.threads.reduce((sum, thread) => sum + thread.exchanges.length, 0)} exchanges · ${v.open.length + v.closed.length} items`, Math.max(0, width - 10))}
+              {rowLabel(`▶ FILTER "${query}" · ${v.threads.reduce((sum, thread) => sum + thread.exchanges.length, 0)} exchanges · ${v.open.length + v.closed.length} items`, Math.max(0, width - 10))}
             </Text>
             <Button key="search-clear" label="clear" onPress={() => void update($, search, () => '')} />
           </Box>
@@ -1307,7 +1329,7 @@ export const register: Register = on => {
         {closedOpen && v.closed.map(ask => {
           const onPress = () => inspectItem($, ask.id)
           const prefix = closedCols.raised + closedCols.closed + 4
-          const closedLabel = `${ask.n.toString().padStart(closedCols.raised)} ${closedAskStatusGlyph(ask.status)} ${ask.closedN.toString().padStart(closedCols.closed)}${clip(` ${ask.text}`, Math.max(0, width - prefix))}`
+          const closedLabel = `${ask.n.toString().padStart(closedCols.raised)} ${closedAskStatusGlyph(ask.status)} ${ask.closedN.toString().padStart(closedCols.closed)}${rowLabel(` ${ask.text}`, Math.max(0, width - prefix))}`
           const item = (
             <Box key={`closed:${ask.id}`} flexDirection="row">
               <Button
@@ -1328,7 +1350,7 @@ export const register: Register = on => {
               <Button
                 key={`closed:${ask.id}:text`}
                 plain
-                label={clip(` ${ask.text}`, Math.max(0, width - prefix))}
+                label={rowLabel(` ${ask.text}`, Math.max(0, width - prefix))}
                 dimColor
                 onPress={onPress}
               />

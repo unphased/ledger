@@ -308,6 +308,31 @@ fn svg_dimensions_accept_numeric_and_px_root_attributes() {
 
 #[cfg(unix)]
 #[test]
+fn short_viewbox_does_not_panic_and_explicit_dimensions_take_precedence() {
+    for view_box in ["", "0", "0 0", "0 0 800"] {
+        let sandbox = Sandbox::new();
+        let renderer = svg_renderer(
+            &sandbox,
+            &format!(r#"<svg width="640.5px" height="480" viewBox="{view_box}"></svg>"#),
+        );
+        let output = sandbox.run(&["--format", "svg"], SOURCE, Some(&renderer));
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(result_json(&output)["width"], 640.5);
+        assert_eq!(result_json(&output)["height"], 480);
+    }
+    let sandbox = Sandbox::new();
+    let renderer = svg_renderer(&sandbox, r#"<svg viewBox="0 0"></svg>"#);
+    let output = sandbox.run(&["--format", "svg"], SOURCE, Some(&renderer));
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
 fn svg_dimensions_fall_back_to_viewbox_when_renderer_uses_percent_size() {
     let sandbox = Sandbox::new();
     let renderer = svg_renderer(

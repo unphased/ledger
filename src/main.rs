@@ -1,7 +1,7 @@
 use agent_ledger::{Ledger, default_log_path};
 use std::{
     env,
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     fs,
     io::{self, Read, Write},
     path::PathBuf,
@@ -110,9 +110,14 @@ fn load(transcript: &PathBuf, log_path: PathBuf) -> Result<Ledger, String> {
 }
 
 fn hook() -> Result<(), String> {
-    if env::args_os().skip(2).collect::<Vec<_>>() != [OsString::from("claude-prompt")] {
-        return Err("expected hook claude-prompt".into());
+    match env::args_os().skip(2).collect::<Vec<_>>().as_slice() {
+        [name] if name == "claude-prompt" => claude_prompt_hook(),
+        [name] if name == "claude-session" => claude_session_hook(),
+        _ => Err("expected hook claude-prompt or hook claude-session".into()),
     }
+}
+
+fn claude_prompt_hook() -> Result<(), String> {
     let mut input = String::new();
     io::stdin()
         .read_to_string(&mut input)
@@ -132,6 +137,31 @@ fn hook() -> Result<(), String> {
         false,
         receipt::hook_output,
     )
+}
+
+fn claude_session_hook() -> Result<(), String> {
+    if env::var_os("CLAUDE_CODE_ENTRYPOINT").as_deref() != Some(OsStr::new("claude-desktop"))
+        || env::var_os("LEDGER_INSTRUCTION").as_deref() == Some(OsStr::new("shim"))
+    {
+        return Ok(());
+    }
+
+    let mut input = String::new();
+    io::stdin()
+        .read_to_string(&mut input)
+        .map_err(|error| error.to_string())?;
+    let _: serde_json::Value = serde_json::from_str(&input).map_err(|error| error.to_string())?;
+
+    let output = serde_json::json!({
+        "hookSpecificOutput": {
+            "hookEventName": "SessionStart",
+            "additionalContext": include_str!("../claude/INSTRUCTION.md"),
+        }
+    });
+    let stdout = io::stdout();
+    let mut stdout = stdout.lock();
+    serde_json::to_writer(&mut stdout, &output).map_err(|error| error.to_string())?;
+    stdout.write_all(b"\n").map_err(|error| error.to_string())
 }
 
 fn main() {

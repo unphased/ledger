@@ -33,6 +33,22 @@ above and the transcript's file stem. `exchange` returns full, unclipped text.
 `brief` always prints restored context: title/thread, all open items (user first),
 and the last 10 exchanges. It is for compaction/resume, not per-turn injection.
 
+### Desktop instruction (Claude Code)
+
+Add this SessionStart command hook to `settings.json` (merge with existing hooks):
+
+```json
+{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"agent-ledger hook claude-session"}]}]}}
+```
+
+It supplies the bundled [`claude/INSTRUCTION.md`](claude/INSTRUCTION.md) on every
+startup, resume, clear, and compact, even when org policy skips mod prompt hooks.
+It runs only when `CLAUDE_CODE_ENTRYPOINT=claude-desktop` and
+`LEDGER_INSTRUCTION` is not `shim`. Other entrypoints (`cli`, `sdk-*`, etc.) are
+excluded on purpose: the terminal gets the instruction from the launch shim or
+the mod, and SDK/`-p` runs must never print raw trailers. Errors fail open with
+empty stdout; only `AGENT_LEDGER_DEBUG` enables stderr diagnostics.
+
 ### Change receipts (Claude Code)
 
 Add this to Claude Code's `settings.json` (keep `agent-ledger` on PATH):
@@ -76,11 +92,16 @@ toggles its full Markdown inline; `jump` scrolls to its transcript response when
 available. Item rows scroll first, expanding inline if unavailable. The `ledger`
 tool also accepts `action: "exchange", n: 1`. Mermaid fences render inline when
 `mmdc` is available; set `AGENT_LEDGER_MMDC` to override its path. Rendered
-images cache in `<cache>/agent-ledger/diagrams/`, where `<cache>` is
+diagrams cache in `<cache>/agent-ledger/diagrams/`, where `<cache>` is
 `$XDG_CACHE_HOME`, otherwise `~/.cache` (`%LOCALAPPDATA%` on Windows).
 With the settings hook installed, `brief` restores ledger context after compaction. The band quietly
 counts items completed or dropped this turn.
-GFM tables in inline exchanges are laid out to the pane width.
+On terminal, GFM tables in inline exchanges are laid out to the pane width and
+Mermaid uses PNG images. Desktop and other non-terminal surfaces keep tables in
+native Markdown, use SVG diagrams, and leave row labels unclipped. SVG markup
+above the surface's 131,072-character limit falls back to its code fence, as do
+render/read failures. `agent-ledger diagram --format svg|png` reads Mermaid from
+stdin and prints JSON with `path`, `width`, and `height`; PNG remains the default.
 
 If the binary is missing, fails, or returns an invalid snapshot, the mod falls
 back to its existing jq + TypeScript engine and labels the band `legacy engine`.

@@ -71,6 +71,30 @@ the prompt proceeds without context (set `AGENT_LEDGER_DEBUG` for diagnostics).
   compaction) and auditing.
 - **Board decisions** (later) use the same next-prompt receipt channel.
 
+## Desktop capture and rendering
+
+The settings `SessionStart` command `agent-ledger hook claude-session` embeds the
+same `claude/INSTRUCTION.md` used by the mod. It injects on startup/resume/clear/
+compact only for `CLAUDE_CODE_ENTRYPOINT=claude-desktop`, unless the launch shim
+already supplied it (`LEDGER_INSTRUCTION=shim`). Other entrypoints (`cli`,
+`sdk-*`, etc.) are deliberately excluded: terminal sessions use the shim or mod,
+and SDK/`-p` runs must never print raw trailers. Like receipts, errors fail open
+and diagnostics require `AGENT_LEDGER_DEBUG`.
+
+```mermaid
+flowchart LR
+  I[INSTRUCTION.md] --> S[compiled SessionStart hook]
+  S -->|desktop, not shim| M[model context]
+  J[shared snapshot and state] --> T[terminal: clipped rows, table layout, PNG]
+  J --> D[desktop / non-terminal: flowing rows, Markdown tables, SVG]
+```
+
+One mod shares data/state across surfaces; only rendering branches. SVG files
+are read as markup, bounded to 131,072 characters, and drawn with `Svg`, never
+`Image`, on graphical surfaces. Render/read/size failures keep the code fence.
+Tagged graphical rows keep one native control with scoped colored gutters,
+rather than splitting the label into terminal-width button slices.
+
 ## Skill
 
 There is one portable skill, `agent-ledger`. It absorbs `ledger-review`.
@@ -95,6 +119,8 @@ header.
 | `brief <s> [--log PATH]` | the state handed over after a compaction: title, thread, all open items, last 10 gists |
 | `delta <s> [--log PATH] [--state PATH] [--dry-run]` | silent baseline, then receipts on item/anomaly changes; full brief after compaction |
 | `hook claude-prompt` | fail-open settings hook: stdin hook JSON, stdout additionalContext only on change |
+| `hook claude-session` | desktop-only SessionStart instruction, fail-open and skipped when supplied by the shim |
+| `diagram [--format svg\|png]` | Mermaid stdin to cached file plus JSON path/dimensions; default PNG |
 | `amend <s> …` | append item or exchange corrections to the log |
 | `watch <s>` | NDJSON: one full snapshot per change |
 | `init [--agents-md \| --claude-md]` | write the instruction for setups with no extension |

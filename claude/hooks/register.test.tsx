@@ -296,7 +296,7 @@ for (const tagged of [false, true]) {
       { id: 'open', n: 1, changedN: 1, on: 'agent', text: label, history: [{ n: 1, on: 'agent', text: label }] },
       { id: 'done', n: 1, changedN: 7, on: 'done', text: label, history: [{ n: 1, on: 'agent', text: label }, { n: 7, on: 'done' }] },
     ]
-    await start($, on, { [TAG_FILE]: JSON.stringify({ tags: tagged ? [{ name: 'Desktop', exchanges: [7], asks: ['open', 'done'] }] : [] }) }, {
+    await start($, on, { [TAG_FILE]: JSON.stringify({ tags: tagged ? [{ name: 'Desktop', axis: 'surface', exchanges: [7], asks: ['open', 'done'] }] : [] }) }, {
       binary: () => ({ stdout: JSON.stringify(snapshot) }),
     })
     const pane = await $.ui.mount({ ...PANE, surface: 'desktop', props: { ...PANE.props, bodyColumns: 0 } })
