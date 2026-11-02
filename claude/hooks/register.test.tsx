@@ -177,6 +177,7 @@ async function start(
 
 const binarySnapshot = (text = LEDGER, rows = DEFAULT_ROWS) => toSnapshot(parseLedger(text, rows), rows, 's1', TRANSCRIPT)
 const completeTurn = ($: Engine) => $.turn.complete({ answer: 'Done', isAborted: false, reason: 'answer', turnId: 'binary-turn', durationMs: 1 } as never)
+const openPane = ($: Engine) => $.command.run({ command: 'ledger', args: '' } as never)
 
 test('load prefers the configured binary snapshot and keeps tags keyed by n and id', async ($, on) => {
   engineBand(on)
@@ -564,6 +565,147 @@ const itemBinary = (command: string, argv: readonly string[]) => ({ stdout: comm
   ? JSON.stringify(binarySnapshot(ITEM_LEDGER)) : `Exchange ${argv[3]} context` })
 
 for (const surface of ['terminal', 'desktop'] as const) {
+  test(`pane sections and items run from oldest to newest with user work last on ${surface}`, async ($, on) => {
+    const ledger = [
+      line({ n: 1, prompt_id: 'p1', items: [
+        { id: 'user-old', on: 'user', text: 'Old user' },
+        { id: 'agent-old', on: 'agent', text: 'Old agent' },
+        { id: 'closed-old', on: 'agent', text: 'Old closure' },
+      ] }),
+      line({ n: 2, prompt_id: 'p2', items: [{ id: 'closed-tie', on: 'agent', text: 'Later raise' }] }),
+      line({ n: 6, prompt_id: 'p6', items: [
+        { id: 'user-new', on: 'user', text: 'New user' },
+        { id: 'agent-new', on: 'agent', text: 'New agent' },
+        { id: 'closed-new', on: 'agent', text: 'New closure' },
+        { id: 'closed-old', on: 'done' }, { id: 'closed-tie', on: 'done' },
+      ] }),
+      line({ n: 7, prompt_id: 'p7', items: [{ id: 'closed-new', on: 'dropped' }] }),
+    ].join('\n')
+    const snapshot = binarySnapshot(ledger)
+    // Deliberately unsorted input: the pane owns its ordering, not the CLI.
+    snapshot.items.reverse()
+    const original = JSON.stringify(snapshot)
+    await start($, on, {}, { binary: () => ({ stdout: original }) })
+    const pane = await $.ui.mount({ ...PANE, surface })
+    await pane.press({ key: 'closed-section-toggle' })
+    const keys = (await pane.findAll({ type: 'Button' })).map(button => button.key)
+      .filter(key => key === 'tag-auto' || key === 'expand-all' || key === 'closed-section-toggle' ||
+        key?.startsWith('closed:') && key.endsWith(':text') || key?.startsWith('ask:'))
+    expect(keys).toEqual([
+      'tag-auto', 'expand-all', 'closed-section-toggle',
+      'closed:closed-old:text', 'closed:closed-tie:text', 'closed:closed-new:text',
+      'ask:agent-old', 'ask:agent-new', 'ask:user-old', 'ask:user-new',
+    ])
+    const headings = (await pane.findAll({ type: 'Text' })).map(node => node.text)
+      .filter(text => text === 'Threads' || text === 'Open items')
+    expect(headings).toEqual(['Threads', 'Open items'])
+    const shown = await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'show' } as never)
+    expect(String(shown.result).indexOf('closed-new')).toBeLessThan(String(shown.result).indexOf('closed-tie'))
+    expect(JSON.stringify(snapshot)).toBe(original)
+    await pane.unmount()
+  })
+
+  test(`pane open follows the bottom after placement and only changed turn reloads follow on ${surface}`, async ($, on) => {
+    const scrolls: unknown[] = []
+    let panes: Map<string, string>
+    on('ui.scroll', (_, e) => {
+      expect(panes.has('ledger')).toBe(true)
+      scrolls.push(e)
+      return { deny: 'not found' }
+    })
+    let snapshot = binarySnapshot(ITEM_LEDGER)
+    const started = await start($, on, {}, { binary: () => ({ stdout: JSON.stringify(snapshot) }) })
+    panes = started.panes
+    const pane = await $.ui.mount({ ...PANE, surface })
+    expect(scrolls).toEqual([])
+    await openPane($)
+    expect(scrolls).toEqual([{ to: 'end', in: 'ledger' }])
+    await completeTurn($)
+    expect(scrolls).toHaveLength(1)
+    snapshot = binarySnapshot(ITEM_LEDGER.replace('Original task', 'Changed task'))
+    await completeTurn($)
+    expect(scrolls).toEqual([{ to: 'end', in: 'ledger' }, { to: 'end', in: 'ledger' }])
+    await completeTurn($)
+    expect(scrolls).toHaveLength(2)
+    await pane.unmount()
+  })
+
+  for (const view of ['exchange', 'item'] as const) {
+    for (const close of ['button', 'repeat'] as const) {
+      test(`${view} stays intact across changed reloads, then ${close} close waits for an update on ${surface}`, async ($, on) => {
+        const scrolls = itemScrollSpy(on)
+        let snapshot = binarySnapshot(ITEM_LEDGER)
+        const started = await start($, on, {}, { binary: (command, argv) => ({ stdout: command === 'show'
+          ? JSON.stringify(snapshot) : `Exchange ${argv[3]} context` }) })
+        const pane = await $.ui.mount({ ...PANE, surface })
+        const key = view === 'exchange' ? 'x:7' : 'ask:open'
+        const inline = view === 'exchange' ? 'exchange-inline:7' : 'item-inline:open'
+        await pane.press({ key })
+        if (view === 'item') await pane.press({ key: 'item-event:open:2' })
+        const exchangeCalls = started.processCalls.filter(call => call.argv[1] === 'exchange').length
+        const body = (await pane.find({ type: 'Markdown' }))?.props.text
+        await openPane($)
+        snapshot = binarySnapshot(ITEM_LEDGER.replace('Original task', 'Changed task') + '\n' +
+          line({ n: 7, prompt_id: 'p7', items: [{ id: 'open', on: 'user', text: 'Latest change' }] }))
+        await completeTurn($)
+        expect(await pane.find({ type: 'Box', key: inline })).not.toBeUndefined()
+        expect((await pane.find({ type: 'Markdown' }))?.props.text).toBe(body)
+        if (view === 'item') {
+          expect((await pane.findAll({ type: 'Text' })).find(node => node.text === '#2 → user, ✎ Handed off')?.props.weight).toBe('bold')
+        }
+        expect(started.processCalls.filter(call => call.argv[1] === 'exchange')).toHaveLength(exchangeCalls)
+        expect(scrolls).toEqual([])
+        await pane.press({ key: close === 'repeat' ? key : view === 'exchange' ? 'exchange-close:7' : 'item-close:open' })
+        expect(await pane.find({ type: 'Box', key: inline })).toBeUndefined()
+        expect(scrolls).toEqual([])
+        snapshot = binarySnapshot(ITEM_LEDGER.replace('Original task', 'Another change'))
+        await completeTurn($)
+        expect(scrolls).toEqual([{ to: 'end', in: 'ledger' }])
+        await pane.unmount()
+      })
+    }
+
+    test(`a vanished ${view} target is cleared rather than resurrected on ${surface}`, async ($, on) => {
+      const scrolls = itemScrollSpy(on)
+      let snapshot = binarySnapshot(ITEM_LEDGER)
+      const started = await start($, on, {}, { binary: (command, argv) => ({ stdout: command === 'show'
+        ? JSON.stringify(snapshot) : `Exchange ${argv[3]} context` }) })
+      const pane = await $.ui.mount({ ...PANE, surface })
+      await pane.press({ key: view === 'exchange' ? 'x:7' : 'ask:open' })
+      const inline = view === 'exchange' ? 'exchange-inline:7' : 'item-inline:open'
+      if (view === 'exchange') {
+        snapshot = binarySnapshot('', DEFAULT_ROWS.slice(0, 12))
+      } else {
+        snapshot.items = snapshot.items.filter(item => item.id !== 'open')
+      }
+      await completeTurn($)
+      expect(await pane.find({ type: 'Box', key: inline })).toBeUndefined()
+      expect(scrolls).toEqual([{ to: 'end', in: 'ledger' }])
+      snapshot = binarySnapshot(ITEM_LEDGER)
+      await completeTurn($)
+      expect(await pane.find({ type: 'Box', key: inline })).toBeUndefined()
+      expect(await pane.findAll({ type: 'Markdown' })).toHaveLength(0)
+      expect(started.processCalls.filter(call => call.argv[1] === 'exchange')).toHaveLength(1)
+      await pane.unmount()
+    })
+  }
+
+  test(`bottom-scroll exceptions do not break pane open or changed reloads on ${surface}`, async ($, on) => {
+    let calls = 0
+    on('ui.scroll', () => { calls++; throw new Error('pane unavailable') })
+    let snapshot = binarySnapshot()
+    await start($, on, {}, { binary: () => ({ stdout: JSON.stringify(snapshot) }) })
+    const pane = await $.ui.mount({ ...PANE, surface })
+    await openPane($)
+    snapshot = binarySnapshot(ITEM_LEDGER)
+    await completeTurn($)
+    expect(calls).toBe(2)
+    expect(await pane.find({ type: 'Button', key: 'ask:open' })).not.toBeUndefined()
+    await pane.unmount()
+  })
+}
+
+for (const surface of ['terminal', 'desktop'] as const) {
 test(`an open item inspects its history and latest exchange without nesting panels on ${surface}`, async ($, on) => {
   const scrolls = itemScrollSpy(on)
   const started = await start($, on, {}, { binary: itemBinary })
@@ -770,7 +912,7 @@ for (const first of ['item', 'exchange'] as const) {
     await pane.press({ key: first === 'item' ? 'x:6' : 'ask:open' })
     finish()
     await pressing
-    expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual(['Exchange 7 context', 'Exchange 6 context'])
+    expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual(['Exchange 6 context', 'Exchange 7 context'])
     await pane.unmount()
   })
 }
@@ -1335,7 +1477,7 @@ test('pressing a collapsed thread expands it', async ($, on) => {
   await ui.unmount()
 })
 
-test('the pane lists recent closed asks dimmed in sorted order under a collapsed header', async ($, on) => {
+test('the pane lists closed asks dimmed oldest first under a collapsed header', async ($, on) => {
   const longText = 'Older ask '.repeat(8)
   const files = { [FILE]: [
     line({ n: 1, prompt_id: 'p1', asks: [{ id: 'older', text: longText }] }),
@@ -1357,12 +1499,12 @@ test('the pane lists recent closed asks dimmed in sorted order under a collapsed
   )
   // Columns align, statuses use one glyph, and text uses the remaining width.
   expect(closedButtons.map(button => button.text)).toEqual([
-    '2',
-    '3',
-    ' Newer ask',
     '1',
     '3',
     ` ${longText.slice(0, 52)}…`,
+    '2',
+    '3',
+    ' Newer ask',
   ])
   expect(closedButtons.every(button => button.props.dimColor === true)).toBe(true)
   const statusLabels = (await ui.findAll({ type: 'Text' })).map(text => text.text)
@@ -1956,7 +2098,7 @@ test(`the ${surface} band button toggles the pane: open when hidden, hide when s
 
 }
 
-test('open user items render first with a return marker and dropped items use the cross glyph', async ($, on) => {
+test('open user items render last with a return marker and dropped items use the cross glyph', async ($, on) => {
   const rows: TranscriptRow[] = [
     { uuid: 'p1', kind: 'prompt', text: 'First' },
     { uuid: 'a1', kind: 'assistant', text: 'Reply\n<!-- ledger {"items":[{"id":"waiting","on":"user","text":"Wait for user"},{"id":"user-first","on":"user","text":"User call"},{"id":"agent","on":"agent","text":"Agent work"},{"id":"drop","on":"dropped","text":"Dropped work"}]} -->' },
@@ -1967,7 +2109,7 @@ test('open user items render first with a return marker and dropped items use th
   const pane = await $.ui.mount(PANE)
   const labels = await texts(pane)
   const paneText = (await pane.findAll({ type: 'Text' })).map(item => item.text ?? '')
-  expect(labels.indexOf('↩ ○ #1 User call')).toBeLessThan(labels.indexOf('○ #1 Agent work'))
+  expect(labels.indexOf('○ #1 Agent work')).toBeLessThan(labels.indexOf('↩ ○ #1 User call'))
   expect(labels).toContain('○ #1 Wait for user')
   expect(labels).not.toContain('↩ ○ #1 Wait for user')
   expect(paneText).toContain('Open items')
