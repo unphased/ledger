@@ -790,7 +790,7 @@ const itemBinary = (command: string, argv: readonly string[]) => ({ stdout: comm
   ? JSON.stringify(binarySnapshot(ITEM_LEDGER)) : `Exchange ${argv[3]} context` })
 
 for (const surface of ['terminal', 'desktop'] as const) {
-  test(`${surface} turn item links are dim plain buttons after turn rows and open archived inspectors`, async ($, on) => {
+  test(`${surface} each effective turn item event gets its own indented dim row and ID link`, async ($, on) => {
     const scrolls = itemScrollSpy(on)
     const snapshot = binarySnapshot()
     snapshot.exchanges.at(-1)!.turns = [
@@ -802,13 +802,13 @@ for (const surface of ['terminal', 'desktop'] as const) {
       { id: 'raised', n: 7, changedN: 7, on: 'agent', text: 'New work', history: [{ n: 7, k: 1, on: 'agent', text: 'New work' }, { n: 7, k: 1, on: 'agent', text: 'New work' }] },
       { id: 'done', n: 1, changedN: 7, on: 'done', text: 'Finished', history: [{ n: 1, k: 1, on: 'agent', text: 'Finish this' }, { n: 7, k: 2, on: 'done' }] },
       { id: 'dropped', n: 1, changedN: 7, on: 'dropped', text: 'Dropped', history: [{ n: 1, k: 1, on: 'agent', text: 'Drop this' }, { n: 7, k: 2, on: 'dropped' }] },
-      { id: 'waiting', n: 1, changedN: 7, on: 'user', text: 'Waiting', history: [{ n: 1, k: 1, on: 'agent', text: 'Wait' }, { n: 7, k: 1, on: 'user' }] },
+      { id: 'waiting', n: 1, changedN: 7, on: 'user', text: 'Waiting', history: [{ n: 1, k: 1, on: 'agent', text: 'Wait' }, { n: 7, k: 1, on: 'user' }, { n: 7, k: 1, text: 'Clarified' }] },
       { id: 'edited', n: 1, changedN: 7, on: 'agent', text: 'New wording', history: [{ n: 1, k: 1, on: 'agent', text: 'Old wording' }, { n: 7, k: 3, on: 'agent', text: 'New wording' }] },
     ]
     await start($, on, {}, { binary: () => ({ stdout: JSON.stringify(snapshot) }) })
     const pane = await $.ui.mount({ ...PANE, surface })
     await pane.press({ key: 'x:7' })
-    const keys = ['turn-item:7:1:raised', 'turn-item:7:1:waiting', 'turn-item:7:2:done', 'turn-item:7:2:dropped', 'turn-item:7:3:edited']
+    const keys = ['turn-item:7:1:raised', 'turn-item:7:1:waiting', 'turn-item:7:1:waiting:event:1', 'turn-item:7:2:done', 'turn-item:7:2:dropped', 'turn-item:7:3:edited']
     const buttons = await pane.findAll({ type: 'Button' })
     expect(buttons.filter(button => button.key?.startsWith('turn-item:')).map(button => button.key)).toEqual(keys)
     for (const key of keys) {
@@ -816,19 +816,25 @@ for (const surface of ['terminal', 'desktop'] as const) {
       expect(button.props.plain).toBe(true)
       expect(button.props.dimColor).toBe(true)
     }
-    const label = (key: string) => String(buttons.find(button => button.key === key)?.props.label)
-    expect(label(keys[0]!).startsWith('+')).toBe(true)
-    expect(label(keys[1]!)).toContain('→')
-    expect(label(keys[1]!)).toContain('user')
-    expect(label(keys[2]!)).toContain('✓')
-    expect(label(keys[3]!)).toContain('✗')
-    expect(label(keys[4]!)).toContain('✎')
-    expect(label(keys[4]!)).toBe('✎ edited')
+    expect(keys.map(key => buttons.find(button => button.key === key)?.props.label)).toEqual(['raised', 'waiting', 'waiting', 'done', 'dropped', 'edited'])
     const tree = visitTree(await serializedTree(pane))
-    for (const [turn, item] of [['7:1:reply', keys[0]], ['7:2:reply', keys[2]], ['7:3:reply', keys[4]]] as const) {
+    const lists = tree.filter(node => String(node.props?.key).startsWith('turn-items:'))
+    expect(lists.map(node => node.props?.flexDirection)).toEqual(['column', 'column', 'column'])
+    const rows = lists.flatMap(node => node.children ?? [])
+    expect(rows).toHaveLength(6)
+    for (const row of rows) {
+      expect(row.props?.flexDirection).toBe('row')
+      expect(row.props?.paddingLeft).toBe(8)
+      expect(row.children?.filter(node => node.type === 'Button')).toHaveLength(1)
+      expect(row.children?.filter(node => node.type === 'Text').every(node => node.props?.dimColor === true)).toBe(true)
+    }
+    const glyphs = rows.map(row => row.children?.[0]?.children?.join(''))
+    expect(glyphs).toEqual(['+ ', '→ ', '✎ ', '✓ ', '✗ ', '✎ '])
+    expect(rows[1]?.children?.at(-1)?.children?.join('')).toBe(' [user]')
+    for (const [turn, item] of [['7:1:reply', keys[0]], ['7:2:reply', keys[3]], ['7:3:reply', keys[5]]] as const) {
       expect(tree.findIndex(node => node.props?.key === `turn:${turn}`)).toBeLessThan(tree.findIndex(node => node.props?.key === item))
     }
-    await pane.press({ key: keys[2]! })
+    await pane.press({ key: keys[3]! })
     expect((await pane.find({ key: 'archived-section-toggle' }))?.props.label).toContain('Archived')
     expect(await pane.find({ type: 'Button', key: 'closed:done:text' })).not.toBeUndefined()
     expect(await pane.find({ type: 'Box', key: 'item-inline:done' })).not.toBeUndefined()
