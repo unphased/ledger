@@ -3,6 +3,7 @@ use std::{
     io::Write,
     process::{Command, Output, Stdio},
 };
+use unicode_width::UnicodeWidthStr;
 
 fn run(width: usize, input: &str) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_agent-ledger"))
@@ -215,6 +216,8 @@ fn non_table_stdin_exits_with_status_two() {
         "ordinary text, not a table\n",
         "H\n---\nvalue\n",
         "| A |\n| --- |\n\nextra prose\n",
+        "| H |\n| --- |\n~~~ | info\n",
+        "| H |\n| --- |\n```text\n",
     ] {
         let output = run(20, input);
         assert_eq!(output.status.code(), Some(2));
@@ -222,45 +225,74 @@ fn non_table_stdin_exits_with_status_two() {
     }
 }
 
-// Width accounting for the representative wide, combining, and joined graphemes
-// used above; box-drawing characters are single-column.
 fn display_width(text: &str) -> usize {
-    let mut width = 0;
-    let mut grapheme_width: usize = 0;
-    let mut join_next = false;
-    for character in text.chars() {
-        if character == '\u{200d}' {
-            join_next = true;
-            continue;
-        }
-        if matches!(character as u32, 0x0300..=0x036f | 0xfe00..=0xfe0f) {
-            continue;
-        }
-        let character_width = if is_wide(character) { 2 } else { 1 };
-        if join_next {
-            grapheme_width = grapheme_width.max(character_width);
-            join_next = false;
-        } else {
-            width += grapheme_width;
-            grapheme_width = character_width;
-        }
-    }
-    width + grapheme_width
+    UnicodeWidthStr::width(text)
 }
 
-fn is_wide(character: char) -> bool {
-    matches!(
-        character as u32,
-        0x1100..=0x11ff
-            | 0x2e80..=0xa4cf
-            | 0xa960..=0xa97f
-            | 0xac00..=0xd7ff
-            | 0xf900..=0xfaff
-            | 0xfe30..=0xfe4f
-            | 0xff00..=0xffef
-            | 0x1aff0..=0x1afff
-            | 0x1b000..=0x1b16f
-            | 0x20000..=0x323af
-            | 0x1f000..=0x1faff
-    )
+#[test]
+fn reference_parser_accepts_short_delimiters_and_pads_pipe_free_body_rows() {
+    let value = result(run(30, "A | B\n| - | :-: |\nsolo\nx | y | ignored\n\n"));
+    let output = lines(&value).join("\n");
+    assert!(output.contains("│ solo │   │"));
+    assert!(output.contains("│ x    │ y │"));
+    assert!(!output.contains("ignored"));
+    assert!(result(run(1, "| H |\n| - |\n"))["lines"].is_array());
+}
+
+#[test]
+fn code_backslashes_do_not_escape_closing_ticks_and_other_markers_stay_literal() {
+    let value = result(run(
+        80,
+        "A | B\n| - | - |\n`a|b\\` | __literal__ ~~strike~~ ***triple***\n",
+    ));
+    assert!(has_style(&value, "a|b\\", "code"));
+    assert!(
+        lines(&value)
+            .join("\n")
+            .contains("__literal__ ~~strike~~ ***triple***")
+    );
+}
+
+#[test]
+fn unmatched_backtick_runs_remain_literal() {
+    let value = result(run(30, "| H |\n| - |\n| ``a` |\n"));
+    assert!(lines(&value).join("\n").contains("``a`"));
+    assert!(
+        !value["lines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|line| line.as_array().unwrap())
+            .any(|span| span.get("code").is_some())
+    );
+}
+
+#[test]
+fn graphemes_crossing_style_boundaries_still_obey_width() {
+    for cell in ["*❤*️", "*👩*‍💻", "*e*\u{301}"] {
+        for width in 1..=20 {
+            let value = result(run(width, &format!("| H |\n| - |\n| {cell} |\n")));
+            for line in lines(&value) {
+                assert!(
+                    display_width(&line) <= width,
+                    "{cell:?} at width {width}: {line:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn invalid_width_arguments_exit_two() {
+    for args in [
+        vec!["table"],
+        vec!["table", "--width", "-1"],
+        vec!["table", "--width", "nope"],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_agent-ledger"))
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2));
+    }
 }

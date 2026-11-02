@@ -34,6 +34,10 @@ const INLINE_BACKGROUND = '#262637'
 let revealVersion = 0
 const mermaidCache = new Map<string, { path: string; width: number; height: number } | null>()
 const mermaidRunning = new Set<string>()
+type TableCell = { text: string; bold?: boolean; italic?: boolean; code?: boolean }
+type TableLine = TableCell[]
+const tableCache = new Map<string, TableLine[] | null>()
+const tableRunning = new Set<string>()
 
 type ToolInput = Omit<Annotation, 'items' | 'asks' | 'updates'> & { items?: Item[]; action?: 'show' | 'brief' | 'exchange' | 'amend' | 'tags' | 'set_tags'; n?: number; tags?: TagInput[] }
 type FileLine = Annotation & { v: number; n: number; prompt_id: string; final_id?: string | null }
@@ -397,51 +401,148 @@ async function toggleAutoTag($: EngineInterface) {
   }
 }
 
-type MermaidChunk = { markdown: string; source?: string }
+type InlineChunk =
+  | { kind: 'markdown'; markdown: string }
+  | { kind: 'mermaid' | 'table'; markdown: string; source: string }
 
-function splitMermaid(text: string): MermaidChunk[] | null {
-  const blocks: { start: number; end: number; source: string }[] = []
-  let position = 0
-  while (position < text.length) {
-    const lineEnd = text.indexOf('\n', position)
-    const next = lineEnd < 0 ? text.length : lineEnd + 1
-    const line = text.slice(position, lineEnd < 0 ? text.length : lineEnd).replace(/\r$/, '')
-    const opening = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/)
-    if (!opening) {
-      position = next
+function pipePositions(line: string) {
+  const pipes: number[] = []
+  const escaped = (index: number) => {
+    let slashes = 0
+    for (let before = index - 1; before >= 0 && line[before] === '\\'; before--) slashes++
+    return slashes % 2 === 1
+  }
+  for (let i = 0; i < line.length;) {
+    if (line[i] === '`') {
+      let runEnd = i + 1
+      while (line[runEnd] === '`') runEnd++
+      if (!escaped(i)) {
+        const runLength = runEnd - i
+        let matched = false
+        for (let cursor = runEnd; cursor < line.length;) {
+          if (line[cursor] !== '`') {
+            cursor++
+            continue
+          }
+          let closeEnd = cursor + 1
+          while (line[closeEnd] === '`') closeEnd++
+          if (closeEnd - cursor === runLength) {
+            i = closeEnd
+            matched = true
+            break
+          }
+          cursor = closeEnd
+        }
+        if (matched) continue
+      }
+      i = runEnd
       continue
     }
-    const marker = opening[1]!
-    const info = opening[2]!.trim()
-    let cursor = next
-    let closeStart = -1
-    let closeEnd = -1
-    while (cursor < text.length) {
-      const end = text.indexOf('\n', cursor)
-      const after = end < 0 ? text.length : end + 1
-      const candidate = text.slice(cursor, end < 0 ? text.length : end).replace(/\r$/, '')
-      const closing = candidate.match(/^ {0,3}(`+|~+)[ \t]*$/)
-      if (closing && closing[1]![0] === marker[0] && closing[1]!.length >= marker.length) {
-        closeStart = cursor
-        closeEnd = after
-        break
-      }
-      cursor = after
-    }
-    if (closeStart < 0) break
-    // Only column-zero fences are standalone; indented fences may belong to a list.
-    if (line.startsWith(marker) && info.toLowerCase() === 'mermaid') blocks.push({ start: position, end: closeEnd, source: text.slice(next, closeStart) })
-    position = closeEnd
+    if (line[i] === '|' && !escaped(i)) pipes.push(i)
+    i++
   }
+  return pipes
+}
+
+function tableCells(line: string, pipes = pipePositions(line)) {
+  const content = line.trim()
+  const positions = line === content ? pipes : pipePositions(content)
+  const cells: string[] = []
+  let start = 0
+  for (const pipe of positions) {
+    cells.push(content.slice(start, pipe).trim())
+    start = pipe + 1
+  }
+  cells.push(content.slice(start).trim())
+  if (positions[0] === 0) cells.shift()
+  if (positions.at(-1) === content.length - 1) cells.pop()
+  return cells
+}
+
+function indentColumns(line: string) {
+  let columns = 0
+  for (const char of line) {
+    if (char === ' ') columns++
+    else if (char === '\t') columns += 4 - columns % 4
+    else break
+  }
+  return columns
+}
+
+function blockStart(line: string) {
+  if (indentColumns(line) >= 4) return true
+  const content = line.trimStart()
+  return /^(?:#{1,6}(?:[ \t]|$)|[*+-](?:[ \t]+|$)|\d{1,9}[.)](?:[ \t]+|$)|>(?:[ \t]?|$))/.test(content) ||
+    /^(?:\*[ \t]*){3,}$|^(?:-[ \t]*){3,}$|^(?:_[ \t]*){3,}$/.test(content)
+}
+
+function splitInline(text: string): InlineChunk[] | null {
+  const lines: { start: number; next: number; text: string }[] = []
+  for (let start = 0; start < text.length;) {
+    const end = text.indexOf('\n', start)
+    const next = end < 0 ? text.length : end + 1
+    lines.push({ start, next, text: text.slice(start, end < 0 ? text.length : end).replace(/\r$/, '') })
+    start = next
+  }
+
+  const blocks: { start: number; end: number; kind: 'mermaid' | 'table'; source: string }[] = []
+  for (let i = 0; i < lines.length;) {
+    const line = lines[i]!.text
+    const opening = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/)
+    if (opening) {
+      const marker = opening[1]!
+      let closingIndex = -1
+      for (let cursor = i + 1; cursor < lines.length; cursor++) {
+        const closing = lines[cursor]!.text.match(/^ {0,3}(`+|~+)[ \t]*$/)
+        if (closing && closing[1]![0] === marker[0] && closing[1]!.length >= marker.length) {
+          closingIndex = cursor
+          break
+        }
+      }
+      if (closingIndex < 0) break
+      const end = lines[closingIndex]!.next
+      // Only column-zero fences are standalone; indented fences may belong to a list.
+      if (line.startsWith(marker) && opening[2]!.trim().toLowerCase() === 'mermaid') {
+        blocks.push({ start: lines[i]!.start, end, kind: 'mermaid', source: text.slice(lines[i]!.next, lines[closingIndex]!.start) })
+      }
+      i = closingIndex + 1
+      continue
+    }
+
+    const header = lines[i]!
+    const delimiter = lines[i + 1]
+    if (delimiter && !blockStart(line) && !blockStart(delimiter.text) && !/^ {0,3}(`{3,}|~{3,})/.test(delimiter.text)) {
+      const pipes = pipePositions(line)
+      const headers = tableCells(line, pipes)
+      const delimiterPipes = pipePositions(delimiter.text)
+      const delimiters = tableCells(delimiter.text, delimiterPipes)
+      if (pipes.length > 0 && delimiterPipes.length > 0 && headers.length === delimiters.length && headers.length > 0 &&
+        delimiters.every(cell => /^:?-+:?$/.test(cell))) {
+        let last = i + 1
+        while (last + 1 < lines.length) {
+          const body = lines[last + 1]!
+          if (!body.text.trim() || blockStart(body.text) || /^ {0,3}(`{3,}|~{3,})/.test(body.text)) break
+          last++
+        }
+        const end = lines[last]!.next
+        const source = text.slice(header.start, end)
+        blocks.push({ start: header.start, end, kind: 'table', source })
+        i = last + 1
+        continue
+      }
+    }
+    i++
+  }
+
   if (blocks.length === 0) return null
-  const chunks: MermaidChunk[] = []
+  const chunks: InlineChunk[] = []
   let start = 0
   for (const block of blocks) {
-    if (block.start > start) chunks.push({ markdown: text.slice(start, block.start) })
-    chunks.push({ markdown: text.slice(block.start, block.end), source: block.source })
+    if (block.start > start) chunks.push({ kind: 'markdown', markdown: text.slice(start, block.start) })
+    chunks.push({ kind: block.kind, markdown: text.slice(block.start, block.end), source: block.source })
     start = block.end
   }
-  if (start < text.length) chunks.push({ markdown: text.slice(start) })
+  if (start < text.length) chunks.push({ kind: 'markdown', markdown: text.slice(start) })
   return chunks
 }
 
@@ -470,6 +571,48 @@ function renderMermaid($: EngineInterface, source: string, text: string, version
     }
     mermaidRunning.delete(source)
     if (version === revealVersion && expandedText?.text === text) mermaidCache.set(source, diagram)
+    $.ui.invalidate('ui.render')
+  })()
+}
+
+function parseTableLines(value: unknown): TableLine[] {
+  if (typeof value !== 'object' || value === null || Array.isArray(value) || !('lines' in value) || !Array.isArray(value.lines)) {
+    throw new Error('Invalid table result')
+  }
+  return value.lines.map((line: unknown) => {
+    if (!Array.isArray(line)) throw new Error('Invalid table result')
+    return line.map((cell: unknown) => {
+      if (typeof cell !== 'object' || cell === null || Array.isArray(cell) || !('text' in cell) || typeof cell.text !== 'string' ||
+        ('bold' in cell && typeof cell.bold !== 'boolean') || ('italic' in cell && typeof cell.italic !== 'boolean') ||
+        ('code' in cell && typeof cell.code !== 'boolean')) throw new Error('Invalid table result')
+      const bold = 'bold' in cell ? cell.bold : undefined
+      const italic = 'italic' in cell ? cell.italic : undefined
+      const code = 'code' in cell ? cell.code : undefined
+      return {
+        text: cell.text,
+        ...(typeof bold === 'boolean' ? { bold } : {}),
+        ...(typeof italic === 'boolean' ? { italic } : {}),
+        ...(typeof code === 'boolean' ? { code } : {}),
+      }
+    })
+  })
+}
+
+const tableCacheKey = (source: string, width: number) => JSON.stringify([width, source])
+
+function renderTable($: EngineInterface, source: string, text: string, width: number, version: number) {
+  const key = tableCacheKey(source, width)
+  if (tableCache.has(key) || tableRunning.has(key)) return
+  tableRunning.add(key)
+  void (async () => {
+    let lines: TableLine[] | null = null
+    try {
+      lines = parseTableLines(JSON.parse(await runLedger($, ['table', '--width', String(width)], source)))
+    } catch {
+      // Keep the original Markdown when rendering is unavailable or returns invalid data.
+    }
+    tableRunning.delete(key)
+    if (version === revealVersion && expandedText?.text === text) tableCache.set(key, lines)
     $.ui.invalidate('ui.render')
   })()
 }
@@ -908,6 +1051,7 @@ export const register: Register = on => {
       ...statuses.filter(status => !Object.hasOwn(CLOSED_STATUS_GLYPHS, status)),
     ]
     const width = e.props.bodyColumns > 0 ? e.props.bodyColumns : 40
+    const contentWidth = Math.max(1, width - 2)
     const pendingCount = l.threads.flatMap(thread => thread.exchanges).filter(exchange => exchange.pending).length
     const threadCount = `${l.threads.length} ${l.threads.length === 1 ? 'thread' : 'threads'}`
     const row = (key: string, label: string, onPress: () => void, dim = false) => (
@@ -1132,16 +1276,35 @@ export const register: Register = on => {
                       }} />
                     </Box>
                     {(() => {
-                      const chunks = splitMermaid(inlineText)
+                      const chunks = splitInline(inlineText)
                       if (!chunks) return <Markdown text={inlineText} />
                       return chunks.map((chunk, index) => {
-                        if (chunk.source === undefined) return chunk.markdown ? <Markdown key={`exchange-inline:${exchange.n}:markdown:${index}`} text={chunk.markdown} /> : null
+                        if (chunk.kind === 'markdown') return <Markdown key={`exchange-inline:${exchange.n}:markdown:${index}`} text={chunk.markdown} />
+                        if (chunk.kind === 'table') {
+                          const key = tableCacheKey(chunk.source, contentWidth)
+                          const lines = tableCache.get(key)
+                          if (!tableCache.has(key)) renderTable($, chunk.source, inlineText, contentWidth, revealVersion)
+                          if (!lines) return <Markdown key={`exchange-inline:${exchange.n}:markdown:${index}`} text={chunk.markdown} />
+                          return (
+                            <Box key={`exchange-inline:${exchange.n}:table:${index}`} flexDirection="column">
+                              {lines.map((line, row) => (
+                                <Text key={`exchange-inline:${exchange.n}:table:${index}:row:${row}`} wrap="truncate-end">
+                                  {line.map((cell, column) => (
+                                    <Text key={`exchange-inline:${exchange.n}:table:${index}:row:${row}:cell:${column}`}
+                                      bold={cell.bold || undefined} italic={cell.italic || undefined} color={cell.code ? 'suggestion' : undefined}
+                                    >{cell.text}</Text>
+                                  ))}
+                                </Text>
+                              ))}
+                            </Box>
+                          )
+                        }
                         const diagram = mermaidCache.get(chunk.source)
                         if (!diagram || !Image) {
                           renderMermaid($, chunk.source, inlineText, revealVersion)
                           return <Markdown key={`exchange-inline:${exchange.n}:markdown:${index}`} text={chunk.markdown} />
                         }
-                        const columns = Math.max(1, Math.min(512, Math.max(1, width - 2), Math.ceil(diagram.width / 16)))
+                        const columns = Math.max(1, Math.min(512, contentWidth, Math.ceil(diagram.width / 16)))
                         const rows = Math.max(1, Math.min(255, Math.round(columns * diagram.height / diagram.width / 2)))
                         return <Image key={`exchange-inline:${exchange.n}:diagram:${index}`} source={{ file: diagram.path, format: 'png' }} columns={columns} rows={rows} alt="diagram" />
                       })

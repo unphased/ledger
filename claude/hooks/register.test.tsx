@@ -260,9 +260,10 @@ test('inline tables wait as Markdown then draw styled non-wrapping Text lines', 
   await clock.advance(10)
   expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual(['Before\n\n', '\nAfter'])
   expect((await pane.find({ type: 'Text', text: '┌───┐' }))?.props.wrap).toBe('truncate-end')
-  expect((await pane.find({ type: 'Text', text: 'Bold' }))?.props.bold).toBe(true)
-  expect((await pane.find({ type: 'Text', text: 'Italic' }))?.props.italic).toBe(true)
-  expect((await pane.find({ type: 'Text', text: 'Code' }))?.props.color).toBe('suggestion')
+  const spans = await pane.findAll({ type: 'Text' })
+  expect(spans.find(node => node.text === 'Bold')?.props.bold).toBe(true)
+  expect(spans.find(node => node.text === 'Italic')?.props.italic).toBe(true)
+  expect(spans.find(node => node.text === 'Code')?.props.color).toBe('suggestion')
   await pane.unmount()
 })
 
@@ -283,6 +284,17 @@ for (const failure of ['exit', 'json', 'shape'] as const) {
     await pane.unmount()
   })
 }
+
+test('table splitting matches reference pipes, short delimiters and pipe-free rows', async ($, on) => {
+  const table = 'A\\|B | `C|D`\n| - | :-: |\nsolo\n'
+  const started = await start($, on, {}, { binary: command => ({ stdout: command === 'show'
+    ? JSON.stringify(binarySnapshot()) : command === 'table' ? '{"lines":[[{"text":"reference layout"}]]}' : `${table}\n# After` }) })
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'x:7' })
+  expect(started.processCalls.filter(call => call.argv[1] === 'table').map(call => call.init?.stdin)).toEqual([table])
+  expect((await pane.find({ type: 'Markdown' }))?.props.text).toBe('\n# After')
+  await pane.unmount()
+})
 
 test('inline table cache includes the pane content width', async ($, on) => {
   const started = await start($, on, {}, { binary: command => ({ stdout: command === 'show'

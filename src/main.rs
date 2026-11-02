@@ -8,8 +8,9 @@ use std::{
 };
 
 mod diagram;
+mod table;
 
-const USAGE: &str = "usage: agent-ledger show <transcript> [--json] [--log PATH]\n       agent-ledger exchange <transcript> <n> [--log PATH]\n       agent-ledger brief <transcript> [--log PATH]\n       agent-ledger diagram [--background CSS] [--theme THEME]";
+const USAGE: &str = "usage: agent-ledger show <transcript> [--json] [--log PATH]\n       agent-ledger exchange <transcript> <n> [--log PATH]\n       agent-ledger brief <transcript> [--log PATH]\n       agent-ledger table --width N < table.md\n       agent-ledger diagram [--background CSS] [--theme THEME]";
 
 fn run() -> Result<(), String> {
     let mut args = env::args_os().skip(1);
@@ -82,6 +83,9 @@ fn run() -> Result<(), String> {
 }
 
 fn main() {
+    if env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("table")) {
+        std::process::exit(table::run());
+    }
     if env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("diagram")) {
         std::process::exit(diagram::run());
     }

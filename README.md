@@ -48,6 +48,7 @@ images cache in `<cache>/agent-ledger/diagrams/`, where `<cache>` is
 `$XDG_CACHE_HOME`, otherwise `~/.cache` (`%LOCALAPPDATA%` on Windows).
 After compaction, `brief` restores ledger context automatically. The band quietly
 counts items completed or dropped this turn.
+GFM tables in inline exchanges are laid out to the pane width.
 
 If the binary is missing, fails, or returns an invalid snapshot, the mod falls
 back to its existing jq + TypeScript engine and labels the band `legacy engine`.
