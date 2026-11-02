@@ -2338,6 +2338,59 @@ for (const surface of ['terminal', 'desktop'] as const) {
   })
 }
 
+test('open rows sort agent, working, user with ascending raising exchanges in each group', async ($, on) => {
+  const snapshot = snapshotCopy()
+  snapshot.items = (['user', 'working', 'agent'] as const).flatMap(on => [7, 1].map(n => ({
+    id: `${on}-${n}`, on, text: `${on} ${n}`, n, changedN: n,
+    history: [{ n, k: 1, on, text: `${on} ${n}` }],
+  })))
+  await start($, on, {}, { snapshot })
+  const pane = await $.ui.mount(PANE)
+  expect((await pane.findAll({ type: 'Button' })).filter(button => button.key?.startsWith('ask:')).map(button => button.props.label))
+    .toEqual(['○ #1 agent 1', '○ #7 agent 7', '◐ #1 working 1', '◐ #7 working 7', '↩ #1 user 1', '↩ #7 user 7'])
+  expect((await pane.findAll({ type: 'Text' })).some(node => node.text?.includes('○ agent ◐ working ↩ waits on you'))).toBe(true)
+  await pane.unmount()
+})
+
+test('a later turn does not repeat earlier working transitions from the same exchange', async ($, on) => {
+  engineBand(on)
+  const snapshot = snapshotCopy()
+  snapshot.exchanges.at(-1)!.turns!.push({ k: 2, trigger: 'notification', startId: 'notice', finalId: 'notice-reply', gist: 'No changes' })
+  snapshot.items = [{ id: 'work', on: 'working', text: 'Active work', n: 7, changedN: 7,
+    history: [{ n: 7, k: 1, on: 'working', text: 'Active work' }] }]
+  await start($, on, {}, { snapshot })
+  await completeTurn($)
+  const band = await $.ui.mount(BAND)
+  const text = (await band.findAll({ type: 'Text' })).map(node => node.text ?? '').join('')
+  expect(text).toContain('◐1')
+  expect(text).not.toContain('this turn')
+  await band.unmount()
+})
+
+test('unavailable errors stay on one clipped dim row even for multiline stderr', async ($, on) => {
+  await start($, on, {}, { binary: () => ({ stdout: '', exitCode: 1, stderr: `failed\n  details\t${'x'.repeat(200)}` }) })
+  const pane = await $.ui.mount(PANE)
+  const row = await pane.find({ type: 'Text' })
+  expect(row?.text).toContain('failed details')
+  expect(row?.text).not.toMatch(/[\r\n\t]/)
+  expect(row?.props.dimColor).toBe(true)
+  expect(row?.props.wrap).toBe('truncate-end')
+  await pane.unmount()
+})
+
+for (const failure of ['missing', 'json', 'shape'] as const) {
+  test(`unavailable ${failure} snapshots never invoke a fallback`, async ($, on) => {
+    const started = await start($, on, {}, { binary: () => {
+      if (failure === 'missing') throw new Error('ENOENT')
+      return { stdout: failure === 'json' ? 'bad json' : '{}' }
+    } })
+    const pane = await $.ui.mount(PANE)
+    expect((await pane.find({ type: 'Text' }))?.text).toContain('agent-ledger unavailable:')
+    expect(started.processCalls).toHaveLength(1)
+    await pane.unmount()
+  })
+}
+
 test('working-state item timeline changes use the half-filled glyph', async ($, on) => {
   const snapshot = snapshotCopy()
   snapshot.items = [{ id: 'working', on: 'working', text: 'Active task', n: 6, changedN: 7,
@@ -2396,33 +2449,36 @@ test('an expanded open item exposes non-plain done/drop archive controls only wh
   await pane.unmount()
 })
 
-test('archiving an open item uses the CLI, reloads archived state and toasts the result', async ($, on) => {
+for (const state of ['done', 'dropped'] as const) {
+test(`archiving an open item as ${state} uses the CLI, reloads and toasts the result`, async ($, on) => {
   const snapshot = itemSnapshot()
   const calls: string[][] = []
   const started = await start($, on, {}, { binary: (command, argv) => {
     calls.push([...argv])
     if (command === 'amend') {
       const item = snapshot.items.find(item => item.id === 'open')!
-      item.on = 'done'
+      item.on = state
       item.changedN = 7
-      item.history.push({ n: 7, k: 1, on: 'done' })
-      return { stdout: 'Archived open as done' }
+      item.history.push({ n: 7, k: 1, on: state })
+      return { stdout: '' }
     }
     return command === 'show' ? { stdout: JSON.stringify(snapshot) } : { stdout: `Exchange ${argv[3]} context` }
   } })
   const pane = await $.ui.mount(PANE)
   await pane.press({ key: 'ask:open' })
-  await pane.press({ key: 'item-archive-done:open' })
+  await pane.press({ key: `item-archive-${state === 'done' ? 'done' : 'drop'}:open` })
   expect(calls.find(argv => argv[1] === 'amend')).toEqual([
-    'agent-ledger', 'amend', TRANSCRIPT, '--log', FILE, '--by', 'you', '--item', 'open=done',
+    'agent-ledger', 'amend', TRANSCRIPT, '--log', FILE, '--by', 'you', '--item', `open=${state}`,
   ])
   expect((await pane.findAll({ type: 'Text' })).some(node => node.text?.includes('Archived ('))).toBe(true)
   expect((await pane.find({ type: 'Button', key: 'closed:open:text' }))?.text).toContain('Edited task')
-  expect((await pane.findAll({ type: 'Text' })).some(node => node.text === ' ✓ ')).toBe(true)
-  expect(started.toasts.some(text => text.includes('open') && text.includes('done'))).toBe(true)
+  expect((await pane.findAll({ type: 'Text' })).some(node => node.text === (state === 'done' ? ' ✓ ' : ' ✗ '))).toBe(true)
+  expect(started.toasts).toEqual([`archived open as ${state}`])
   expect(await pane.find({ key: 'item-archive-done:open' })).toBeUndefined()
   await pane.unmount()
 })
+
+}
 
 test('a failed archive amendment reports stderr and leaves the item open', async ($, on) => {
   const snapshot = itemSnapshot()
