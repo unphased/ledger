@@ -25,4 +25,15 @@ assert.deepEqual(rows, [
   { kind: 'title', title: 'Auto named', source: 'ai' },
   { kind: 'title', title: 'Hand named', source: 'custom' },
 ])
+const longReply = `${'x'.repeat(1700)}\n<!-- ledger {"gist":"early"} -->\n
+documentation:\n\`\`\`\n<!-- ledger {"gist":"fenced"} -->\n\`\`\`\n${'y'.repeat(1600)}\n<!-- ledger {"thread":"latest"} -->`
+const longOutput = execFileSync('jq', ['-c', TRANSCRIPT_FILTER], {
+  input: JSON.stringify({
+    type: 'assistant', uuid: 'long', message: { role: 'assistant', content: [{ type: 'text', text: longReply }] },
+  }),
+})
+const longRow = JSON.parse(longOutput.toString())
+assert.equal(longRow.text.length, 1500)
+assert.equal(longRow.ledgerText, '<!-- ledger {"gist":"early"} -->\n<!-- ledger {"thread":"latest"} -->')
+
 console.log('transcript filter: ok')

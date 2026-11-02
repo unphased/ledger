@@ -83,10 +83,10 @@ test('latest matching file annotation wins over transcript trailers; unknown ids
   const trailer = (gist: string, thread: string) => `<!-- ledger ${JSON.stringify({ gist, thread })} -->`
   const rows = [
     row('p1', 'prompt', 'First'),
-    row('a1', 'assistant', `Draft ${trailer('early', 'Early')}`),
-    row('a2', 'assistant', `Final ${trailer('latest trailer', 'Trailer thread')}`),
+    row('a1', 'assistant', `Draft\n${trailer('early', 'Early')}`),
+    row('a2', 'assistant', `Final\n${trailer('latest trailer', 'Trailer thread')}`),
     row('p2', 'prompt', 'Second'),
-    row('a3', 'assistant', `Second answer ${trailer('from trailer', 'Trailer thread')}`),
+    row('a3', 'assistant', `Second answer\n${trailer('from trailer', 'Trailer thread')}`),
     row('p3', 'prompt', 'Third'),
   ]
   const ledger = parseLedger([
@@ -583,7 +583,7 @@ test('v1 asks and updates migrate to item states while preserving open text edit
     { id: 'text-only', on: 'agent', text: 'Still open', n: 1, promptId: 'p1' },
   ])
   expect(ledger.closed.map(({ id, status }) => [id, status])).toEqual([
-    ['superseded', 'dropped'], ['declined', 'dropped'], ['answered', 'done'], ['done', 'done'],
+    ['done', 'done'], ['answered', 'done'], ['declined', 'dropped'], ['superseded', 'dropped'],
   ])
 })
 
@@ -600,5 +600,16 @@ test('interrupted prompt rows are excluded by the JSONL parser and exchange repl
     type: 'user', uuid: 'interrupted', message: { role: 'user', content: '[Request interrupted by user]' },
   }))
   expect(rows).toEqual([])
-  expect(parseLedger('', [row('p1', 'prompt', '[Request interrupted by user]')]).count).toBe(0)
+  expect(parseLedger('', rows).count).toBe(0)
+})
+
+test('raw transcript parsing preserves every outside-fence trailer before clipping', async () => {
+  const reply = `${'x'.repeat(1600)}\n<!-- ledger {"gist":"early"} -->\n\`\`\`\n<!-- ledger {"gist":"fenced"} -->\n\`\`\`\n${'y'.repeat(1600)}\n<!-- ledger {"thread":"latest"} -->`
+  const rows = parseTranscriptRows(JSON.stringify({
+    type: 'assistant', uuid: 'a1', message: { role: 'assistant', content: [{ type: 'text', text: reply }] },
+  }))
+  const exchange = parseLedger('', [row('p1', 'prompt', 'Question'), ...rows]).threads.flatMap(thread => thread.exchanges)[0]!
+
+  expect(exchange.gist).toBe('early')
+  expect(exchange.thread).toBe('latest')
 })

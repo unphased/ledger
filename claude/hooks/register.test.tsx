@@ -854,6 +854,25 @@ test('the ledger tool shows open asks and amends a matching exchange', async ($,
   })
 })
 
+test('amending an exchange preserves legacy text-only item updates', async ($, on) => {
+  const files = { [FILE]: line({
+    n: 1,
+    prompt_id: 'p1',
+    asks: [{ id: 'doc', text: 'Initial text' }],
+    updates: [{ id: 'doc', text: 'Rewritten text' }],
+  }) }
+  await start($, on, files, { rows: [
+    { uuid: 'p1', kind: 'prompt', text: 'Update the item' },
+    { uuid: 'f1', kind: 'assistant', text: 'Done' },
+  ] })
+
+  await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'amend', n: 1, gist: 'Keep legacy update' } as never)
+  const saved = JSON.parse(files[FILE]!) as Record<string, unknown>
+  expect(saved.updates).toEqual([{ id: 'doc', text: 'Rewritten text' }])
+  const shown = await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'show' } as never)
+  expect(JSON.stringify(shown)).toContain('Rewritten text')
+})
+
 test('/ledger reloads the latest transcript before opening its pane', async ($, on) => {
   const first = [{ uuid: 'p1', kind: 'prompt' as const, text: 'Before reload' }]
   const started = await start($, on, {}, { rows: first })
@@ -1015,8 +1034,8 @@ test('the ledger tool lists tags and lets the main agent replace the tag set', a
   }
   await start($, on, files)
   const listed = JSON.stringify(await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'tags' } as never))
-  expect(listed).toContain('Old (work): exchanges #1 #2; asks a')
-  expect(listed).toContain('Untagged: exchanges #3 #4 #5 #6 #7; asks b')
+  expect(listed).toContain('Old (work): exchanges #1 #2; items a')
+  expect(listed).toContain('Untagged: exchanges #3 #4 #5 #6 #7; items b')
 
   await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'set_tags', tags: [
     { name: 'History', from: 'Old', exchanges: [1, 2], asks: ['a'] },
@@ -1093,23 +1112,27 @@ test('open user items render first with a return marker and dropped items use th
   await start($, on, {}, { rows })
   const pane = await $.ui.mount(PANE)
   const labels = await texts(pane)
+  const paneText = (await pane.findAll({ type: 'Text' })).map(item => item.text ?? '')
   expect(labels.indexOf('↩ ○ #1 User call')).toBeLessThan(labels.indexOf('○ #1 Agent work'))
   expect(labels).toContain('○ #1 Wait for user')
   expect(labels).not.toContain('↩ ○ #1 Wait for user')
-  expect(labels).toContain('Open items')
+  expect(paneText).toContain('Open items')
   expect(labels).toContain('▶ Closed (1)')
-  expect(labels).toContain(' · ✗ dropped')
+  expect(paneText).toContain(' · ✗ dropped')
   await pane.unmount()
 })
 
 test('turn completion shows the dim untracked-question hint only without a user item', async ($, on) => {
   engineBand(on)
+  let hasUserItem = false
   const started = await start($, on, {}, {
     rows: [{ uuid: 'p1', kind: 'prompt', text: 'Question' }, { uuid: 'a1', kind: 'assistant', text: 'Answer?' }],
     onTurnComplete: transcripts => {
       transcripts[TRANSCRIPT] = [
         { uuid: 'p1', kind: 'prompt', text: 'Question' },
-        { uuid: 'a1', kind: 'assistant', text: 'Answer?\n<!-- ledger {"gist":"Answer","thread":"Topic"} -->' },
+        { uuid: 'a1', kind: 'assistant', text: hasUserItem
+          ? 'Answer?\n<!-- ledger {"items":[{"id":"wait","on":"user","text":"Need your choice"}]} -->'
+          : 'Answer?\n<!-- ledger {"gist":"Answer","thread":"Topic"} -->' },
       ]
     },
   })
@@ -1120,10 +1143,7 @@ test('turn completion shows the dim untracked-question hint only without a user 
   expect(hint?.text).toContain(' · untracked question?')
   await band.unmount()
 
-  started.transcripts[TRANSCRIPT] = [
-    { uuid: 'p1', kind: 'prompt', text: 'Question' },
-    { uuid: 'a1', kind: 'assistant', text: 'Answer?\n<!-- ledger {"items":[{"id":"wait","on":"user","text":"Need your choice"}]} -->' },
-  ]
+  hasUserItem = true
   await $.turn.complete({ answer: 'Answer?', isAborted: false, reason: 'answer', turnId: 'lint-user-item', durationMs: 1 } as never)
   const nextBand = await $.ui.mount(BAND)
   expect((await nextBand.findAll({ type: 'Text' })).some(item => item.text?.includes('untracked question?'))).toBe(false)

@@ -1,19 +1,21 @@
-import type { Annotation, Compaction, Exchange, TitleChange, Ledger, OpenAsk, Thread, Update } from '../types'
+import type { Annotation, Compaction, Exchange, ItemEvent, ItemState, TitleChange, Ledger, OpenAsk, Thread } from '../types'
 
 /** jq emits only the bounded, display-ready rows needed from Claude's JSONL transcript. */
 export const TRANSCRIPT_FILTER = `
 def text_blocks: [.message.content[]? | select(.type == "text") | .text | strings] | join("");
+def strip_space: gsub("^\\\\s+|\\\\s+$"; "");
+def ledger_lines: split("\\n") | reduce .[] as $line ({fenced: false, lines: []}; if ($line | strip_space | startswith("\`\`\`")) then .fenced = (.fenced | not) elif .fenced then . else ($line | strip_space) as $trimmed | if ($trimmed | startswith("<!-- ledger ")) and ($trimmed | endswith(" -->")) then .lines += [$trimmed] else . end end) | .lines | join("\\n");
 def has_text: (.message.content | type) == "array" and any(.message.content[]?; .type == "text" and (.text | type) == "string");
 def has_attachment: (.message.content | type) == "array" and any(.message.content[]?; .type == "image" or .type == "document");
 def has_tool_result: (.message.content | type) == "array" and any(.message.content[]?; .type == "tool_result");
 def body: if (.message.content | type) == "string" then .message.content elif (.message.content | type) == "array" then text_blocks else "" end;
-def ignored_prompt: startswith("<task-notification>") or startswith("<system-reminder>") or startswith("<local-command") or startswith("<command-") or startswith("<bash-");
+def ignored_prompt: startswith("<task-notification>") or startswith("<system-reminder>") or startswith("<local-command") or startswith("<command-") or startswith("<bash-") or startswith("[Request interrupted");
 if .type == "user" and (.uuid | type) == "string" and .message.role == "user" and
    ((.isMeta // false) | not) and ((.isCompactSummary // false) | not) and ((.isSidechain // false) | not) and
    (((.message.content | type) == "string") or has_text or has_attachment) and (has_tool_result | not)
 then body as $text | if ($text | test("\\\\S") | not) then {uuid, kind: "prompt", text: "[attachment]"} elif ($text | ignored_prompt) then empty else {uuid, kind: "prompt", text: $text[0:300]} end
 elif .type == "assistant" and (.uuid | type) == "string" and .message.role == "assistant" and ((.isSidechain // false) | not) and has_text
-then {uuid, kind: "assistant", text: (text_blocks[-1500:])}
+then text_blocks as $text | ($text | ledger_lines) as $ledger | {uuid, kind: "assistant", text: ($text[-1500:])} + (if $ledger == "" then {} else {ledgerText: $ledger} end)
 elif .type == "system" and .subtype == "compact_boundary" and (.uuid | type) == "string" and
      (.compactMetadata.trigger == "auto" or .compactMetadata.trigger == "manual") and
      (.compactMetadata.preTokens | type) == "number" and (.compactMetadata.postTokens | type) == "number"
@@ -28,8 +30,14 @@ else empty end
 /** Transcript shape condensed to the fields the ledger uses. */
 export type TranscriptRow = {
   uuid: string
-  kind: 'prompt' | 'assistant'
+  kind: 'prompt'
   text: string
+} | {
+  uuid: string
+  kind: 'assistant'
+  text: string
+  /** Standalone trailer candidates preserved before display text is clipped. */
+  ledgerText?: string
 } | {
   uuid: string
   kind: 'compact'
@@ -99,6 +107,17 @@ function lastChars(text: string, width: number) {
   return [...text].slice(-width).join('')
 }
 
+function trailerLines(text: string) {
+  const lines: string[] = []
+  let inFence = false
+  for (const line of text.split(/\r?\n/)) {
+    const trimmed = line.trim()
+    if (trimmed.startsWith('```')) inFence = !inFence
+    else if (!inFence && /^<!-- ledger .* -->$/.test(trimmed)) lines.push(trimmed)
+  }
+  return lines.join('\n')
+}
+
 function recordRow(value: unknown): TranscriptRow | null {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return null
   const record = value as Record<string, unknown>
@@ -129,13 +148,17 @@ function recordRow(value: unknown): TranscriptRow | null {
       if (textBlocks.length === 0 && !hasAttachment) return null
       text = textBlocks.map(block => block.text as string).join('')
     } else return null
-    if (/^(?:<task-notification>|<system-reminder>|<local-command|<command-|<bash-)/.test(text)) return null
+    if (/^(?:<task-notification>|<system-reminder>|<local-command|<command-|<bash-|\[Request interrupted)/.test(text)) return null
     return { uuid: record.uuid, kind: 'prompt', text: text.trim() ? clipChars(text, 300) : '[attachment]' }
   }
   if (record.type === 'assistant' && role === 'assistant' && !record.isSidechain && Array.isArray(content)) {
     const textBlocks = (content as { type?: unknown; text?: unknown }[])
       .filter(block => block?.type === 'text' && typeof block.text === 'string')
-    if (textBlocks.length > 0) return { uuid: record.uuid, kind: 'assistant', text: lastChars(textBlocks.map(block => block.text as string).join(''), 1500) }
+    if (textBlocks.length > 0) {
+      const text = textBlocks.map(block => block.text as string).join('')
+      const ledgerText = trailerLines(text)
+      return { uuid: record.uuid, kind: 'assistant', text: lastChars(text, 1500), ...(ledgerText ? { ledgerText } : {}) }
+    }
   }
   return null
 }
@@ -169,8 +192,12 @@ export function parseFilteredRows(text: string): TranscriptRow[] {
         continue
       }
       if (typeof row.uuid !== 'string') continue
-      if (typeof row.text === 'string' && (row.kind === 'prompt' || row.kind === 'assistant')) {
-        rows.push({ uuid: row.uuid, kind: row.kind, text: row.text })
+      if (typeof row.text === 'string' && row.kind === 'prompt') {
+        rows.push({ uuid: row.uuid, kind: 'prompt', text: row.text })
+      } else if (typeof row.text === 'string' && row.kind === 'assistant') {
+        rows.push({ uuid: row.uuid, kind: 'assistant', text: row.text,
+          ...(typeof row.ledgerText === 'string' ? { ledgerText: row.ledgerText } : {}),
+        })
       } else if ((row.kind === 'compact') && (row.trigger === 'auto' || row.trigger === 'manual') &&
         typeof row.preTokens === 'number' && typeof row.postTokens === 'number') {
         rows.push({ uuid: row.uuid, kind: 'compact', trigger: row.trigger, preTokens: row.preTokens, postTokens: row.postTokens })
@@ -286,8 +313,8 @@ export function buildTagPrompt(
 ) {
   const items = {
     exchanges: exchanges.map(({ n, label, thread }) => ({ n, gist: label, ...(thread ? { thread } : {}) })),
-    openAsks: open,
-    closedAsks: closed,
+    openItems: open,
+    closedItems: closed,
   }
   return `You maintain topic tags over a work-session ledger. The user wrote a free-form instruction about which tags to introduce. Follow it literally. It may name tags exactly ("call it bugs"), describe one theme ("anything about herdr"), a contrast ("build vs plan"), a dimension to enumerate ("one tag per repo touched"), criteria, or refer to existing tags ("add the worktree work to cleanup").\n- Names: use the user's own names verbatim when given; otherwise 1–3 words. Reuse an existing tag name exactly when the instruction refers to it or means the same concept.\n- Count: as many tags as the instruction implies — often one; at most 12.\n- Membership: include an item only when its text clearly matches the tag; items may be in several tags or none; never pad to cover everything.\nReturn only JSON: [{"name":"...","exchanges":[1],"asks":["id"]}], using only the numbers and ids below.\nInstruction: ${request.trim()}\nExisting tags: ${JSON.stringify(existingTags.map(tag => tag.name))}\nItems: ${JSON.stringify(items)}`
 }
@@ -574,42 +601,86 @@ function linesFrom(text: string): Map<string, Line> {
   return byPrompt
 }
 
+const isItemState = (value: unknown): value is ItemState =>
+  value === 'agent' || value === 'user' || value === 'done' || value === 'dropped'
+
 function annotationOf(value: Record<string, unknown>): Annotation {
+  const items: ItemEvent[] = []
+  if (Array.isArray(value.items)) {
+    for (const item of value.items) {
+      if (typeof item !== 'object' || item === null || Array.isArray(item)) continue
+      const entry = item as Record<string, unknown>
+      if (typeof entry.id !== 'string' || !isItemState(entry.on)) continue
+      items.push({ id: entry.id, on: entry.on, ...(typeof entry.text === 'string' ? { text: entry.text } : {}) })
+    }
+  }
+  if (Array.isArray(value.asks)) {
+    for (const ask of value.asks) {
+      if (typeof ask !== 'object' || ask === null || Array.isArray(ask)) continue
+      const entry = ask as Record<string, unknown>
+      if (typeof entry.id === 'string' && typeof entry.text === 'string') items.push({ id: entry.id, on: 'agent', text: entry.text })
+    }
+  }
+  if (Array.isArray(value.updates)) {
+    for (const update of value.updates) {
+      if (typeof update !== 'object' || update === null || Array.isArray(update)) continue
+      const entry = update as Record<string, unknown>
+      if (typeof entry.id !== 'string' || (typeof entry.status !== 'string' && typeof entry.text !== 'string')) continue
+      const on = entry.status === 'done' || entry.status === 'answered'
+        ? 'done'
+        : entry.status === 'declined' || entry.status === 'superseded' ? 'dropped' : undefined
+      items.push({ id: entry.id, ...(on ? { on } : {}), ...(typeof entry.text === 'string' ? { text: entry.text } : {}) })
+    }
+  }
   return {
     ...(typeof value.gist === 'string' ? { gist: value.gist } : {}),
     ...(typeof value.thread === 'string' ? { thread: value.thread } : {}),
-    ...(Array.isArray(value.asks)
-      ? { asks: value.asks.filter((ask): ask is { id: string; text: string } =>
-        typeof ask === 'object' && ask !== null && typeof (ask as { id?: unknown }).id === 'string' && typeof (ask as { text?: unknown }).text === 'string') }
-      : {}),
-    ...(Array.isArray(value.updates)
-      ? { updates: value.updates.filter((update): update is Update => {
-        if (typeof update !== 'object' || update === null) return false
-        const { id, status, text } = update as { id?: unknown; status?: unknown; text?: unknown }
-        return typeof id === 'string' && (typeof status === 'string' || typeof text === 'string')
-      }) }
-      : {}),
+    ...(items.length > 0 ? { items } : {}),
     ...(typeof value.title === 'string' ? { title: value.title } : {}),
   }
 }
 
 function trailerOf(rows: readonly TranscriptRow[]): Annotation | null {
-  let last: Annotation | null = null
+  const merged: Annotation = {}
+  const items: ItemEvent[] = []
+  let found = false
+  let hasGist = false
+  let hasThread = false
+
   for (const row of rows) {
     if (row.kind !== 'assistant') continue
-    const matches = [...row.text.matchAll(/<!-- ledger ([^\r\n]*?) -->/g)]
-    const match = matches[matches.length - 1]
-    if (!match) continue
-    try {
-      const value: unknown = JSON.parse(match[1]!)
-      if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
-        last = annotationOf(value as Record<string, unknown>)
+    let inFence = false
+    for (const line of (row.ledgerText ?? row.text).split(/\r?\n/)) {
+      const trimmed = line.trim()
+      if (trimmed.startsWith('```')) {
+        inFence = !inFence
+        continue
       }
-    } catch {
-      // Ignore malformed trailer JSON.
+      if (inFence) continue
+      const match = trimmed.match(/^<!-- ledger ([\s\S]*?) -->$/)
+      if (!match) continue
+      try {
+        const value: unknown = JSON.parse(match[1]!)
+        if (typeof value !== 'object' || value === null || Array.isArray(value)) continue
+        found = true
+        const annotation = annotationOf(value as Record<string, unknown>)
+        if (!hasGist && Object.prototype.hasOwnProperty.call(annotation, 'gist')) {
+          merged.gist = annotation.gist
+          hasGist = true
+        }
+        if (!hasThread && Object.prototype.hasOwnProperty.call(annotation, 'thread')) {
+          merged.thread = annotation.thread
+          hasThread = true
+        }
+        if (annotation.items) items.push(...annotation.items)
+        if (Object.prototype.hasOwnProperty.call(annotation, 'title')) merged.title = annotation.title
+      } catch {
+        // Ignore malformed trailer JSON.
+      }
     }
   }
-  return last
+  if (items.length > 0) merged.items = items
+  return found ? merged : null
 }
 
 function threadsOf(exchanges: Exchange[]): Thread[] {
@@ -623,38 +694,51 @@ function threadsOf(exchanges: Exchange[]): Thread[] {
   return threads
 }
 
-/** Only these close an ask; writing it down (a plan, a doc) never does. */
-const SETTLED = new Set(['answered', 'done', 'declined', 'superseded'])
+/** Replays item state events; open items can move between agent and user or reopen. */
 function replay(exchanges: Exchange[]): Pick<Ledger, 'open' | 'closed' | 'title'> {
   const open = new Map<string, OpenAsk>()
   const closed = new Map<string, Ledger['closed'][number]>()
   let title: string | null = null
   for (const exchange of exchanges) {
     const annotation = exchange.annotation
-    for (const ask of annotation?.asks ?? []) {
-      open.set(ask.id, { id: ask.id, text: ask.text, n: exchange.n, promptId: exchange.promptId })
-      closed.delete(ask.id)
-    }
-    for (const update of annotation?.updates ?? []) {
-      if (update.status && SETTLED.has(update.status)) {
-        const ask = open.get(update.id)
-        if (ask) {
-          open.delete(update.id)
-          closed.delete(update.id)
-          closed.set(update.id, {
-            ...ask,
-            status: update.status,
-            closedN: exchange.n,
-            closedPromptId: exchange.promptId,
-            ...(exchange.finalId ? { closedFinalId: exchange.finalId } : {}),
-          })
-        }
-      } else if (update.text) {
-        const ask = open.get(update.id)
-        if (ask) open.set(update.id, { ...ask, text: update.text })
+    for (const item of annotation?.items ?? []) {
+      const currentOpen = open.get(item.id)
+      const currentClosed = closed.get(item.id)
+      const current = currentOpen ?? currentClosed
+      if (!current && (!item.on || typeof item.text !== 'string')) continue
+      const base = current ?? { id: item.id, text: item.text!, n: exchange.n, promptId: exchange.promptId }
+      const text = item.text ?? base.text
+
+      if (!item.on) {
+        if (currentOpen) open.set(item.id, { ...currentOpen, text })
+        else if (currentClosed) closed.set(item.id, { ...currentClosed, text })
+        continue
+      }
+      if (item.on === 'agent' || item.on === 'user') {
+        closed.delete(item.id)
+        open.set(item.id, {
+          id: item.id,
+          text,
+          on: item.on,
+          n: currentClosed ? exchange.n : base.n,
+          promptId: currentClosed ? exchange.promptId : base.promptId,
+        })
+      } else {
+        open.delete(item.id)
+        closed.delete(item.id)
+        closed.set(item.id, {
+          id: item.id,
+          text,
+          n: base.n,
+          promptId: base.promptId,
+          status: item.on,
+          closedN: exchange.n,
+          closedPromptId: exchange.promptId,
+          ...(exchange.finalId ? { closedFinalId: exchange.finalId } : {}),
+        })
       }
     }
-    if (annotation?.title) title = annotation.title
+    if (Object.prototype.hasOwnProperty.call(annotation ?? {}, 'title')) title = annotation!.title ?? null
   }
   return {
     title,
@@ -716,7 +800,15 @@ export function parseLedger(text: string, rows: readonly TranscriptRow[] = []): 
     const trailer = trailerOf(exchangeRows)
     const fileAnnotation = fileLine ? annotationOf(fileLine) : null
     const annotation = fileAnnotation
-      ? fileLine?.source === 'backfill' && trailer ? { ...fileAnnotation, ...trailer } : fileAnnotation
+      ? fileLine?.source === 'backfill' && trailer
+        ? {
+          ...fileAnnotation,
+          ...trailer,
+          ...((fileAnnotation.items?.length || trailer.items?.length)
+            ? { items: [...(fileAnnotation.items ?? []), ...(trailer.items ?? [])] }
+            : {}),
+        }
+        : fileAnnotation
       : trailer ?? {}
     if (Object.prototype.hasOwnProperty.call(annotation, 'thread')) carriedThread = annotation.thread ?? ''
     const thread = Object.prototype.hasOwnProperty.call(annotation, 'thread') ? annotation.thread : carriedThread

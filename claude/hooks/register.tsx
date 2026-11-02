@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Annotation, ClosedAsk, Ledger, Thread } from '../types'
+import type { Annotation, ClosedAsk, Item, Ledger, Thread } from '../types'
 import { buildAutoTagPrompt, buildBackfillPrompt, buildTagPrompt, filterLedger, replaceTags, ledgerPath, mergeAutoTags, mergeTags, parseFilteredRows, parseLedger, parseTagDocument, selectUntaggedItems, stripLedgerTrailer, tagColor, tagScope, tagsPath, transcriptPath, TRANSCRIPT_FILTER, validateAutoTagOutput, validateBackfillOutput, validateTagOutput } from './ledger'
 import type { ReviewedItems, SemanticTag, TagInput } from './ledger'
 export { stripLedgerTrailer } from './ledger'
@@ -23,9 +23,10 @@ let backfillProgress: { done: number; total: number } | null = null
 const titleFailuresNotified = new Set<string>()
 let tagRunning = false
 let tagProgress: string | null = null
+let questionHint = false
 let autoTagEnabled = false
 
-type ToolInput = Annotation & { action?: 'show' | 'amend' | 'tags' | 'set_tags'; n?: number; tags?: TagInput[] }
+type ToolInput = Omit<Annotation, 'items' | 'asks' | 'updates'> & { items?: Item[]; action?: 'show' | 'amend' | 'tags' | 'set_tags'; n?: number; tags?: TagInput[] }
 type FileLine = Annotation & { v: number; n: number; prompt_id: string; final_id?: string | null }
 
 async function pathsFor($: EngineInterface) {
@@ -381,9 +382,7 @@ async function reveal($: EngineInterface, n: number, messageId: string, fallback
 
 const CLOSED_STATUS_GLYPHS: Record<string, string> = {
   done: '✓',
-  answered: '↩',
-  declined: '✗',
-  superseded: '⤳',
+  dropped: '✗',
 }
 
 export function closedAskStatusGlyph(status: string) {
@@ -419,6 +418,17 @@ async function applyLoadedTitle($: EngineInterface) {
   await renameTitle($, title)
 }
 
+function annotationForFile(annotation: Annotation): Annotation {
+  const { items = [], ...rest } = annotation
+  const storedItems = items.filter(item => item.on)
+  const textUpdates = items.flatMap(item => !item.on && typeof item.text === 'string' ? [{ id: item.id, text: item.text }] : [])
+  return {
+    ...rest,
+    ...(storedItems.length > 0 ? { items: storedItems } : {}),
+    ...(textUpdates.length > 0 ? { updates: [...(rest.updates ?? []), ...textUpdates] } : {}),
+  }
+}
+
 function replaceLine(text: string, line: FileLine) {
   const rows = text.split('\n')
   if (rows[rows.length - 1] === '') rows.pop()
@@ -440,8 +450,8 @@ function showTags(tags: readonly SemanticTag[], exchangeNs: readonly number[], a
   const taggedNs = new Set(tags.flatMap(tag => tag.exchanges))
   const taggedAsks = new Set(tags.flatMap(tag => tag.asks))
   return [
-    ...tags.map(tag => `- ${tag.name} (${tag.axis}): exchanges ${tag.exchanges.map(n => `#${n}`).join(' ') || '-'}; asks ${tag.asks.join(' ') || '-'}`),
-    `Untagged: exchanges ${exchangeNs.filter(n => !taggedNs.has(n)).map(n => `#${n}`).join(' ') || '-'}; asks ${askIds.filter(id => !taggedAsks.has(id)).join(' ') || '-'}`,
+    ...tags.map(tag => `- ${tag.name} (${tag.axis}): exchanges ${tag.exchanges.map(n => `#${n}`).join(' ') || '-'}; items ${tag.asks.join(' ') || '-'}`),
+    `Untagged: exchanges ${exchangeNs.filter(n => !taggedNs.has(n)).map(n => `#${n}`).join(' ') || '-'}; items ${askIds.filter(id => !taggedAsks.has(id)).join(' ') || '-'}`,
   ].join('\n')
 }
 
@@ -453,8 +463,8 @@ function showLedger(l: Ledger) {
   if (l.title) rows.unshift(`Title: ${l.title}`)
   // Raised/settled exchange numbers let a review judge each ask's age without re-deriving it.
   const now = exchanges.length ? exchanges[exchanges.length - 1]!.n : 0
-  if (l.open.length) rows.push(`Open asks (now at #${now}):`, ...l.open.map(ask => `- ${ask.id} (raised #${ask.n}, ${now - ask.n} exchanges ago): ${ask.text}`))
-  if (l.closed.length) rows.push('Closed asks:', ...l.closed.map(ask => `- ${ask.id} (raised #${ask.n}, ${ask.status} #${ask.closedN}): ${ask.text}`))
+  if (l.open.length) rows.push(`Open items (now at #${now}):`, ...l.open.map(ask => `- ${ask.on === 'user' ? '↩ ' : ''}${ask.id} (raised #${ask.n}, ${now - ask.n} exchanges ago): ${ask.text}`))
+  if (l.closed.length) rows.push('Closed items:', ...l.closed.map(ask => `- ${ask.id} (raised #${ask.n}, ${ask.status} #${ask.closedN}): ${ask.text}`))
   return rows.join('\n') || 'No exchanges yet.'
 }
 
@@ -467,13 +477,14 @@ export const register: Register = on => {
     currentTags = []
     tagRunning = false
     tagProgress = null
+    questionHint = false
     autoTagEnabled = false
     await update($, interactive, () => isTopInteractive)
     await $.command.register({ name: 'ledger', description: 'Show this session’s ledger beside the chat' })
     if (isTopInteractive) {
       await $.tool.register({
         name: 'ledger',
-        description: 'Show or amend the session ledger, list its tags (tags), or replace the whole tag set (set_tags: each tag is name, optional from (old name when renaming, keeps its color), exchanges, asks); not for routine use.',
+        description: 'Show or amend the session ledger with item state updates, list its tags (tags), or replace the whole tag set (set_tags: each tag is name, optional from, exchanges, asks); not for routine use.',
         inputSchema: {
           type: 'object',
           properties: {
@@ -481,8 +492,11 @@ export const register: Register = on => {
             n: { type: 'number' },
             gist: { type: 'string' },
             thread: { type: 'string' },
-            asks: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, text: { type: 'string' } }, required: ['id', 'text'] } },
-            updates: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, status: { type: 'string' }, text: { type: 'string' } }, required: ['id'] } },
+            items: { type: 'array', items: { type: 'object', properties: {
+              id: { type: 'string' },
+              on: { type: 'string', enum: ['agent', 'user', 'done', 'dropped'] },
+              text: { type: 'string' },
+            }, required: ['id', 'on'] } },
             title: { type: 'string' },
             tags: { type: 'array', items: { type: 'object', properties: {
               name: { type: 'string' },
@@ -514,7 +528,7 @@ export const register: Register = on => {
     const result = await next(e)
     const open = currentLedger?.open ?? []
     if (!(await read($, interactive)) || open.length === 0) return result
-    const text = `Open session asks; keep these ids stable:\n${open.map(ask => `${ask.id}: ${ask.text}`).join('\n')}`
+    const text = `Open session items; keep these ids stable:\n${open.map(ask => `${ask.id}: ${ask.text}`).join('\n')}`
     const block = { name: 'ledger:open-asks', text }
     return { ...result, blocks: [...result.blocks.filter(item => item.name !== block.name), block] }
   })
@@ -559,7 +573,7 @@ export const register: Register = on => {
     const path = await pathFor($)
     const text = await readFile($, path)
     const annotation = { ...(exchange.annotation ?? {}) }
-    for (const field of ['gist', 'thread', 'asks', 'updates', 'title'] as const) {
+    for (const field of ['gist', 'thread', 'items', 'title'] as const) {
       if (input[field] !== undefined) Object.assign(annotation, { [field]: input[field] })
     }
     const line: FileLine = {
@@ -567,7 +581,7 @@ export const register: Register = on => {
       n: exchange.n,
       prompt_id: exchange.promptId,
       ...(exchange.finalId ? { final_id: exchange.finalId } : {}),
-      ...annotation,
+      ...annotationForFile(annotation),
     }
     await $.fs.write(path, replaceLine(text, line))
     await load($)
@@ -585,6 +599,10 @@ export const register: Register = on => {
   on('turn.complete', async ($, e, next) => {
     const result = await next(e)
     await load($)
+    const latest = currentLedger?.threads.flatMap(thread => thread.exchanges).at(-1)
+    const finalLines = stripLedgerTrailer(latest?.finalText ?? '').split(/\r?\n/).filter(line => line.trim())
+    questionHint = finalLines.at(-1)?.trimEnd().endsWith('?') === true &&
+      !(latest?.annotation?.items ?? []).some(item => item.on === 'user')
     await applyLoadedTitle($)
     await runAutoTag($)
     return result
@@ -631,7 +649,7 @@ export const register: Register = on => {
       <Box>
         <Text dimColor>
           ledger · {l.count} exchanges · {threadCount} · {l.open.length} open
-          {backfillProgress ? ` · backfilling ${backfillProgress.done}/${backfillProgress.total}` : ''}{tagProgress ? ` · ${tagProgress}` : ''}{' '}
+          {backfillProgress ? ` · backfilling ${backfillProgress.done}/${backfillProgress.total}` : ''}{tagProgress ? ` · ${tagProgress}` : ''}{questionHint ? ' · untracked question?' : ''}{' '}
         </Text>
         <Button
           key="open"
@@ -695,7 +713,7 @@ export const register: Register = on => {
       raised: Math.max(0, ...l.closed.map(ask => `${ask.n}`.length)),
       closed: Math.max(0, ...l.closed.map(ask => `${ask.closedN}`.length)),
     }
-    const knownStatuses = Object.keys(CLOSED_STATUS_GLYPHS)
+    const knownStatuses = Object.keys(CLOSED_STATUS_GLYPHS) as ClosedAsk['status'][]
     const statuses = [...new Set(l.closed.map(ask => ask.status))]
     const legendStatuses = [
       ...knownStatuses.filter(status => statuses.includes(status)),
@@ -793,7 +811,7 @@ export const register: Register = on => {
         {query && (
           <Box flexDirection="row" columnGap={1} backgroundColor="#5d5646">
             <Text color="#f9e2af" weight="bold">
-              {clip(`▶ FILTER "${query}" · ${v.threads.reduce((sum, thread) => sum + thread.exchanges.length, 0)} exchanges · ${v.open.length + v.closed.length} asks`, Math.max(0, width - 10))}
+              {clip(`▶ FILTER "${query}" · ${v.threads.reduce((sum, thread) => sum + thread.exchanges.length, 0)} exchanges · ${v.open.length + v.closed.length} items`, Math.max(0, width - 10))}
             </Text>
             <Button key="search-clear" label="clear" onPress={() => void update($, search, () => '')} />
           </Box>
@@ -805,10 +823,10 @@ export const register: Register = on => {
         {tagProgress && <Text dimColor>{tagProgress}…</Text>}
         {pendingCount > 0 && !backfillRunning && <Button key="backfill" label={`Backfill ${pendingCount} pending`} onPress={() => backfill($)} />}
         {v.open.length > 0 && <Text> </Text>}
-        {v.open.length > 0 && <Text weight="bold">Open asks</Text>}
-        {v.open.map(ask => {
+        {v.open.length > 0 && <Text weight="bold">Open items</Text>}
+        {[...v.open.filter(ask => ask.on === 'user'), ...v.open.filter(ask => ask.on === 'agent')].map(ask => {
           const key = `ask:${ask.id}`
-          const label = `○ #${ask.n} ${ask.text}`
+          const label = `${ask.on === 'user' ? '↩ ' : ''}○ #${ask.n} ${ask.text}`
           const onPress = () => reveal($, ask.n, ask.promptId)
           const item = row(key, label, onPress)
           return tagged(item, 'ask', ask.id, tag => tag.asks.includes(ask.id), label, false, [
