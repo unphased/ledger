@@ -563,19 +563,28 @@ function itemScrollSpy(on: On) {
 const itemBinary = (command: string, argv: readonly string[]) => ({ stdout: command === 'show'
   ? JSON.stringify(binarySnapshot(ITEM_LEDGER)) : `Exchange ${argv[3]} context` })
 
-test('an open item inspects its full history and latest exchange without scrolling', async ($, on) => {
+for (const surface of ['terminal', 'desktop'] as const) {
+test(`an open item inspects its history and latest exchange without nesting panels on ${surface}`, async ($, on) => {
   const scrolls = itemScrollSpy(on)
   const started = await start($, on, {}, { binary: itemBinary })
-  const pane = await $.ui.mount(PANE)
+  const pane = await $.ui.mount({ ...PANE, surface })
   await pane.press({ key: 'ask:open' })
   const block = await pane.find({ type: 'Box', key: 'item-inline:open' })
-  expect(block?.props.backgroundColor).toBe('#262637')
-  expect(block?.props.paddingX).toBe(1)
+  expect(block?.props.backgroundColor).toBeUndefined()
+  expect(block?.props.paddingX).toBeUndefined()
+  const reply = await pane.find({ type: 'Box', key: 'item-inline:open:reply' })
+  expect(reply?.props.backgroundColor).toBe('#1d3d47')
+  expect(reply?.props.paddingX).toBe(1)
   const events = (await pane.findAll({ type: 'Button' })).filter(button => button.key?.startsWith('item-event:open:'))
   expect(events.map(button => button.props.label)).toEqual([
-    '#1 ○ raised [agent] Original task', '#2 → user', '#6 ✎ Edited task', '▸ #7 → agent',
+    '#1 ○ raised [agent] Original task', '#2 → user', '#6 ✎ Edited task', '#7 → agent',
   ])
   expect(events.every(button => button.props.plain === true)).toBe(true)
+  expect(events.map(button => button.key)).toEqual(['item-event:open:1', 'item-event:open:2', 'item-event:open:6', 'item-event:open:7'])
+  const selected = (await pane.findAll({ type: 'Text' })).find(text => text.text === '#7 → agent')
+  expect(selected?.props.weight).toBe('bold')
+  const unselected = (await pane.findAll({ type: 'Text' })).find(text => text.text === '#2 → user')
+  expect(unselected?.props.weight).toBeUndefined()
   expect((await pane.find({ type: 'Markdown' }))?.props.text).toBe('Exchange 7 context')
   expect(started.processCalls.at(-1)!.argv).toEqual(['agent-ledger', 'exchange', TRANSCRIPT, '7', '--log', FILE])
   expect(scrolls).toEqual([])
@@ -583,13 +592,13 @@ test('an open item inspects its full history and latest exchange without scrolli
   await pane.unmount()
 })
 
-test('item events switch exchange text, remember selection, and a denied jump toasts', async ($, on) => {
+test(`item exchanges switch text, remember selection, and a denied jump toasts on ${surface}`, async ($, on) => {
   const started = await start($, on, {}, { binary: itemBinary })
-  const pane = await $.ui.mount(PANE)
+  const pane = await $.ui.mount({ ...PANE, surface })
   await pane.press({ key: 'ask:open' })
-  await pane.press({ key: 'item-event:open:2' })
+  await pane.press({ key: 'item-event:open:6' })
   expect((await pane.find({ type: 'Markdown' }))?.props.text).toBe('Exchange 6 context')
-  expect((await pane.find({ type: 'Button', key: 'item-event:open:2' }))?.props.label).toBe('▸ #6 ✎ Edited task')
+  expect((await pane.find({ type: 'Button', key: 'item-event:open:6' }))?.props.label).toBe('#6 ✎ Edited task')
   expect(started.processCalls.at(-1)!.argv).toEqual(['agent-ledger', 'exchange', TRANSCRIPT, '6', '--log', FILE])
   await pane.press({ key: 'item-jump:open' })
   expect(started.toasts).toEqual(['#6 is no longer in the transcript (before a compaction)'])
@@ -602,6 +611,72 @@ test('item events switch exchange text, remember selection, and a denied jump to
   await pane.unmount()
 })
 
+}
+
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`item timeline merges consecutive exchange events and selected presses are inert on ${surface}`, async ($, on) => {
+    let stateWrites = 0
+    on('state.set', async (_, e, next) => { stateWrites++; return next(e) })
+    const snapshot = binarySnapshot()
+    snapshot.items = [{ id: 'timeline', n: 1, changedN: 7, on: 'done', text: 'Edited', history: [
+      { n: 1, on: 'agent', text: 'Original' }, { n: 1, text: 'First edit' },
+      { n: 6, on: 'user' }, { n: 6, text: 'Edited' }, { n: 6, on: 'dropped' },
+      { n: 7, on: 'agent' }, { n: 7, on: 'done' },
+    ] }]
+    const started = await start($, on, {}, { binary: (command, argv) => ({ stdout: command === 'show'
+      ? JSON.stringify(snapshot) : `## #${argv[3]} prompt\nQuestion\n\n## reply\nExchange ${argv[3]} answer` }) })
+    const pane = await $.ui.mount({ ...PANE, surface })
+    await pane.press({ key: 'closed-section-toggle' })
+    await pane.press({ key: 'closed:timeline:text' })
+    const lines = (await pane.findAll({ type: 'Button' })).filter(button => button.key?.startsWith('item-event:timeline:'))
+    expect(lines.map(button => button.key)).toEqual(['item-event:timeline:1', 'item-event:timeline:6', 'item-event:timeline:7'])
+    expect(lines.map(button => button.props.label)).toEqual([
+      '#1 ○ raised [agent] Original, ✎ First edit', '#6 → user, ✎ Edited, ✗ dropped', '#7 → agent, ✓ done',
+    ])
+    expect((await pane.findAll({ type: 'Text' })).find(text => text.text === '#7 → agent, ✓ done')?.props.weight).toBe('bold')
+    const callsBefore = started.processCalls.length
+    const writesBefore = stateWrites
+    await pane.press({ key: 'item-event:timeline:7' })
+    expect(started.processCalls.length).toBe(callsBefore)
+    expect(stateWrites).toBe(writesBefore)
+    await pane.press({ key: 'item-event:timeline:6' })
+    expect((await pane.findAll({ type: 'Markdown' })).some(node => String(node.props.text).includes('Exchange 6 answer'))).toBe(true)
+    expect((await pane.findAll({ type: 'Text' })).find(text => text.text === '#6 → user, ✎ Edited, ✗ dropped')?.props.weight).toBe('bold')
+    const selectedCalls = started.processCalls.length
+    const selectedWrites = stateWrites
+    await pane.press({ key: 'item-event:timeline:6' })
+    expect(started.processCalls.length).toBe(selectedCalls)
+    expect(stateWrites).toBe(selectedWrites)
+    const outer = await pane.find({ type: 'Box', key: 'item-inline:timeline' })
+    expect(outer?.props.backgroundColor).toBeUndefined()
+    expect(outer?.props.paddingX).toBeUndefined()
+    expect((await pane.find({ type: 'Box', key: 'item-inline:timeline:prompt' }))?.props.backgroundColor).toBe('#3a2a52')
+    expect((await pane.find({ type: 'Box', key: 'item-inline:timeline:reply' }))?.props.backgroundColor).toBe('#1d3d47')
+    await pane.unmount()
+  })
+
+  for (const multiple of [false, true]) {
+    test(`single-exchange item history (${multiple ? 'many events' : 'one event'}) has no timeline on ${surface}`, async ($, on) => {
+      const snapshot = binarySnapshot()
+      snapshot.items = [{ id: 'single', n: 7, changedN: 7, on: 'agent', text: 'Only exchange', history: [
+        { n: 7, on: 'agent', text: 'Only exchange' }, ...(multiple ? [{ n: 7, text: 'Edited here' }, { n: 7, on: 'agent' as const }] : []),
+      ] }]
+      await start($, on, {}, { binary: command => ({ stdout: command === 'show' ? JSON.stringify(snapshot)
+        : '## #7 prompt\nOnly question\n\n## reply\nOnly answer' }) })
+      const pane = await $.ui.mount({ ...PANE, surface })
+      await pane.press({ key: 'ask:single' })
+      const buttons = await pane.findAll({ type: 'Button' })
+      expect(buttons.filter(button => button.key?.startsWith('item-event:single:'))).toHaveLength(0)
+      expect(await pane.find({ type: 'Button', key: 'item-close:single' })).not.toBeUndefined()
+      expect(await pane.find({ type: 'Button', key: 'item-jump:single' })).not.toBeUndefined()
+      expect(await pane.findAll({ type: 'Markdown' })).toHaveLength(2)
+      expect((await pane.find({ type: 'Box', key: 'item-inline:single' }))?.props.backgroundColor).toBeUndefined()
+      await pane.press({ key: 'item-close:single' })
+      await pane.unmount()
+    })
+  }
+}
+
 for (const zone of ['raised', 'closed', 'text']) {
   test(`closed item ${zone} zone opens the latest event inspector`, async ($, on) => {
     const scrolls = itemScrollSpy(on)
@@ -610,12 +685,12 @@ for (const zone of ['raised', 'closed', 'text']) {
     await pane.press({ key: 'closed-section-toggle' })
     await pane.press({ key: `closed:closed:${zone}` })
     expect((await pane.find({ type: 'Markdown' }))?.props.text).toBe('Exchange 6 context')
-    expect((await pane.find({ type: 'Button', key: 'item-event:closed:0' }))?.props.label).toBe('#1 ○ raised [user] Closed task')
-    expect((await pane.find({ type: 'Button', key: 'item-event:closed:1' }))?.props.label).toBe('▸ #6 ✓ → done')
+    expect((await pane.find({ type: 'Button', key: 'item-event:closed:1' }))?.props.label).toBe('#1 ○ raised [user] Closed task')
+    expect((await pane.find({ type: 'Button', key: 'item-event:closed:6' }))?.props.label).toBe('#6 ✓ done')
     await pane.press({ key: `closed:closed:${zone}` })
     expect(await pane.find({ type: 'Box', key: 'item-inline:closed' })).toBeUndefined()
     await pane.press({ key: 'closed:dropped:text' })
-    expect((await pane.find({ type: 'Button', key: 'item-event:dropped:1' }))?.props.label).toBe('▸ #7 ✗ → dropped')
+    expect((await pane.find({ type: 'Button', key: 'item-event:dropped:7' }))?.props.label).toBe('#7 ✗ dropped')
     expect(scrolls).toEqual([])
     await pane.unmount()
   })
@@ -657,16 +732,16 @@ test('item event fetches arriving after another selection or close are ignored',
   } })
   const pane = await $.ui.mount(PANE)
   await pane.press({ key: 'ask:open' })
-  expect(await pane.find({ type: 'Button', key: 'item-event:open:0' })).not.toBeUndefined()
+  expect(await pane.find({ type: 'Button', key: 'item-event:open:1' })).not.toBeUndefined()
   waitForFetch()
-  let pressing = pane.press({ key: 'item-event:open:0' })
+  let pressing = pane.press({ key: 'item-event:open:1' })
   await fetchStarted!
-  await pane.press({ key: 'item-event:open:2' })
+  await pane.press({ key: 'item-event:open:6' })
   finish()
   await pressing
   expect((await pane.find({ type: 'Markdown' }))?.props.text).toBe('Exchange 6 context')
   waitForFetch()
-  pressing = pane.press({ key: 'item-event:open:0' })
+  pressing = pane.press({ key: 'item-event:open:1' })
   await fetchStarted!
   await pane.press({ key: 'item-close:open' })
   finish()
@@ -724,7 +799,7 @@ test('a missing binary leaves item history visible with dim unavailable text and
   const started = await start($, on, { [FILE]: ITEM_LEDGER })
   const pane = await $.ui.mount(PANE)
   await pane.press({ key: 'ask:open' })
-  expect(await pane.find({ type: 'Button', key: 'item-event:open:3' })).not.toBeUndefined()
+  expect(await pane.find({ type: 'Button', key: 'item-event:open:7' })).not.toBeUndefined()
   expect((await pane.find({ type: 'Text', text: 'exchange text unavailable' }))?.props.dimColor).toBe(true)
   expect(started.toasts).toEqual([])
   await pane.unmount()
