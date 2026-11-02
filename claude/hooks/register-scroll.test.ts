@@ -259,7 +259,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     )))
   })
 
-  test(`every content toggle anchors only the pressed key on ${surface}`, async () => {
+  test(`every content toggle anchors its pressed key or surviving section header on ${surface}`, async () => {
     const h = await harness(surface, 2)
     for (const key of [
       'x:2', 'turn:2:1:prompt', 'turn-text:2:1:prompt', 'x:2',
@@ -270,27 +270,37 @@ for (const surface of ['terminal', 'desktop'] as const) {
       h.scrolls.length = 0
       h.failScroll(key === 'open-collapse-all')
       await h.press(key)
-      expect(h.scrolls).toEqual([{ to: { key }, in: 'ledger', block: 'nearest' }])
-      expect(await h.hasKey(key)).toBe(true)
+      const anchor = key === 'focus-show-all' ? 'threads-header' : key === 'open-collapse-all' ? 'open-items-header' : key
+      expect(h.scrolls).toEqual([{ to: { key: anchor }, in: 'ledger', block: 'nearest' }])
+      expect(await h.hasKey(anchor)).toBe(true)
       await h.render()
       expect(h.scrolls).toHaveLength(1)
     }
   })
 
-  test(`Archived paging and each archived header zone anchor the pressed key on ${surface}`, async () => {
+  test(`Archived paging and each archived header zone anchor a surviving key on ${surface}`, async () => {
     const h = await harness(surface, 2)
     const value = JSON.parse(snapshot())
     const item = value.items[0]
-    value.items = Array.from({ length: 26 }, (_, i) => ({ ...item, id: `archive-${i}`, on: 'done', changedN: 2,
+    value.items = Array.from({ length: 51 }, (_, i) => ({ ...item, id: `archive-${i}`, on: 'done', changedN: 2,
       history: [...item.history, { n: 2, k: 1, on: 'done' }] }))
     h.setSnapshot(JSON.stringify(value))
     await h.invoke('turn.complete', turn('answer'))
-    for (const key of ['archived-section-toggle', 'archived-older',
-      'closed:archive-0:raised', 'closed:archive-0:closed', 'closed:archive-0:text', 'open-collapse-all']) {
+    for (const [key, anchor] of [
+      ['archived-section-toggle', 'archived-section-toggle'],
+      ['archived-older', 'archived-older'],
+      ['archived-older', 'archived-section-toggle'],
+      ['closed:archive-0:raised', 'closed:archive-0:raised'],
+      ['closed:archive-0:closed', 'closed:archive-0:closed'],
+      ['closed:archive-0:text', 'closed:archive-0:text'],
+      ['open-collapse-all', 'archived-section-toggle'],
+    ]) {
       h.scrolls.length = 0
       await h.press(key)
-      expect(h.scrolls).toEqual([{ to: { key }, in: 'ledger', block: 'nearest' }])
-      expect(await h.hasKey(key)).toBe(true)
+      expect(h.scrolls).toEqual([{ to: { key: anchor }, in: 'ledger', block: 'nearest' }])
+      expect(await h.hasKey(anchor)).toBe(true)
+      await h.render()
+      expect(h.scrolls).toHaveLength(1)
     }
   })
 
