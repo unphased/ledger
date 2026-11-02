@@ -1,0 +1,68 @@
+# Ledger trailer, v2
+
+The agent ends each reply to a user message with one hidden line:
+
+```
+<!-- ledger {"gist":"…","thread":"…","items":[{"id":"…","on":"agent","text":"…"}],"title":"…"} -->
+```
+
+## Fields
+
+| Field | Meaning |
+| --- | --- |
+| `gist` | at most 12 words: what this exchange did or answered |
+| `thread` | short topic label, reused while the topic continues |
+| `items` | each new item and each change to an existing one |
+| `title` | the session title, at most 6 words, only when the topic clearly shifts |
+
+Empty fields are left out. An item has exactly one state, `on`, which is
+required:
+
+```mermaid
+stateDiagram-v2
+  [*] --> agent
+  [*] --> user
+  agent --> user
+  user --> agent
+  agent --> done
+  user --> done
+  agent --> dropped
+  user --> dropped
+  done --> agent: reopen
+  dropped --> agent: reopen
+```
+
+- **`agent`:** the agent owes the work.
+- **`user`:** waiting on the user (a question, an offer, a decision).
+- **`done` / `dropped`:** closed. Only on evidence, or on the user's word.
+- **`id`:** unique kebab-case, stable for the life of the session.
+- **`text`:** at most 10 words. Required for a new id; rewrite it to say what
+  remains.
+
+## Where trailers count
+
+- Every trailer line in an assistant reply counts, wherever it sits, provided
+  it is on its own line and outside code fences.
+- An exchange runs from a prompt the user typed to the next one. Turns the
+  user didn't start (task notifications, interrupts) belong to the exchange
+  before them, and should carry only changes.
+
+## Merging, within one exchange
+
+| Field | Rule |
+| --- | --- |
+| `gist`, `thread` | the first trailer that has them |
+| `items` | every event, applied in order |
+| `title` | the last one wins |
+
+## v1 compatibility
+
+v1 used `asks` and `updates[].status`. Readers map them like this:
+
+| v1 | v2 |
+| --- | --- |
+| `asks[]` | `on: agent` |
+| `done`, `answered` | `on: done` |
+| `declined`, `superseded` | `on: dropped` |
+| other statuses (`parked` …) | state unchanged |
+| update with only `text` | text rewritten |

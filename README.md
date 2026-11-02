@@ -1,5 +1,8 @@
 # Claude Code session ledger
 
+Design for the standalone engine and frontends: [docs/DESIGN.md](docs/DESIGN.md)
+([trailer](docs/TRAILER.md), [JSON](docs/JSON.md)).
+
 The `claude/` plugin keeps a compact, per-session ledger beside the transcript.
 Each session has a `<session-id>.jsonl` file under `$LEDGER_DIR`, else
 `$XDG_STATE_HOME/ledger/`, else `$HOME/.local/state/ledger/`. It contains one
