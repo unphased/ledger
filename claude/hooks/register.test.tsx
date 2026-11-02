@@ -816,7 +816,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
       expect(['├ ', '└ ']).toContain(textContent(row.children?.[0]))
     }
     const glyphs = rows.map(row => row.children?.[1]?.children?.join(''))
-    expect(glyphs).toEqual(['+ ', '→ ', '✎ ', '✓ ', '✗ ', '✎ '])
+    expect(glyphs).toEqual(['+ ', '↩ ', '✎ ', '✓ ', '✗ ', '✎ '])
     expect(rows.map(row => textContent(row.children?.[0]))).toEqual(['├ ', '├ ', '├ ', '├ ', '├ ', '└ '])
     expect(rows[1]?.children?.at(-1)?.children?.join('')).toBe(' [user]')
     for (const [turn, item] of [['7:1:reply', keys[0]], ['7:2:reply', keys[3]], ['7:3:reply', keys[5]]] as const) {
@@ -2397,6 +2397,8 @@ test('working-state item timeline changes use the half-filled glyph', async ($, 
     history: [{ n: 6, k: 1, on: 'agent', text: 'Active task' }, { n: 7, k: 1, on: 'working' }] }]
   await start($, on, {}, { snapshot })
   const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'x:7' })
+  expect((await pane.findAll({ type: 'Text' })).some(node => node.text === '◐ ')).toBe(true)
   await pane.press({ key: 'ask:working' })
   const labels = (await pane.findAll({ type: 'Text' })).map(node => node.text ?? '')
   expect(labels.some(label => label.includes('◐ working'))).toBe(true)

@@ -371,9 +371,9 @@ for (const surface of ['terminal', 'desktop'] as const) {
   })
 
   for (const { rows, text, fits } of [
-    { rows: 10, text: '', fits: true },
-    { rows: 9, text: '', fits: false },
-    { rows: 10, text: 'a'.repeat(113), fits: false },
+    { rows: 11, text: '', fits: true }, // Includes the open inspector's archive control row.
+    { rows: 10, text: '', fits: false },
+    { rows: 11, text: 'a'.repeat(113), fits: false },
     { rows: 100, text: '```mermaid\nflowchart LR\nA-->B\n```', fits: false },
   ]) {
     test(`focus span uses viewport and wrapped bordered reply rows (${rows}, ${text.length}) on ${surface}`, async () => {

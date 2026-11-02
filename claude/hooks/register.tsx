@@ -142,11 +142,10 @@ async function pathFor($: EngineInterface) {
   return (await pathsFor($)).ledger
 }
 
-async function readFile($: EngineInterface, path: string, strict = false) {
+async function readFile($: EngineInterface, path: string) {
   try {
     return await $.fs.read(path)
-  } catch (error) {
-    if (strict && await $.fs.exists(path)) throw error
+  } catch {
     return ''
   }
 }
@@ -1056,9 +1055,12 @@ export const register: Register = on => {
     const items = currentLedger?.items ?? []
     questionHint = latest?.finalLast?.endsWith('?') === true &&
       !items.some(item => item.history.some(event => event.n === latest.n && event.on === 'user'))
-    const done = items.filter(item => item.history.some(event => event.n === latest?.n && event.on === 'done')).length
-    const dropped = items.filter(item => item.history.some(event => event.n === latest?.n && event.on === 'dropped')).length
-    const working = items.filter(item => item.history.some(event => event.n === latest?.n && event.on === 'working')).length
+    const latestK = latest && turnsOf(latest).at(-1)?.k
+    const changedTo = (state: SnapshotItem['on']) => items.filter(item => visibleItemEvents(item.history)
+      .some(event => event.n === latest?.n && (event.k ?? 1) === latestK && event.on === state)).length
+    const done = changedTo('done')
+    const dropped = changedTo('dropped')
+    const working = changedTo('working')
     changeSummary = done || dropped || working ? ` · ${[working ? `◐${working}` : '', done ? `✓${done}` : '', dropped ? `✗${dropped}` : ''].filter(Boolean).join(' ')} this turn` : ''
     await applyLoadedTitle($)
     await runAutoTag($)
@@ -1166,7 +1168,7 @@ export const register: Register = on => {
     const diagramFormat = terminal ? 'png' : 'svg'
     const Input = 'Input' in elements ? elements.Input : undefined
     const l = currentLedger
-    if (unavailableReason !== null) return <Text dimColor>{`agent-ledger unavailable: ${unavailableReason} (make install)`}</Text>
+    if (unavailableReason !== null) return <Text dimColor wrap="truncate-end">{`agent-ledger unavailable: ${unavailableReason.replace(/\s+/g, ' ').trim()} (make install)`}</Text>
     if (!l) return <Text dimColor>No ledger yet for this session.</Text>
     // This atom is unshaped: reading it cannot migrate or write state during render.
     const flipped = await read($, toggled)
@@ -1230,8 +1232,8 @@ export const register: Register = on => {
         const base = `turn-item:${n}:${k}:${item.id}`
         const key = occurrence === 0 ? base : `${base}:event:${occurrence}`
         occurrence++
-        const glyph = index === 0 ? '+' : event.on === 'done' ? '✓' : event.on === 'dropped' ? '✗' : event.on ? '→' : '✎'
-        return [{ id: item.id, key, glyph, on: glyph === '→' ? event.on : undefined }]
+        const glyph = index === 0 ? '+' : event.on ? STATE_GLYPHS[event.on] : '✎'
+        return [{ id: item.id, key, glyph, on: index > 0 && (event.on === 'agent' || event.on === 'working' || event.on === 'user') ? event.on : undefined }]
       })
     })
     const revealItem = async (id: string, origin: string, n: number, k: number) => {
@@ -1280,7 +1282,7 @@ export const register: Register = on => {
       if (!inspectedIds.includes(id)) return
       const item = l.items?.find(item => item.id === id)
       const lines = item ? itemTimeline(item) : []
-      estimatedRows += 2 + (lines.length > 1 ? lines.length : 0) // Border, no standalone jump row.
+      estimatedRows += 2 + (lines.length > 1 ? lines.length : 0) + (l.open.some(item => item.id === id) ? 1 : 0) // Border, timeline, archive controls.
       for (const preview of itemPreviews.get(id)?.values() ?? []) {
         if (preview.text == null) estimatedRows = Infinity
         else {
