@@ -419,7 +419,7 @@ test('inline exchange text splits into a purple prompt panel and a cyan reply pa
   expect(prompt?.props.backgroundColor).toBe('#3a2a52')
   expect(reply?.props.backgroundColor).toBe('#1d3d47')
   expect(prompt?.props.paddingX).toBe(1)
-  const markdown = (await pane.findAll({ type: 'Markdown' })).map(item => item.props.text)
+  const markdown = (await pane.findAll({ type: 'Markdown' })).map(item => String(item.props.text))
   expect(markdown.some(text => text.includes('Ask about the mod') && !text.includes('Here is the answer'))).toBe(true)
   expect(markdown.some(text => text.includes('Here is the answer') && !text.includes('Ask about the mod'))).toBe(true)
   await pane.press({ key: 'x:7' })

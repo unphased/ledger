@@ -32,6 +32,9 @@ let changeSummary = ''
 let expandedText: { n: number; text: string } | null = null
 /** A muted panel behind inline exchange text, matching the dark tag palette. */
 const INLINE_BACKGROUND = '#262637'
+/** aghist's turn colours, dimmed: purple for the user's prompt, cyan for the reply. */
+const PROMPT_BACKGROUND = '#3a2a52'
+const REPLY_BACKGROUND = '#1d3d47'
 let revealVersion = 0
 let inspectVersion = 0
 let inspectedText: { n: number; text: string | null } | null = null
@@ -1127,6 +1130,18 @@ export const register: Register = on => {
         return <Image key={`${key}:diagram:${index}`} source={{ file: diagram.path, format: 'png' }} columns={columns} rows={rows} alt="diagram" />
       })
     }
+    /** `agent-ledger exchange` prints `## #n prompt …` then `## reply …`: each gets its own panel. */
+    const turnPanels = (text: string, key: string, isCurrent: () => boolean) => {
+      const split = /^## reply[ \t]*$/m.exec(text)
+      const parts: [string, string, string][] = split
+        ? [['prompt', text.slice(0, split.index).trimEnd(), PROMPT_BACKGROUND], ['reply', text.slice(split.index), REPLY_BACKGROUND]]
+        : [['reply', text, REPLY_BACKGROUND]]
+      return parts.map(([part, body, background]) => (
+        <Box key={`${key}:${part}`} flexDirection="column" backgroundColor={background} paddingX={1}>
+          {exchangeBody(body, `${key}:${part}`, isCurrent)}
+        </Box>
+      ))
+    }
     const itemInspector = (id: string) => {
       if (inspectedId !== id) return null
       const item = l.items?.find(item => item.id === id)
@@ -1155,7 +1170,7 @@ export const register: Register = on => {
               onPress={() => inspectItem($, id, index)} />
           })}
           {text !== null
-            ? exchangeBody(text, `item-inline:${id}`, () => itemVersion === inspectVersion && inspectedText?.text === text)
+            ? turnPanels(text, `item-inline:${id}`, () => itemVersion === inspectVersion && inspectedText?.text === text)
             : <Text dimColor>{inspectedText ? 'exchange text unavailable' : 'loading exchange…'}</Text>}
         </Box>
       )
@@ -1376,8 +1391,8 @@ export const register: Register = on => {
                   { key, start: 0, end: width, onPress },
                 ]),
                 ...(expandedN === exchange.n && inlineText !== null ? [
-                  <Box key={`exchange-inline:${exchange.n}`} flexDirection="column" backgroundColor={INLINE_BACKGROUND} paddingX={1}>
-                    <Box flexDirection="row" columnGap={1}>
+                  <Box key={`exchange-inline:${exchange.n}`} flexDirection="column">
+                    <Box flexDirection="row" columnGap={1} paddingX={1}>
                       <Button key={`exchange-close:${exchange.n}`} label="close" onPress={async () => {
                         revealVersion++
                         expandedText = null
@@ -1389,7 +1404,7 @@ export const register: Register = on => {
                         }
                       }} />
                     </Box>
-                    {exchangeBody(inlineText, `exchange-inline:${exchange.n}`, () => exchangeVersion === revealVersion && expandedText?.text === inlineText)}
+                    {turnPanels(inlineText, `exchange-inline:${exchange.n}`, () => exchangeVersion === revealVersion && expandedText?.text === inlineText)}
                   </Box>,
                 ] : []),
                 ...l.compactions.flatMap((compact, index) => compact.n === exchange.n ? [<Text key={`compact:${index}`} dimColor>{compactLabel(compact)}</Text>] : []),
