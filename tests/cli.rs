@@ -149,7 +149,10 @@ fn closed_unknown_id_flows_through_receipts_once() {
     let state = s.dir.join("delivered.json");
     let args = ["--state", state.to_str().unwrap()];
     assert_eq!(stdout(s.run("delta", &args)), "");
-    s.event(2, json!({"items":[{"id":"task-nam","on":"done"}]}));
+    s.event(
+        2,
+        json!({"items":[{"id":"task-nam","on":"done","text":"Closed work"}]}),
+    );
     let receipt = stdout(s.run("delta", &args));
     assert!(
         receipt.contains("! #2: \"task-nam\" was closed but never opened. Did you mean task-name?"),

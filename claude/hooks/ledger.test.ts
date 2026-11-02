@@ -693,7 +693,7 @@ for (const [name, snapshot] of snapshotFixtures) {
       let raised = item.history[0]!
       let closed = false
       for (const event of item.history) {
-        if (event.on === 'agent' || event.on === 'user') {
+        if (event.on === 'agent' || event.on === 'working' || event.on === 'user') {
           if (closed) raised = event
           closed = false
         } else if (event.on) closed = true
@@ -701,11 +701,11 @@ for (const [name, snapshot] of snapshotFixtures) {
       return raised
     }
     const expectedOpen = snapshot.items
-      .filter(item => item.on === 'agent' || item.on === 'user')
+      .filter(item => item.on === 'agent' || item.on === 'working' || item.on === 'user')
       .map(item => ({
         id: item.id,
         text: item.text,
-        on: item.on as 'agent' | 'user',
+        on: item.on as 'agent' | 'working' | 'user',
         n: latestRaise(item).n,
         promptId: promptIdAt(latestRaise(item).n),
       }))

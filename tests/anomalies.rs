@@ -75,34 +75,36 @@ fn rejected_item_events_are_reported_without_changing_replay() {
 }
 
 #[test]
-fn closed_unknown_id_suggests_nearest_open_or_archived_id_without_double_reporting() {
-    for (closed, target_state) in [("done", "agent"), ("dropped", "done")] {
-        let s = snapshot(
-            &format!(
-                "<!-- ledger {} -->",
-                json!({"items":[
-                    {"id":"distant","on":"agent","text":"Other"},
-                    {"id":"task-name","on":"agent","text":"Work"},
-                    {"id":"task-name","on":target_state},
-                    {"id":"task-nam","on":closed}
-                ]})
-            ),
-            "",
-        );
-        let a = s["anomalies"].as_array().unwrap();
-        assert_eq!(a.len(), 1);
-        assert_eq!(a[0]["kind"], "closed-unknown-id");
-        assert_eq!(a[0]["id"], "task-nam");
-        assert_eq!(a[0]["n"], 1);
-        assert_eq!(
-            a[0]["detail"],
-            "\"task-nam\" was closed but never opened. Did you mean task-name?"
-        );
+fn closed_unknown_id_suggests_nearest_open_id_without_double_reporting() {
+    for closed in ["done", "dropped"] {
+        for target_state in ["agent", "working", "user"] {
+            let s = snapshot(
+                &format!(
+                    "<!-- ledger {} -->",
+                    json!({"items":[
+                        {"id":"distant","on":"agent","text":"Other"},
+                        {"id":"task-name","on":"agent","text":"Work"},
+                        {"id":"task-name","on":target_state},
+                        {"id":"task-nam","on":closed,"text":"Closed work"}
+                    ]})
+                ),
+                "",
+            );
+            let a = s["anomalies"].as_array().unwrap();
+            assert_eq!(a.len(), 1);
+            assert_eq!(a[0]["kind"], "closed-unknown-id");
+            assert_eq!(a[0]["id"], "task-nam");
+            assert_eq!(a[0]["n"], 1);
+            assert_eq!(
+                a[0]["detail"],
+                "\"task-nam\" was closed but never opened. Did you mean task-name?"
+            );
+        }
     }
 }
 
 #[test]
-fn closed_unknown_id_without_match_is_reported_even_with_text() {
+fn one_shot_item_with_text_and_no_near_open_match_is_not_an_anomaly() {
     for closed in ["done", "dropped"] {
         let s = snapshot(
             &format!(
@@ -114,10 +116,7 @@ fn closed_unknown_id_without_match_is_reported_even_with_text() {
             ),
             "",
         );
-        let a = s["anomalies"].as_array().unwrap();
-        assert_eq!(a.len(), 1);
-        assert_eq!(a[0]["kind"], "closed-unknown-id");
-        assert_eq!(a[0]["detail"], "\"typo\" was closed but never opened.");
+        assert!(s.get("anomalies").is_none(), "{s}");
         assert_eq!(
             s["items"][1]["on"], closed,
             "diagnostics must not change replay"
@@ -139,15 +138,17 @@ fn closed_unknown_id_distance_threshold_and_first_event_only() {
             ),
             "",
         );
-        let a = s["anomalies"].as_array().unwrap();
-        assert_eq!(a.len(), 1);
-        assert_eq!(
-            a[0]["detail"]
-                .as_str()
-                .unwrap()
-                .contains("Did you mean abc?"),
-            suggestion
-        );
+        if suggestion {
+            let a = s["anomalies"].as_array().unwrap();
+            assert_eq!(a.len(), 1);
+            assert_eq!(a[0]["kind"], "closed-unknown-id");
+            assert_eq!(
+                a[0]["detail"],
+                "\"xyz\" was closed but never opened. Did you mean abc?"
+            );
+        } else {
+            assert!(s.get("anomalies").is_none(), "{s}");
+        }
     }
 }
 
@@ -159,9 +160,9 @@ fn closure_checks_first_event_even_if_it_did_not_materialize_an_item() {
     ] {
         // Text-only events are normalized only through the legacy updates field.
         let value = if first.get("on").is_some() {
-            json!({"items":[first, {"id":"task","on":"done","text":"Closed"}]})
+            json!({"items":[{"id":"tasks","on":"agent","text":"Near match"}, first, {"id":"task","on":"done","text":"Closed"}]})
         } else {
-            json!({"updates":[first, {"id":"task","status":"done","text":"Closed"}]})
+            json!({"asks":[{"id":"tasks","text":"Near match"}], "updates":[first, {"id":"task","status":"done","text":"Closed"}]})
         };
         let s = snapshot(&format!("<!-- ledger {value} -->"), "");
         assert!(
@@ -180,7 +181,7 @@ fn closed_unknown_id_uses_closest_existing_id_not_a_future_or_first_candidate() 
             json!({"items":[
                 {"id":"test-name","on":"agent","text":"Farther"},
                 {"id":"task-names","on":"user","text":"Nearest"},
-                {"id":"task-name","on":"dropped"},
+                {"id":"task-name","on":"dropped","text":"Closed"},
                 {"id":"task-name","on":"working","text":"Future exact match"}
             ]})
         ),
@@ -191,6 +192,69 @@ fn closed_unknown_id_uses_closest_existing_id_not_a_future_or_first_candidate() 
     assert_eq!(
         a[0]["detail"],
         "\"task-name\" was closed but never opened. Did you mean task-names?"
+    );
+}
+
+#[test]
+fn archived_ids_do_not_trigger_unknown_closure_suggestions() {
+    for closed in ["done", "dropped"] {
+        let s = snapshot(
+            &format!(
+                "<!-- ledger {} -->",
+                json!({"items":[
+                    {"id":"task-name","on":"working","text":"Work"},
+                    {"id":"task-name","on":closed},
+                    {"id":"task-nam","on":"done","text":"One shot"}
+                ]})
+            ),
+            "",
+        );
+        assert!(s.get("anomalies").is_none(), "{s}");
+    }
+}
+
+#[test]
+fn unknown_closure_without_text_keeps_missing_text_diagnostic() {
+    for near_match in ["task-name", "unrelated-long-name"] {
+        for closed in ["done", "dropped"] {
+            let s = snapshot(
+                &format!(
+                    "<!-- ledger {} -->",
+                    json!({"items":[
+                        {"id":near_match,"on":"working","text":"Work"},
+                        {"id":"task-nam","on":closed}
+                    ]})
+                ),
+                "",
+            );
+            let a = s["anomalies"].as_array().unwrap();
+            assert_eq!(a.len(), 1);
+            assert_eq!(a[0]["kind"], "new-id-without-text");
+            assert_eq!(a[0]["id"], "task-nam");
+            assert_eq!(s["items"].as_array().unwrap().len(), 1);
+        }
+    }
+}
+
+#[test]
+fn nearest_suggestion_ignores_a_closer_archived_id() {
+    let s = snapshot(
+        &format!(
+            "<!-- ledger {} -->",
+            json!({"items":[
+                {"id":"task-names","on":"agent","text":"Archived"},
+                {"id":"task-names","on":"done"},
+                {"id":"test-name","on":"user","text":"Open"},
+                {"id":"task-name","on":"done","text":"Closed"}
+            ]})
+        ),
+        "",
+    );
+    let a = s["anomalies"].as_array().unwrap();
+    assert_eq!(a.len(), 1);
+    assert_eq!(
+        a[0]["detail"],
+        "\"task-name\" was closed but never opened. Did you mean test-name?"
     );
 }
 
