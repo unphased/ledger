@@ -1087,7 +1087,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
   test(`${surface} turn and inspector prompt panels omit notification sections but retain human inputs and replies`, async ($, on) => {
     const snapshot = inputSnapshot()
     const human = 'Human followup\n## Ordinary heading\nHuman detail'
-    const notification = '<task-notification>\n## Internal heading\nPrivate notification noise\n</task-notification>'
+    const notification = '<task-notification>\n## Internal heading\n## #123 Overview\nPrivate notification noise\n</task-notification>'
     snapshot.exchanges.at(-1)!.turns[0]!.inputs = [
       { uuid: 'human', kind: 'you', text: human }, { uuid: 'notification', kind: 'notification', text: notification },
       { uuid: 'more-human', kind: 'you', text: 'More human input' },
@@ -1111,6 +1111,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
       expect(body).not.toContain('<task-notification>')
       expect(body).not.toContain('Private notification noise')
       expect(body).not.toContain('Internal heading')
+      expect(body).not.toContain('#123 Overview')
     }
     expect(bodies[2]).toBe(reply)
     await pane.unmount()

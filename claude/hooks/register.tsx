@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, TextHoverProps } from 'claude-code'
 
-import type { Annotation, ClosedAsk, Exchange, Item, Ledger, Thread, Turn } from '../types'
+import type { Annotation, ClosedAsk, Exchange, Item, Ledger, SnapshotItem, Thread, Turn } from '../types'
 import { buildAutoTagPrompt, buildBackfillPrompt, buildTagPrompt, filterLedger, fromSnapshot, toSnapshot, replaceTags, ledgerPath, mergeAutoTags, mergeTags, parseFilteredRows, parseLedger, parseTagDocument, selectUntaggedItems, stripLedgerTrailer, tagColor, tagScope, tagsPath, transcriptPath, TRANSCRIPT_FILTER, validateAutoTagOutput, validateBackfillOutput, validateTagOutput } from './ledger'
 import type { ReviewedItems, SemanticTag, TagInput } from './ledger'
 export { stripLedgerTrailer } from './ledger'
@@ -79,6 +79,25 @@ const turnExists = (key: string) => {
   return !!(turn && (part === 'input' ? turn.inputs?.[Number(i)]?.kind === 'you'
     : part === 'prompt' ? turn.k === 1 : part === 'reply' && hasTrailer(currentLedger!, Number(n), turn)))
 }
+// Keep raw history for links; only the inspector's effective changes become timeline rows.
+const visibleItemEvents = (history: SnapshotItem['history']) => {
+  let on: SnapshotItem['on'] | undefined
+  let text: string | undefined
+  return history.flatMap((event, index) => {
+    const changed = { ...event,
+      on: event.on !== on ? event.on : undefined,
+      text: event.text !== text ? event.text : undefined,
+    }
+    on = event.on ?? on
+    text = event.text ?? text
+    return index === 0 || changed.on !== undefined || changed.text !== undefined ? [changed] : []
+  })
+}
+// Only generated exchange headings delimit inputs: ordinary Markdown headings stay in their body.
+const withoutNotificationInputs = (text: string) => text
+  .split(/(?=^## (?:#\d+(?:·\d+)? (?:prompt|you|notification|interrupt|other)(?: \(mid-turn\))?|reply)\r?$)/m)
+  .filter(section => !/^## #\d+·\d+ notification \(mid-turn\)(?:\r?\n|$)/.test(section))
+  .join('')
 const mermaidCache = new Map<string, { path: string; width: number; height: number; source?: string } | null>()
 const mermaidRunning = new Set<string>()
 type TableCell = { text: string; bold?: boolean; italic?: boolean; code?: boolean }
@@ -210,12 +229,12 @@ async function load($: EngineInterface) {
   await update($, inspected, list => list.filter(id => {
     const item = currentLedger?.items?.find(item => item.id === id)
     const selected = itemSelections.get(id)
-    return item && (!selected || item.history.some(event => event.n === selected.n && (event.k ?? 1) === selected.k))
+    return item && (!selected || visibleItemEvents(item.history).some(event => event.n === selected.n && (event.k ?? 1) === selected.k))
   }))
   for (const id of itemSelections.keys()) {
     const item = currentLedger?.items?.find(item => item.id === id)
     const selected = itemSelections.get(id)!
-    if (!item || !item.history.some(event => event.n === selected.n && (event.k ?? 1) === selected.k)) {
+    if (!item || !visibleItemEvents(item.history).some(event => event.n === selected.n && (event.k ?? 1) === selected.k)) {
       itemRequests.delete(id)
       inspectedText.delete(id)
       itemSelections.delete(id)
@@ -743,7 +762,8 @@ async function inspectItem($: EngineInterface, id: string, selectedN?: number, s
   const item = currentLedger?.items?.find(item => item.id === id)
   if (!item?.history.length) return
   const requested = selectedN === undefined ? itemSelections.get(id) : { n: selectedN, k: selectedK }
-  const event = item.history.find(event => event.n === requested?.n && (event.k ?? 1) === requested?.k) ?? item.history.at(-1)!
+  const events = visibleItemEvents(item.history)
+  const event = events.find(event => event.n === requested?.n && (event.k ?? 1) === requested?.k) ?? events.at(-1)!
   const { n } = event
   const k = event.k ?? 1
   const previous = itemSelections.get(id)
@@ -757,6 +777,8 @@ async function inspectItem($: EngineInterface, id: string, selectedN?: number, s
   let text: string | null = null
   try {
     text = await exchangeText($, n, k)
+    const reply = /^## reply[ \t]*$/m.exec(text)
+    if (reply) text = withoutNotificationInputs(text.slice(0, reply.index)) + text.slice(reply.index)
   } catch {
     // History remains useful without the binary.
   }
@@ -788,7 +810,8 @@ async function toggleTurn($: EngineInterface, n: number, k: number, part: TurnPa
   turnRequests.set(key, request)
   if (turnText.has(key)) return
   try {
-    const text = await exchangeText($, n, k, part)
+    const fetched = await exchangeText($, n, k, part)
+    const text = part === 'prompt' ? withoutNotificationInputs(fetched) : fetched
     if (turnRequests.get(key) !== request || !turnExists(key)) return
     const separator = part === 'prompt' ? text.search(/^---\r?$/m) : -1
     turnText.set(key, separator < 0 ? text : text.slice(0, separator).trimEnd())
@@ -1242,7 +1265,7 @@ export const register: Register = on => {
       const item = l.items?.find(item => item.id === id)
       if (!item?.history.length) return null
       const lines: { n: number; k: number; changes: string[] }[] = []
-      item.history.forEach((event, index) => {
+      visibleItemEvents(item.history).forEach((event, index) => {
         const changes = index === 0
           ? [`○ raised${event.on ? ` [${event.on}]` : ''}${event.text ? ` ${event.text}` : ''}`]
           : [
