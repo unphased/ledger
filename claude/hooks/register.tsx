@@ -146,7 +146,7 @@ async function load($: EngineInterface) {
     reason = error instanceof Error ? error.message : String(error)
     parsed = await legacyLedger($, ledgerFile, transcript)
   }
-  if (version !== loadVersion) return
+  if (version !== loadVersion) return false
   if (reason !== null && reason !== legacyReason) $.ui.log(`ledger · legacy engine: ${reason}`, { to: 'debug' })
   legacyReason = reason
   const exchanges = parsed.threads.flatMap(thread => thread.exchanges)
@@ -155,9 +155,29 @@ async function load($: EngineInterface) {
   currentTags = tagDocument.tags
   currentReviewed = tagDocument.reviewed
   autoTagEnabled = tagDocument.auto
-  currentLedger = parsed.count > 0 ? parsed : null
+  const ledger = parsed.count > 0 ? parsed : null
+  const changed = JSON.stringify(currentLedger) !== JSON.stringify(ledger)
+  currentLedger = ledger
+  const expandedN = await read($, expanded)
+  if (expandedN !== null && !exchanges.some(exchange => exchange.n === expandedN)) {
+    const revealing = revealVersion
+    const cleared = await update($, expanded, n => n === expandedN &&
+      !currentLedger?.threads.some(thread => thread.exchanges.some(exchange => exchange.n === n)) ? null : n)
+    if (cleared === null && revealing === revealVersion) expandedText = null
+  }
+  const inspectedId = await read($, inspected)
+  if (inspectedId !== null && !parsed.items?.some(item => item.id === inspectedId)) {
+    const inspecting = inspectVersion
+    const cleared = await update($, inspected, id => id === inspectedId &&
+      !currentLedger?.items?.some(item => item.id === id) ? null : id)
+    if (cleared === null && inspecting === inspectVersion) {
+      inspectedText = null
+      itemExchangeNs.delete(inspectedId)
+    }
+  }
   // The snapshot is not $.state, so nothing redraws by itself.
   $.ui.invalidate('ui.render')
+  return version === loadVersion && changed
 }
 
 async function backfill($: EngineInterface) {
@@ -656,6 +676,15 @@ export async function scrollTo($: { ui: Pick<EngineInterface['ui'], 'scroll'> },
   return await scroll(messageId) || !!(fallbackId && fallbackId !== messageId && await scroll(fallbackId))
 }
 
+async function followBottom($: EngineInterface) {
+  if (await read($, expanded) !== null || await read($, inspected) !== null) return
+  try {
+    await $.ui.scroll({ to: 'end', in: PANE })
+  } catch {
+    // The pane may not be placed yet.
+  }
+}
+
 async function closeInspector($: EngineInterface) {
   inspectVersion++
   inspectedText = null
@@ -703,13 +732,14 @@ async function expandInline($: EngineInterface, n: number) {
   }
   try {
     const text = await exchangeText($, n)
-    if (version !== revealVersion) return
+    if (version !== revealVersion || !currentLedger?.threads.some(thread => thread.exchanges.some(exchange => exchange.n === n))) return
     expandedText = { n, text }
     const query = (await read($, search)).trim()
     if (query && currentLedger && !filterLedger(currentLedger, query).threads.some(thread => thread.exchanges.some(e => e.n === n))) {
       await update($, search, () => '')
     }
-    await update($, expanded, () => n)
+    await update($, expanded, current => version === revealVersion &&
+      currentLedger?.threads.some(thread => thread.exchanges.some(exchange => exchange.n === n)) ? n : current)
   } catch {
     if (version === revealVersion) $.ui.toast(`#${n} is not in the transcript (inline text unavailable)`)
   }
@@ -961,13 +991,13 @@ export const register: Register = on => {
 
   on('turn.complete', async ($, e, next) => {
     const result = await next(e)
-    await load($)
+    if (await load($)) await followBottom($)
     // The transcript can lag the answer: retry briefly while its trailer is not on disk yet.
     if (e.reason === 'answer' && stripLedgerTrailer(e.answer) !== e.answer) {
       for (const ms of [100, 200, 400, 800]) {
         if (currentLedger?.threads.flatMap(thread => thread.exchanges).at(-1)?.pending !== true) break
         await $.clock.sleep(ms)
-        await load($)
+        if (await load($)) await followBottom($)
       }
     }
     const latest = currentLedger?.threads.flatMap(thread => thread.exchanges).at(-1)
@@ -1000,7 +1030,10 @@ export const register: Register = on => {
   // The band's open/hide label follows the pane, however it was opened or closed.
   on('ui.open', async ($, e, next) => {
     const result = await next(e)
-    if (e.id === PANE) $.ui.invalidate('ui.render')
+    if (e.id === PANE) {
+      $.ui.invalidate('ui.render')
+      await followBottom($)
+    }
     return result
   })
   on('ui.close', async ($, e, next) => {
@@ -1311,72 +1344,6 @@ export const register: Register = on => {
         </Box>
         {tagProgress && <Text dimColor>{tagProgress}…</Text>}
         {pendingCount > 0 && !backfillRunning && <Button key="backfill" label={`Backfill ${pendingCount} pending`} onPress={() => backfill($)} />}
-        {v.open.length > 0 && <Text> </Text>}
-        {v.open.length > 0 && <Text weight="bold">Open items</Text>}
-        {[...v.open.filter(ask => ask.on === 'user'), ...v.open.filter(ask => ask.on === 'agent')].map(ask => {
-          const key = `ask:${ask.id}`
-          const label = `${ask.on === 'user' ? '↩ ' : ''}○ #${ask.n} ${ask.text}`
-          const onPress = () => inspectItem($, ask.id)
-          const item = row(key, label, onPress)
-          return <Box key={key} flexDirection="column">
-            {tagged(item, 'ask', ask.id, tag => tag.asks.includes(ask.id), label, false, [
-              { key, start: 0, end: width, onPress },
-            ])}
-            {itemInspector(ask.id)}
-          </Box>
-        })}
-        {v.closed.length > 0 && <Text> </Text>}
-        {v.closed.length > 0 && (
-          <Box flexDirection="row">
-            {row(
-              'closed-section-toggle',
-              `${closedOpen ? '▼' : '▶'} Closed (${v.closed.length})`,
-              () => void update($, toggled, list =>
-                list.includes(0) ? list.filter(n => n !== 0) : [...list, 0],
-              ),
-            )}
-            <Text dimColor>{` · ${legendStatuses.map(status => `${closedAskStatusGlyph(status)} ${status}`).join(' ')}`}</Text>
-          </Box>
-        )}
-        {closedOpen && v.closed.map(ask => {
-          const onPress = () => inspectItem($, ask.id)
-          const prefix = closedCols.raised + closedCols.closed + 4
-          const closedLabel = `${ask.n.toString().padStart(closedCols.raised)} ${closedAskStatusGlyph(ask.status)} ${ask.closedN.toString().padStart(closedCols.closed)}${rowLabel(` ${ask.text}`, Math.max(0, width - prefix))}`
-          const item = (
-            <Box key={`closed:${ask.id}`} flexDirection="row">
-              <Button
-                key={`closed:${ask.id}:raised`}
-                plain
-                label={`${ask.n}`.padStart(closedCols.raised)}
-                dimColor
-                onPress={onPress}
-              />
-              <Text dimColor>{` ${closedAskStatusGlyph(ask.status)} `}</Text>
-              <Button
-                key={`closed:${ask.id}:closed`}
-                plain
-                label={`${ask.closedN}`.padStart(closedCols.closed)}
-                dimColor
-                onPress={onPress}
-              />
-              <Button
-                key={`closed:${ask.id}:text`}
-                plain
-                label={rowLabel(` ${ask.text}`, Math.max(0, width - prefix))}
-                dimColor
-                onPress={onPress}
-              />
-            </Box>
-          )
-          return <Box key={`closed:${ask.id}`} flexDirection="column">
-            {tagged(item, 'ask', ask.id, tag => tag.asks.includes(ask.id), closedLabel, true, [
-              { key: `closed:${ask.id}:raised`, start: 0, end: closedCols.raised, onPress },
-              { key: `closed:${ask.id}:closed`, start: closedCols.raised + 3, end: closedCols.raised + 3 + closedCols.closed, onPress },
-              { key: `closed:${ask.id}:text`, start: prefix, end: width, onPress },
-            ])}
-            {itemInspector(ask.id)}
-          </Box>
-        })}
         <Text> </Text>
         <Box flexDirection="row" columnGap={1}>
           <Text weight="bold">Threads</Text>
@@ -1446,6 +1413,72 @@ export const register: Register = on => {
               ]
             }),
           ]
+        })}
+        {v.closed.length > 0 && <Text> </Text>}
+        {v.closed.length > 0 && (
+          <Box flexDirection="row">
+            {row(
+              'closed-section-toggle',
+              `${closedOpen ? '▼' : '▶'} Closed (${v.closed.length})`,
+              () => void update($, toggled, list =>
+                list.includes(0) ? list.filter(n => n !== 0) : [...list, 0],
+              ),
+            )}
+            <Text dimColor>{` · ${legendStatuses.map(status => `${closedAskStatusGlyph(status)} ${status}`).join(' ')}`}</Text>
+          </Box>
+        )}
+        {closedOpen && [...v.closed].sort((a, b) => a.closedN - b.closedN || a.n - b.n).map(ask => {
+          const onPress = () => inspectItem($, ask.id)
+          const prefix = closedCols.raised + closedCols.closed + 4
+          const closedLabel = `${ask.n.toString().padStart(closedCols.raised)} ${closedAskStatusGlyph(ask.status)} ${ask.closedN.toString().padStart(closedCols.closed)}${rowLabel(` ${ask.text}`, Math.max(0, width - prefix))}`
+          const item = (
+            <Box key={`closed:${ask.id}`} flexDirection="row">
+              <Button
+                key={`closed:${ask.id}:raised`}
+                plain
+                label={`${ask.n}`.padStart(closedCols.raised)}
+                dimColor
+                onPress={onPress}
+              />
+              <Text dimColor>{` ${closedAskStatusGlyph(ask.status)} `}</Text>
+              <Button
+                key={`closed:${ask.id}:closed`}
+                plain
+                label={`${ask.closedN}`.padStart(closedCols.closed)}
+                dimColor
+                onPress={onPress}
+              />
+              <Button
+                key={`closed:${ask.id}:text`}
+                plain
+                label={rowLabel(` ${ask.text}`, Math.max(0, width - prefix))}
+                dimColor
+                onPress={onPress}
+              />
+            </Box>
+          )
+          return <Box key={`closed:${ask.id}`} flexDirection="column">
+            {tagged(item, 'ask', ask.id, tag => tag.asks.includes(ask.id), closedLabel, true, [
+              { key: `closed:${ask.id}:raised`, start: 0, end: closedCols.raised, onPress },
+              { key: `closed:${ask.id}:closed`, start: closedCols.raised + 3, end: closedCols.raised + 3 + closedCols.closed, onPress },
+              { key: `closed:${ask.id}:text`, start: prefix, end: width, onPress },
+            ])}
+            {itemInspector(ask.id)}
+          </Box>
+        })}
+        {v.open.length > 0 && <Text> </Text>}
+        {v.open.length > 0 && <Text weight="bold">Open items</Text>}
+        {[...v.open].sort((a, b) => Number(a.on === 'user') - Number(b.on === 'user') || a.n - b.n).map(ask => {
+          const key = `ask:${ask.id}`
+          const label = `${ask.on === 'user' ? '↩ ' : ''}○ #${ask.n} ${ask.text}`
+          const onPress = () => inspectItem($, ask.id)
+          const item = row(key, label, onPress)
+          return <Box key={key} flexDirection="column">
+            {tagged(item, 'ask', ask.id, tag => tag.asks.includes(ask.id), label, false, [
+              { key, start: 0, end: width, onPress },
+            ])}
+            {itemInspector(ask.id)}
+          </Box>
         })}
       </Box>
     )

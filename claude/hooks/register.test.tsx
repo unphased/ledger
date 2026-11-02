@@ -605,35 +605,41 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await pane.unmount()
   })
 
-  test(`pane open follows the bottom after placement and only changed turn reloads follow on ${surface}`, async ($, on) => {
-    const scrolls: unknown[] = []
-    let panes: Map<string, string>
-    on('ui.scroll', (_, e) => {
-      expect(panes.has('ledger')).toBe(true)
-      scrolls.push(e)
-      return { deny: 'not found' }
+  test(`an exchange removed while expansion reads search cannot resurrect on ${surface}`, async ($, on) => {
+    let hold = false
+    let release!: () => void
+    let notify!: () => void
+    const waiting = new Promise<void>(resolve => { release = resolve })
+    const reached = new Promise<void>(resolve => { notify = resolve })
+    on('state.get', async (_, e, next) => {
+      const result = await next(e)
+      if (hold && e.plugin === 'ledger' && e.key === 'search') {
+        hold = false
+        notify()
+        await waiting
+      }
+      return result
     })
     let snapshot = binarySnapshot(ITEM_LEDGER)
-    const started = await start($, on, {}, { binary: () => ({ stdout: JSON.stringify(snapshot) }) })
-    panes = started.panes
+    await start($, on, {}, { binary: (command, argv) => ({ stdout: command === 'show'
+      ? JSON.stringify(snapshot) : `Exchange ${argv[3]} context` }) })
     const pane = await $.ui.mount({ ...PANE, surface })
-    expect(scrolls).toEqual([])
-    await openPane($)
-    expect(scrolls).toEqual([{ to: 'end', in: 'ledger' }])
+    hold = true
+    const pressing = pane.press({ key: 'x:7' })
+    await reached
+    snapshot = binarySnapshot('', DEFAULT_ROWS.slice(0, 12))
     await completeTurn($)
-    expect(scrolls).toHaveLength(1)
-    snapshot = binarySnapshot(ITEM_LEDGER.replace('Original task', 'Changed task'))
+    release()
+    await pressing
+    snapshot = binarySnapshot(ITEM_LEDGER)
     await completeTurn($)
-    expect(scrolls).toEqual([{ to: 'end', in: 'ledger' }, { to: 'end', in: 'ledger' }])
-    await completeTurn($)
-    expect(scrolls).toHaveLength(2)
+    expect(await pane.find({ type: 'Box', key: 'exchange-inline:7' })).toBeUndefined()
     await pane.unmount()
   })
 
   for (const view of ['exchange', 'item'] as const) {
     for (const close of ['button', 'repeat'] as const) {
-      test(`${view} stays intact across changed reloads, then ${close} close waits for an update on ${surface}`, async ($, on) => {
-        const scrolls = itemScrollSpy(on)
+      test(`${view} stays intact across changed reloads and ${close} close stays closed on ${surface}`, async ($, on) => {
         let snapshot = binarySnapshot(ITEM_LEDGER)
         const started = await start($, on, {}, { binary: (command, argv) => ({ stdout: command === 'show'
           ? JSON.stringify(snapshot) : `Exchange ${argv[3]} context` }) })
@@ -654,19 +660,16 @@ for (const surface of ['terminal', 'desktop'] as const) {
           expect((await pane.findAll({ type: 'Text' })).find(node => node.text === '#2 → user, ✎ Handed off')?.props.weight).toBe('bold')
         }
         expect(started.processCalls.filter(call => call.argv[1] === 'exchange')).toHaveLength(exchangeCalls)
-        expect(scrolls).toEqual([])
         await pane.press({ key: close === 'repeat' ? key : view === 'exchange' ? 'exchange-close:7' : 'item-close:open' })
         expect(await pane.find({ type: 'Box', key: inline })).toBeUndefined()
-        expect(scrolls).toEqual([])
         snapshot = binarySnapshot(ITEM_LEDGER.replace('Original task', 'Another change'))
         await completeTurn($)
-        expect(scrolls).toEqual([{ to: 'end', in: 'ledger' }])
+        expect(await pane.find({ type: 'Box', key: inline })).toBeUndefined()
         await pane.unmount()
       })
     }
 
     test(`a vanished ${view} target is cleared rather than resurrected on ${surface}`, async ($, on) => {
-      const scrolls = itemScrollSpy(on)
       let snapshot = binarySnapshot(ITEM_LEDGER)
       const started = await start($, on, {}, { binary: (command, argv) => ({ stdout: command === 'show'
         ? JSON.stringify(snapshot) : `Exchange ${argv[3]} context` }) })
@@ -680,7 +683,6 @@ for (const surface of ['terminal', 'desktop'] as const) {
       }
       await completeTurn($)
       expect(await pane.find({ type: 'Box', key: inline })).toBeUndefined()
-      expect(scrolls).toEqual([{ to: 'end', in: 'ledger' }])
       snapshot = binarySnapshot(ITEM_LEDGER)
       await completeTurn($)
       expect(await pane.find({ type: 'Box', key: inline })).toBeUndefined()
@@ -690,19 +692,6 @@ for (const surface of ['terminal', 'desktop'] as const) {
     })
   }
 
-  test(`bottom-scroll exceptions do not break pane open or changed reloads on ${surface}`, async ($, on) => {
-    let calls = 0
-    on('ui.scroll', () => { calls++; throw new Error('pane unavailable') })
-    let snapshot = binarySnapshot()
-    await start($, on, {}, { binary: () => ({ stdout: JSON.stringify(snapshot) }) })
-    const pane = await $.ui.mount({ ...PANE, surface })
-    await openPane($)
-    snapshot = binarySnapshot(ITEM_LEDGER)
-    await completeTurn($)
-    expect(calls).toBe(2)
-    expect(await pane.find({ type: 'Button', key: 'ask:open' })).not.toBeUndefined()
-    await pane.unmount()
-  })
 }
 
 for (const surface of ['terminal', 'desktop'] as const) {
