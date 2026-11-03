@@ -545,6 +545,8 @@ for (const tagged of [false, true]) {
     // Expanded, the header drops its indent so it aligns with its ├ turn rows inside the frame.
     await pane.press({ key: 'x:7' })
     expect((await pane.find({ type: 'Button', key: 'x:7' }))?.props.label).toBe(`#7 ${label}`)
+    // Its turn rows and panels sit one column in from the header.
+    expect((await pane.find({ type: 'Box', key: 'exchange-children:7' }))?.props.paddingLeft).toBe(1)
     await pane.press({ key: 'x:7' })
     expect((await pane.find({ type: 'Button', key: 'ask:open' }))?.props.label).toBe(`○ #1 ${label}`)
     await pane.press({ key: 'archived-section-toggle' })
