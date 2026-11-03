@@ -294,7 +294,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
       await h.press('archived-section-toggle')
       await h.press('archived-section-collapse')
     }
-    expect(h.scrolls).toEqual(Array.from({ length: 4 }, () => (
+    // Two anchors per press while scrolling works; a failed first scroll skips the re-anchor.
+    expect(h.scrolls).toEqual(Array.from({ length: 6 }, () => (
       { to: { key: 'archived-section-toggle' }, in: 'ledger', block: 'nearest' }
     )))
   })
@@ -316,10 +317,13 @@ for (const surface of ['terminal', 'desktop'] as const) {
       h.failScroll(key === 'open-collapse-all')
       await h.press(key)
       const anchor = key === 'focus-show-all' ? 'threads-header' : key === 'open-collapse-all' ? 'open-items-header' : key
-      expect(h.scrolls).toEqual([{ to: { key: anchor }, in: 'ledger', block: 'nearest' }])
+      // Anchored now and again after the host has redrawn: the first scroll meets the stale frame,
+      // where the row is still visible, so rows inserted above it (an inspector closing) would push it off.
+      const anchors = key === 'open-collapse-all' ? 1 : 2 // a failed first scroll skips the re-anchor
+      expect(h.scrolls).toEqual(Array.from({ length: anchors }, () => ({ to: { key: anchor }, in: 'ledger', block: 'nearest' })))
       expect(await h.hasKey(anchor)).toBe(true)
       await h.render()
-      expect(h.scrolls).toHaveLength(1)
+      expect(h.scrolls).toHaveLength(anchors)
     }
   })
 
@@ -342,10 +346,12 @@ for (const surface of ['terminal', 'desktop'] as const) {
     ] as const) {
       h.scrolls.length = 0
       await h.press(key)
-      expect(h.scrolls).toEqual([{ to: { key: anchor }, in: 'ledger', block: 'nearest' }])
+      // Anchored now and again after the host has redrawn: the first scroll meets the stale frame,
+      // where the row is still visible, so rows inserted above it (an inspector closing) would push it off.
+      expect(h.scrolls).toEqual(Array.from({ length: 2 }, () => ({ to: { key: anchor }, in: 'ledger', block: 'nearest' })))
       expect(await h.hasKey(anchor)).toBe(true)
       await h.render()
-      expect(h.scrolls).toHaveLength(1)
+      expect(h.scrolls).toHaveLength(2)
     }
   })
 

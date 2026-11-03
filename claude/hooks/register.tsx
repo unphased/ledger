@@ -39,6 +39,7 @@ const USER_TURN_FG = '#d8b4fe'
 const REPLY_BORDER = '#67e8f9'
 const ITEM_BLOCK_HOVER = '#262626'
 const ARCHIVED_PAGE = 25
+const REANCHOR_MS = 50
 // Hover follow scopes nest one Text each; hosts refuse trees deeper than 32.
 const FOLLOW_CAP = 20
 /** A tag's item ids that a chip or slice follows on hover: open items first, capped. */
@@ -1042,7 +1043,13 @@ export const register: Register = on => {
         const visible = filterLedger(currentLedger, (await read($, search)).trim())
         key = visible.open.length > 0 ? 'open-items-header' : visible.closed.length > 0 ? 'archived-section-toggle' : 'threads-header'
       }
-      if (key) try { await $.ui.scroll({ to: { key }, in: PANE, block: 'nearest' }) } catch { /* Pane no longer placed. */ }
+      // Anchor again once the host has redrawn: the first scroll meets the stale frame, where the
+      // row is still visible, so rows inserted above it (an inspector closing) would push it off.
+      if (key) try {
+        await $.ui.scroll({ to: { key }, in: PANE, block: 'nearest' })
+        await $.clock.sleep(REANCHOR_MS)
+        await $.ui.scroll({ to: { key }, in: PANE, block: 'nearest' })
+      } catch { /* Pane no longer placed. */ }
     }
     return result
   })
