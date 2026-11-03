@@ -234,6 +234,20 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await h.state('sessionId')).toBe('s2')
   })
 
+  test(`same-session reload refetches text for restored turn panels and item previews on ${surface}`, async () => {
+    const h = await harness(surface)
+    await h.setState('openExchanges', [1])
+    await h.setState('openTurns', ['1:1:reply'])
+    await h.setState('inspected', ['item-1'])
+    h.processCalls.length = 0
+    await h.restart('s1')
+    for (let i = 0; i < 20; i++) await Promise.resolve()
+    const exchanges = h.processCalls.filter(argv => argv[1] === 'exchange').map(argv => argv.slice(3).join(' '))
+    // Restored panels must not sit at "loading exchange…": their text is fetched again.
+    expect(exchanges.some(args => args.includes('--turn 1') && args.includes('--part reply'))).toBe(true)
+    expect(exchanges.some(args => !args.includes('--part'))).toBe(true)
+  })
+
   test(`legacy thread toggles migrate to absolute state and do not invert when a thread is added on ${surface}`, async () => {
     const h = await harness(surface)
     const value = JSON.parse(snapshot())
