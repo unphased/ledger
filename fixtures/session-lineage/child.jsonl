@@ -1,0 +1,7 @@
+{"type":"system","subtype":"compact_boundary","uuid":"fork","sessionId":"child","compactMetadata":{"trigger":"auto","preTokens":100000,"postTokens":10000}}
+{"type":"user","uuid":"p2","sessionId":"child","message":{"role":"user","content":"Copied parent request"}}
+{"type":"assistant","uuid":"a2","sessionId":"child","message":{"role":"assistant","content":[{"type":"text","text":"Copied answer\n<!-- ledger {\"gist\":\"Copied tail\",\"items\":[{\"id\":\"work\",\"on\":\"working\"}]} -->"}]}}
+{"type":"user","uuid":"p3","sessionId":"child","message":{"role":"user","content":"Continue work"}}
+{"type":"assistant","uuid":"a3","sessionId":"child","message":{"role":"assistant","content":[{"type":"text","text":"Closed it\n<!-- ledger {\"items\":[{\"id\":\"work\",\"on\":\"done\"}]} -->"}]}}
+{"type":"user","uuid":"p4","sessionId":"child","message":{"role":"user","content":"Next work"}}
+{"type":"assistant","uuid":"a4","sessionId":"child","message":{"role":"assistant","content":[{"type":"text","text":"Raised it\n<!-- ledger {\"items\":[{\"id\":\"next\",\"on\":\"agent\",\"text\":\"Child work\"}]} -->"}]}}

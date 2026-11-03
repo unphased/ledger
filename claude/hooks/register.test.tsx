@@ -32,6 +32,13 @@ const DEFAULT_SNAPSHOT: Snapshot = {
 }
 const snapshotCopy = (snapshot: Snapshot = DEFAULT_SNAPSHOT): Snapshot => structuredClone(snapshot)
 const snapshotJson = (snapshot: Snapshot = DEFAULT_SNAPSHOT) => JSON.stringify(snapshotCopy(snapshot))
+const continuedSnapshot = (parentId = 'parent-session') => {
+  const snapshot = snapshotCopy()
+  ;(snapshot.session as Snapshot['session'] & { parents?: { id: string; transcript: string }[] }).parents = [
+    { id: parentId, transcript: `${CONFIG}/projects/-work-demo/${parentId}.jsonl` },
+  ]
+  return snapshot
+}
 const pendingSnapshot = (prompts: string[]): Snapshot => {
   const snapshot = snapshotCopy()
   snapshot.exchanges = prompts.map((prompt, index) => {
@@ -180,7 +187,7 @@ async function start(
     surface: 'terminal',
     isInteractive: options.interactive ?? true,
   })
-  return { snapshots, processCalls, writes, modelCalls, renameCalls, toasts, panes }
+  return { snapshots, processCalls, writes, modelCalls, renameCalls, toasts, panes, files }
 }
 
 const binarySnapshot = () => snapshotCopy()
@@ -236,6 +243,27 @@ test('load prefers the configured binary snapshot and keeps tags keyed by n and 
   expect((await band.findAll({ type: 'Text' })).some(item => item.text?.includes('legacy engine'))).toBe(false)
   await pane.unmount()
   await band.unmount()
+})
+
+test('a child with no tags inherits the nearest ancestor tags exactly once', async ($, on) => {
+  const parentTags = '/h/.local/state/ledger/parent-session.tags.json'
+  const inherited = JSON.stringify({ tags: [{ name: 'Inherited', axis: 'work', exchanges: [1], asks: ['a'] }], auto: true })
+  const started = await start($, on, { [parentTags]: inherited }, { snapshot: continuedSnapshot() })
+
+  expect(started.writes).toEqual([TAG_FILE])
+  expect(started.files[TAG_FILE]).toBe(inherited)
+})
+
+test('existing child tags are never replaced by inherited ancestor tags', async ($, on) => {
+  const parentTags = '/h/.local/state/ledger/parent-session.tags.json'
+  const childTags = JSON.stringify({ tags: [{ name: 'Child', axis: 'own', exchanges: [7], asks: ['b'] }] })
+  const started = await start($, on, {
+    [TAG_FILE]: childTags,
+    [parentTags]: JSON.stringify({ tags: [{ name: 'Parent', axis: 'work', exchanges: [1], asks: ['a'] }] }),
+  }, { snapshot: continuedSnapshot() })
+
+  expect(started.writes).toEqual([])
+  expect(started.files[TAG_FILE]).toBe(childTags)
 })
 
 test('a failed snapshot load shows one unavailable pane row and never falls back to jq', async ($, on) => {
