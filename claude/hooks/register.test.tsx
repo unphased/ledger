@@ -1466,7 +1466,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await pane.press({ key: 'turn:7:1:prompt' })
     await pane.press({ key: 'ask:noise' })
     const bodies = (await pane.findAll({ type: 'Markdown' })).map(node => String(node.props.text))
-    expect(bodies).toEqual([reply])
+    expect(bodies).toEqual([reply.replace(/^## reply\n/, '')]) // the heading is drawn as a labelled header line
     const prompts = (await pane.findAll({ type: 'Text' })).filter(node => node.props.color === '#d8b4fe' && node.text?.includes('Prompt body'))
     expect(prompts.length).toBeGreaterThanOrEqual(2)
     expect(prompts.every(node => node.props.color === '#d8b4fe')).toBe(true)
@@ -1507,7 +1507,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(events.map(button => button.props.label)).toEqual([
       '#1 ○ raised [agent] Raised', surface === 'terminal' ? '#1·2 ↩ user, ✎ Asked again, ✎ Edited in sam…' : '#1·2 ↩ user, ✎ Asked again, ✎ Edited in same turn', '#7·2 ✓ done',
     ])
-    expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual(['## reply\nReply 7-2'])
+    expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual(['Reply 7-2'])
     const latestReply = visitTree(await serializedTree(pane)).find(node => node.type === 'Box' && node.props?.borderColor === '#67e8f9')
     expect(latestReply?.props?.backgroundColor).toBeUndefined()
     expect(latestReply?.props?.borderDimColor).toBe(true)
@@ -1515,13 +1515,13 @@ for (const surface of ['terminal', 'desktop'] as const) {
       'agent-ledger', 'exchange', TRANSCRIPT, '7', '--log', FILE, '--turn', '2',
     ])
     await pane.press({ key: 'item-event:multi:1' })
-    expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual(['## reply\nReply 1-1', '## reply\nReply 7-2'])
+    expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual(['Reply 1-1', 'Reply 7-2'])
     expect((await pane.findAll({ type: 'Text' })).some(node => node.text === 'Question 1-1' && node.props.color === '#d8b4fe')).toBe(true)
     expect(started.processCalls.at(-1)!.argv).toEqual([
       'agent-ledger', 'exchange', TRANSCRIPT, '1', '--log', FILE, '--turn', '1',
     ])
     await pane.press({ key: 'item-event:multi:1:2' })
-    expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual(['## reply\nReply 1-1', '## reply\nReply 1-2', '## reply\nReply 7-2'])
+    expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual(['Reply 1-1', 'Reply 1-2', 'Reply 7-2'])
     expect(started.processCalls.at(-1)!.argv).toEqual([
       'agent-ledger', 'exchange', TRANSCRIPT, '1', '--log', FILE, '--turn', '2',
     ])
@@ -1548,7 +1548,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
       '#1 ○ raised [agent] Original, ✎ First edit', '#6 ↩ user, ✎ Edited, ✗ dropped', '#7 ○ agent, ✓ done',
     ])
     expect((await pane.findAll({ type: 'Text' })).find(text => text.text === '#7 ○ agent, ✓ done')?.props.weight).toBe('bold')
-    expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual(['## reply\nExchange 7 answer'])
+    expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual(['Exchange 7 answer'])
     const callsBefore = started.processCalls.length
     const writesBefore = stateWrites
     await pane.press({ key: 'item-event:timeline:7' })
@@ -1556,7 +1556,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(stateWrites).toBe(writesBefore)
     expect(await pane.findAll({ type: 'Markdown' })).toHaveLength(0)
     await pane.press({ key: 'item-event:timeline:6' })
-    expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual(['## reply\nExchange 6 answer'])
+    expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual(['Exchange 6 answer'])
     expect((await pane.findAll({ type: 'Text' })).find(text => text.text === '#6 ↩ user, ✎ Edited, ✗ dropped')?.props.weight).toBe('bold')
     const selectedCalls = started.processCalls.length
     const selectedWrites = stateWrites
@@ -3745,12 +3745,13 @@ for (const surface of ['terminal', 'desktop'] as const) {
     for (const exchange of snapshot.exchanges) {
       for (const turn of exchange.turns ?? []) Object.assign(turn, { startTs: '2026-01-01T00:00:00Z', finalTs: '2026-01-01T00:05:00Z' })
     }
+    on('clock.now', () => ({ value: Date.parse('2026-01-01T02:39:00Z') }))
     await start($, on, {}, { binary: (command, argv) => ({ stdout: command === 'show' ? JSON.stringify(snapshot)
       : `## #${argv[3]} prompt\nQuestion\n\n## reply\nReply body` }) })
     const pane = await $.ui.mount({ ...PANE, surface })
     await pane.press({ key: 'ask:open' })
     const texts = (await pane.findAll({ type: 'Text' })).map(node => node.text ?? '')
-    expect(texts.some(text => /^ · \S+ ago$/.test(text))).toBe(true)
+    expect(texts).toContain(' · 2h34m ago')
     expect(texts).toContain('reply')
     // The Markdown heading is replaced by the labelled header, not duplicated.
     expect((await pane.findAll({ type: 'Markdown' })).some(node => /^## reply/m.test(String(node.props.text)))).toBe(false)

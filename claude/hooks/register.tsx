@@ -1515,7 +1515,12 @@ export const register: Register = on => {
       ...(turn.inputs ?? []).flatMap((input, i) => input.kind === 'you' ? [`input:${i}` as const] : []),
       ...(hasTrailer(l, n, turn) ? ['reply' as const] : [])]
     const visibleExchangeNs = exchangeNs.filter(n => v.threads.some(thread => thread.exchanges.some(exchange => exchange.n === n)))
-    const timestamps = openPreviewTimestamps(visibleExchangeNs, turnKeys)
+    const turnAt = (n: number, k: number) => l.threads.flatMap(thread => thread.exchanges).find(exchange => exchange.n === n)
+      ?.turns?.find(turn => turn.k === k)
+    // Item event previews label their reply with its age too, so they keep the timer alive.
+    const previewTimestamps = inspectedIds.flatMap(id => [...(itemPreviews.get(id)?.values() ?? [])]
+      .flatMap(preview => turnAt(preview.n, preview.k)?.finalTs ?? []))
+    const timestamps = [...openPreviewTimestamps(visibleExchangeNs, turnKeys), ...previewTimestamps]
     const now = timestamps.length > 0 ? await $.clock.now() : 0
     syncAgeTimer($, timestamps, now)
     const turnItems = (n: number, k: number) => (l.items ?? []).flatMap(item => {
@@ -1890,7 +1895,12 @@ export const register: Register = on => {
                   </Box>}
                   <Box key={`${key}:reply`} flexDirection="column" borderStyle="round" borderColor={REPLY_BORDER}
                     borderDimColor={line.k > 1 || undefined} paddingX={1}>
-                    {preview.line === undefined ? exchangeBody(parts.reply, `${key}:reply`, isCurrent) : (() => {
+                    {(() => {
+                      const finalTs = turnAt(line.n, line.k)?.finalTs
+                      const ago = finalTs ? formatAgo(finalTs, now) : ''
+                      return <Text key={`${key}:reply-heading`}><Text bold>reply</Text>{ago && <Text dimColor>{` · ${ago}`}</Text>}</Text>
+                    })()}
+                    {preview.line === undefined ? exchangeBody(parts.reply.replace(/^## reply[ \t]*\r?\n?/, ''), `${key}:reply`, isCurrent) : (() => {
                       const body = parts.reply!.replace(/^## reply[ \t]*\r?\n?/, '')
                       const replyLines = body.split('\n')
                       if (preview.line! < 0 || preview.line! >= replyLines.length) return exchangeBody(parts.reply, `${key}:reply`, isCurrent)
