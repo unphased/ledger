@@ -105,6 +105,7 @@ type BinaryResult = { stdout: string; stderr?: string; exitCode?: number } | nul
 type StartOptions = {
   snapshot?: Snapshot
   binary?: (command: string, argv: readonly string[]) => BinaryResult | Promise<BinaryResult>
+  processRun?: (argv: readonly string[], init?: { timeoutMs?: number; env?: Record<string, string> }) => BinaryResult | Promise<BinaryResult>
   binaryPath?: string
   env?: Record<string, string>
   snapshots?: Record<string, Snapshot>
@@ -130,7 +131,7 @@ async function start(
   options: StartOptions = {},
 ) {
   const snapshots = options.snapshots ?? { [TRANSCRIPT]: options.snapshot ?? snapshotCopy() }
-  const processCalls: { argv: readonly string[]; init?: { timeoutMs?: number; stdin?: string } }[] = []
+  const processCalls: { argv: readonly string[]; init?: { timeoutMs?: number; stdin?: string; env?: Record<string, string> } }[] = []
   const writes: string[] = []
   const modelCalls: { model: string; prompt: string }[] = []
   const renameCalls: { command: string; args: string }[] = []
@@ -164,13 +165,15 @@ async function start(
   on('process.run', async (_, e) => {
     processCalls.push({ argv: e.argv, init: e.init })
     const command = e.argv[1]!
-    const result = options.binary
-      ? await options.binary(command, e.argv)
-      : command === 'show'
-        ? { stdout: snapshotJson(snapshots[e.argv[e.argv.includes('--json') ? 3 : 2]!] ?? options.snapshot ?? DEFAULT_SNAPSHOT) }
-        : command === 'exchange'
-          ? { stdout: `Exchange ${e.argv[3]} prompt\nExchange ${e.argv[3]} reply` }
-          : null
+    const result = options.processRun
+      ? await options.processRun(e.argv, e.init)
+      : options.binary
+        ? await options.binary(command, e.argv)
+        : command === 'show'
+          ? { stdout: snapshotJson(snapshots[e.argv[e.argv.includes('--json') ? 3 : 2]!] ?? options.snapshot ?? DEFAULT_SNAPSHOT) }
+          : command === 'exchange'
+            ? { stdout: `Exchange ${e.argv[3]} prompt\nExchange ${e.argv[3]} reply` }
+            : null
     return { value: { exitCode: result?.exitCode ?? (result ? 0 : 127), stdout: result?.stdout ?? '', stderr: result?.stderr ?? (result ? '' : 'binary unavailable'), isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('command.register', () => ({ value: { command: 'ledger' } }))
@@ -485,7 +488,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect((await pane.findAll({ type: 'Text' })).some(node => node.text?.includes('Repeated mid-turn input'))).toBe(false)
     expect(started.processCalls.filter(call => call.argv[1] === 'exchange')).toHaveLength(2)
     await pane.press({ key: 'turn-jump:7:1:input:0' })
-    expect(started.toasts).toEqual(['#7 is no longer in the transcript (before a compaction)'])
+    expect(started.toasts).toEqual(['#7 is not in the transcript and no way to open agent history was found (no Herdr plugin root or frontmost Ghostty)'])
     await pane.press({ key: 'turn:7:1:input:0' })
     expect(await pane.find({ key: 'turn-panel:7:1:input:0' })).toBeUndefined()
     for (const key of ['7:1:input:2', '7:1:prompt']) expect(await pane.find({ key: `turn-panel:${key}` })).toBeUndefined()
@@ -572,8 +575,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
     // Imperative calls bypass the kit's ui.scroll notification. The narrow harness
     // in register-scroll.test.ts checks exact targets; here unavailable jumps toast.
     expect(started.toasts).toEqual([
-      '#7 is no longer in the transcript (before a compaction)',
-      '#7 is no longer in the transcript (before a compaction)',
+      '#7 is not in the transcript and no way to open agent history was found (no Herdr plugin root or frontmost Ghostty)',
+      '#7 is not in the transcript and no way to open agent history was found (no Herdr plugin root or frontmost Ghostty)',
     ])
     await pane.unmount()
   })
@@ -837,6 +840,101 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await pane.unmount()
   })
 }
+
+const mountMissingJump = async ($: Engine) => {
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'x:7' })
+  await pane.press({ key: 'turn-jump:7:1:reply' })
+  return pane
+}
+
+test('a missing agent-history binary produces a diagnostic toast without probing other openers', async ($, on) => {
+  const started = await start($, on, {}, { processRun: argv => argv[1] === 'show'
+    ? { stdout: snapshotJson() }
+    : { exitCode: 1, stdout: '' } })
+  const before = started.processCalls.length
+  const pane = await mountMissingJump($)
+  expect(started.processCalls.slice(before).map(call => call.argv)).toEqual([
+    ['sh', '-c', 'command -v agent-history'],
+  ])
+  expect(started.toasts).toEqual(['#7 is not in the transcript and no way to open agent history was found (agent-history binary not found)'])
+  await pane.unmount()
+})
+
+test('the Herdr agent-history plugin opener receives exact session and turn selectors', async ($, on) => {
+  const pluginList = '6 plugins installed:\n- local.agent-history (Agent History) enabled [local:/opt/agent history]\n'
+  const started = await start($, on, {}, {
+    env: { HERDR_ENV: '1', HERDR_BIN_PATH: '/opt/herdr', HERDR_PANE_ID: 'pane-42', PATH: '/custom/bin' },
+    processRun: (argv, init) => argv[1] === 'show' ? { stdout: snapshotJson() }
+      : argv[1] === '-c' && argv[2] === 'command -v agent-history' ? { stdout: '/h/util/agent-history' }
+        : argv[1] === 'plugin' && argv[2] === 'list' ? { stdout: pluginList }
+          : argv[0] === '/opt/agent history/open-history.py' ? { stdout: '' }
+            : { exitCode: 1, stdout: '' },
+  })
+  const before = started.processCalls.length
+  const pane = await mountMissingJump($)
+  const calls = started.processCalls.slice(before)
+  expect(calls[0]?.argv).toEqual(['sh', '-c', 'command -v agent-history'])
+  expect(calls[0]?.init?.env?.PATH).toBe('/h/util:/h/.local/bin:/h/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/custom/bin')
+  expect(calls[1]?.argv).toEqual(['/opt/herdr', 'plugin', 'list'])
+  expect(calls[2]).toEqual({
+    argv: ['/opt/agent history/open-history.py'],
+    init: { timeoutMs: 2000, env: {
+      HERDR_BIN_PATH: '/opt/herdr', HERDR_PANE_ID: 'pane-42',
+      AGHIST_SELECT_SESSION: 'claude:id:s1', AGHIST_SELECT_ENTRY: 'f7',
+    } },
+  })
+  expect(calls.every(call => call.init?.timeoutMs === 2000)).toBe(true)
+  expect(started.toasts).toEqual(['opened #7 in agent history (herdr split)'])
+  await pane.unmount()
+})
+
+test('without a Herdr plugin root, Ghostty opens an executable exact-entry script', async ($, on) => {
+  const pluginList = '5 plugins installed:\n- local.other (Other) enabled [local:/plugins/other]\n'
+  const started = await start($, on, {}, {
+    env: { HERDR_ENV: '1', HERDR_BIN_PATH: '/opt/herdr' },
+    processRun: argv => argv[1] === 'show' ? { stdout: snapshotJson() }
+      : argv[1] === '-c' && argv[2] === 'command -v agent-history' ? { stdout: '/h/bin/agent-history' }
+        : argv[1] === 'plugin' && argv[2] === 'list' ? { stdout: pluginList }
+          : argv[1] === '-c' && argv[2] === 'lsappinfo info -only name "$(lsappinfo front)"' ? { stdout: '"LSDisplayName"="Ghostty"' }
+            : { stdout: '' },
+  })
+  const before = started.processCalls.length
+  const pane = await mountMissingJump($)
+  const calls = started.processCalls.slice(before)
+  const chmod = calls.find(call => call.argv[0] === 'chmod')
+  const open = calls.find(call => call.argv[0] === 'open')
+  expect(chmod?.argv[1]).toBe('700')
+  const scriptPath = chmod?.argv[2]
+  expect(scriptPath).toContain('/h/.cache/agent-ledger/agent-history/')
+  expect(started.files[scriptPath!]).toBe('#!/bin/sh\nexec \'/h/bin/agent-history\' --select-session \'claude:id:s1\' --select-entry \'f7\'\n')
+  expect(open?.argv).toEqual(['open', '-a', 'Ghostty', scriptPath])
+  expect(open?.init?.timeoutMs).toBe(2000)
+  expect(calls.every(call => call.init?.timeoutMs === 2000)).toBe(true)
+  expect(started.toasts).toEqual(['opened #7 in agent history (new Ghostty window)'])
+  await pane.unmount()
+})
+
+test('without a Herdr action or frontmost Ghostty, a jump reports no available opener', async ($, on) => {
+  const started = await start($, on, {}, {
+    processRun: argv => argv[1] === 'show' ? { stdout: snapshotJson() }
+      : argv[1] === '-c' && argv[2] === 'command -v agent-history' ? { stdout: '/h/bin/agent-history' }
+        : argv[1] === '-c' && argv[2] === 'lsappinfo info -only name "$(lsappinfo front)"' ? { stdout: '"LSDisplayName"="Terminal"' }
+          : { stdout: '' },
+  })
+  const pane = await mountMissingJump($)
+  expect(started.toasts).toEqual(['#7 is not in the transcript and no way to open agent history was found (no Herdr plugin root or frontmost Ghostty)'])
+  await pane.unmount()
+})
+
+test('process errors during history fallback are swallowed into the final toast', async ($, on) => {
+  const started = await start($, on, {}, {
+    processRun: argv => argv[1] === 'show' ? { stdout: snapshotJson() } : Promise.reject(new Error('process unavailable')),
+  })
+  const pane = await mountMissingJump($)
+  expect(started.toasts).toEqual(['#7 is not in the transcript and no way to open agent history was found (agent-history binary not found)'])
+  await pane.unmount()
+})
 
 // The kit has no imperative ui.scroll; successful moves are tested against
 // the same production helper with a narrow fake engine, not the notification hook.

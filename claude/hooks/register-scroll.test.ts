@@ -689,6 +689,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
       { to: { requestId: 'f2' }, block: 'start' },
       { to: { requestId: 'reply-2' }, block: 'start' },
     ])
+    expect(h.processCalls.some(argv => argv[0] === 'sh' && argv[2] === 'command -v agent-history')).toBe(false)
   })
 
   test(`scroll errors do not escape pane open or changed turns on ${surface}`, async () => {

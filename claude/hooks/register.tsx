@@ -980,6 +980,84 @@ export async function scrollTo($: { ui: Pick<EngineInterface['ui'], 'scroll'> },
   return await scroll(messageId) || !!(fallbackId && fallbackId !== messageId && await scroll(fallbackId))
 }
 
+const HISTORY_PROCESS_TIMEOUT = 2_000
+const historyProcess = ($: EngineInterface, argv: string[], env?: Record<string, string>) =>
+  $.process.run(argv, { timeoutMs: HISTORY_PROCESS_TIMEOUT, ...(env ? { env } : {}) })
+const shellQuote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`
+
+async function openHistoryFallback($: EngineInterface, n: number, entryId: string) {
+  const toast = async (message: string) => { try { await $.ui.toast(message) } catch { /* Press handlers never throw. */ } }
+  const unavailable = (reason: string) => toast(`#${n} is not in the transcript and no way to open agent history was found (${reason})`)
+  try {
+    if (!entryId) {
+      await unavailable('the turn UUID is unavailable')
+      return
+    }
+    const [home, path, herdrEnv, herdrBin, herdrPaneId, xdgCacheHome, sessionId] = await Promise.all([
+      $.env.get('HOME'), $.env.get('PATH'), $.env.get('HERDR_ENV'), $.env.get('HERDR_BIN_PATH'),
+      $.env.get('HERDR_PANE_ID'), $.env.get('XDG_CACHE_HOME'), $.session.id(),
+    ])
+    const searchPath = [
+      ...(home ? [`${home}/util`, `${home}/.local/bin`, `${home}/.cargo/bin`] : []),
+      '/opt/homebrew/bin', '/usr/local/bin', path,
+    ].filter(Boolean).join(':')
+    const located = await historyProcess($, ['sh', '-c', 'command -v agent-history'], { PATH: searchPath })
+    const binary = located.exitCode === 0 ? located.stdout.trim() : ''
+    if (!binary) {
+      await unavailable('agent-history binary not found')
+      return
+    }
+    const selector = `claude:id:${sessionId}`
+
+    if (herdrEnv === '1' && herdrBin) {
+      try {
+        const plugins = await historyProcess($, [herdrBin, 'plugin', 'list'])
+        const match = plugins.exitCode === 0
+          ? /^-\s+local\.agent-history\b.*\s\[local:(.+)\]\s*$/m.exec(plugins.stdout)
+          : null
+        const root = match?.[1]
+        if (root) {
+          const result = await historyProcess($, [`${root.replace(/\/$/, '')}/open-history.py`], {
+            HERDR_BIN_PATH: herdrBin,
+            ...(herdrPaneId ? { HERDR_PANE_ID: herdrPaneId } : {}),
+            AGHIST_SELECT_SESSION: selector,
+            AGHIST_SELECT_ENTRY: entryId,
+          })
+          if (result.exitCode === 0) {
+            await toast(`opened #${n} in agent history (herdr split)`)
+            return
+          }
+        }
+      } catch {
+        // A missing or failing Herdr plugin should not prevent trying Ghostty.
+      }
+    }
+
+    try {
+      const frontmost = await historyProcess($, ['sh', '-c', 'lsappinfo info -only name "$(lsappinfo front)"'])
+      const cacheRoot = xdgCacheHome || (home ? `${home}/.cache` : '')
+      if (frontmost.exitCode === 0 && frontmost.stdout.includes('Ghostty') && cacheRoot) {
+        const safeSession = String(sessionId).replace(/[^a-zA-Z0-9_-]/g, '_')
+        const scriptPath = `${cacheRoot.replace(/\/$/, '')}/agent-ledger/agent-history/${safeSession}-${Date.now()}.sh`
+        const script = `#!/bin/sh\nexec ${shellQuote(binary)} --select-session ${shellQuote(selector)} --select-entry ${shellQuote(entryId)}\n`
+        await $.fs.write(scriptPath, script)
+        const executable = await historyProcess($, ['chmod', '700', scriptPath])
+        if (executable.exitCode !== 0) throw new Error('could not make history script executable')
+        const opened = await historyProcess($, ['open', '-a', 'Ghostty', scriptPath])
+        if (opened.exitCode === 0) {
+          await toast(`opened #${n} in agent history (new Ghostty window)`)
+          return
+        }
+      }
+    } catch {
+      // This is a best-effort fallback; report the ordinary unavailable toast below.
+    }
+    await unavailable('no Herdr plugin root or frontmost Ghostty')
+  } catch {
+    await unavailable('agent-history binary not found')
+  }
+}
+
 async function closeInspector($: EngineInterface, id: string) {
   itemPreviews.delete(id)
   await update($, inspected, list => list.filter(open => open !== id))
@@ -1776,9 +1854,9 @@ export const register: Register = on => {
         const turn = exchange && turnsOf(exchange).find(turn => turn.k === k)
         const item = l.items?.find(item => item.id === id)
         const lineId = item?.history.findLast(event => event.n === n && (event.k ?? 1) === k && event.line !== undefined)?.lineId
-        const target = turn && (turn.finalId ?? turn.startId)
-        if (!turn || !await scrollTo($, n, lineId ?? target!, lineId ? target : turn.startId))
-          $.ui.toast(`#${n} is no longer in the transcript (before a compaction)`)
+        const target = turn && (lineId ?? turn.finalId ?? turn.startId)
+        const fallbackId = turn && (lineId ? turn.finalId ?? turn.startId : turn.startId)
+        if (!turn || !target || !await scrollTo($, n, target, fallbackId)) await openHistoryFallback($, n, target ?? '')
       }} />
     )
     const singleJump = (id: string) => {
@@ -2168,9 +2246,7 @@ export const register: Register = on => {
                         </Button>
                         <Button key={`turn-jump:${key}`} label="jump" onPress={async () => {
                           const target = input ? input.uuid : part === 'prompt' ? turn.startId : turn.finalId
-                          if (!target || !await scrollTo($, exchange.n, target)) {
-                            $.ui.toast(`#${exchange.n} is no longer in the transcript (before a compaction)`)
-                          }
+                          if (!target || !await scrollTo($, exchange.n, target)) await openHistoryFallback($, exchange.n, target ?? '')
                         }} />
                         <Button key={`turn-text:${key}`} plain label={body} onPress={toggle}>
                           <Text color={prompt ? USER_TURN_FG : undefined} hover={hover}>{followLabel(body, subscriptions)}</Text>
