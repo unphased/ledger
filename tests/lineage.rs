@@ -492,6 +492,47 @@ fn ancestor_amend_targets_keep_global_numbers_through_a_grandparent_join() {
 }
 
 #[test]
+fn non_object_records_cannot_end_a_parent_at_a_matching_array_value() {
+    let s = Sandbox::new();
+    let parent = s.0.join("parent.jsonl");
+    let child = s.0.join("child.jsonl");
+    let compact = json!({"type":"system","subtype":"compact_boundary","uuid":"array-fork","compactMetadata":{"trigger":"auto","preTokens":10,"postTokens":1}}).to_string();
+    let prompt = |uuid: &str| {
+        json!({"type":"user","uuid":uuid,"message":{"role":"user","content":uuid}}).to_string()
+    };
+    let reply = |uuid: &str| {
+        json!({"type":"assistant","uuid":uuid,"message":{"role":"assistant","content":[{"type":"text","text":"Reply"}]}}).to_string()
+    };
+    fs::write(
+        &parent,
+        [
+            prompt("p1"),
+            reply("a1"),
+            json!(["array-fork"]).to_string(),
+            prompt("p2"),
+            reply("a2"),
+            compact.clone(),
+        ]
+        .join("\n"),
+    )
+    .unwrap();
+    fs::write(&child, [compact, prompt("p3"), reply("a3")].join("\n")).unwrap();
+
+    let snapshot: Value =
+        serde_json::from_str(&stdout(s.run(&["show", child.to_str().unwrap(), "--json"]))).unwrap();
+    assert_eq!(
+        snapshot["exchanges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|exchange| exchange["promptId"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["p1", "p2", "p3"]
+    );
+    assert_eq!(snapshot["compactions"][0]["n"], 2);
+}
+
+#[test]
 fn legacy_negative_lineage_cache_is_invalidated_after_scan_algorithm_changes() {
     let s = Sandbox::new();
     let parent = s.0.join("parent.jsonl");
