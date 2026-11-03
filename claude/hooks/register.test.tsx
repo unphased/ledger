@@ -3738,3 +3738,22 @@ test('a tag with many items keeps band and pane trees within the host depth limi
   await band.unmount()
   await pane.unmount()
 })
+
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`${surface} item event previews show the reply age after the reply heading`, async ($, on) => {
+    const snapshot = itemSnapshot()
+    for (const exchange of snapshot.exchanges) {
+      for (const turn of exchange.turns ?? []) Object.assign(turn, { startTs: '2026-01-01T00:00:00Z', finalTs: '2026-01-01T00:05:00Z' })
+    }
+    await start($, on, {}, { binary: (command, argv) => ({ stdout: command === 'show' ? JSON.stringify(snapshot)
+      : `## #${argv[3]} prompt\nQuestion\n\n## reply\nReply body` }) })
+    const pane = await $.ui.mount({ ...PANE, surface })
+    await pane.press({ key: 'ask:open' })
+    const texts = (await pane.findAll({ type: 'Text' })).map(node => node.text ?? '')
+    expect(texts.some(text => /^ · \S+ ago$/.test(text))).toBe(true)
+    expect(texts).toContain('reply')
+    // The Markdown heading is replaced by the labelled header, not duplicated.
+    expect((await pane.findAll({ type: 'Markdown' })).some(node => /^## reply/m.test(String(node.props.text)))).toBe(false)
+    await pane.unmount()
+  })
+}
