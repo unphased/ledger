@@ -181,6 +181,57 @@ fn child_uses_parent_continued_in_marker_and_replays_with_global_numbers() {
 }
 
 #[test]
+fn amend_anchor_prompt_uuid_survives_later_lineage_stitching() {
+    let s = Sandbox::new();
+    let parent = s.0.join("parent-id.jsonl");
+    let child = s.0.join("child-id.jsonl");
+    let child_log = s.0.join("child-amends.jsonl");
+    write_rows(
+        &parent,
+        [
+            prompt("parent-prompt", "Parent exchange"),
+            reply("parent-reply", "Parent answer"),
+            compact("shared-boundary"),
+        ],
+    );
+    write_rows(
+        &child,
+        [
+            compact("shared-boundary"),
+            prompt("child-prompt", "Child exchange"),
+            reply("child-reply", "Child answer"),
+        ],
+    );
+
+    // Before the continued-in marker exists, the child prompt is exchange #1.
+    stdout(s.run(&[
+        "amend", child.to_str().unwrap(), "--log", child_log.to_str().unwrap(),
+        "--at", "1", "--item", "anchored=agent:Stable anchor",
+    ]));
+    let record: Value = serde_json::from_str(fs::read_to_string(&child_log).unwrap().lines().next().unwrap()).unwrap();
+    assert_eq!(record["at"], json!({"n":1,"k":1,"promptId":"child-prompt"}));
+
+    write_rows(
+        &parent,
+        [
+            prompt("parent-prompt", "Parent exchange"),
+            reply("parent-reply", "Parent answer"),
+            compact("shared-boundary"),
+            json!({"type":"continued-in","sessionId":"parent-id","continuedInSessionId":"child-id"}),
+        ],
+    );
+    let cache = s.0.join("cache/agent-ledger/child-id.lineage.json");
+    let _ = fs::remove_file(cache);
+    let snapshot = snapshot(&s, &[
+        "show", child.to_str().unwrap(), "--json", "--log", child_log.to_str().unwrap(),
+    ]);
+    assert_eq!(snapshot["exchanges"][0]["promptId"], "parent-prompt");
+    assert_eq!(snapshot["exchanges"][1]["promptId"], "child-prompt");
+    assert_eq!(snapshot["items"][0]["id"], "anchored");
+    assert_eq!(snapshot["items"][0]["n"], 2);
+}
+
+#[test]
 fn sibling_continuations_with_a_shared_compaction_uuid_resolve_to_their_parent() {
     let s = Sandbox::new();
     let parent = s.0.join("parent-id.jsonl");

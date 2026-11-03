@@ -270,7 +270,7 @@ fn amend_explicit_exchange_defaults_to_last_turn_and_accepts_explicit_turn_and_a
             .unwrap(),
     )
     .unwrap();
-    assert_eq!(record["at"], json!({"n":1,"k":2}));
+    assert_eq!(record["at"], json!({"n":1,"k":2,"promptId":"p1"}));
 
     let explicit_turn_log = s.dir.join("explicit-turn.jsonl");
     stdout(s.run(
@@ -294,7 +294,7 @@ fn amend_explicit_exchange_defaults_to_last_turn_and_accepts_explicit_turn_and_a
             .unwrap(),
     )
     .unwrap();
-    assert_eq!(record["at"], json!({"n":1,"k":1}));
+    assert_eq!(record["at"], json!({"n":1,"k":1,"promptId":"p1"}));
     assert_eq!(record["by"], "agent");
 }
 
@@ -458,6 +458,23 @@ fn replay_orders_trailers_then_amends_by_exchange_and_turn_with_amend_file_order
     assert_eq!(snapshot["items"][0]["on"], "dropped");
     assert_eq!(snapshot["items"][0]["text"], "Trailer three");
     assert_eq!(snapshot["session"]["title"], "Trailer three");
+}
+
+#[test]
+fn legacy_and_unresolved_prompt_id_amends_fall_back_to_exchange_and_turn() {
+    let rows = vec![
+        prompt("p1", "First"), reply("a1", "Answer"),
+        prompt("p2", "Second"), reply("a2", "Answer"),
+    ];
+    let mut stale_anchor = amend(2, 1, "you", json!([{"id":"fallback","on":"agent","text":"Fallback"}]));
+    stale_anchor["at"]["promptId"] = json!("not-in-this-session");
+    let legacy = amend(1, 1, "you", json!([{"id":"legacy","on":"agent","text":"Legacy"}]));
+    let snapshot = Ledger::replay(&log_text(&rows), &log_text(&[legacy, stale_anchor]))
+        .snapshot("session", "session.jsonl");
+    assert_eq!(snapshot["items"][0]["id"], "legacy");
+    assert_eq!(snapshot["items"][0]["n"], 1);
+    assert_eq!(snapshot["items"][1]["id"], "fallback");
+    assert_eq!(snapshot["items"][1]["n"], 2);
 }
 
 #[test]
