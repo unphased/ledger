@@ -337,6 +337,17 @@ test('fromSnapshot ignores anomaly metadata', async () => {
   expect(fromSnapshot(withAnomalies)).toEqual(fromSnapshot(snapshot))
 })
 
+test('fromSnapshot accepts optional lineage metadata and rejects malformed parents', async () => {
+  const continued = structuredClone(snapshot) as Snapshot
+  ;(continued.session as Snapshot['session'] & { parents?: { id: string; transcript: string }[] }).parents = [
+    { id: 'parent', transcript: '/tmp/parent.jsonl' },
+  ]
+  expect(fromSnapshot(continued).count).toBe(2)
+  const invalid = structuredClone(continued) as Snapshot & { session: Snapshot['session'] & { parents: unknown } }
+  invalid.session.parents = [{ id: 'parent' }]
+  expect(() => fromSnapshot(invalid)).toThrow('Invalid ledger snapshot')
+})
+
 test('fromSnapshot projects Rust turn and item history details into pane state', async () => {
   const ledger = fromSnapshot(snapshot)
   expect(ledger.title).toBe('Current title')

@@ -7,6 +7,9 @@ fn snapshots_match_rust_goldens() {
     let mut cases: Vec<_> = fs::read_dir(root.join("fixtures"))
         .unwrap()
         .map(|entry| entry.unwrap().path())
+        .filter(|case| {
+            case.join("transcript.jsonl").is_file() && case.join("expected.json").is_file()
+        })
         .collect();
     cases.sort();
     assert!(!cases.is_empty());
