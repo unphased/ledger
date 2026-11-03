@@ -1287,6 +1287,41 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await pane.unmount()
   })
 
+  test(`${surface} colours item inspector state transitions by their target state`, async ($, on) => {
+    const snapshot = binarySnapshot()
+    snapshot.items = [{ id: 'state-colors', on: 'dropped', text: 'Work', n: 1, changedN: 5, history: [
+      { n: 1, k: 1, on: 'working', text: 'Work' },
+      { n: 2, k: 1, on: 'user' },
+      { n: 3, k: 1, on: 'agent' },
+      { n: 4, k: 1, on: 'done' },
+      { n: 5, k: 1, on: 'dropped' },
+    ] }]
+    await start($, on, {}, { snapshot })
+    const pane = await $.ui.mount({ ...PANE, surface })
+    await pane.press({ key: 'archived-section-toggle' })
+    await pane.press({ key: 'closed:state-colors:text' })
+    const nodes = visitTree(await serializedTree(pane))
+    const row = (n: number) => nodes.find(node => node.type === 'Button' && node.props?.key === `item-event:state-colors:${n}`)!
+    const colored = (n: number, token: string, color: string, bold?: boolean) => {
+      const segment = visitTree(row(n)).find(node => node.type === 'Text' && textContent(node).trim() === token)
+      expect(segment?.props?.color).toBe(color)
+      expect(segment?.props?.bold).toBe(bold)
+    }
+    colored(1, '◐', '#fcd34d')
+    colored(1, '[working]', '#fcd34d')
+    colored(2, '↩', '#fb923c')
+    colored(2, 'user', '#fb923c', true)
+    colored(3, '○', '#93c5fd')
+    colored(3, 'agent', '#93c5fd')
+    for (const [n, glyph, state] of [[4, '✓', 'done'], [5, '✗', 'dropped']] as const) {
+      const tokens = new Set<string>([glyph, state])
+      const segments = visitTree(row(n)).filter(node => node.type === 'Text' && tokens.has(textContent(node).trim()))
+      expect(segments).toHaveLength(2)
+      expect(segments.every(node => node.props?.color === undefined)).toBe(true)
+    }
+    await pane.unmount()
+  })
+
   test(`${surface} preserves a turn panel across reload and hidden search, then clears a vanished turn`, async ($, on) => {
     let snapshot = binarySnapshot()
     const started = await start($, on, {}, { binary: (command, argv) => command === 'show'
@@ -1772,15 +1807,20 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(visitTree(tree).some(node => node.type === 'Text' && textContent(node) === '¶' && node.props?.dimColor === true)).toBe(true)
     const caption = visitTree(tree).find(node => node.type === 'Text' && textContent(node) === '▸ ◐ anchored → working')
     expect(caption?.props?.color).toBe('#fcd34d')
-    expect(caption?.props?.dimColor).toBe(true)
+    expect(caption?.props?.dimColor).toBeUndefined()
     const bodies = (await pane.findAll({ type: 'Markdown' })).map(node => String(node.props.text))
     expect(bodies).toEqual(['Above two\n\nAbove three\n\n', 'Target paragraph first line\ncontinued target line', '\n\nBelow zero\n\nBelow one'])
     expect((await pane.find({ type: 'Button', key: 'anchor-above:anchored:7:4:1' }))?.props.label).toBe('≡ 4 lines above')
     expect((await pane.find({ type: 'Button', key: 'anchor-below:anchored:7:4:1' }))?.props.label).toBe('≡ 4 lines below')
     const rail = visitTree(tree).find(node => String(node.props?.key).startsWith('anchor-rail:item-event:anchored:7:reply:'))
-    const railMark = rail && visitTree(rail).find(node => node.type === 'Text' && textContent(node).includes('┃'))
-    expect(railMark?.props?.color).toBe('#fcd34d')
-    expect(railMark?.props?.bold).toBe(true)
+    const railMark = rail && visitTree(rail).find(node => node.type === 'Box' && node.props?.key === `${rail.props?.key}:gutter`)
+    expect(railMark?.props?.width).toBe(1)
+    expect(railMark?.props?.backgroundColor).toBe('#fcd34d')
+    expect(railMark?.props?.alignSelf).toBe('stretch')
+    expect(visitTree(railMark!).some(node => node.type === 'Text')).toBe(false)
+    const railRow = rail && visitTree(rail).find(node => node.type === 'Box' && node.props?.key === `${rail.props?.key}:body`)
+    expect(railRow?.props?.flexDirection).toBe('row')
+    expect(railRow?.props?.columnGap).toBe(1)
     expect(rail?.props?.borderStyle).toBeUndefined()
     await pane.press({ key: 'item-event:anchored:1' })
     expect((await pane.find({ type: 'Button', key: 'anchor-above:anchored:1:4:1' }))?.props.label).toBe('≡ 4 lines above')
@@ -1841,7 +1881,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await openReply(pane, 7)
     const tree = await serializedTree(pane)
     const firstCaption = visitTree(tree).find(node => node.type === 'Text' && textContent(node) === '▸ ◐ state-colors → working · ✓ foo → done')
-    expect(firstCaption?.props?.dimColor).toBe(true)
+    expect(firstCaption?.props?.dimColor).toBeUndefined()
     expect(visitTree(tree).some(node => node.type === 'Text' && textContent(node) === '▸ ○ fence → agent')).toBe(true)
     expect(visitTree(tree).some(node => node.type === 'Text' && node.props?.color === '#fcd34d' && textContent(node).includes('◐ state-colors'))).toBe(true)
     expect(visitTree(tree).some(node => node.type === 'Text' && node.props?.color === '#93c5fd' && textContent(node).includes('○ fence'))).toBe(true)
