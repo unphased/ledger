@@ -695,6 +695,45 @@ fn seeded_receipt_translates_parent_amendment_cursor_after_filtered_entries() {
 }
 
 #[test]
+fn seeded_cursor_preserves_parent_only_entries_ahead_of_unacknowledged_parent_amends() {
+    let (s, _parent, child, child_log) = fixture_pair();
+    let parent_log = s.0.join("state/parent-id.jsonl");
+    fs::write(
+        &parent_log,
+        format!(
+            "{}\n{}",
+            json!({"v":2,"kind":"amend","by":"you","at":{"n":3,"k":1},"gist":"Parent-only acknowledged"}),
+            json!({"v":2,"kind":"amend","by":"you","at":{"n":2,"k":1},"gist":"Parent amend not yet acknowledged"}),
+        ),
+    )
+    .unwrap();
+    let parent_state = s.0.join("cache/agent-ledger/parent-id.delivered.json");
+    fs::create_dir_all(parent_state.parent().unwrap()).unwrap();
+    fs::write(
+        &parent_state,
+        json!({"lastN":2,"compactions":0,"items":{},"anomalies":[],"amendCount":1}).to_string(),
+    )
+    .unwrap();
+    let state = s.0.join("parent-cursor.delivered.json");
+    let receipt = stdout(s.run(&[
+        "delta",
+        child.to_str().unwrap(),
+        "--log",
+        child_log.to_str().unwrap(),
+        "--state",
+        state.to_str().unwrap(),
+    ]));
+    assert!(
+        receipt.contains("✎ #2 gist (by you): Parent amend not yet acknowledged"),
+        "{receipt}"
+    );
+    assert!(
+        !receipt.contains("✎ #3 gist (by you): Parent-only acknowledged"),
+        "{receipt}"
+    );
+}
+
+#[test]
 fn delta_rebaselines_lineage_once_and_seeds_from_parent_receipt_when_child_is_missing() {
     let (s, _parent, child, child_log) = fixture_pair();
     let child_state = s.0.join("old-child.delivered.json");
