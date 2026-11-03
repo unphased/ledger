@@ -1318,11 +1318,12 @@ export const register: Register = on => {
       ...knownStatuses.filter(status => statuses.includes(status)),
       ...statuses.filter(status => !Object.hasOwn(CLOSED_STATUS_GLYPHS, status)),
     ]
-    const openLegend = [
-      v.open.some(ask => ask.on === 'agent') ? '○ agent' : '',
-      v.open.some(ask => ask.on === 'working') ? '◐ working' : '',
-      v.open.some(ask => ask.on === 'user') ? '↩ waits on you' : '',
-    ].filter(Boolean).join(' ')
+    // Counted per state so the header answers "how many wait on me" at a glance.
+    const openLegend = ([['agent', '○', 'agent'], ['working', '◐', 'working'], ['user', '↩', 'waits on you']] as const)
+      .map(([state, glyph, label]) => [glyph, label, v.open.filter(ask => ask.on === state).length] as const)
+      .filter(([, , count]) => count > 0)
+      .map(([glyph, label, count]) => `${glyph} ${count} ${label}`)
+      .join(' · ')
     const width = e.props.bodyColumns > 0 ? e.props.bodyColumns : 40
     // Outer exchange/item border (2), nested reply border (2), reply padding (2).
     const innerWidth = Math.max(1, width - 2)
