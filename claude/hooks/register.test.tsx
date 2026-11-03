@@ -2853,7 +2853,7 @@ test('item inspectors expose prompt insertion and open items expose archive cont
   expect(archivedActions && visitTree(archivedActions).filter(node => node.type === 'Button').map(node => node.props?.key))
     .toEqual(['item-expand-all:closed', 'item-insert:closed'])
   await pane.press({ key: 'item-insert:closed' })
-  expect(started.promptFills).toEqual([{ text: 'closed (#1: Closed task) ', mode: 'insert' }])
+  expect(started.promptFills).toEqual([{ text: 'ledger item closed (#1: Closed task) ', mode: 'insert' }])
   await pane.unmount()
 })
 
@@ -2960,7 +2960,7 @@ for (const filled of [true, false]) {
     const pane = await $.ui.mount(PANE)
     await pane.press({ key: 'ask:open' })
     await pane.press({ key: 'item-insert:open' })
-    expect(started.promptFills).toEqual([{ text: 'open (#1: Edited task) ', mode: 'insert' }])
+    expect(started.promptFills).toEqual([{ text: 'ledger item open (#1: Edited task) ', mode: 'insert' }])
     expect(started.toasts).toEqual(filled ? [] : ['prompt box unavailable'])
     await pane.unmount()
   })
