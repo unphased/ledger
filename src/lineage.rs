@@ -133,35 +133,40 @@ pub fn load(transcript: &Transcript, child_log: Option<PathBuf>) -> Result<Loade
         sources.push(read_source(&parent.transcript)?);
     }
 
-    let mut stitched = String::new();
-    let mut first = true;
-    let mut seen = HashSet::new();
     let mut source_uuid_sets = vec![HashSet::new(); parents.len()];
-    for index in (0..parents.len()).rev() {
-        let next_id = if index == 0 {
-            transcript.session_id.as_str()
-        } else {
-            parents[index - 1].id.as_str()
-        };
-        for line in sources[index].lines() {
-            if is_continued_in(line, next_id) {
-                break;
+    let mut stitched;
+    if parents.is_empty() {
+        stitched = child_source;
+    } else {
+        stitched = String::new();
+        let mut first = true;
+        let mut seen = HashSet::new();
+        for index in (0..parents.len()).rev() {
+            let next_id = if index == 0 {
+                transcript.session_id.as_str()
+            } else {
+                parents[index - 1].id.as_str()
+            };
+            for line in sources[index].lines() {
+                if is_continued_in(line, next_id) {
+                    break;
+                }
+                let uuid = record_uuid(line);
+                if let Some(uuid) = &uuid {
+                    source_uuid_sets[index].insert(uuid.to_string());
+                }
+                append_once(&mut stitched, &mut first, &mut seen, line, uuid);
             }
-            let uuid = record_uuid(line);
-            if let Some(uuid) = &uuid {
-                source_uuid_sets[index].insert(uuid.to_string());
-            }
-            append_once(&mut stitched, &mut first, &mut seen, line, uuid);
         }
-    }
-    for line in child_source.lines() {
-        append_once(
-            &mut stitched,
-            &mut first,
-            &mut seen,
-            line,
-            record_uuid(line),
-        );
+        for line in child_source.lines() {
+            append_once(
+                &mut stitched,
+                &mut first,
+                &mut seen,
+                line,
+                record_uuid(line),
+            );
+        }
     }
 
     let mut ancestor_logs = Vec::with_capacity(parents.len());
