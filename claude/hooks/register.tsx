@@ -39,6 +39,13 @@ const USER_TURN_FG = '#d8b4fe'
 const REPLY_BORDER = '#67e8f9'
 const ITEM_BLOCK_HOVER = '#262626'
 const ARCHIVED_PAGE = 25
+// Hover follow scopes nest one Text each; hosts refuse trees deeper than 32.
+const FOLLOW_CAP = 20
+/** A tag's item ids that a chip or slice follows on hover: open items first, capped. */
+const followedAsks = (tag: { asks: string[] }) => {
+  const open = new Set(currentLedger?.open.map(item => item.id) ?? [])
+  return [...tag.asks.filter(id => open.has(id)), ...tag.asks.filter(id => !open.has(id))].slice(0, FOLLOW_CAP)
+}
 let closedLimit = ARCHIVED_PAGE
 let focusSignature = ''
 let focusShowAll = false
@@ -1146,7 +1153,7 @@ export const register: Register = on => {
                 >
                   {pins.includes(tag.name) && <Text color={tagColor(tag.color ?? 0).fg} weight="bold">◆ </Text>}
                   <Text color={tagColor(tag.color ?? 0).fg} weight={pins.includes(tag.name) ? 'bold' : undefined}>
-                    {e.surface === 'terminal' ? tag.asks.reduce<JSX.Element | string>((child, id) => <Text hover={{ scope: `item:${id}`, backgroundColor: tagColor(tag.color ?? 0).bg }}>{child}</Text>, tag.name) : tag.name}
+                    {e.surface === 'terminal' ? followedAsks(tag).reduce<JSX.Element | string>((child, id) => <Text hover={{ scope: `item:${id}`, backgroundColor: tagColor(tag.color ?? 0).bg }}>{child}</Text>, tag.name) : tag.name}
                   </Text>
                 </Button>
                 <Button key={`tag-remove:${encodeURIComponent(tag.name)}`} label=" ×" plain onPress={() => void removeTag($, tag.name)} />
@@ -1328,7 +1335,7 @@ export const register: Register = on => {
     }
     type Follow = { scope: string; inverse?: true; underline?: true }
     const follows = (strong: string[], subtle: string[] = []): Follow[] => {
-      const first = [...new Set(strong)]
+      const first = [...new Set(strong)].slice(0, FOLLOW_CAP)
       const second = terminal ? [...new Set(subtle)].filter(scope => !first.includes(scope)).slice(0, Math.max(0, 12 - first.length)) : []
       return [...first.map(scope => ({ scope, inverse: true as const })),
         ...second.map(scope => ({ scope, underline: true as const }))]
@@ -1514,11 +1521,11 @@ export const register: Register = on => {
       const follow = (tag: SemanticTag, slice: string, key?: string, hover: TextHoverProps = { scope: `x:${id}` }) => {
         const bg = tagColor(tag.color ?? 0).bg
         const combined = new Map<string, TextHoverProps>(subscriptions.map(hover => [hover.scope, hover]))
-        for (const id of tag.asks) {
+        for (const id of followedAsks(tag)) {
           const scope = `item:${id}`
           combined.set(scope, { ...combined.get(scope), scope, backgroundColor: bg })
         }
-        const taggedItems = [...combined.values()].reduce<JSX.Element | string>((child, hover) => <Text hover={hover}>{child}</Text>, slice)
+        const taggedItems = [...combined.values()].slice(0, FOLLOW_CAP).reduce<JSX.Element | string>((child, hover) => <Text hover={hover}>{child}</Text>, slice)
         const inner = tags.filter(other => other !== tag)
           .reduce<JSX.Element | string>((child, other) => <Text hover={{ scope: tagScope(other.name), backgroundColor: bg }}>{child}</Text>, taggedItems)
         return <Text key={key} dimColor={dim || undefined} hover={hover}>{inner}</Text>

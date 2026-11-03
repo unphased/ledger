@@ -3272,7 +3272,8 @@ test(`hover caps only deduplicated second-order followers on ${surface}`, async 
   expect(new Set(followers.map(hover => hover?.scope)).size).toBe(followers.length)
   expect(followers.some(hover => hover?.scope === 'item:peer-0')).toBe(false)
   const exchange = nodes.find(node => node.props?.key === 'x:8')!
-  expect(visitTree(exchange).filter(node => node.hover?.inverse)).toHaveLength(22)
+  // First-order follows are capped at 20: each nests a Text and hosts refuse depth > 32.
+  expect(visitTree(exchange).filter(node => node.hover?.inverse)).toHaveLength(20)
   await pane.unmount()
 })
 
