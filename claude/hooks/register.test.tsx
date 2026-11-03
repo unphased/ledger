@@ -542,6 +542,10 @@ for (const tagged of [false, true]) {
     })
     const pane = await $.ui.mount({ ...PANE, surface: 'desktop', props: { ...PANE.props, bodyColumns: 0 } })
     expect((await pane.find({ type: 'Button', key: 'x:7' }))?.props.label).toBe(`   #7 ${label}`)
+    // Expanded, the header drops its indent so it aligns with its ├ turn rows inside the frame.
+    await pane.press({ key: 'x:7' })
+    expect((await pane.find({ type: 'Button', key: 'x:7' }))?.props.label).toBe(`#7 ${label}`)
+    await pane.press({ key: 'x:7' })
     expect((await pane.find({ type: 'Button', key: 'ask:open' }))?.props.label).toBe(`○ #1 ${label}`)
     await pane.press({ key: 'archived-section-toggle' })
     expect((await pane.find({ type: 'Button', key: 'closed:done:text' }))?.props.label).toBe(` ${label}`)
