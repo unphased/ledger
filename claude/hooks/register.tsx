@@ -2165,7 +2165,7 @@ export const register: Register = on => {
           const marked = landingFor(ask.id)
           const stateGlyph = STATE_GLYPHS[ask.on]
           const prefix = `${marked ? '➜ ' : ''}${stateGlyph} `
-          const label = `#${ask.n} ${ask.text}`
+          const label = `${ask.id} #${ask.n} ${ask.text}`
           const onPress = () => inspectItem($, ask.id)
           const itemHover = { scope: `item:${ask.id}` }
           const itemTextHover = { ...itemHover, color: hoverTint(ITEM_HOVER) }
