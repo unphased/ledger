@@ -336,7 +336,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await pane.press({ key: 'x:7' })
     for (const key of ['7:1:prompt', '7:1:input:0']) await pane.press({ key: `turn:${key}` })
     const tree = await serializedTree(pane)
-    for (const [key, source] of [['7:1:prompt', prompt], ['7:1:input:0', snapshot.exchanges.at(-1)!.turns![0]!.inputs[0]!.text]] as const) {
+    for (const [key, source] of [['7:1:prompt', prompt], ['7:1:input:0', snapshot.exchanges.at(-1)!.turns![0]!.inputs![0]!.text]] as const) {
       expect(await pane.find({ key: `turn-panel:${key}` })).toBeUndefined()
       const row = visitTree(tree).find(node => node.props?.key === `turn-row:${key}`)!
       const body = await pane.find({ key: `turn-text:${key}` })
@@ -365,7 +365,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const started = await start($, on, {}, { binary: command => ({ stdout: command === 'show' ? JSON.stringify(inputSnapshot()) : 'Panel body' }) })
     const pane = await $.ui.mount({ ...PANE, surface, props: { ...PANE.props, bodyColumns: 48 } })
     await pane.press({ key: 'x:7' })
-    type Node = { type: string; props?: { key?: string; bold?: boolean; plain?: boolean; flexDirection?: string }; hover?: TextHoverProps; children?: Node[] }
+    type Node = { type: string; props?: { key?: string; bold?: boolean; plain?: boolean; flexDirection?: string; color?: string }; hover?: TextHoverProps; children?: Node[] }
     const visit = (node: Node): Node[] => [node, ...(node.children ?? []).flatMap(visit)]
     for (const [key, field, color] of [
       ['7:1:prompt', 'you', '#d8b4fe'], ['7:1:reply', 'reply', '#67e8f9'],
