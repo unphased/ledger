@@ -1914,7 +1914,7 @@ export const register: Register = on => {
         }
       }} />
       const promptButton = <Button key={`item-insert:${id}`} label="↙ prompt" onPress={async () => {
-        const result = await $.prompt.fill({ text: `${id} (#${item.n}: ${item.text ?? ''}) `, mode: 'insert' })
+        const result = await $.prompt.fill({ text: `ledger item ${id} (#${item.n}: ${item.text ?? ''}) `, mode: 'insert' })
         if (!result.isFilled) $.ui.toast('prompt box unavailable')
       }} />
       const archiveButtons = open && (pending
