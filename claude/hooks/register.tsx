@@ -1476,7 +1476,7 @@ export const register: Register = on => {
               {preview && <Box key={`${key}:preview`} flexDirection="column">
                 {parts ? <>
                   {parts.prompt !== null && <Box key={`${key}:prompt`} flexDirection="column" paddingX={1}>
-                    <Text color={USER_TURN_FG}>{parts.prompt}</Text>
+                    <Text color={USER_TURN_FG}>{parts.prompt.trimEnd()}</Text>
                   </Box>}
                   <Box key={`${key}:reply`} flexDirection="column" borderStyle="round" borderColor={REPLY_BORDER}
                     borderDimColor={line.k > 1 || undefined} paddingX={1}>
@@ -1728,7 +1728,7 @@ export const register: Register = on => {
                       {turnKeys.includes(key) && <Box key={`turn-panel:${key}`} flexDirection="column" paddingX={1}
                         borderStyle={prompt ? undefined : 'round'} borderColor={prompt ? undefined : REPLY_BORDER}
                         borderDimColor={!prompt && turn.k > 1 || undefined}>
-                        {text != null ? prompt ? <Text color={USER_TURN_FG}>{text}</Text>
+                        {text != null ? prompt ? <Text color={USER_TURN_FG}>{text.trimEnd()}</Text>
                           : exchangeBody(text, `turn-panel:${key}`, () => turnRequests.get(key) === request && turnText.get(key) === text)
                           : <Text dimColor>{text === null ? 'exchange text unavailable' : 'loading exchange…'}</Text>}
                       </Box>}

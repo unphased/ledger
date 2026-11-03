@@ -435,7 +435,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const started = await start($, on, {}, { binary: (command, argv) => {
       if (command === 'show') return { stdout: JSON.stringify(snapshot) }
       const part = argv[argv.indexOf('--part') + 1]
-      return { stdout: part === 'prompt' ? 'First prompt body' : `Reply body for turn ${argv[argv.indexOf('--turn') + 1]}` }
+      return { stdout: part === 'prompt' ? 'First prompt body\n\n' : `Reply body for turn ${argv[argv.indexOf('--turn') + 1]}` }
     } })
     const pane = await $.ui.mount({ ...PANE, surface })
     await pane.press({ key: 'x:7' })
