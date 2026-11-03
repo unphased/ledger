@@ -515,6 +515,19 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(h.scrolls).toEqual([{ to: 'end', in: 'ledger' }])
   })
 
+  test(`scroll estimation places the bottom search row after Open items on ${surface}`, async () => {
+    const h = await harness(surface, 1)
+    await h.invoke('ui.open', { id: 'ledger' })
+    h.scrolls.length = 0
+    h.viewport(9, 1)
+    await h.render()
+    const value = JSON.parse(snapshot())
+    value.exchanges[0].gist = 'Updated near old end'
+    h.setSnapshot(JSON.stringify(value))
+    await h.invoke('turn.complete', turn('answer'))
+    expect(h.scrolls).toEqual([{ to: { key: 'ask:item-1' }, in: 'ledger', block: 'start' }])
+  })
+
   test(`item inspector open and close keep its header at the top on ${surface}`, async () => {
     const h = await harness(surface)
     h.scrolls.length = 0

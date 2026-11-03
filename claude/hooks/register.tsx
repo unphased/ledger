@@ -1501,7 +1501,7 @@ export const register: Register = on => {
     const panelRows = (text: string | null | undefined, prompt: boolean) => text == null || /[^\x20-\x7e\r\n]/.test(text) ? Infinity
       : !prompt && /```|^\s*\|/m.test(text) ? Infinity : wrapped(text, prompt ? Math.max(1, innerWidth - 2) : contentWidth) + (prompt ? 0 : 2)
     const pendingAtTop = l.threads.some(thread => thread.exchanges.some(exchange => exchange.pending)) && !backfillRunning
-    let estimatedRows = (l.title ? 1 : 0) + 1 + (Input ? 1 : 0) + (query ? 1 : 0) + 1 + (tagProgress ? 1 : 0) +
+    let estimatedRows = (l.title ? 1 : 0) + 1 + (query ? 1 : 0) + 1 + (tagProgress ? 1 : 0) +
       (pendingAtTop ? 1 : 0) + 1 + 1 + l.compactions.filter(compact => compact.n === 0).length + l.titles.filter(title => title.n === 0).length
     const rowHeaders: { key: string; row: number }[] = []
     let firstFocusRow: number | undefined
@@ -1553,6 +1553,7 @@ export const register: Register = on => {
     }
     if (v.open.length) estimatedRows += 2
     for (const item of sortedOpen) estimateItem(item.id)
+    if (Input) estimatedRows++ // Search now sits after the Open items section.
     const fits = terminal && e.props.bodyColumns > 0 && firstFocusRow !== undefined &&
       Number.isFinite(lastItemRow - firstFocusRow) && lastItemRow - firstFocusRow <= e.props.scroll.bodyRows
     const filtering = focus.size > 0 && !fits && !focusShowAll
@@ -1864,15 +1865,6 @@ export const register: Register = on => {
         <Text dimColor>
           {l.count} exchanges · {threadCount}
         </Text>
-        {Input && (
-          <Input
-            key="search"
-            placeholder="search…"
-            value={query}
-            onInput={(value: string) => void searchItems($, value)}
-            onSubmit={(value: string) => void searchItems($, value)}
-          />
-        )}
         {query && (
           <Box flexDirection="row" columnGap={1}>
             <Text color="#f9e2af" weight="bold">
@@ -2166,6 +2158,15 @@ export const register: Register = on => {
           const backWidth = back ? 1 + [...`[ ← back to #${back.n}·${back.k} ]`].length : 0
           return itemInspector(ask.id, item, { width: headerWidth + backWidth, columns })
         })}
+        {Input && (
+          <Input
+            key="search"
+            placeholder="search…"
+            value={query}
+            onInput={(value: string) => void searchItems($, value)}
+            onSubmit={(value: string) => void searchItems($, value)}
+          />
+        )}
       </Box>
     )
   })

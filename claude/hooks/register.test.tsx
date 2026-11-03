@@ -3142,6 +3142,17 @@ test('exchange rows reveal the final response, asks the prompt, closed resolutio
 test('search filters threads, exchanges and asks live, and clearing restores the full view', async ($, on) => {
   await start($, on, {})
   const pane = await $.ui.mount(PANE)
+  const keys: string[] = []
+  const visit = (node: any): void => {
+    if (!node || typeof node !== 'object') return
+    const key = node.key ?? node.props?.key
+    if (typeof key === 'string') keys.push(key)
+    const children = Array.isArray(node) ? node : node.props?.children ?? node.children ?? []
+    for (const child of Array.isArray(children) ? children : [children]) visit(child)
+  }
+  visit(await pane.drawn())
+  expect(keys.at(-1)).toBe('search')
+  expect(keys.indexOf('search')).toBeGreaterThan(keys.indexOf('ask:a'))
   await $.ui.input({ plugin: 'ledger', key: 'search', text: 'build MOD' })
   let shown = await texts(pane)
   expect(shown.some(text => text.includes('#7 Build the mod'))).toBe(true)
