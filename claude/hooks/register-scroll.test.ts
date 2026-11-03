@@ -310,7 +310,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     for (const key of [
       'x:2', 'turn:2:1:prompt', 'turn-text:2:1:prompt', 'x:2',
       'ask:item-1', 'item-event:item-1:1', 'item-event:item-1:1',
-      'thread:1', 'focus-gap:2:2', 'focus-show-all', 'ask:item-1', // open threads are never filtered: collapse first
+      'focus-gap:2:2', 'focus-show-all', 'ask:item-1',
       'thread:1', 'thread:1', 'expand-all', 'collapse-all', 'ask:item-2', 'open-collapse-all',
     ]) {
       h.scrolls.length = 0
