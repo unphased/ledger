@@ -160,7 +160,10 @@ fn amend_accepts_working_for_new_and_existing_items() {
 fn amend_relation_flags_apply_to_the_single_item_and_replay_as_provenance() {
     let s = Session::new(vec![
         prompt("p1", "Parent"),
-        reply("a1", &trailer(json!({"items":[{"id":"parent","on":"agent","text":"Parent"}]}))),
+        reply(
+            "a1",
+            &trailer(json!({"items":[{"id":"parent","on":"agent","text":"Parent"}]})),
+        ),
         prompt("p2", "Child"),
         reply("a2", "Answer"),
     ]);
@@ -169,24 +172,48 @@ fn amend_relation_flags_apply_to_the_single_item_and_replay_as_provenance() {
     stdout(s.run(
         "amend",
         &[
-            "--log", log_path, "--at", "2", "--item", "child=agent:Child",
-            "--from", "parent", "--rel", "followup",
+            "--log",
+            log_path,
+            "--at",
+            "2",
+            "--item",
+            "child=agent:Child",
+            "--from",
+            "parent",
+            "--rel",
+            "followup",
         ],
     ));
-    let first: Value = serde_json::from_str(fs::read_to_string(&log).unwrap().lines().next().unwrap()).unwrap();
+    let first: Value =
+        serde_json::from_str(fs::read_to_string(&log).unwrap().lines().next().unwrap()).unwrap();
     assert_eq!(first["items"][0]["from"], "parent");
     assert_eq!(first["items"][0]["rel"], "followup");
 
     stdout(s.run(
         "amend",
         &[
-            "--log", log_path, "--at", "2", "--item", "child=dropped:Absorbed",
-            "--into", "parent",
+            "--log",
+            log_path,
+            "--at",
+            "2",
+            "--item",
+            "child=dropped:Absorbed",
+            "--into",
+            "parent",
         ],
     ));
-    let snapshot: Value = serde_json::from_str(&stdout(s.run("show", &["--json", "--log", log_path]))).unwrap();
-    let child = snapshot["items"].as_array().unwrap().iter().find(|item| item["id"] == "child").unwrap();
-    assert_eq!(child["parents"], json!([{"id":"parent","rel":"followup","n":2}]));
+    let snapshot: Value =
+        serde_json::from_str(&stdout(s.run("show", &["--json", "--log", log_path]))).unwrap();
+    let child = snapshot["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == "child")
+        .unwrap();
+    assert_eq!(
+        child["parents"],
+        json!([{"id":"parent","rel":"followup","n":2}])
+    );
     assert_eq!(child["into"], "parent");
     assert_eq!(child["history"][0]["from"], "parent");
     assert_eq!(child["history"][1]["into"], "parent");
@@ -463,12 +490,24 @@ fn replay_orders_trailers_then_amends_by_exchange_and_turn_with_amend_file_order
 #[test]
 fn legacy_and_unresolved_prompt_id_amends_fall_back_to_exchange_and_turn() {
     let rows = vec![
-        prompt("p1", "First"), reply("a1", "Answer"),
-        prompt("p2", "Second"), reply("a2", "Answer"),
+        prompt("p1", "First"),
+        reply("a1", "Answer"),
+        prompt("p2", "Second"),
+        reply("a2", "Answer"),
     ];
-    let mut stale_anchor = amend(2, 1, "you", json!([{"id":"fallback","on":"agent","text":"Fallback"}]));
+    let mut stale_anchor = amend(
+        2,
+        1,
+        "you",
+        json!([{"id":"fallback","on":"agent","text":"Fallback"}]),
+    );
     stale_anchor["at"]["promptId"] = json!("not-in-this-session");
-    let legacy = amend(1, 1, "you", json!([{"id":"legacy","on":"agent","text":"Legacy"}]));
+    let legacy = amend(
+        1,
+        1,
+        "you",
+        json!([{"id":"legacy","on":"agent","text":"Legacy"}]),
+    );
     let snapshot = Ledger::replay(&log_text(&rows), &log_text(&[legacy, stale_anchor]))
         .snapshot("session", "session.jsonl");
     assert_eq!(snapshot["items"][0]["id"], "legacy");
@@ -643,6 +682,37 @@ fn delta_reports_by_you_metadata_changes_with_a_numbered_receipt_then_goes_quiet
         stdout(s.run("delta", &["--log", log_path, "--state", state_path])),
         ""
     );
+}
+
+#[test]
+fn metadata_receipts_use_the_prompt_uuid_when_amend_numbers_are_stale() {
+    let s = Session::new(vec![
+        prompt("p1", "First"),
+        reply("a1", "First answer"),
+        prompt("p2", "Second"),
+        reply("a2", "Second answer"),
+    ]);
+    let log = s.dir.join("amends.jsonl");
+    let state = s.dir.join("delivered.json");
+    let args = [
+        "--log",
+        log.to_str().unwrap(),
+        "--state",
+        state.to_str().unwrap(),
+    ];
+    assert_eq!(stdout(s.run("delta", &args)), "");
+
+    let mut amendment = amend(1, 1, "you", json!([]));
+    amendment["at"]["promptId"] = json!("p2");
+    amendment["gist"] = json!("Second exchange updated");
+    fs::write(&log, amendment.to_string()).unwrap();
+
+    let receipt = stdout(s.run("delta", &args));
+    assert!(
+        receipt.contains("✎ #2 gist (by you): Second exchange updated"),
+        "{receipt}"
+    );
+    assert!(!receipt.contains("✎ #1 gist"), "{receipt}");
 }
 
 #[test]
