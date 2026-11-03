@@ -515,6 +515,25 @@ fn delta_reports_notification_items_and_completed_answer_anomaly_once() {
 }
 
 #[test]
+fn receipts_append_provenance_to_new_and_closing_item_lines() {
+    let s = Session::new(vec![
+        prompt("p1", "Parent"),
+        reply("a1", "<!-- ledger {\"items\":[{\"id\":\"root\",\"on\":\"agent\",\"text\":\"Root\"}]} -->"),
+    ]);
+    let state = s.dir.join("delivered.json");
+    let args = ["--state", state.to_str().unwrap()];
+    assert_eq!(stdout(s.run("delta", &args)), "");
+
+    s.event(2, json!({"items":[{"id":"child","on":"agent","text":"Follow-up","from":"root","rel":"followup"}]}));
+    let created = stdout(s.run("delta", &args));
+    assert!(created.contains("+ child [agent] Follow-up ← root (followup)"), "{created}");
+
+    s.event(3, json!({"items":[{"id":"child","on":"dropped","into":"root"}]}));
+    let closed = stdout(s.run("delta", &args));
+    assert!(closed.contains("✗ child → root"), "{closed}");
+}
+
+#[test]
 fn delta_sequence_baseline_changes_anomalies_and_compaction() {
     let s = Session::fixture();
     let state = s.dir.join("delivered.json");

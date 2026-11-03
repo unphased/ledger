@@ -670,3 +670,99 @@ fn log_events_have_no_turn_but_backfilled_trailer_events_do() {
     assert_eq!(history[1]["k"], 1);
     assert_eq!(s["exchanges"][0]["turns"][0]["gist"], "Own gist");
 }
+
+#[test]
+fn provenance_records_and_derives_item_relations() {
+    let s = snapshot(
+        vec![
+            prompt("p1", "Create parent"),
+            reply(
+                "a1",
+                "<!-- ledger {\"items\":[{\"id\":\"parent\",\"on\":\"agent\",\"text\":\"Parent\"}]} -->",
+            ),
+            prompt("p2", "Split work"),
+            reply(
+                "a2",
+                "<!-- ledger {\"items\":[{\"id\":\"child\",\"on\":\"user\",\"text\":\"Follow-up\",\"from\":\"parent\",\"rel\":\"followup\"},{\"id\":\"piece\",\"on\":\"agent\",\"text\":\"Split piece\",\"from\":\"parent\"}]} -->",
+            ),
+            prompt("p3", "Absorb child"),
+            reply(
+                "a3",
+                "<!-- ledger {\"items\":[{\"id\":\"child\",\"on\":\"dropped\",\"text\":\"Merged\",\"into\":\"parent\"}]} -->",
+            ),
+        ],
+        "",
+    );
+
+    let parent = &s["items"][0];
+    let child = &s["items"][1];
+    let piece = &s["items"][2];
+    assert_eq!(child["history"][0]["from"], "parent");
+    assert_eq!(child["history"][0]["rel"], "followup");
+    assert_eq!(child["history"][1]["into"], "parent");
+    assert_eq!(parent["children"], json!([
+        {"id":"child","rel":"followup","n":2},
+        {"id":"piece","rel":"split","n":2}
+    ]));
+    assert_eq!(child["parents"], json!([{"id":"parent","rel":"followup","n":2}]));
+    assert_eq!(piece["parents"], json!([{"id":"parent","rel":"split","n":2}]));
+    assert_eq!(child["into"], "parent");
+    assert_eq!(parent["absorbed"], json!([{"id":"child","n":3}]));
+    assert!(s.get("anomalies").is_none());
+}
+
+#[test]
+fn misplaced_unknown_and_self_relations_are_ignored_with_diagnostics() {
+    let s = snapshot(
+        vec![
+            prompt("p1", "Relations"),
+            reply(
+                "a1",
+                "<!-- ledger {\"items\":[{\"id\":\"root\",\"on\":\"agent\",\"text\":\"Root\"}]} -->",
+            ),
+            prompt("p2", "Invalid relations"),
+            reply(
+                "a2",
+                "<!-- ledger {\"items\":[{\"id\":\"root\",\"on\":\"working\",\"from\":\"root\",\"into\":\"root\"},{\"id\":\"orphan\",\"on\":\"agent\",\"text\":\"Orphan\",\"from\":\"rooot\"},{\"id\":\"self-parent\",\"on\":\"agent\",\"text\":\"Self\",\"from\":\"self-parent\"},{\"id\":\"self-into\",\"on\":\"dropped\",\"text\":\"Self-close\",\"into\":\"self-into\"}]} -->",
+            ),
+        ],
+        "",
+    );
+
+    let anomalies = s["anomalies"].as_array().unwrap();
+    assert_eq!(anomalies.iter().filter(|a| a["kind"] == "misplaced-relation").count(), 2);
+    assert_eq!(anomalies.iter().filter(|a| a["kind"] == "unknown-relation").count(), 1);
+    assert!(anomalies.iter().any(|a| a["detail"].as_str().unwrap().contains("Did you mean root?")));
+    assert_eq!(anomalies.iter().filter(|a| a["kind"] == "self-relation").count(), 2);
+    for item in s["items"].as_array().unwrap() {
+        assert!(item.get("parents").is_none());
+        assert!(item.get("into").is_none());
+    }
+    assert!(s["items"][0]["history"][1].get("from").is_none());
+    assert!(s["items"][0]["history"][1].get("into").is_none());
+}
+
+#[test]
+fn merged_into_text_backfills_only_existing_relation_targets() {
+    let s = snapshot(
+        vec![
+            prompt("p1", "Create items"),
+            reply(
+                "a1",
+                "<!-- ledger {\"items\":[{\"id\":\"root\",\"on\":\"agent\",\"text\":\"Root\"},{\"id\":\"merged\",\"on\":\"agent\",\"text\":\"Merged task\"},{\"id\":\"other\",\"on\":\"agent\",\"text\":\"Other task\"}]} -->",
+            ),
+            prompt("p2", "Close items"),
+            reply(
+                "a2",
+                "<!-- ledger {\"items\":[{\"id\":\"merged\",\"on\":\"dropped\",\"text\":\"mErGeD iNtO ROOT as duplicate\"},{\"id\":\"other\",\"on\":\"done\",\"text\":\"Merged elsewhere\"}]} -->",
+            ),
+        ],
+        "",
+    );
+    assert_eq!(s["items"][1]["history"][1]["into"], "root");
+    assert_eq!(s["items"][1]["history"][1]["derived"], true);
+    assert_eq!(s["items"][1]["into"], "root");
+    assert_eq!(s["items"][0]["absorbed"], json!([{"id":"merged","n":2}]));
+    assert!(s["items"][2].get("into").is_none());
+    assert!(s.get("anomalies").is_none());
+}

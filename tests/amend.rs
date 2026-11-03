@@ -157,6 +157,42 @@ fn amend_accepts_working_for_new_and_existing_items() {
 }
 
 #[test]
+fn amend_relation_flags_apply_to_the_single_item_and_replay_as_provenance() {
+    let s = Session::new(vec![
+        prompt("p1", "Parent"),
+        reply("a1", &trailer(json!({"items":[{"id":"parent","on":"agent","text":"Parent"}]}))),
+        prompt("p2", "Child"),
+        reply("a2", "Answer"),
+    ]);
+    let log = s.dir.join("relations.jsonl");
+    let log_path = log.to_str().unwrap();
+    stdout(s.run(
+        "amend",
+        &[
+            "--log", log_path, "--at", "2", "--item", "child=agent:Child",
+            "--from", "parent", "--rel", "followup",
+        ],
+    ));
+    let first: Value = serde_json::from_str(fs::read_to_string(&log).unwrap().lines().next().unwrap()).unwrap();
+    assert_eq!(first["items"][0]["from"], "parent");
+    assert_eq!(first["items"][0]["rel"], "followup");
+
+    stdout(s.run(
+        "amend",
+        &[
+            "--log", log_path, "--at", "2", "--item", "child=dropped:Absorbed",
+            "--into", "parent",
+        ],
+    ));
+    let snapshot: Value = serde_json::from_str(&stdout(s.run("show", &["--json", "--log", log_path]))).unwrap();
+    let child = snapshot["items"].as_array().unwrap().iter().find(|item| item["id"] == "child").unwrap();
+    assert_eq!(child["parents"], json!([{"id":"parent","rel":"followup","n":2}]));
+    assert_eq!(child["into"], "parent");
+    assert_eq!(child["history"][0]["from"], "parent");
+    assert_eq!(child["history"][1]["into"], "parent");
+}
+
+#[test]
 fn amend_appends_one_defaulted_record_and_preserves_the_existing_log_prefix() {
     let s = Session::new(vec![
         prompt("p1", "First"),

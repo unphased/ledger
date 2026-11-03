@@ -981,6 +981,45 @@ const itemBinary = (command: string, argv: readonly string[]) => ({ stdout: comm
   ? snapshotJson(itemSnapshot()) : `Exchange ${argv[3]} context` })
 
 for (const surface of ['terminal', 'desktop'] as const) {
+test(`${surface} provenance inspector links, event rows, hover follows, and archived items`, async ($, on) => {
+  const snapshot = binarySnapshot()
+  const parent = Object.assign({ id: 'parent', on: 'agent' as const, text: 'Parent', n: 1, changedN: 7,
+    history: [{ n: 1, k: 1, on: 'agent' as const, text: 'Parent' }] }, {
+    children: [{ id: 'child', rel: 'split', n: 1 }], absorbed: [{ id: 'child', n: 7 }],
+  }) as SnapshotItem
+  const child = Object.assign({ id: 'child', on: 'dropped' as const, text: 'Child', n: 1, changedN: 7,
+    history: [
+      Object.assign({ n: 1, k: 1, on: 'agent' as const, text: 'Child' }, { from: 'parent', rel: 'split' }),
+      Object.assign({ n: 7, k: 1, on: 'dropped' as const }, { into: 'parent' }),
+    ] }, {
+    parents: [{ id: 'parent', rel: 'split', n: 1 }], into: 'parent',
+  }) as SnapshotItem
+  snapshot.items = [parent, child]
+  const scrolls = itemScrollSpy(on)
+  await start($, on, {}, { binary: command => command === 'show' ? { stdout: JSON.stringify(snapshot) } : { stdout: 'Exchange context' } })
+  const pane = await $.ui.mount({ ...PANE, surface })
+
+  await pane.press({ key: 'ask:parent' })
+  const parentTree = visitTree(await serializedTree(pane))
+  expect(parentTree.some(node => node.type === 'Text' && node.props?.dimColor === true && textContent(node).includes('↘ child'))).toBe(true)
+  expect(parentTree.some(node => node.type === 'Text' && node.props?.dimColor === true && textContent(node).includes('← absorbed child'))).toBe(true)
+  expect(parentTree.some(node => node.hover?.scope === 'item:child' && node.hover.inverse)).toBe(true)
+  await pane.press({ key: 'relation-link:parent:child:child' })
+
+  const childTree = visitTree(await serializedTree(pane))
+  expect(childTree.some(node => node.type === 'Text' && node.props?.dimColor === true && textContent(node).includes('↖ split from parent'))).toBe(true)
+  expect(childTree.some(node => node.type === 'Text' && node.props?.dimColor === true && textContent(node).includes('→ absorbed into parent'))).toBe(true)
+  expect((await pane.find({ type: 'Button', key: 'item-event:child:7' }))?.props.label).toBe('#7 ✗ dropped → parent')
+  expect(childTree.some(node => node.hover?.scope === 'item:parent' && node.hover.inverse)).toBe(true)
+  expect(await pane.find({ type: 'Button', key: 'link-back' })).not.toBeUndefined()
+  expect(childTree.some(node => node.type === 'Text' && textContent(node).includes('➜'))).toBe(true)
+  await pane.press({ key: 'link-back' })
+  expect(scrolls.at(-1)).toEqual({ to: { key: 'relation-link:parent:child:child' }, in: 'ledger', block: 'center' })
+  await pane.unmount()
+})
+}
+
+for (const surface of ['terminal', 'desktop'] as const) {
   test(`${surface} each effective turn item event gets its own indented dim row and ID link`, async ($, on) => {
     const scrolls = itemScrollSpy(on)
     const snapshot = binarySnapshot()
