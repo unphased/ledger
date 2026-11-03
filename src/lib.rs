@@ -191,6 +191,22 @@ struct ItemAbsorbed {
     n: usize,
 }
 
+enum PendingRelation {
+    From {
+        exchange: usize,
+        source: usize,
+        target: String,
+        rel: String,
+        n: usize,
+    },
+    Into {
+        exchange: usize,
+        source: usize,
+        target: String,
+        n: usize,
+    },
+}
+
 #[derive(Serialize)]
 struct Item {
     id: String,
@@ -1276,8 +1292,9 @@ impl Ledger {
             .titles
             .sort_by_key(|v| (v["n"].as_u64().unwrap_or(0), v["k"].as_u64().unwrap_or(0)));
         let mut indices = HashMap::new();
+        let mut pending_relations = Vec::new();
         let mut seen = HashSet::new();
-        for e in &mut result.exchanges {
+        for (exchange_index, e) in result.exchanges.iter_mut().enumerate() {
             for event in &e.annotation.items {
                 let n = e.n;
                 let first_closed = seen.insert(event.id.clone())
@@ -1378,7 +1395,7 @@ impl Ledger {
                             id: Some(event.id.clone()),
                             detail: format!("Item {:?} cannot be from itself.", event.id),
                         });
-                    } else if let Some(parent) = indices.get(target).copied() {
+                    } else {
                         let relationship = if event.rel.as_deref() == Some("followup") {
                             "followup"
                         } else {
@@ -1386,29 +1403,12 @@ impl Ledger {
                         };
                         from = Some(target.clone());
                         rel = Some(relationship.to_owned());
-                        result.items[index].parents.push(ItemParent {
-                            id: target.clone(),
+                        pending_relations.push(PendingRelation::From {
+                            exchange: exchange_index,
+                            source: index,
+                            target: target.clone(),
                             rel: relationship.to_owned(),
                             n,
-                        });
-                        result.items[parent].children.push(ItemChild {
-                            id: event.id.clone(),
-                            rel: relationship.to_owned(),
-                            n,
-                        });
-                    } else {
-                        let suggestion =
-                            nearest_item_id(target, &result.items, false, Some(&event.id))
-                                .map(|id| format!(" Did you mean {id}?"))
-                                .unwrap_or_default();
-                        e.anomalies.push(Anomaly {
-                            n,
-                            kind: "unknown-relation".into(),
-                            id: Some(event.id.clone()),
-                            detail: format!(
-                                "Item {:?} references unknown relation target {:?}.{suggestion}",
-                                event.id, target
-                            ),
                         });
                     }
                 }
@@ -1437,27 +1437,14 @@ impl Ledger {
                             id: Some(event.id.clone()),
                             detail: format!("Item {:?} cannot be into itself.", event.id),
                         });
-                    } else if let Some(absorber) = indices.get(target).copied() {
+                    } else {
                         into = Some(target.clone());
                         derived = inferred.is_some();
-                        result.items[index].into = Some(target.clone());
-                        result.items[absorber].absorbed.push(ItemAbsorbed {
-                            id: event.id.clone(),
+                        pending_relations.push(PendingRelation::Into {
+                            exchange: exchange_index,
+                            source: index,
+                            target: target.clone(),
                             n,
-                        });
-                    } else {
-                        let suggestion =
-                            nearest_item_id(target, &result.items, false, Some(&event.id))
-                                .map(|id| format!(" Did you mean {id}?"))
-                                .unwrap_or_default();
-                        e.anomalies.push(Anomaly {
-                            n,
-                            kind: "unknown-relation".into(),
-                            id: Some(event.id.clone()),
-                            detail: format!(
-                                "Item {:?} references unknown relation target {:?}.{suggestion}",
-                                event.id, target
-                            ),
                         });
                     }
                 } else if event.into.is_some() && !closing {
@@ -1507,6 +1494,59 @@ impl Ledger {
             }
             if let Some(title) = &e.annotation.title {
                 result.title = Some(title.clone());
+            }
+        }
+        for relation in pending_relations {
+            match relation {
+                PendingRelation::From {
+                    exchange: exchange_index,
+                    source,
+                    target,
+                    rel,
+                    n,
+                } => {
+                    let id = result.items[source].id.clone();
+                    if let Some(parent) = indices.get(&target).copied() {
+                        result.items[source].parents.push(ItemParent {
+                            id: target.clone(),
+                            rel: rel.clone(),
+                            n,
+                        });
+                        result.items[parent].children.push(ItemChild { id, rel, n });
+                    } else {
+                        let suggestion = nearest_item_id(&target, &result.items, false, Some(&id))
+                            .map(|nearest| format!(" Did you mean {nearest}?"))
+                            .unwrap_or_default();
+                        result.exchanges[exchange_index].anomalies.push(Anomaly {
+                            n,
+                            kind: "unknown-relation".into(),
+                            id: Some(id.clone()),
+                            detail: format!("Item {id:?} references unknown relation target {target:?}.{suggestion}"),
+                        });
+                    }
+                }
+                PendingRelation::Into {
+                    exchange: exchange_index,
+                    source,
+                    target,
+                    n,
+                } => {
+                    let id = result.items[source].id.clone();
+                    if let Some(absorber) = indices.get(&target).copied() {
+                        result.items[source].into = Some(target);
+                        result.items[absorber].absorbed.push(ItemAbsorbed { id, n });
+                    } else {
+                        let suggestion = nearest_item_id(&target, &result.items, false, Some(&id))
+                            .map(|nearest| format!(" Did you mean {nearest}?"))
+                            .unwrap_or_default();
+                        result.exchanges[exchange_index].anomalies.push(Anomaly {
+                            n,
+                            kind: "unknown-relation".into(),
+                            id: Some(id.clone()),
+                            detail: format!("Item {id:?} references unknown relation target {target:?}.{suggestion}"),
+                        });
+                    }
+                }
             }
         }
         result.closed.sort_by(|&a, &b| {
