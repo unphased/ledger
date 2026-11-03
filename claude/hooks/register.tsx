@@ -1669,7 +1669,8 @@ export const register: Register = on => {
               const key = `x:${exchange.n}`
               const exchangeOpen = exchangeNs.includes(exchange.n)
               const columns = exchangeOpen ? innerWidth : width
-              const exchangeLabel = `   #${exchange.n} ${label}`
+              // Collapsed rows indent under their thread; inside the open frame the header aligns with its ├ rows.
+              const exchangeLabel = `${exchangeOpen ? '' : '   '}#${exchange.n} ${label}`
               const onPress = () => update($, openExchanges, list => list.includes(exchange.n)
                 ? list.filter(n => n !== exchange.n)
                 : currentLedger?.threads.some(thread => thread.exchanges.some(e => e.n === exchange.n)) ? [...list, exchange.n] : list)
