@@ -276,13 +276,13 @@ for (const surface of ['terminal', 'desktop'] as const) {
       ['7:3:reply', '├ ·3 you', '(items only)']
     ]
     for (const [key, label, text] of labels) {
-      const clippedLabel = surface === 'terminal' && label!.length > 14 ? `${label!.slice(0, 13)}…` : label!
+      const clippedLabel = surface === 'terminal' && label!.length > 13 ? `${label!.slice(0, 12)}…` : label! // 23 child columns: one indent in from the frame
       expect((await pane.find({ type: 'Button', key: `turn:${key}` }))?.props.label).toBe(clippedLabel)
-      const remaining = Math.max(0, 24 - clippedLabel.length - 10) // [ jump ] and two field gaps
+      const remaining = Math.max(0, 23 - clippedLabel.length - 10) // [ jump ] and two field gaps
       const clippedText = remaining === 0 ? '' : text!.length > remaining ? `${text!.slice(0, remaining - 1)}…` : text
       const bodyLabel = (await pane.find({ type: 'Button', key: `turn-text:${key}` }))?.props.label
       expect(bodyLabel).toBe(surface === 'terminal' ? clippedText : text)
-      if (surface === 'terminal') expect(clippedLabel.length + 10 + String(bodyLabel).length <= 24).toBe(true)
+      if (surface === 'terminal') expect(clippedLabel.length + 10 + String(bodyLabel).length <= 23).toBe(true)
     }
     expect(await pane.find({ type: 'Button', key: 'turn:7:4:reply' })).toBeUndefined()
     expect(await pane.find({ type: 'Button', key: 'turn:7:2:prompt' })).toBeUndefined()
@@ -312,7 +312,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     ])
     expect(rows[1]?.props.label).toBe('├ ↪ you')
     const body = 'First mid-turn input with a long first line'
-    expect((await pane.find({ key: 'turn-text:7:1:input:0' }))?.props.label).toBe(surface === 'terminal' ? `${body.slice(0, 12)}…` : body)
+    expect((await pane.find({ key: 'turn-text:7:1:input:0' }))?.props.label).toBe(surface === 'terminal' ? `${body.slice(0, 11)}…` : body)
     const buttons = await hoverButtons(pane)
     expect(buttons.find(node => node.key === 'turn:7:1:input:0')?.children?.[0]?.hover)
       .toEqual({ scope: 't:7:1', color: hoverTint('#d8b4fe') })
@@ -578,7 +578,7 @@ test('inline tables wait as Markdown then draw styled non-wrapping Text lines', 
   expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual(['Before\n\n', table, '\nAfter'])
   const calls = started.processCalls.filter(call => call.argv[1] === 'table')
   expect(calls).toHaveLength(1)
-  expect(calls[0]!.argv).toEqual(['agent-ledger', 'table', '--width', '54'])
+  expect(calls[0]!.argv).toEqual(['agent-ledger', 'table', '--width', '53'])
   expect(calls[0]!.init?.stdin).toBe(table)
   await clock.advance(10)
   expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual(['Before\n\n', '\nAfter'])
@@ -631,7 +631,7 @@ test('inline table cache includes the pane content width', async ($, on) => {
   await narrow.unmount()
   const wide = await $.ui.mount(PANE)
   await wide.findAll({ type: 'Text' })
-  expect(started.processCalls.filter(call => call.argv[1] === 'table').map(call => call.argv.at(-1))).toEqual(['54', '24'])
+  expect(started.processCalls.filter(call => call.argv[1] === 'table').map(call => call.argv.at(-1))).toEqual(['53', '23'])
   await wide.unmount()
 })
 
@@ -646,7 +646,7 @@ test('tables inside closed or unclosed code fences and indented code stay Markdo
   await pane.unmount()
 })
 
-for (const [pixels, columns, rows] of [[640, 40, 10], [1600, 54, 5]] as const) {
+for (const [pixels, columns, rows] of [[640, 40, 10], [1600, 53, 5]] as const) {
   test(`inline Mermaid draws code first then an image scaled from ${pixels}px`, async ($, on) => {
     const clock = mock.clock(on)
     const source = `flowchart LR\n  A${pixels}-->B\n`
@@ -1533,7 +1533,8 @@ test('item exchange bodies render tables and Mermaid through the shared caches',
   expect((await pane.find({ type: 'Image' }))?.props.source).toEqual({ file: '/cache/inspector.png', format: 'png' })
   await openReply(pane, 7)
   expect(await pane.findAll({ type: 'Image' })).toHaveLength(2)
-  expect(started.processCalls.filter(call => call.argv[1] === 'table')).toHaveLength(1)
+  // Tables cache by width and an open exchange's panels sit one column narrower; diagrams are shared.
+  expect(started.processCalls.filter(call => call.argv[1] === 'table')).toHaveLength(2)
   expect(started.processCalls.filter(call => call.argv[1] === 'diagram')).toHaveLength(1)
   await pane.unmount()
 })
@@ -3128,7 +3129,7 @@ test(`section rules and expanded frames account for borders on ${surface}`, asyn
     expect(block?.props?.borderStyle).toBe('round')
     expect(block?.props?.borderDimColor).toBe(true)
     expect(block?.props?.borderColor).toBeUndefined()
-    if (surface === 'terminal') expect(started.processCalls.find(call => call.argv[1] === 'table')?.argv).toEqual(['agent-ledger', 'table', '--width', '38'])
+    if (surface === 'terminal') expect(started.processCalls.find(call => call.argv[1] === 'table')?.argv).toEqual(['agent-ledger', 'table', '--width', '37'])
     const turns = expanded.filter(node => node.type === 'Button' && /^turn:7:1:/.test(String(node.props?.key)))
     expect(turns.map(node => node.props?.label)).toEqual(['├ you', '├ reply'])
 

@@ -1234,6 +1234,8 @@ export const register: Register = on => {
     // Outer exchange/item border (2), nested reply border (2), reply padding (2).
     const innerWidth = Math.max(1, width - 2)
     const contentWidth = Math.max(1, innerWidth - 4)
+    // An open exchange's turn rows and panels sit one column in from its header.
+    const childWidth = Math.max(1, innerWidth - 1)
     const rowLabel = (text: string, columns = width) => terminal ? clip(text, columns) : text
     const turnParts = (n: number, turn: Turn): TurnPart[] => [...(turn.k === 1 ? ['prompt' as const] : []),
       ...(turn.inputs ?? []).flatMap((input, i) => input.kind === 'you' ? [`input:${i}` as const] : []),
@@ -1371,15 +1373,15 @@ export const register: Register = on => {
     const ruleFiller = () => <Box flexGrow={1} width={0} minWidth={0} height={1} overflow="hidden">
       <Text>{terminal ? '─'.repeat(400) : ' '}</Text>
     </Box>
-    const exchangeBody = (text: string, key: string, isCurrent: () => boolean) => {
+    const exchangeBody = (text: string, key: string, isCurrent: () => boolean, bodyWidth = contentWidth) => {
       const chunks = splitInline(text, terminal)
       if (!chunks) return <Markdown text={text} />
       return chunks.map((chunk, index) => {
         if (chunk.kind === 'markdown') return <Markdown key={`${key}:markdown:${index}`} text={chunk.markdown} />
         if (chunk.kind === 'table') {
-          const cacheKey = tableCacheKey(chunk.source, contentWidth)
+          const cacheKey = tableCacheKey(chunk.source, bodyWidth)
           const lines = tableCache.get(cacheKey)
-          if (!tableCache.has(cacheKey)) renderTable($, chunk.source, contentWidth, isCurrent)
+          if (!tableCache.has(cacheKey)) renderTable($, chunk.source, bodyWidth, isCurrent)
           if (!lines) return <Markdown key={`${key}:markdown:${index}`} text={chunk.markdown} />
           return (
             <Box key={`${key}:table:${index}`} flexDirection="column">
@@ -1404,7 +1406,7 @@ export const register: Register = on => {
           ? <Svg key={`${key}:diagram:${index}`} source={diagram.source} alt="diagram" />
           : <Markdown key={`${key}:markdown:${index}`} text={chunk.markdown} />
         if (!Image) return <Markdown key={`${key}:markdown:${index}`} text={chunk.markdown} />
-        const columns = Math.max(1, Math.min(512, contentWidth, Math.ceil(diagram.width / 16)))
+        const columns = Math.max(1, Math.min(512, bodyWidth, Math.ceil(diagram.width / 16)))
         const rows = Math.max(1, Math.min(255, Math.round(columns * diagram.height / diagram.width / 2)))
         return <Image key={`${key}:diagram:${index}`} source={{ file: diagram.path, format: 'png' }} columns={columns} rows={rows} alt="diagram" />
       })
@@ -1695,8 +1697,8 @@ export const register: Register = on => {
                     // Reserve eight columns for [ jump ] and two inter-field gaps.
                     const items = turnItems(exchange.n, turn.k)
                     const last = childKeys.at(-1) === `turn:${key}`
-                    const label = rowLabel(`${last ? '└' : '├'} ${field}`, Math.max(1, innerWidth - 10))
-                    const body = rowLabel(preview, Math.max(0, innerWidth - label.length - 10))
+                    const label = rowLabel(`${last ? '└' : '├'} ${field}`, Math.max(1, childWidth - 10))
+                    const body = rowLabel(preview, Math.max(0, childWidth - label.length - 10))
                     const hover = { scope: `t:${exchange.n}:${turn.k}`, color: hoverTint(prompt ? '#d8b4fe' : turn.k === 1 ? '#67e8f9' : '#99c9d4') }
                     const subscriptions = turnFollow(exchange.n, turn.k)
                     const toggle = () => toggleTurn($, exchange.n, turn.k, part)
@@ -1721,7 +1723,7 @@ export const register: Register = on => {
                         {items.map(item => <Box key={`${item.key}:row`} flexDirection="row">
                           <Text>{`${childKeys.at(-1) === item.key ? '└' : '├'} `}</Text>
                           <Text dimColor>{`${item.glyph} `}</Text>
-                          <Button key={item.key} plain dimColor label={rowLabel(item.id, Math.max(1, innerWidth - 4 - (item.on ? item.on.length + 3 : 0)))}
+                          <Button key={item.key} plain dimColor label={rowLabel(item.id, Math.max(1, childWidth - 4 - (item.on ? item.on.length + 3 : 0)))}
                             hover={{ scope: `item:${item.id}` }} onPress={() => revealItem(item.id, item.key, exchange.n, turn.k)} />
                           {item.on && <Text dimColor>{` [${item.on}]`}</Text>}
                         </Box>)}
@@ -1730,14 +1732,15 @@ export const register: Register = on => {
                         borderStyle={prompt ? undefined : 'round'} borderColor={prompt ? undefined : REPLY_BORDER}
                         borderDimColor={!prompt && turn.k > 1 || undefined}>
                         {text != null ? prompt ? <Text color={USER_TURN_FG}>{text.trimEnd()}</Text>
-                          : exchangeBody(text, `turn-panel:${key}`, () => turnRequests.get(key) === request && turnText.get(key) === text)
+                          : exchangeBody(text, `turn-panel:${key}`, () => turnRequests.get(key) === request && turnText.get(key) === text, Math.max(1, contentWidth - 1))
                           : <Text dimColor>{text === null ? 'exchange text unavailable' : 'loading exchange…'}</Text>}
                       </Box>}
                     </Box>
                   })
                 }) : []
               const block = exchangeOpen ? <Box key={`exchange-block:${exchange.n}`} flexDirection="column" borderStyle="round" borderDimColor>
-                {highlighted}{children}
+                {highlighted}
+                <Box key={`exchange-children:${exchange.n}`} flexDirection="column" paddingLeft={1}>{children}</Box>
               </Box> : highlighted
               return [
                 gapAnchor?.startsWith(`focus-gap:${exchange.n}:`)
