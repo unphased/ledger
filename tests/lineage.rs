@@ -4,6 +4,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Output},
     sync::atomic::{AtomicUsize, Ordering},
+    time::{Duration, UNIX_EPOCH},
 };
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -488,6 +489,50 @@ fn ancestor_amend_targets_keep_global_numbers_through_a_grandparent_join() {
         snapshot["items"][0]["history"][1]["text"],
         "Parent global amend"
     );
+}
+
+#[test]
+fn sibling_search_uses_fork_time_and_scans_large_candidate_files() {
+    let s = Sandbox::new();
+    let fork_time = UNIX_EPOCH + Duration::from_secs(1_900_000_000);
+    let parent = s.0.join("parent.jsonl");
+    let boundary = json!({"type":"user","uuid":"far-fork","timestamp":"2030-03-17T17:46:40Z","message":{"role":"user","content":"Shared parent record"}}).to_string();
+    fs::write(
+        &parent,
+        format!(
+            "{}\n{boundary}\n{}",
+            " ".repeat(12 * 1024 * 1024),
+            " ".repeat(12 * 1024 * 1024)
+        ),
+    )
+    .unwrap();
+    fs::File::open(&parent)
+        .unwrap()
+        .set_times(fs::FileTimes::new().set_modified(fork_time + Duration::from_secs(10)))
+        .unwrap();
+
+    for index in 0..64 {
+        let sibling = s.0.join(format!("newer-unrelated-{index:03}.jsonl"));
+        fs::write(
+            &sibling,
+            json!({"type":"user","uuid":format!("unrelated-{index}"),"message":{"role":"user","content":"Unrelated"}}).to_string(),
+        )
+        .unwrap();
+        fs::File::open(sibling)
+            .unwrap()
+            .set_times(fs::FileTimes::new().set_modified(fork_time + Duration::from_secs(3600)))
+            .unwrap();
+    }
+
+    let child = s.0.join("child.jsonl");
+    fs::write(
+        &child,
+        json!({"type":"system","subtype":"compact_boundary","uuid":"far-fork","timestamp":"2030-03-17T17:46:40Z","compactMetadata":{"trigger":"auto","preTokens":10,"postTokens":1}}).to_string(),
+    )
+    .unwrap();
+    let snapshot: Value =
+        serde_json::from_str(&stdout(s.run(&["show", child.to_str().unwrap(), "--json"]))).unwrap();
+    assert_eq!(snapshot["session"]["parents"][0]["id"], "parent");
 }
 
 #[test]
