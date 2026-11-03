@@ -251,13 +251,23 @@ test('manual tag merge assigns least-used colors and preserves a same-name color
   expect(merged[2]).toEqual({ name: 'Keep', axis: 'c', exchanges: [3, 4], asks: [], color: 8 })
 })
 
-test('stripLedgerTrailer removes standalone and inline trailer spans', async () => {
-  expect(stripLedgerTrailer(`Reply
-<!-- ledger {"gist":"hidden"} -->
-Next`)).toBe(`Reply
-Next`)
-  expect(stripLedgerTrailer('Away recap <!-- ledger {"gist":"hidden"} --> continues')).toBe('Away recap continues')
-  expect(stripLedgerTrailer(`  indented\n<!-- ledger {"gist":"hidden"} -->\n  still  spaced`)).toBe(`  indented\n  still  spaced`)
+test('stripLedgerTrailer removes only standalone trailers outside code fences', () => {
+  const input = `Reply with exactly three lines: \`hello\`, then \`<!-- ledger {"gist":"code"} -->\`, then \`bye\`.
+Inline <!-- ledger {"gist":"prose"} --> in prose stays visible.
+\`\`\`md
+<!-- ledger {"gist":"fenced"} -->
+\`\`\`
+Before trailer.
+  <!-- ledger {"gist":"real"} -->  
+After trailer.`
+  const expected = `Reply with exactly three lines: \`hello\`, then \`<!-- ledger {"gist":"code"} -->\`, then \`bye\`.
+Inline <!-- ledger {"gist":"prose"} --> in prose stays visible.
+\`\`\`md
+<!-- ledger {"gist":"fenced"} -->
+\`\`\`
+Before trailer.
+After trailer.`
+  expect(stripLedgerTrailer(input)).toBe(expected)
 })
 
 test('tag scopes are control-free, at most 64 code units, and colors are stable', async () => {
