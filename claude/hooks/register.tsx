@@ -1664,7 +1664,10 @@ export const register: Register = on => {
       const open = item.on === 'agent' || item.on === 'working' || item.on === 'user'
       const pending = itemArchiveConfirmations.get(id)
       const allPreviewsOpen = lines.length > 0 && lines.every(line => previews?.has(eventKey(line.n, line.k)))
-      const expandAllButton = <Button key={`item-expand-all:${id}`} label={allPreviewsOpen ? '▶ all' : '▼ all'} onPress={async () => {
+      const somePreviewsOpen = lines.some(line => previews?.has(eventKey(line.n, line.k)))
+      // Shows the children's state like a disclosure triangle; pressing opens all unless all are open.
+      const expandAllGlyph = allPreviewsOpen ? '▼' : somePreviewsOpen ? '▽' : '▶'
+      const expandAllButton = <Button key={`item-expand-all:${id}`} label={`${expandAllGlyph} all`} onPress={async () => {
         if (lines.every(line => itemPreviews.get(id)?.has(eventKey(line.n, line.k)))) {
           itemPreviews.delete(id)
           $.ui.invalidate('ui.render')

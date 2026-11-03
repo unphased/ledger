@@ -2770,7 +2770,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const archivedActions = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'item-actions:archived')
     expect(archivedActions && visitTree(archivedActions).filter(node => node.type === 'Button').map(node => node.props?.key))
       .toEqual(['item-expand-all:archived'])
-    expect((await pane.find({ type: 'Button', key: 'item-expand-all:archived' }))?.props.label).toBe('▼ all')
+    expect((await pane.find({ type: 'Button', key: 'item-expand-all:archived' }))?.props.label).toBe('▽ all') // one auto-expanded of several
     await pane.unmount()
   })
 }
