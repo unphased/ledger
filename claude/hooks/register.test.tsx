@@ -629,7 +629,8 @@ for (const tagged of [false, true]) {
     // Its turn rows and panels sit one column in from the header.
     expect((await pane.find({ type: 'Box', key: 'exchange-children:7' }))?.props.paddingLeft).toBe(1)
     await pane.press({ key: 'x:7' })
-    expect((await pane.find({ type: 'Button', key: 'ask:open' }))?.props.label).toBe(`○ #1 ${label}`)
+    // State glyphs now render beside, rather than inside, the row button label.
+    expect((await pane.find({ type: 'Button', key: 'ask:open' }))?.props.label).toBe(`#1 ${label}`)
     await pane.press({ key: 'archived-section-toggle' })
     expect((await pane.find({ type: 'Button', key: 'closed:done:text' }))?.props.label).toBe(` ${label}`)
     const band = await $.ui.mount({ ...BAND, surface: 'desktop' })
@@ -1056,11 +1057,30 @@ for (const surface of ['terminal', 'desktop'] as const) {
       expect(textContent(header)).toContain(`Open items (${count})`)
       expect(header.props?.weight).toBe('bold')
       const glyphs = state === 'agent' ? ['○'] : state === 'working' ? ['◐'] : state === 'user' ? ['↩'] : ['○', '↩']
+      const colors = { '○': '#93c5fd', '◐': '#fcd34d', '↩': '#fb923c' }
       const legend = textContent(header)
       for (const glyph of ['○', '◐', '↩']) expect(legend.includes(glyph)).toBe(glyphs.includes(glyph))
+      for (const glyph of glyphs) {
+        const segment = visitTree(header).find(node => node.type === 'Text' &&
+          node.props?.color === colors[glyph as keyof typeof colors] && textContent(node).includes(glyph))
+        expect(segment?.props?.color).toBe(colors[glyph as keyof typeof colors])
+      }
       const itemButton = await pane.find({ type: 'Button', key: 'ask:open' })
-      expect(itemButton?.text?.startsWith(`${glyphs[0]} #1`) || itemButton?.text?.startsWith(`↩ #1`)).toBe(true)
-      expect((itemButton?.text?.match(/[○◐↩]/g) ?? [])).toHaveLength(1)
+      // State glyphs moved out of the Button label into a separately colored Text.
+      expect(itemButton?.props.label).toBe(`#1 ${open.text}`)
+      const itemHeader = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'item-header:open')!
+      const itemGlyph = visitTree(itemHeader).find(node => node.type === 'Text' &&
+        node.props?.color === colors[glyphs[0] as keyof typeof colors] && textContent(node).trim() === glyphs[0])
+      expect(itemGlyph?.props?.color).toBe(colors[glyphs[0] as keyof typeof colors])
+      expect(visitTree(itemHeader).some(node => node.type === 'Text' && node.hover?.scope === 'item:open' && node.props?.color === undefined)).toBe(true)
+      if (surface === 'terminal') expect(visitTree(itemGlyph!).some(node => node.type === 'Text' && node.hover?.scope === 'x:1' && node.hover.inverse)).toBe(true)
+      if (state === 'user') expect(itemGlyph?.props?.weight).toBe('bold')
+      if (state === 'mixed') {
+        const waitingHeader = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'item-header:waiting')!
+        const waitingGlyph = visitTree(waitingHeader).find(node => node.type === 'Text' &&
+          node.props?.color === colors['↩'] && textContent(node).trim() === '↩')
+        expect(waitingGlyph?.props?.color).toBe(colors['↩'])
+      }
       type Node = { type: string; props?: { key?: string }; children?: (Node | string)[] }
       const root = (await pane.findAll({ type: 'Box' }))[0] as Node
       const children = root.children as Node[]
@@ -1071,6 +1091,45 @@ for (const surface of ['terminal', 'desktop'] as const) {
       await pane.unmount()
     })
   }
+
+  test(`${surface} colours working and user counts in the AbovePrompt band`, async ($, on) => {
+    engineBand(on)
+    const snapshot = snapshotCopy()
+    snapshot.items = [
+      { id: 'working', on: 'working', text: 'Active', n: 7, changedN: 7,
+        history: [{ n: 7, k: 1, on: 'working', text: 'Active' }] },
+      { id: 'waiting', on: 'user', text: 'Waiting', n: 7, changedN: 7,
+        history: [{ n: 7, k: 1, on: 'user', text: 'Waiting' }] },
+    ]
+    await start($, on, {}, { snapshot })
+    const band = await $.ui.mount({ ...BAND, surface })
+    const nodes = visitTree(await serializedTree(band))
+    for (const [segment, color] of [['◐1', '#fcd34d'], ['↩1', '#fb923c']] as const) {
+      expect(nodes.some(node => node.type === 'Text' && node.props?.color === color && textContent(node).includes(segment))).toBe(true)
+    }
+    await band.unmount()
+  })
+
+  test(`${surface} colours only the state glyph in dim turn-item rows`, async ($, on) => {
+    const snapshot = snapshotCopy()
+    snapshot.items = [{ id: 'active', on: 'agent', text: 'Active', n: 7, changedN: 7, history: [
+      { n: 7, k: 1, on: 'working', text: 'Active' }, { n: 7, k: 1, on: 'agent' },
+    ] }]
+    await start($, on, {}, { snapshot })
+    const pane = await $.ui.mount({ ...PANE, surface })
+    await pane.press({ key: 'x:7' })
+    const nodes = visitTree(await serializedTree(pane))
+    const itemRow = nodes.find(node => node.props?.key === 'turn-item:7:1:active:event:1:row')!
+    const glyph = visitTree(itemRow).find(node => node.type === 'Text' && textContent(node).trim() === '○')
+    expect(glyph?.props?.color).toBe('#93c5fd')
+    expect(glyph?.props?.dimColor).toBe(true)
+    const itemButton = nodes.find(node => node.type === 'Button' && node.props?.key === 'turn-item:7:1:active:event:1')
+    expect(itemButton?.props?.dimColor).toBe(true)
+    const stateLabel = nodes.find(node => node.type === 'Text' && textContent(node).includes('[agent]'))
+    expect(stateLabel?.props?.dimColor).toBe(true)
+    expect(stateLabel?.props?.color).toBeUndefined()
+    await pane.unmount()
+  })
 
   test(`${surface} preserves a turn panel across reload and hidden search, then clears a vanished turn`, async ($, on) => {
     let snapshot = binarySnapshot()
@@ -2296,8 +2355,9 @@ test(`the ${surface} pane lists open asks, collapses older threads and expands t
 
   expect((await ui.find({ type: 'Text', text: /Ledger work/ }))?.text).toContain('Ledger work')
   const buttons = await texts(ui)
-  expect(buttons.some(t => t.startsWith('○ #1 Clean worktrees'))).toBe(true)
-  expect((await ui.find({ type: 'Button', key: 'ask:a' }))?.text).toBe('○ #1 Clean worktrees')
+  // State glyphs now render beside, rather than inside, the row button label.
+  expect(buttons.some(t => t.startsWith('#1 Clean worktrees'))).toBe(true)
+  expect((await ui.find({ type: 'Button', key: 'ask:a' }))?.text).toBe('#1 Clean worktrees')
   expect(buttons.some(t => t.includes('idle') || t.startsWith('◌'))).toBe(false)
   expect(buttons.some(t => t.includes('#7') && t.includes('Ship it'))).toBe(true)
   expect(buttons.some(t => t.includes('▶') && t.includes('Old'))).toBe(true)
@@ -2458,8 +2518,9 @@ test('open rows sort agent, working, user with ascending raising exchanges in ea
   })))
   await start($, on, {}, { snapshot })
   const pane = await $.ui.mount(PANE)
+  // State glyphs now render beside, rather than inside, each row button label.
   expect((await pane.findAll({ type: 'Button' })).filter(button => button.key?.startsWith('ask:')).map(button => button.props.label))
-    .toEqual(['○ #1 agent 1', '○ #7 agent 7', '◐ #1 working 1', '◐ #7 working 7', '↩ #1 user 1', '↩ #7 user 7'])
+    .toEqual(['#1 agent 1', '#7 agent 7', '#1 working 1', '#7 working 7', '#1 user 1', '#7 user 7'])
   expect((await pane.findAll({ type: 'Text' })).some(node => node.text?.includes('○ 2 agent · ◐ 2 working · ↩ 2 waits on you'))).toBe(true)
   await pane.unmount()
 })
@@ -3212,8 +3273,9 @@ test('open user items render last with one return marker and dropped items use t
   const pane = await $.ui.mount(PANE)
   const labels = await texts(pane)
   const paneText = (await pane.findAll({ type: 'Text' })).map(item => item.text ?? '')
-  expect(labels.indexOf('○ #1 Agent work')).toBeLessThan(labels.indexOf('↩ #1 User call'))
-  expect(labels).toContain('○ #1 Wait for user')
+  // State glyphs now render beside, rather than inside, each row button label.
+  expect(labels.indexOf('#1 Agent work')).toBeLessThan(labels.indexOf('#1 User call'))
+  expect(labels).toContain('#1 Wait for user')
   expect(paneText.some(text => text.includes('Open items (3)'))).toBe(true)
   expect(paneText.some(text => text.includes('Archived (1) · ✗ dropped'))).toBe(true)
   await pane.unmount()

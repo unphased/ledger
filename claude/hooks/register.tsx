@@ -913,6 +913,9 @@ async function toggleTurn($: EngineInterface, n: number, k: number, part: TurnPa
 const STATE_GLYPHS: Record<SnapshotItem['on'], string> = {
   agent: '○', working: '◐', user: '↩', done: '✓', dropped: '✗',
 }
+const STATE_COLORS: Partial<Record<SnapshotItem['on'], string>> = {
+  agent: '#93c5fd', working: '#fcd34d', user: '#fb923c',
+}
 const CLOSED_STATUS_GLYPHS: Record<string, string> = {
   done: STATE_GLYPHS.done,
   dropped: STATE_GLYPHS.dropped,
@@ -1214,14 +1217,20 @@ export const register: Register = on => {
     const pins = await read($, pinned)
     // Shown, not merely open: a pane tabbed behind another still reads "open", which brings it forward.
     const paneUp = (await $.ui.panes()).some(pane => pane.id === PANE && pane.isShown)
-    const counts = [
-      ['◐', l.open.filter(item => item.on === 'working').length],
-      ['↩', l.open.filter(item => item.on === 'user').length],
-    ].filter(([, count]) => count).map(([glyph, count]) => `${glyph}${count}`).join(' ')
+    const counts = ([
+      ['working', '◐', l.open.filter(item => item.on === 'working').length],
+      ['user', '↩', l.open.filter(item => item.on === 'user').length],
+    ] as const).filter(([, , count]) => count > 0)
     const row = (
       <Box>
         <Text dimColor>
-          ledger · {l.count} exchanges · {threadCount} · {l.open.length} open{counts ? ` · ${counts}` : ''}
+          ledger · {l.count} exchanges · {threadCount} · {l.open.length} open{counts.length > 0 ? [
+            ' · ',
+            ...counts.flatMap(([state, glyph, count], index) => [
+              ...(index > 0 ? [' '] : []),
+              <Text key={`open-count:${state}`} color={STATE_COLORS[state]}>{`${glyph}${count}`}</Text>,
+            ]),
+          ] : null}
           {backfillProgress ? ` · backfilling ${backfillProgress.done}/${backfillProgress.total}` : ''}{tagProgress ? ` · ${tagProgress}` : ''}{questionHint ? ' · untracked question?' : ''}{changeSummary}{' '}
         </Text>
         <Button
@@ -1319,11 +1328,11 @@ export const register: Register = on => {
       ...statuses.filter(status => !Object.hasOwn(CLOSED_STATUS_GLYPHS, status)),
     ]
     // Counted per state so the header answers "how many wait on me" at a glance.
-    const openLegend = ([['agent', '○', 'agent'], ['working', '◐', 'working'], ['user', '↩', 'waits on you']] as const)
-      .map(([state, glyph, label]) => [glyph, label, v.open.filter(ask => ask.on === state).length] as const)
-      .filter(([, , count]) => count > 0)
-      .map(([glyph, label, count]) => `${glyph} ${count} ${label}`)
-      .join(' · ')
+    const openLegend = ([['agent', 'agent'], ['working', 'working'], ['user', 'waits on you']] as const)
+      .flatMap(([state, label]) => {
+        const count = v.open.filter(ask => ask.on === state).length
+        return count > 0 ? [{ state, segment: `${STATE_GLYPHS[state]} ${count} ${label}` }] : []
+      })
     const width = e.props.bodyColumns > 0 ? e.props.bodyColumns : 40
     // Outer exchange/item border (2), nested reply border (2), reply padding (2).
     const innerWidth = Math.max(1, width - 2)
@@ -1855,7 +1864,7 @@ export const register: Register = on => {
                       {part === parts.at(-1) && items.length > 0 && <Box key={`turn-items:${exchange.n}:${turn.k}`} flexDirection="column">
                         {items.map(item => <Box key={`${item.key}:row`} flexDirection="row">
                           <Text>{`${childKeys.at(-1) === item.key ? '└' : '├'} `}</Text>
-                          <Text dimColor>{`${item.glyph} `}</Text>
+                          <Text color={item.on ? STATE_COLORS[item.on] : undefined} weight={item.on === 'user' ? 'bold' : undefined} dimColor>{`${item.glyph} `}</Text>
                           <Button key={item.key} plain dimColor label={rowLabel(item.id, Math.max(1, childWidth - 4 - (item.on ? item.on.length + 3 : 0)))}
                             hover={{ scope: `item:${item.id}` }} onPress={() => revealItem(item.id, item.key, exchange.n, turn.k)} />
                           {item.on && <Text dimColor>{` [${item.on}]`}</Text>}
@@ -1963,7 +1972,14 @@ export const register: Register = on => {
         />}
         {v.open.length > 0 && <Text> </Text>}
         {(v.open.length > 0 || inspectedIds.length > 0) && <Box key="open-items-header" flexDirection="row" flexWrap="nowrap" columnGap={1}>
-          <Text weight="bold" wrap="truncate-end">{`── Open items (${v.open.length}) · ${openLegend} `}</Text>
+          <Text weight="bold" wrap="truncate-end">
+            {`── Open items (${v.open.length}) · `}
+            {openLegend.flatMap(({ state, segment }, index) => [
+              ...(index > 0 ? [' · '] : []),
+              <Text key={`open-legend:${state}`} color={STATE_COLORS[state]}>{segment}</Text>,
+            ])}
+            {' '}
+          </Text>
           {ruleFiller()}
           {inspectedIds.length > 0 && <Button key="open-collapse-all" plain label="[ collapse all ]" onPress={async () => {
             itemPreviews.clear()
@@ -1974,21 +1990,30 @@ export const register: Register = on => {
           const key = `ask:${ask.id}`
           const jump = singleJump(ask.id)
           const marked = landingFor(ask.id)
-          const glyph = `${marked ? '➜ ' : ''}${STATE_GLYPHS[ask.on]} `
-          const label = `${jump ? '' : glyph}#${ask.n} ${ask.text}`
+          const stateGlyph = STATE_GLYPHS[ask.on]
+          const prefix = `${marked ? '➜ ' : ''}${stateGlyph} `
+          const label = `#${ask.n} ${ask.text}`
           const onPress = () => inspectItem($, ask.id)
+          const itemHover = { scope: `item:${ask.id}` }
+          const itemTextHover = { ...itemHover, color: hoverTint(ITEM_HOVER) }
+          const subscriptions = itemFollow(ask.id)
           const columns = inspectedIds.includes(ask.id) ? innerWidth : width
           const item = (actions: JSX.Element | null) => <Box key={`item-header:${ask.id}`} flexDirection="row"
             flexWrap={actions ? 'nowrap' : 'wrap'} columnGap={actions ? 1 : undefined}>
             <Box flexDirection="row" columnGap={jump ? 1 : undefined}>
-              {jump && <Text bold={marked || undefined}>{glyph}</Text>}
+              <Box flexDirection="row">
+                {marked && <Text hover={itemTextHover}><Text bold>{followLabel('➜ ', subscriptions)}</Text></Text>}
+                <Text hover={itemTextHover}><Text color={STATE_COLORS[ask.on]} weight={ask.on === 'user' ? 'bold' : undefined}>
+                  {followLabel(`${stateGlyph} `, subscriptions)}
+                </Text></Text>
+              </Box>
               {jump}
-              {row(key, label, onPress, false, { scope: `item:${ask.id}` }, ITEM_HOVER, itemFollow(ask.id), Math.max(1, columns - (jump ? glyph.length + 10 : 0)), marked)}
+              {row(key, label, onPress, false, itemHover, ITEM_HOVER, subscriptions, Math.max(1, columns - [...prefix].length - (jump ? 10 : 0)), marked)}
             </Box>
             {actions}
             {backButton(ask.id)}
           </Box>
-          const headerWidth = jump ? [...glyph].length + 1 + 'jump'.length + 4 + 1 + [...label].length : [...label].length
+          const headerWidth = [...prefix].length + (jump ? 1 + 'jump'.length + 4 + 1 : 0) + [...label].length
           const back = landingFor(ask.id) ? landing : null
           const backWidth = back ? 1 + [...`[ ← back to #${back.n}·${back.k} ]`].length : 0
           return itemInspector(ask.id, item, { width: headerWidth + backWidth, columns })
