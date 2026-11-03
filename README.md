@@ -109,9 +109,10 @@ toggles its full Markdown inline; `jump` scrolls to its transcript response when
 available. If that message is no longer scrollable, Ledger locates `agent-history`
 and tries the installed Herdr opener first, then a new window in frontmost Ghostty;
 both paths select the exact turn UUID. Item rows open an inline inspector with
-full-width prompt/reply panels.
-Its timeline has one line per exchange (omitted for single-exchange histories);
-the bold line is selected, and `jump` targets that exchange. The `ledger`
+full-width prompt/reply panels; open and archived items offer `↙ prompt` to
+insert their summary. The timeline has one line per exchange, including
+single-exchange histories; the bold line is selected, and `jump` targets that
+exchange. The `ledger`
 tool also accepts `action: "exchange", n: 1`. Mermaid fences render inline when
 `mmdc` is available; set `AGENT_LEDGER_MMDC` to override its path. Rendered
 diagrams cache in `<cache>/agent-ledger/diagrams/`, where `<cache>` is

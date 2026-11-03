@@ -325,7 +325,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await h.hasKey('link-back')).toBe(false)
   })
 
-  test(`timeline jumps target their own turn and single-event jumps stay on the header on ${surface}`, async () => {
+  test(`timeline event jumps target their own turn and item headers have no jump on ${surface}`, async () => {
     const h = await harness(surface)
     const value = JSON.parse(snapshot())
     value.exchanges[0].turns.push({ k: 2, trigger: 'you', startId: 'p1b', finalId: 'f1b' })
@@ -339,8 +339,10 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await h.press('item-jump:item-1:1·2')
     expect(h.scrolls).toEqual([{ to: { requestId: 'handoff-paragraph' }, block: 'start' }])
     await h.press('ask:item-2')
+    expect(await h.hasKey('item-jump:item-2')).toBe(false)
+    expect(await h.hasKey('item-jump:item-2:2')).toBe(true)
     h.scrolls.length = 0
-    await h.press('item-jump:item-2')
+    await h.press('item-jump:item-2:2')
     expect(h.scrolls).toEqual([{ to: { requestId: 'f2' }, block: 'start' }])
   })
 

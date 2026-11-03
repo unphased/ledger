@@ -1465,7 +1465,8 @@ test(`item timeline events preview independently and collapse from the item head
   expect(await pane.find({ type: 'Button', key: 'item-close:open' })).toBeUndefined()
   expect((await pane.find({ type: 'Button', key: 'open-collapse-all' }))?.props.plain).toBe(true)
   expect(String((await pane.find({ type: 'Button', key: 'open-collapse-all' }))?.props.label)).toContain('collapse all')
-  expect((await pane.find({ type: 'Button', key: 'item-jump:open' }))?.props.plain).not.toBe(true)
+  expect(await pane.find({ type: 'Button', key: 'item-jump:open' })).toBeUndefined()
+  expect((await pane.find({ type: 'Button', key: 'item-jump:open:1' }))?.props.plain).not.toBe(true)
   await pane.press({ key: 'open-collapse-all' })
   expect(await pane.find({ type: 'Box', key: 'item-inline:open' })).toBeUndefined()
   expect(await pane.findAll({ type: 'Markdown' })).toHaveLength(0)
@@ -1670,7 +1671,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
   })
 
   for (const multiple of [false, true]) {
-    test(`single-exchange item history (${multiple ? 'many events' : 'one event'}) skips its redundant timeline on ${surface}`, async ($, on) => {
+    test(`single-exchange item history still lists its events (${multiple ? 'many source events' : 'one source event'}) on ${surface}`, async ($, on) => {
       const snapshot = binarySnapshot()
       snapshot.items = [{ id: 'single', n: 7, changedN: 7, on: 'agent', text: 'Only exchange', history: [
         { n: 7, on: 'agent', text: 'Only exchange' }, ...(multiple ? [{ n: 7, text: 'Edited here' }, { n: 7, on: 'agent' as const }] : []),
@@ -1680,9 +1681,11 @@ for (const surface of ['terminal', 'desktop'] as const) {
       const pane = await $.ui.mount({ ...PANE, surface })
       await pane.press({ key: 'ask:single' })
       const buttons = await pane.findAll({ type: 'Button' })
-      expect(buttons.filter(button => button.key?.startsWith('item-event:single:'))).toHaveLength(0)
+      expect(buttons.filter(button => button.key?.startsWith('item-event:single:')).map(button => button.key))
+        .toEqual(['item-event:single:7'])
+      expect(await pane.find({ type: 'Button', key: 'item-jump:single:7' })).not.toBeUndefined()
+      expect(await pane.find({ type: 'Button', key: 'item-jump:single' })).toBeUndefined()
       expect(await pane.find({ type: 'Button', key: 'item-close:single' })).toBeUndefined()
-      expect(await pane.find({ type: 'Button', key: 'item-jump:single' })).not.toBeUndefined()
       expect(await pane.findAll({ type: 'Markdown' })).toHaveLength(1)
       expect(visitTree(await serializedTree(pane)).find(node => node.props?.key === 'item-inline:single')?.hover)
         .toEqual({ backgroundColor: '#262626' })
@@ -2383,7 +2386,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
       }
     }
     // Native/control buttons must not acquire row tinting.
-    for (const key of ['expand-all', 'collapse-all', 'tag-auto', 'open-collapse-all', 'item-jump:open']) {
+    for (const key of ['expand-all', 'collapse-all', 'tag-auto', 'open-collapse-all', 'item-jump:open:1']) {
       expect(buttons.find(button => button.key === key)?.hover).toBeUndefined()
     }
     await pane.unmount()
@@ -2823,9 +2826,9 @@ test('the band reports working and user counts plus this-turn working transition
   await band.unmount()
 })
 
-test('an expanded open item exposes non-plain done/drop archive controls only while open', async ($, on) => {
+test('item inspectors expose prompt insertion and open items expose archive controls', async ($, on) => {
   const snapshot = itemSnapshot()
-  await start($, on, {}, { binary: (command, argv) => ({ stdout: command === 'show' ? JSON.stringify(snapshot) : `Exchange ${argv[3]} context` }) })
+  const started = await start($, on, {}, { binary: (command, argv) => ({ stdout: command === 'show' ? JSON.stringify(snapshot) : `Exchange ${argv[3]} context` }) })
   const pane = await $.ui.mount(PANE)
   for (const key of ['item-archive-done:open', 'item-archive-drop:open']) expect(await pane.find({ key })).toBeUndefined()
   await pane.press({ key: 'ask:open' })
@@ -2834,6 +2837,7 @@ test('an expanded open item exposes non-plain done/drop archive controls only wh
     expect(button?.props.label).toBe(label)
     expect(button?.props.plain).not.toBe(true)
   }
+  expect((await pane.find({ type: 'Button', key: 'item-insert:open' }))?.props.label).toBe('↙ prompt')
   const actions = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'item-actions:open')!
   expect(visitTree(actions).filter(node => node.type === 'Button').map(node => node.props?.key))
     .toEqual(['item-expand-all:open', 'item-insert:open', 'item-archive-done:open', 'item-archive-drop:open']) // least to most dangerous
@@ -2844,6 +2848,12 @@ test('an expanded open item exposes non-plain done/drop archive controls only wh
   await pane.press({ key: 'closed:closed:text' })
   expect(await pane.find({ key: 'item-archive-done:closed' })).toBeUndefined()
   expect(await pane.find({ key: 'item-archive-drop:closed' })).toBeUndefined()
+  expect((await pane.find({ type: 'Button', key: 'item-insert:closed' }))?.props.label).toBe('↙ prompt')
+  const archivedActions = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'item-actions:closed')
+  expect(archivedActions && visitTree(archivedActions).filter(node => node.type === 'Button').map(node => node.props?.key))
+    .toEqual(['item-expand-all:closed', 'item-insert:closed'])
+  await pane.press({ key: 'item-insert:closed' })
+  expect(started.promptFills).toEqual([{ text: 'closed (#1: Closed task) ', mode: 'insert' }])
   await pane.unmount()
 })
 
@@ -2886,7 +2896,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await pane.press({ key: 'closed:archived:text' })
     const archivedActions = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'item-actions:archived')
     expect(archivedActions && visitTree(archivedActions).filter(node => node.type === 'Button').map(node => node.props?.key))
-      .toEqual(['item-expand-all:archived'])
+      .toEqual(['item-expand-all:archived', 'item-insert:archived'])
     expect((await pane.find({ type: 'Button', key: 'item-expand-all:archived' }))?.props.label).toBe('▽ all') // one auto-expanded of several
     await pane.unmount()
   })
@@ -2913,9 +2923,32 @@ for (const layout of [
     expect(await pane.find({ key: 'item-archive-done:layout' })).not.toBeUndefined()
     if (!layout.inline && layout.surface === 'terminal') {
       const label = await pane.find({ key: 'ask:layout' })
-      expect(String(label?.props.label).length).toBeLessThanOrEqual(layout.width - 2 - 12)
+      expect(String(label?.props.label).length).toBeLessThanOrEqual(layout.width - 2)
     }
     if (layout.surface === 'desktop') expect((await pane.find({ key: 'ask:layout' }))?.props.label).toContain(layout.text)
+    await pane.unmount()
+  })
+}
+
+for (const layout of [
+  { surface: 'terminal' as const, width: 80, inline: true },
+  { surface: 'terminal' as const, width: 40, inline: false },
+  { surface: 'desktop' as const, width: 28, inline: true },
+]) {
+  test(`${layout.surface} archived prompt insertion shares its header only when it fits`, async ($, on) => {
+    const snapshot = snapshotCopy()
+    snapshot.items = [{ id: 'archived-layout', on: 'done', text: 'Archived task', n: 7, changedN: 7,
+      history: [{ n: 7, k: 1, on: 'done', text: 'Archived task' }] }]
+    await start($, on, {}, { snapshot })
+    const pane = await $.ui.mount({ ...PANE, surface: layout.surface, props: { ...PANE.props, bodyColumns: layout.width } })
+    await pane.press({ key: 'archived-section-toggle' })
+    await pane.press({ key: 'closed:archived-layout:text' })
+    const tree = visitTree(await serializedTree(pane))
+    const itemInline = tree.find(node => node.props?.key === 'item-inline:archived-layout')!
+    const headerRow = visitTree(itemInline).find(node => node.children?.some(child => child.props?.key === 'item-header:archived-layout'))
+    const inline = !!headerRow?.children?.some(child => child.props?.key === 'item-actions:archived-layout')
+    expect(inline).toBe(layout.inline)
+    expect(await pane.find({ key: 'item-insert:archived-layout' })).not.toBeUndefined()
     await pane.unmount()
   })
 }
@@ -3681,7 +3714,7 @@ test(`rule fillers clip in one row at ${bodyColumns} columns on ${surface}`, asy
 })
 }
 
-test(`timeline jumps precede clipped text and single-event items skip timeline on ${surface}`, async ($, on) => {
+test(`timeline jumps precede clipped text and one-event items keep row jumps on ${surface}`, async ($, on) => {
     const snapshot = linkedGraphSnapshot()
     snapshot.items.push({ id: 'Solo', n: 8, changedN: 8, on: 'done', text: 'One event', history: [{ n: 8, k: 2, on: 'done', text: 'One event' }] })
     await start($, on, {}, { binary: (command, argv) => ({ stdout: command === 'show' ? JSON.stringify(snapshot)
@@ -3702,11 +3735,12 @@ test(`timeline jumps precede clipped text and single-event items skip timeline o
     expect(row?.children?.[1]?.props?.key).toBe('item-jump:A:6·2')
     expect(textContent(tree.find(node => node.props?.key === 'item-event:A:7:2:fields')?.children?.[0] as RenderNode)).toBe('└ ')
     await pane.press({ key: 'closed:Solo:text' })
-    expect(await pane.find({ key: 'item-jump:Solo' })).not.toBeUndefined()
-    expect((await pane.findAll({ type: 'Button' })).some(button => String(button.key).startsWith('item-event:Solo:'))).toBe(false)
+    expect(await pane.find({ key: 'item-jump:Solo' })).toBeUndefined()
+    expect(await pane.find({ key: 'item-jump:Solo:8·2' })).not.toBeUndefined()
+    expect((await pane.findAll({ type: 'Button' })).some(button => String(button.key) === 'item-event:Solo:8:2')).toBe(true)
     const header = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'item-header:Solo')!
     const headerKeys = visitTree(header).filter(node => node.type === 'Button').map(node => node.props?.key)
-    expect(headerKeys.indexOf('item-jump:Solo') < headerKeys.indexOf('closed:Solo:text')).toBe(true)
+    expect(headerKeys).not.toContain('item-jump:Solo')
     expect((await pane.findAll({ type: 'Markdown' })).some(node => String(node.props.text).includes('Event preview'))).toBe(true)
     await pane.press({ key: 'closed:Solo:text' })
     expect(await pane.find({ key: 'item-jump:Solo' })).toBeUndefined()
