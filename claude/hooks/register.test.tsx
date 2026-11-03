@@ -2460,7 +2460,7 @@ test('open rows sort agent, working, user with ascending raising exchanges in ea
   const pane = await $.ui.mount(PANE)
   expect((await pane.findAll({ type: 'Button' })).filter(button => button.key?.startsWith('ask:')).map(button => button.props.label))
     .toEqual(['○ #1 agent 1', '○ #7 agent 7', '◐ #1 working 1', '◐ #7 working 7', '↩ #1 user 1', '↩ #7 user 7'])
-  expect((await pane.findAll({ type: 'Text' })).some(node => node.text?.includes('○ agent ◐ working ↩ waits on you'))).toBe(true)
+  expect((await pane.findAll({ type: 'Text' })).some(node => node.text?.includes('○ 2 agent · ◐ 2 working · ↩ 2 waits on you'))).toBe(true)
   await pane.unmount()
 })
 
