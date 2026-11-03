@@ -108,7 +108,10 @@ pub fn deliver(
     }
     if let Some(previous) = previous.filter(|_| !continued) {
         let amend_cursor = previous.amend_count.unwrap_or(0).min(amendments.len());
-        let metadata = amendment_metadata(&amendments[amend_cursor..]);
+        let metadata = amendment_metadata(
+            &amendments[amend_cursor..],
+            snapshot["exchanges"].as_array().unwrap(),
+        );
         let old_anomalies: HashSet<_> = previous.anomalies.iter().collect();
         let new_anomalies: Vec<_> = anomalies
             .iter()
@@ -242,13 +245,22 @@ pub fn deliver(
     Ok(())
 }
 
-fn amendment_metadata(amendments: &[Value]) -> Vec<String> {
+fn amendment_metadata(amendments: &[Value], exchanges: &[Value]) -> Vec<String> {
     let mut lines = Vec::new();
     for amendment in amendments {
         if amendment["by"] != "you" {
             continue;
         }
-        let Some(n) = amendment["at"]["n"].as_u64() else {
+        let n = amendment["at"]["promptId"]
+            .as_str()
+            .and_then(|prompt_id| {
+                exchanges
+                    .iter()
+                    .position(|exchange| exchange["promptId"].as_str() == Some(prompt_id))
+                    .map(|index| index + 1)
+            })
+            .or_else(|| amendment["at"]["n"].as_u64().map(|n| n as usize));
+        let Some(n) = n else {
             continue;
         };
         for field in ["gist", "thread", "title"] {

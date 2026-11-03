@@ -260,7 +260,7 @@ fn amend_appends_one_defaulted_record_and_preserves_the_existing_log_prefix() {
     assert_eq!(record["v"], 2);
     assert_eq!(record["kind"], "amend");
     assert_eq!(record["by"], "you");
-    assert_eq!(record["at"], json!({"n":2,"k":2}));
+    assert_eq!(record["at"], json!({"n":2,"k":2,"promptId":"p2"}));
     assert_eq!(
         record["items"],
         json!([

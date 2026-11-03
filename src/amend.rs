@@ -170,7 +170,7 @@ pub fn run() -> Result<(), String> {
         known.insert(id.to_owned());
     }
     record["by"] = json!(by);
-    record["at"] = json!({"n":n,"k":k});
+    record["at"] = json!({"n":n,"k":k,"promptId":exchange["promptId"]});
     record["ts"] = json!(timestamp());
     record["items"] = Value::Array(items);
     let mut line = Vec::new();

@@ -78,7 +78,10 @@ there's no diffing.
   non-trailer events have no anchor fields. Append-only `amend` events also
   carry `k` and `by: "you" | "agent"`; `by` is omitted for trailer events
   (implicitly the agent). Legacy log-file annotation events have no `k` or `by`,
-  including backfill annotations.
+  including backfill annotations. Append-only amend records anchor `at` with
+  `{n, k, promptId}`; replay resolves the prompt UUID first and falls back to
+  `n`/`k` when it is missing or unknown. Ancestor logs keep a UUID anchor only
+  when it resolves inside that fork prefix.
   The pane calls `done` and `dropped` items **archived**. Optional derived
   relation fields are omitted when empty: `parents` and `children` contain
   `{id, rel, n}`, `absorbed` contains `{id, n}`, and `into` is the target id

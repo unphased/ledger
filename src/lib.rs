@@ -261,6 +261,19 @@ fn is_false(value: &bool) -> bool {
     !value
 }
 
+fn amendment_exchange_index(value: &Value, prompt_ids: &[String]) -> Option<usize> {
+    if let Some(prompt_id) = value["at"]["promptId"].as_str()
+        && let Some(index) = prompt_ids.iter().position(|id| id == prompt_id)
+    {
+        return Some(index);
+    }
+    value["at"]["n"]
+        .as_u64()?
+        .checked_sub(1)
+        .and_then(|n| usize::try_from(n).ok())
+        .filter(|index| *index < prompt_ids.len())
+}
+
 fn is_open(on: &str) -> bool {
     matches!(on, "agent" | "working" | "user")
 }
@@ -868,6 +881,11 @@ fn filter_ancestor_log(
                 return true;
             };
             if record["v"] == 2 && record["kind"] == "amend" {
+                if let Some(prompt_id) = record["at"]["promptId"].as_str() {
+                    return exchange_numbers
+                        .get(prompt_id)
+                        .is_some_and(|number| *number <= last_ancestor_exchange);
+                }
                 return record["at"]["n"]
                     .as_u64()
                     .is_none_or(|number| number as usize <= last_ancestor_exchange);
@@ -929,6 +947,15 @@ impl Ledger {
     }
 
     fn replay_rows(rows: Vec<Row>, log: &str) -> Self {
+        let prompt_ids: Vec<_> = rows
+            .iter()
+            .filter_map(|row| match row {
+                Row::Prompt {
+                    id, trigger: "you", ..
+                } => Some(id.clone()),
+                _ => None,
+            })
+            .collect();
         let mut by_prompt = HashMap::new();
         let mut amends = vec![];
         for raw in log.lines() {
@@ -1096,7 +1123,7 @@ impl Ledger {
                         .amends
                         .iter()
                         .filter(|value| {
-                            value["at"]["n"].as_u64() == Some(n as u64)
+                            amendment_exchange_index(value, &prompt_ids) == Some(n - 1)
                                 && value["at"]["k"]
                                     .as_u64()
                                     .is_some_and(|k| k > 0 && k <= turns.len() as u64)
@@ -1186,16 +1213,17 @@ impl Ledger {
                 _ => {}
             }
         }
+        let turn_counts: Vec<_> = result
+            .exchanges
+            .iter()
+            .map(|exchange| exchange.turns.len())
+            .collect();
         result.amends.retain(|value| {
-            value["at"]["n"]
-                .as_u64()
-                .and_then(|n| n.checked_sub(1))
-                .and_then(|n| result.exchanges.get(n as usize))
-                .is_some_and(|e| {
-                    value["at"]["k"]
-                        .as_u64()
-                        .is_some_and(|k| k > 0 && k <= e.turns.len() as u64)
-                })
+            amendment_exchange_index(value, &prompt_ids).is_some_and(|index| {
+                value["at"]["k"]
+                    .as_u64()
+                    .is_some_and(|k| k > 0 && k <= turn_counts[index] as u64)
+            })
         });
         let amend_titles = std::mem::take(&mut result.titles);
         let (mut n, mut custom, mut auto) = (0, None, None);

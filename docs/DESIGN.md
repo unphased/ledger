@@ -204,11 +204,14 @@ its stdout.
   its transcript is resolved once and the header is written.
 - **Precedence.** A legacy per-exchange line still replaces that exchange's
   trailer. `amend` never rewrites it: one v2 event is appended with `O_APPEND`
-  in a single write. Events are layered after all trailers of `at: {n, k}`,
-  in file order at the same point. Item provenance (`from`, `rel`, `into`) is
-  preserved per event; snapshot relation lists are derived from valid events. `by` defaults to `you` (or explicitly
-  `agent`); item history retains this attribution, unlike implicit-agent
-  trailer events. `at` defaults to the latest exchange and its last turn;
+  in a single write. Events are layered after all trailers of `at: {n, k, promptId}`,
+  resolving `promptId` first and falling back to `n`/`k` if absent or not found.
+  Ancestor-log filtering keeps UUID anchors only when they resolve inside that
+  fork prefix, preventing a future amendment from falling back onto an earlier
+  exchange. Item provenance (`from`, `rel`, `into`) is preserved per event; snapshot
+  relation lists are derived from valid events. `by` defaults to `you` (or
+  explicitly `agent`); item history retains this attribution, unlike
+  implicit-agent trailer events. `at` defaults to the latest exchange and its last turn;
   `--at N` uses that exchange's last turn. Gist/thread replace that exchange's
   fields; title sets the session title at that point. User changes reach the
   agent through the next receipt. The pane calls done/dropped **archived**.
