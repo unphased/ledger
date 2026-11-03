@@ -1125,6 +1125,26 @@ async function toggleTurn($: EngineInterface, n: number, k: number, part: TurnPa
     ? list.filter(open => open !== key) : turnExists(key) ? [...list, key] : list)
   await refreshAgeTimer($)
   if (!list.includes(key)) { turnRequests.delete(key); return }
+  await fetchTurnText($, n, k, part)
+}
+
+async function restoreOpenPanels($: EngineInterface) {
+  const [turnKeys, inspectedIds] = await Promise.all([read($, openTurns), read($, inspected)])
+  await Promise.all([
+    ...turnKeys.filter(turnExists).map(key => {
+      const [n, k, part] = key.split(':')
+      return fetchTurnText($, Number(n), Number(k), part as TurnPart)
+    }),
+    ...inspectedIds.map(id => {
+      const item = currentLedger?.items?.find(item => item.id === id)
+      const event = item && visibleItemEvents(item.history).at(-1)
+      return event && !itemPreviews.get(id)?.size ? inspectItem($, id, event.n, event.k ?? 1) : undefined
+    }),
+  ])
+}
+
+async function fetchTurnText($: EngineInterface, n: number, k: number, part: TurnPart) {
+  const key = `${n}:${k}:${part}`
   if (part !== 'prompt' && part !== 'reply') return
   const request = Symbol()
   turnRequests.set(key, request)
@@ -1272,6 +1292,8 @@ export const register: Register = on => {
     await load($)
     if (currentLedger) await threadOpenStatesFor($, currentLedger)
     await applyLoadedTitle($)
+    // A plugin reload keeps which panels are open but not their fetched text: fetch it again.
+    if (sameSession && previousSessionId !== null) void restoreOpenPanels($)
     return next(e)
   })
 

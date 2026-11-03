@@ -241,7 +241,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await h.setState('inspected', ['item-1'])
     h.processCalls.length = 0
     await h.restart('s1')
-    for (let i = 0; i < 20; i++) await Promise.resolve()
+    for (let i = 0; i < 200; i++) await Promise.resolve()
     const exchanges = h.processCalls.filter(argv => argv[1] === 'exchange').map(argv => argv.slice(3).join(' '))
     // Restored panels must not sit at "loading exchange…": their text is fetched again.
     expect(exchanges.some(args => args.includes('--turn 1') && args.includes('--part reply'))).toBe(true)
