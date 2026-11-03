@@ -1664,7 +1664,7 @@ export const register: Register = on => {
                 if (!run) return []
                 const gapKey = `focus-gap:${run[0]}:${run.at(-1)}`
                 return [<Button key={gapKey} plain
-                  label={`⋯ #${run[0]}–#${run.at(-1)} (${run.length})`} onPress={() => {
+                  label={`≡ #${run[0]}–#${run.at(-1)} (${run.length})`} onPress={() => {
                     for (const n of run) unfoldedExchanges.set(n, gapKey)
                     $.ui.invalidate('ui.render')
                   }} />]
