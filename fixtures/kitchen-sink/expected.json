@@ -97,17 +97,23 @@
             "history": [
                 {
                     "k": 1,
+                    "line": 0,
+                    "lineId": "a1",
                     "n": 1,
                     "on": "agent",
                     "text": "Build project"
                 },
                 {
                     "k": 2,
+                    "line": 0,
+                    "lineId": "a2",
                     "n": 1,
                     "on": "done"
                 },
                 {
                     "k": 1,
+                    "line": 1,
+                    "lineId": "a3",
                     "n": 2,
                     "on": "user",
                     "text": "Approve build"
@@ -123,12 +129,16 @@
             "history": [
                 {
                     "k": 1,
+                    "line": 0,
+                    "lineId": "a1",
                     "n": 1,
                     "on": "user",
                     "text": "Choose color"
                 },
                 {
                     "k": 1,
+                    "line": 1,
+                    "lineId": "a3",
                     "n": 2,
                     "on": "done"
                 }

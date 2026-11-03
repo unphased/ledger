@@ -18,6 +18,12 @@ struct Event {
     on: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    line: Option<usize>,
+    #[serde(rename = "lineId", skip_serializing_if = "Option::is_none")]
+    line_id: Option<String>,
+    #[serde(skip)]
+    at: Option<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -133,6 +139,10 @@ struct Change {
     on: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    line: Option<usize>,
+    #[serde(rename = "lineId", skip_serializing_if = "Option::is_none")]
+    line_id: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -257,6 +267,9 @@ fn annotation(value: &Value) -> Annotation {
                 k: None,
                 on: Some(on),
                 text: string(entry, "text"),
+                line: None,
+                line_id: None,
+                at: string(entry, "at"),
             });
         }
     }
@@ -268,6 +281,9 @@ fn annotation(value: &Value) -> Annotation {
                 k: None,
                 on: Some("agent".into()),
                 text: Some(text),
+                line: None,
+                line_id: None,
+                at: None,
             });
         }
     }
@@ -291,6 +307,9 @@ fn annotation(value: &Value) -> Annotation {
             k: None,
             on,
             text,
+            line: None,
+            line_id: None,
+            at: None,
         });
     }
     result
@@ -492,23 +511,151 @@ fn rows(transcript: &str) -> Vec<Row> {
     result
 }
 
-fn trailer(rows: &[Row], full_text_only: bool) -> (Option<Annotation>, Vec<Diagnostic>) {
+struct ReplyLine {
+    visible: Option<String>,
+    stripped: Option<usize>,
+    trailer: bool,
+}
+
+struct ReplyText {
+    raw: Vec<ReplyLine>,
+    visible: Vec<(String, String)>,
+    positions: HashMap<(String, usize), usize>,
+}
+
+impl ReplyText {
+    fn new(rows: &[Row]) -> Self {
+        let mut raw = vec![];
+        let mut visible = vec![];
+        let mut positions = HashMap::new();
+        for row in rows {
+            let Row::Assistant { id, full, .. } = row else {
+                continue;
+            };
+            let mut fenced = false;
+            for (local, text) in full.split('\n').enumerate() {
+                let clean = trim(text);
+                let trailer = if clean.starts_with("```") {
+                    fenced = !fenced;
+                    false
+                } else {
+                    !fenced && clean.starts_with("<!-- ledger ") && clean.ends_with(" -->")
+                };
+                let stripped = if clean.starts_with("<!-- ledger ")
+                    && clean.ends_with(" -->")
+                    && !clean.contains(['\r', '\u{2028}', '\u{2029}'])
+                {
+                    None
+                } else {
+                    Some(strip_ledger_trailer(text))
+                };
+                let index = stripped.as_ref().map(|line| {
+                    let index = visible.len();
+                    visible.push((line.clone(), id.clone()));
+                    index
+                });
+                positions.insert((id.clone(), local), raw.len());
+                raw.push(ReplyLine {
+                    visible: stripped,
+                    stripped: index,
+                    trailer,
+                });
+            }
+        }
+        Self {
+            raw,
+            visible,
+            positions,
+        }
+    }
+}
+
+fn normalized_whitespace(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn anchor_event(event: &mut Event, reply: &ReplyText, position: usize) -> Option<Diagnostic> {
+    let nonblank = |line: &ReplyLine| {
+        !line.trailer
+            && line
+                .visible
+                .as_deref()
+                .is_some_and(|text| !trim(text).is_empty())
+    };
+    let has_later_text = reply.raw[position + 1..].iter().any(|line| nonblank(line));
+    let placed = if has_later_text {
+        reply.raw[..position]
+            .iter()
+            .rfind(|line| nonblank(line))
+            .and_then(|line| {
+                line.stripped
+                    .map(|index| (index, reply.visible[index].1.clone()))
+            })
+    } else {
+        None
+    };
+    let anchor = placed.or_else(|| {
+        let quote = normalized_whitespace(event.at.as_deref()?);
+        if quote.is_empty() {
+            return None;
+        }
+        reply
+            .visible
+            .iter()
+            .enumerate()
+            .find_map(|(line, (text, id))| {
+                normalized_whitespace(text)
+                    .contains(&quote)
+                    .then(|| (line, id.clone()))
+            })
+    });
+    if let Some((line, id)) = anchor {
+        event.line = Some(line);
+        event.line_id = Some(id);
+        return None;
+    }
+    event.at.as_ref().map(|quote| Diagnostic {
+        kind: "anchor-not-found".into(),
+        id: Some(event.id.clone()),
+        detail: format!(
+            "Item {:?} anchor quote {:?} was not found in the reply.",
+            event.id, quote
+        ),
+    })
+}
+
+fn trailer(
+    rows: &[Row],
+    full_text_only: bool,
+    reply: Option<&ReplyText>,
+) -> (Option<Annotation>, Vec<Diagnostic>) {
     let mut merged = Annotation::default();
     let mut diagnostics = vec![];
     let mut found = false;
     for row in rows {
-        let Row::Assistant { text, ledger, .. } = row else {
+        let Row::Assistant {
+            id,
+            text,
+            full,
+            ledger,
+            ..
+        } = row
+        else {
             continue;
         };
         let mut fenced = false;
         // Keep the clipped fallback for legacy exchange aggregation, but a
         // turn's own gist/validity must not mistake a clipped fenced example
         // for an outside-fence trailer.
-        let source = ledger
-            .as_deref()
-            .unwrap_or(if full_text_only { "" } else { text });
-        for line in source.split('\n') {
-            let line = trim(line);
+        let source = if ledger.is_some() {
+            full.as_str()
+        } else if full_text_only {
+            ""
+        } else {
+            text.as_str()
+        };
+        for (local, source_line) in source.split('\n').enumerate() {
+            let line = trim(source_line);
             if line.starts_with("```") {
                 fenced = !fenced;
                 continue;
@@ -541,7 +688,17 @@ fn trailer(rows: &[Row], full_text_only: bool) -> (Option<Annotation>, Vec<Diagn
                 continue;
             }
             found = true;
-            merged.merge(annotation(&value));
+            let mut parsed = annotation(&value);
+            if let Some(reply) = reply.filter(|_| ledger.is_some())
+                && let Some(position) = reply.positions.get(&(id.clone(), local)).copied()
+            {
+                for event in &mut parsed.items {
+                    if let Some(diagnostic) = anchor_event(event, reply, position) {
+                        parsed.diagnostics.push(diagnostic);
+                    }
+                }
+            }
+            merged.merge(parsed);
         }
     }
     (found.then_some(merged), diagnostics)
@@ -598,6 +755,16 @@ fn final_last(text: &str) -> Option<String> {
         .map(trim)
         .rfind(|s| !s.is_empty())
         .map(str::to_owned)
+}
+
+fn reply_text(rows: &[Row]) -> String {
+    rows.iter()
+        .filter_map(|row| match row {
+            Row::Assistant { full, .. } => Some(full.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn filter_ancestor_log(
@@ -748,8 +915,10 @@ impl Ledger {
                             continue;
                         }
                         let k = turns.len() + 1;
-                        let (own_trailer, _) = trailer(turn_rows, true);
-                        let (legacy_trailer, errors) = trailer(turn_rows, false);
+                        let reply_lines = ReplyText::new(turn_rows);
+                        let (own_trailer, _) = trailer(turn_rows, true, None);
+                        let (legacy_trailer, errors) =
+                            trailer(turn_rows, false, Some(&reply_lines));
                         diagnostics.extend(errors);
                         if *trigger == "you"
                             && last.is_some()
@@ -789,7 +958,7 @@ impl Ledger {
                                 })
                                 .collect(),
                             prompt: full.clone(),
-                            reply: last.map(|(_, _, full)| full.clone()).unwrap_or_default(),
+                            reply: reply_text(turn_rows),
                         });
                     }
                     let trailer = found_trailer.then_some(merged);
@@ -869,6 +1038,9 @@ impl Ledger {
                                 by: string(value, "by"),
                                 on,
                                 text,
+                                line: None,
+                                line_id: None,
+                                at: None,
                             });
                         }
                     }
@@ -1041,6 +1213,8 @@ impl Ledger {
                     k: event.k,
                     on: event.on.clone(),
                     text: event.text.clone(),
+                    line: event.line,
+                    line_id: event.line_id.clone(),
                 });
             }
             if let Some(title) = &e.annotation.title {

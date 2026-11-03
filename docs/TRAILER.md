@@ -58,6 +58,25 @@ Open states can change freely; closed items can reopen, including to `working`.
 - Every trailer line in an assistant reply counts, wherever it sits, provided
   it is on its own line and outside code fences. Trailers belong to turns; item
   events are located as `#n·k` (exchange n, turn k).
+- Put an item's trailer on its own line right after the paragraph it concerns;
+  leave gist, thread and items without a specific paragraph to the final trailer.
+  A mid-reply trailer anchors its items to the last non-blank reply line before
+  it when non-trailer text follows later. End-of-reply trailers have no placement
+  anchor. Anchors use zero-based lines after trailers are stripped, as printed by
+  `agent-ledger exchange <s> <n> --turn k --part reply`.
+
+  ```text
+  The `state-colors` item describes this paragraph.
+  <!-- ledger {"items":[{"id":"state-colors","on":"working","text":"Color open item states"}]} -->
+
+  The reply continues here.
+  <!-- ledger {"gist":"Colored the item states","thread":"Ledger pane"} -->
+  ```
+
+  An item may instead include `"at":"first words of the paragraph"` to anchor
+  the first stripped-reply line containing that text, with whitespace collapsed
+  and case preserved. A placement anchor wins over `at`; an unresolved quote
+  records an `anchor-not-found` anomaly and leaves the event unanchored.
 - An exchange runs from a prompt the user typed to the next one. Turns the
   user didn't start (task notifications, interrupts) belong to the exchange
   before them, and should carry only changes.
