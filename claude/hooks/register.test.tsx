@@ -630,7 +630,7 @@ for (const tagged of [false, true]) {
     expect((await pane.find({ type: 'Box', key: 'exchange-children:7' }))?.props.paddingLeft).toBe(1)
     await pane.press({ key: 'x:7' })
     // State glyphs now render beside, rather than inside, the row button label.
-    expect((await pane.find({ type: 'Button', key: 'ask:open' }))?.props.label).toBe(`#1 ${label}`)
+    expect((await pane.find({ type: 'Button', key: 'ask:open' }))?.props.label).toBe(`open #1 ${label}`) // id leads the row
     await pane.press({ key: 'archived-section-toggle' })
     expect((await pane.find({ type: 'Button', key: 'closed:done:text' }))?.props.label).toBe(` ${label}`)
     const band = await $.ui.mount({ ...BAND, surface: 'desktop' })
@@ -1067,7 +1067,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
       }
       const itemButton = await pane.find({ type: 'Button', key: 'ask:open' })
       // State glyphs moved out of the Button label into a separately colored Text.
-      expect(itemButton?.props.label).toBe(`#1 ${open.text}`)
+      expect(itemButton?.props.label).toBe(`${open.id} #1 ${open.text}`)
       const itemHeader = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'item-header:open')!
       const itemGlyph = visitTree(itemHeader).find(node => node.type === 'Text' &&
         node.props?.color === colors[glyphs[0] as keyof typeof colors] && textContent(node).trim() === glyphs[0])
@@ -2459,8 +2459,8 @@ test(`the ${surface} pane lists open asks, collapses older threads and expands t
   expect((await ui.find({ type: 'Text', text: /Ledger work/ }))?.text).toContain('Ledger work')
   const buttons = await texts(ui)
   // State glyphs now render beside, rather than inside, the row button label.
-  expect(buttons.some(t => t.startsWith('#1 Clean worktrees'))).toBe(true)
-  expect((await ui.find({ type: 'Button', key: 'ask:a' }))?.text).toBe('#1 Clean worktrees')
+  expect(buttons.some(t => t.startsWith('a #1 Clean worktrees'))).toBe(true)
+  expect((await ui.find({ type: 'Button', key: 'ask:a' }))?.text).toBe('a #1 Clean worktrees')
   expect(buttons.some(t => t.includes('idle') || t.startsWith('◌'))).toBe(false)
   expect(buttons.some(t => t.includes('#7') && t.includes('Ship it'))).toBe(true)
   expect(buttons.some(t => t.includes('▶') && t.includes('Old'))).toBe(true)
@@ -2623,7 +2623,7 @@ test('open rows sort agent, working, user with ascending raising exchanges in ea
   const pane = await $.ui.mount(PANE)
   // State glyphs now render beside, rather than inside, each row button label.
   expect((await pane.findAll({ type: 'Button' })).filter(button => button.key?.startsWith('ask:')).map(button => button.props.label))
-    .toEqual(['#1 agent 1', '#7 agent 7', '#1 working 1', '#7 working 7', '#1 user 1', '#7 user 7'])
+    .toEqual(['agent-1 #1 agent 1', 'agent-7 #7 agent 7', 'working-1 #1 working 1', 'working-7 #7 working 7', 'user-1 #1 user 1', 'user-7 #7 user 7'])
   expect((await pane.findAll({ type: 'Text' })).some(node => node.text?.includes('○ 2 agent · ◐ 2 working · ↩ 2 waits on you'))).toBe(true)
   await pane.unmount()
 })
@@ -3423,8 +3423,8 @@ test('open user items render last with one return marker and dropped items use t
   const labels = await texts(pane)
   const paneText = (await pane.findAll({ type: 'Text' })).map(item => item.text ?? '')
   // State glyphs now render beside, rather than inside, each row button label.
-  expect(labels.indexOf('#1 Agent work')).toBeLessThan(labels.indexOf('#1 User call'))
-  expect(labels).toContain('#1 Wait for user')
+  expect(labels.indexOf('agent #1 Agent work')).toBeLessThan(labels.indexOf('user-first #1 User call'))
+  expect(labels).toContain('waiting #1 Wait for user')
   expect(paneText.some(text => text.includes('Open items (3)'))).toBe(true)
   expect(paneText.some(text => text.includes('Archived (1) · ✗ dropped'))).toBe(true)
   await pane.unmount()
