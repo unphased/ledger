@@ -7,6 +7,10 @@ fn prompt(id: &str, text: &str) -> Value {
 fn reply(id: &str, text: &str) -> Value {
     json!({"type":"assistant","uuid":id,"message":{"role":"assistant","content":[{"type":"text","text":text}]}})
 }
+fn at(mut row: Value, timestamp: &str) -> Value {
+    row["timestamp"] = json!(timestamp);
+    row
+}
 fn snapshot(rows: Vec<Value>, log: &str) -> Value {
     let transcript = rows
         .iter()
@@ -22,6 +26,27 @@ fn queued(id: &str, text: &str, mode: &str, origin: Value) -> Value {
 
 fn companion(id: &str, text: &str) -> Value {
     json!({"type":"user","uuid":id,"isMeta":true,"turnCompanion":true,"promptId":"request-1","message":{"role":"user","content":[{"type":"text","text":text}]}})
+}
+
+#[test]
+fn snapshot_turns_and_inputs_keep_transcript_timestamps_verbatim() {
+    let s = snapshot(
+        vec![
+            at(prompt("p1", "Question"), "2025-02-03T04:05:06.123Z"),
+            at(reply("a1", "Working"), "2025-02-03T04:05:07Z"),
+            at(queued("q1", "Mid-turn", "prompt", Value::Null), "2025-02-03T04:05:08+00:00"),
+            at(reply("a2", "Answer"), "2025-02-03T04:05:09.900Z"),
+        ],
+        "",
+    );
+    let turn = &s["exchanges"][0]["turns"][0];
+    assert_eq!(turn["startTs"], "2025-02-03T04:05:06.123Z");
+    assert_eq!(turn["finalTs"], "2025-02-03T04:05:09.900Z");
+    assert_eq!(turn["inputs"][0]["ts"], "2025-02-03T04:05:08+00:00");
+
+    let unanswered = snapshot(vec![at(prompt("p2", "Still waiting"), "2025-02-03T04:06:00Z")], "");
+    assert_eq!(unanswered["exchanges"][0]["turns"][0]["startTs"], "2025-02-03T04:06:00Z");
+    assert!(unanswered["exchanges"][0]["turns"][0].get("finalTs").is_none());
 }
 
 #[test]

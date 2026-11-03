@@ -77,6 +77,43 @@ fn reply(uuid: &str, text: &str) -> Value {
     json!({"type":"assistant","uuid":uuid,"message":{"role":"assistant","content":[{"type":"text","text":text}]}})
 }
 
+#[test]
+fn lineage_stitching_preserves_turn_and_input_timestamps() {
+    let s = Sandbox::new();
+    let parent = s.0.join("parent-id.jsonl");
+    let child = s.0.join("child-id.jsonl");
+    let mut parent_prompt = prompt("p1", "Parent");
+    parent_prompt["timestamp"] = json!("2025-01-01T00:00:00Z");
+    let mut input = json!({"type":"attachment","uuid":"q1","attachment":{"type":"queued_command","prompt":"Mid-turn","commandMode":"prompt"}});
+    input["timestamp"] = json!("2025-01-01T00:00:01Z");
+    let mut parent_reply = reply("f1", "Parent answer");
+    parent_reply["timestamp"] = json!("2025-01-01T00:00:02Z");
+    let mut boundary = compact("shared-boundary");
+    boundary["timestamp"] = json!("2025-01-01T00:00:03Z");
+    write_rows(
+        &parent,
+        [
+            parent_prompt,
+            input,
+            parent_reply,
+            boundary,
+            json!({"type":"continued-in","sessionId":"parent-id","continuedInSessionId":"child-id"}),
+        ],
+    );
+    let mut child_prompt = prompt("p2", "Child");
+    child_prompt["timestamp"] = json!("2025-01-02T00:00:00Z");
+    let mut child_reply = reply("f2", "Child answer");
+    child_reply["timestamp"] = json!("2025-01-02T00:00:01Z");
+    write_rows(&child, [compact("shared-boundary"), child_prompt, child_reply]);
+
+    let result = snapshot(&s, &["show", child.to_str().unwrap(), "--json"]);
+    assert_eq!(result["exchanges"][0]["turns"][0]["startTs"], "2025-01-01T00:00:00Z");
+    assert_eq!(result["exchanges"][0]["turns"][0]["finalTs"], "2025-01-01T00:00:02Z");
+    assert_eq!(result["exchanges"][0]["turns"][0]["inputs"][0]["ts"], "2025-01-01T00:00:01Z");
+    assert_eq!(result["exchanges"][1]["turns"][0]["startTs"], "2025-01-02T00:00:00Z");
+    assert_eq!(result["exchanges"][1]["turns"][0]["finalTs"], "2025-01-02T00:00:01Z");
+}
+
 fn write_rows(path: &Path, rows: impl IntoIterator<Item = Value>) {
     fs::write(
         path,

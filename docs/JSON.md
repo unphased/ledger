@@ -14,8 +14,9 @@ there's no diffing.
       "gist": "…", "thread": "…", "pending": false, "finalLast": "Last visible reply line",
       "turns": [
         { "k": 1, "trigger": "you", "startId": "…", "finalId": "…",
+          "startTs": "2025-01-01T12:00:00Z", "finalTs": "2025-01-01T12:02:34Z",
           "gist": "…", "finalLast": "Last visible reply line",
-          "inputs": [ { "uuid": "…", "kind": "you", "text": "A mid-turn question" } ] },
+          "inputs": [ { "uuid": "…", "kind": "you", "text": "A mid-turn question", "ts": "2025-01-01T12:01:00Z" } ] },
         { "k": 2, "trigger": "notification", "startId": "…", "finalId": "…" }
       ] }
   ],
@@ -41,8 +42,11 @@ there's no diffing.
   even if unanswered; a later turn is included only when assistant text follows
   its prompt before the next prompt. `trigger` is `you`, `notification`,
   `interrupt`, or `other`; `startId` is that prompt's UUID, and turn `finalId`
-  is the last assistant-text UUID in that turn or null. A turn's optional
-  `gist` is its first trailer gist; `finalLast` uses the same last-1,500-character
+  is the last assistant-text UUID in that turn or null. `startTs` is the prompt
+  record's RFC 3339 `timestamp`, verbatim, when present; `finalTs` is the last
+  assistant-text record's timestamp, verbatim, and is omitted when there is no
+  such record or timestamp. Each input's optional `ts` is its attachment record's
+  timestamp, verbatim. A turn's optional `gist` is its first trailer gist; `finalLast` uses the same last-1,500-character
   reply tail as before: the last non-empty, trimmed line with trailers stripped,
   omitted when absent. Optional `inputs` records `queued_command` attachments
   in arrival order as `{uuid, kind, text}`; it is omitted when empty. `uuid` is

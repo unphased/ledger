@@ -19,6 +19,8 @@ export type Turn = {
   trigger: 'you' | 'notification' | 'interrupt' | 'other'
   startId: string
   finalId: string | null
+  startTs?: string
+  finalTs?: string
   gist?: string
   finalLast?: string
   inputs?: { uuid: string; kind: 'you' | 'notification'; text: string }[]

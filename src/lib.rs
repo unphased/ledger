@@ -66,12 +66,14 @@ enum Row {
     Prompt {
         id: String,
         prompt_id: Option<String>,
+        timestamp: Option<String>,
         text: String,
         full: String,
         trigger: &'static str,
     },
     Assistant {
         id: String,
+        timestamp: Option<String>,
         text: String,
         full: String,
         ledger: Option<String>,
@@ -89,6 +91,8 @@ struct Input {
     uuid: String,
     kind: &'static str,
     text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ts: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -98,6 +102,10 @@ struct Turn {
     trigger: &'static str,
     start_id: String,
     final_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    start_ts: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    final_ts: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     gist: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -387,6 +395,7 @@ fn rows(transcript: &str) -> Vec<Row> {
                         "notification"
                     },
                     text,
+                    ts: string(&v, "timestamp"),
                 }));
             }
             continue;
@@ -470,6 +479,7 @@ fn rows(transcript: &str) -> Vec<Row> {
             result.push(Row::Prompt {
                 id,
                 prompt_id: string(&v, "promptId"),
+                timestamp: string(&v, "timestamp"),
                 text: first_chars(&full, 300),
                 full,
                 trigger,
@@ -479,6 +489,7 @@ fn rows(transcript: &str) -> Vec<Row> {
             let ledger = candidates(&full);
             result.push(Row::Assistant {
                 id,
+                timestamp: string(&v, "timestamp"),
                 text: last_chars(&full, 1500),
                 full,
                 ledger: if ledger.is_empty() {
@@ -727,7 +738,7 @@ impl Ledger {
                     let mut diagnostics = vec![];
                     for start in i..end {
                         let Row::Prompt {
-                            id, full, trigger, ..
+                            id, full, timestamp, trigger, ..
                         } = &rows[start]
                         else {
                             continue;
@@ -739,7 +750,7 @@ impl Ledger {
                             .unwrap_or(end);
                         let turn_rows = &rows[start + 1..turn_end];
                         let last = turn_rows.iter().rev().find_map(|row| match row {
-                            Row::Assistant { id, text, full, .. } => Some((id, text, full)),
+                            Row::Assistant { id, text, full, timestamp, .. } => Some((id, text, full, timestamp)),
                             _ => None,
                         });
                         // Turn 1 always exists; injected prompts need an assistant text
@@ -778,9 +789,11 @@ impl Ledger {
                             k,
                             trigger,
                             start_id: id.clone(),
-                            final_id: last.map(|(id, _, _)| id.clone()),
+                            final_id: last.map(|(id, _, _, _)| id.clone()),
+                            start_ts: timestamp.clone(),
+                            final_ts: last.and_then(|(_, _, _, timestamp)| timestamp.clone()),
                             gist,
-                            final_last: last.and_then(|(_, text, _)| final_last(text)),
+                            final_last: last.and_then(|(_, text, _, _)| final_last(text)),
                             inputs: turn_rows
                                 .iter()
                                 .filter_map(|row| match row {
@@ -789,7 +802,7 @@ impl Ledger {
                                 })
                                 .collect(),
                             prompt: full.clone(),
-                            reply: last.map(|(_, _, full)| full.clone()).unwrap_or_default(),
+                            reply: last.map(|(_, _, full, _)| full.clone()).unwrap_or_default(),
                         });
                     }
                     let trailer = found_trailer.then_some(merged);
