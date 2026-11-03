@@ -492,6 +492,49 @@ fn ancestor_amend_targets_keep_global_numbers_through_a_grandparent_join() {
 }
 
 #[test]
+fn legacy_negative_lineage_cache_is_invalidated_after_scan_algorithm_changes() {
+    let s = Sandbox::new();
+    let parent = s.0.join("parent.jsonl");
+    let child = s.0.join("child-id.jsonl");
+    fs::write(
+        &parent,
+        json!({"type":"user","uuid":"legacy-fork","message":{"role":"user","content":"Parent"}})
+            .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        &child,
+        json!({"type":"system","subtype":"compact_boundary","uuid":"legacy-fork","compactMetadata":{"trigger":"auto","preTokens":10,"postTokens":1}}).to_string(),
+    )
+    .unwrap();
+    let cache = s.0.join("cache/agent-ledger/child-id.lineage.json");
+    fs::create_dir_all(cache.parent().unwrap()).unwrap();
+    let directory_mtime = fs::metadata(&s.0)
+        .unwrap()
+        .modified()
+        .unwrap()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos()
+        .to_string();
+    fs::write(
+        cache,
+        json!({
+            "child": child.canonicalize().unwrap(),
+            "firstUuid": "legacy-fork",
+            "parents": [],
+            "directoryMtime": directory_mtime,
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let snapshot: Value =
+        serde_json::from_str(&stdout(s.run(&["show", child.to_str().unwrap(), "--json"]))).unwrap();
+    assert_eq!(snapshot["session"]["parents"][0]["id"], "parent");
+}
+
+#[test]
 fn sibling_search_uses_fork_time_and_scans_large_candidate_files() {
     let s = Sandbox::new();
     let fork_time = UNIX_EPOCH + Duration::from_secs(1_900_000_000);
