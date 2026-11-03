@@ -2011,7 +2011,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     for (const node of groups) {
       expect(node.props?.color).toBeUndefined()
       if (node.hover?.scope?.startsWith('item:')) {
-        if (node.hover.inverse || node.hover.underline) expect(node.hover.color).toBeUndefined()
+        if (node.hover.inverse || node.hover.bold) expect(node.hover.color).toBeUndefined()
         else if (node.type === 'Text') expect(node.hover.color).toBe(hoverTint(ITEM_HOVER_COLOR))
         expect(node.hover.backgroundColor).toBeUndefined()
       } else expect(Object.keys(node.hover ?? {}).every(key => key === 'scope' || key === 'backgroundColor')).toBe(true)
@@ -3206,20 +3206,20 @@ test(`graph hover uses own sources and nested-only followers on ${surface}`, asy
     expect(followers.some(node => node.hover?.scope === 'x:6')).toBe(surface === 'terminal')
     expect(followers.some(node => node.hover?.scope === 't:6:1')).toBe(surface === 'terminal')
     const checkNested = (node: RenderNode, inText = false) => {
-      if (node.hover?.inverse || node.hover?.underline) expect(inText).toBe(true)
+      if (node.hover?.inverse || node.hover?.bold) expect(inText).toBe(true)
       for (const child of node.children ?? []) checkNested(child, node.type === 'Text')
     }
     if (surface === 'terminal') checkNested(await serializedTree(pane))
     if (surface === 'terminal') {
       const exchange = byKey('x:6')!
-      expect(visitTree(exchange).some(node => node.hover?.scope === 'x:7' && node.hover.underline && !node.hover.inverse)).toBe(true)
+      expect(visitTree(exchange).some(node => node.hover?.scope === 'x:7' && node.hover.bold && !node.hover.inverse)).toBe(true)
       expect(visitTree(exchange).some(node => node.hover?.scope === 'x:8')).toBe(false)
       const collapsed = byKey('x:8')!
       expect(visitTree(collapsed).filter(node => node.hover?.inverse).map(node => node.hover?.scope).sort()).toEqual(['item:B', 'item:C'])
       expect(visitTree(collapsed).some(node => node.hover?.scope === 'x:6')).toBe(false)
       expect(visitTree(exchange).some(node => node.type === 'Text' && node.hover?.scope === 'item:A' && node.hover.inverse)).toBe(false)
       expect(visitTree(byKey('turn-row:6:1:reply')!).some(node => node.type === 'Text' && node.hover?.scope === 'item:A' && node.hover.inverse)).toBe(true)
-      expect(visitTree(itemBlock).some(node => node.hover?.scope === 'item:B' && node.hover?.underline === true && !node.hover?.inverse)).toBe(true)
+      expect(visitTree(itemBlock).some(node => node.hover?.scope === 'item:B' && node.hover?.bold === true && !node.hover?.inverse)).toBe(true)
       expect(visitTree(itemBlock).some(node => node.hover?.scope === 'item:C')).toBe(false)
     } else {
       expect(visitTree(byKey('x:6')!).some(node => node.hover?.scope === 'item:A' && node.hover.inverse)).toBe(false)
@@ -3266,9 +3266,9 @@ test(`hover caps only deduplicated second-order followers on ${surface}`, async 
   const pane = await $.ui.mount({ ...PANE, surface })
   const nodes = visitTree(await serializedTree(pane))
   const header = nodes.find(node => node.props?.key === 'ask:peer-0')!
-  const followers = visitTree(header).map(node => node.hover).filter(hover => hover?.inverse || hover?.underline)
+  const followers = visitTree(header).map(node => node.hover).filter(hover => hover?.inverse || hover?.bold)
   expect(followers.filter(hover => hover?.inverse).map(hover => hover?.scope).sort()).toEqual(surface === 'terminal' ? ['t:8:1', 'x:8'] : [])
-  expect(followers.filter(hover => hover?.underline)).toHaveLength(surface === 'terminal' ? 10 : 0)
+  expect(followers.filter(hover => hover?.bold)).toHaveLength(surface === 'terminal' ? 10 : 0)
   expect(new Set(followers.map(hover => hover?.scope)).size).toBe(followers.length)
   expect(followers.some(hover => hover?.scope === 'item:peer-0')).toBe(false)
   const exchange = nodes.find(node => node.props?.key === 'x:8')!

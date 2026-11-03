@@ -1340,12 +1340,12 @@ export const register: Register = on => {
       for (const n of new Set(turns.map(turn => Number(turn.split(':')[0]))))
         exchangeMembers.set(n, [...(exchangeMembers.get(n) ?? []), id])
     }
-    type Follow = { scope: string; inverse?: true; underline?: true }
+    type Follow = { scope: string; inverse?: true; bold?: true }
     const follows = (strong: string[], subtle: string[] = []): Follow[] => {
       const first = [...new Set(strong)].slice(0, FOLLOW_CAP)
       const second = terminal ? [...new Set(subtle)].filter(scope => !first.includes(scope)).slice(0, Math.max(0, 12 - first.length)) : []
       return [...first.map(scope => ({ scope, inverse: true as const })),
-        ...second.map(scope => ({ scope, underline: true as const }))]
+        ...second.map(scope => ({ scope, bold: true as const }))]
     }
     const relatedTurns = (ids: string[]) => [...new Set(ids.flatMap(id => history.get(id) ?? []))]
     const exchangeFollow = (n: number) => {
