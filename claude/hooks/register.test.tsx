@@ -328,9 +328,9 @@ for (const surface of ['terminal', 'desktop'] as const) {
 
   test(`${surface} prompt and input expansions flow through their rows without prompt panels`, async ($, on) => {
     const snapshot = binarySnapshot()
-    snapshot.exchanges.at(-1)!.prompt = 'First prompt words should wrap at a word boundary\nSecond prompt line also wraps cleanly'
+    snapshot.exchanges.at(-1)!.prompt = 'First prompt words should wrap 😀 😀 😀 😀 😀 😀 😀 😀 😀 😀 😀 😀 😀 😀 😀 😀 😀 😀 😀 😀\nSecond prompt line also wraps cleanly'
     snapshot.exchanges.at(-1)!.turns![0]!.inputs = [{ uuid: 'input', kind: 'you', text: 'First input words should wrap at a word boundary\n\nSecond input line continues here' }]
-    const prompt = 'First prompt words should wrap at a word boundary\nSecond prompt line also wraps cleanly'
+    const prompt = 'First prompt words should wrap 😀 😀 😀 😀 😀 😀 😀 😀 😀 😀 😀 😀 😀 😀 😀 😀 😀 😀 😀 😀\nSecond prompt line also wraps cleanly'
     const started = await start($, on, {}, { binary: (command, argv) => ({ stdout: command === 'show' ? JSON.stringify(snapshot) : argv.at(-1) === 'prompt' ? prompt : 'Reply' }) })
     const pane = await $.ui.mount({ ...PANE, surface, props: { ...PANE.props, bodyColumns: 32 } })
     await pane.press({ key: 'x:7' })
@@ -342,16 +342,20 @@ for (const surface of ['terminal', 'desktop'] as const) {
       const body = await pane.find({ key: `turn-text:${key}` })
       if (surface === 'desktop') expect(body?.props.label).toBe(source.split(/\r?\n/)[0])
       else expect(typeof body?.props.label).toBe('string')
-      const continuation = visitTree(row).filter(node => node.type === 'Text' && node.props?.color === '#d8b4fe')
+      const continuation = row.children?.find(node => node.type === 'Text' && node.props?.color === '#d8b4fe')
+      const continued = continuation ? textContent(continuation) : ''
       if (surface === 'terminal') {
         const field = await pane.find({ key: `turn:${key}` })
         const available = 29 - String(field?.props.label).length - 10
         expect(String(body?.props.label).length).toBeLessThanOrEqual(available)
-        expect(continuation.every(node => String(node.text ?? '').length <= 29)).toBe(true)
+        expect(continued.split('\n').every(line => line.length <= 29)).toBe(true)
+        expect(continued.split('\n').some(line => line.length > available)).toBe(true)
       } else {
         expect(body?.props.label).toBe(source.split(/\r?\n/)[0])
       }
-      expect(continuation.map(node => node.text ?? '').join('\n')).toContain(source.split(/\r?\n/).at(-1)!.trim())
+      expect(`${String(body?.props.label)} ${continued}`.replace(/\s+/g, ' '))
+        .toContain(source.trimEnd().replace(/\s+/g, ' '))
+      if (source.includes('\n\n')) expect(`\n${continued}`).toContain('\n\n')
     }
     expect(started.processCalls.filter(call => call.argv[1] === 'exchange').map(call => call.argv.at(-1))).toContain('prompt')
     await pane.unmount()
@@ -418,9 +422,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
     for (const key of ['7:1:input:0', '7:1:input:2']) await pane.press({ key: `turn:${key}` })
     expect(started.processCalls.filter(call => call.argv[1] === 'exchange')).toHaveLength(0)
     expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual([])
-    const inputBody = snapshot.exchanges.at(-1)!.turns![0]!.inputs[0]!.text
-    const inputText = (await pane.findAll({ type: 'Text' })).find(node => node.text === inputBody.split(/\r?\n/)[0])
-    expect(inputText?.props.color).toBe('#d8b4fe') // Collapsed prompt/input bodies are now coloured too.
+    const inputText = (await pane.findAll({ type: 'Text' })).find(node => node.props.color === '#d8b4fe' && node.text?.startsWith('First mid-turn'))
+    expect(inputText?.props.color).toBe('#d8b4fe') // Expanded input row text stays in the user-turn colour.
     expect(await pane.find({ key: 'turn-panel:7:1:input:0' })).toBeUndefined()
     await pane.press({ key: 'turn:7:1:input:0' })
     expect(await pane.find({ key: 'turn-panel:7:1:input:0' })).toBeUndefined()
@@ -428,8 +431,9 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await pane.press({ key: 'turn:7:1:reply' })
     const bodies = (await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)
     expect(bodies).toEqual(['Reply body'])
-    const promptText = (await pane.findAll({ type: 'Text' })).find(node => node.text === 'Prompt body\nwith --- inside a line')
-    expect(promptText?.props.color).toBe('#d8b4fe')
+    const promptRow = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'turn-row:7:1:prompt')!
+    const promptText = visitTree(promptRow).filter(node => node.type === 'Text' && node.props?.color === '#d8b4fe').map(textContent).join(' ')
+    expect(promptText.replace(/\s+/g, ' ')).toContain('Prompt body with --- inside a line')
     expect(await pane.find({ key: 'turn-panel:7:1:prompt' })).toBeUndefined() // Prompt text expands inline; the fetched prompt still excludes mid-turn inputs.
     expect((await pane.findAll({ type: 'Text' })).some(node => node.text?.includes('Repeated mid-turn input'))).toBe(false)
     expect(started.processCalls.filter(call => call.argv[1] === 'exchange')).toHaveLength(2)
@@ -463,7 +467,9 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await pane.find({ key: 'turn-panel:7:1:input:0' })).toBeUndefined()
     inputs.push(vanished)
     await completeTurn($)
-    expect(await pane.find({ type: 'Button', key: 'turn:7:1:input:2' })).toBeUndefined()
+    const inputRow = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'turn-row:7:1:input:2')!
+    expect(visitTree(inputRow).filter(node => node.type === 'Text' && node.props?.color === '#d8b4fe').map(textContent).join(' '))
+      .not.toContain('Another line') // Reloading a vanished input clears its in-place expansion.
     expect(started.processCalls.filter(call => call.argv[1] === 'exchange')).toHaveLength(0)
     await pane.unmount()
   })
@@ -2510,7 +2516,8 @@ test('an expanded open item exposes non-plain done/drop archive controls only wh
 
 for (const layout of [
   { surface: 'terminal' as const, width: 60, text: 'Short', inline: true },
-  { surface: 'terminal' as const, width: 28, text: 'A deliberately long task header', inline: false },
+  { surface: 'terminal' as const, width: 56, text: 'Short', inline: false },
+  { surface: 'terminal' as const, width: 40, text: 'A deliberately long task header', inline: false },
   { surface: 'desktop' as const, width: 28, text: 'A deliberately long task header', inline: true },
 ]) {
   test(`${layout.surface} archive controls ${layout.inline ? 'share' : 'follow'} the item header when width allows`, async ($, on) => {
