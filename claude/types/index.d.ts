@@ -114,8 +114,12 @@ export type Ledger = {
 declare module 'claude-code' {
   interface PluginState {
     ledger: {
-      /** First exchange numbers of threads toggled away from the default. */
+      /** Legacy latest-relative thread toggles, read once when threadStates has no shaped value. */
       toggled: number[]
+      /** Explicit first-exchange-to-open state; null means migrate legacy toggles once. */
+      threadStates: Shaped<Record<string, boolean> | null>
+      /** Session id whose pane atoms are retained across plugin reloads. */
+      sessionId: string | null
       appliedTitle: string | null
       interactive: boolean
       /** The pane's search text; empty shows everything. */

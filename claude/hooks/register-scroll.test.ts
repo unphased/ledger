@@ -29,10 +29,10 @@ const snapshot = (gist = 'First', { exchanges: exchangeCount = 2, items: itemCou
 }
 
 type Hook = (engine: EngineInterface, event: any, next: (event: any) => Promise<any>) => any
-type StateKey = 'openExchanges' | 'openTurns' | 'inspected'
+type StateKey = 'openExchanges' | 'openTurns' | 'inspected' | 'toggled' | 'pinned' | 'search' | 'threadStates' | 'sessionId'
 
 // The native test kit's ui.scroll notification cannot observe direct $.ui.scroll calls.
-async function harness(surface: 'terminal' | 'desktop', bodyRows = 30) {
+async function harness(surface: 'terminal' | 'desktop', bodyRows = 30, bodyColumns = 60) {
   const hooks = new Map<string, Hook>()
   const values = new Map<string, unknown>()
   const versions = new Map<string, number>()
@@ -41,9 +41,15 @@ async function harness(surface: 'terminal' | 'desktop', bodyRows = 30) {
   const processCalls: string[][] = []
   const promptFills: { text: string; mode: string }[] = []
   let currentSnapshot = snapshot()
+  let sessionId = 's1'
   let exchangeText: string | Promise<string> = ''
   let placed = false
   let failScroll = false
+  let scrollOffset = 0
+  let paneBodyRows = bodyRows
+  let now = Date.parse('2025-01-01T00:00:00Z')
+  let invalidations = 0
+  const timers = new Set<{ ms: number; due: number; fn: () => void; canceled: boolean }>()
   let beforeRead: ((key: string) => Promise<void>) | undefined
   const keyOf = (ref: { plugin: string; key: string }) => `${ref.plugin}:${ref.key}`
   const engine = {
@@ -63,7 +69,7 @@ async function harness(surface: 'terminal' | 'desktop', bodyRows = 30) {
       },
     },
     env: { get: async (name: string) => ({ HOME: '/h', CLAUDE_CONFIG_DIR: '/cfg' } as Record<string, string>)[name] },
-    session: { id: async () => 's1', cwd: async () => '/work/demo' },
+    session: { id: async () => sessionId, cwd: async () => '/work/demo' },
     prompt: { fill: async (input: { text: string; mode: string }) => { promptFills.push(input); return { isFilled: true } } },
     fs: { read: async () => '', exists: async () => true, list: async () => [] },
     process: { run: async (argv: readonly string[]) => {
@@ -72,11 +78,20 @@ async function harness(surface: 'terminal' | 'desktop', bodyRows = 30) {
     } },
     command: { register: async () => ({ command: 'ledger' }) },
     tool: { register: async () => ({ tool: 'mcp__ledger__ledger' }) },
-    clock: { sleep: async () => {} },
+    clock: {
+      now: async () => now,
+      sleep: async () => {},
+      every: (ms: number, fn: () => void) => {
+        const timer = { ms, due: now + ms, fn, canceled: false }
+        timers.add(timer)
+        return { cancel: () => { timer.canceled = true; timers.delete(timer) } }
+      },
+    },
     ui: {
-      invalidate: () => {},
-      resolve: () => ({ Box: 'Box', Button: 'Button', Text: 'Text', Markdown: 'Markdown' }),
+      invalidate: () => { invalidations++ },
+      resolve: () => ({ Box: 'Box', Button: 'Button', Text: 'Text', Markdown: 'Markdown', Input: 'Input' }),
       scroll: async (args: unknown) => { scrolls.push(args); placedAtScroll.push(placed); if (failScroll) throw new Error('pane unavailable'); return {} },
+      panes: async () => placed ? [{ id: 'ledger', isShown: true, isFocused: true, isPlaced: true }] : [],
     },
   } as unknown as EngineInterface
   const on = ((event: string, matcherOrHook: unknown, matchedHook?: Hook) => {
@@ -90,7 +105,7 @@ async function harness(surface: 'terminal' | 'desktop', bodyRows = 30) {
     return result
   })
   await invoke('session.start', { cwd: '/work/demo', surface, isInteractive: true }, { cwd: '/work/demo' })
-  const render = () => invoke('ui.render', { surface, props: { bodyColumns: 60, scroll: { offset: 0, bodyRows } } })
+  const render = () => invoke('ui.render', { surface, props: { bodyColumns, scroll: { offset: scrollOffset, bodyRows: paneBodyRows } } })
   return {
     render,
     hasKey: async (key: string, type?: string) => {
@@ -102,6 +117,29 @@ async function harness(surface: 'terminal' | 'desktop', bodyRows = 30) {
         return (Array.isArray(children) ? children : [children]).some(visit)
       }
       return visit(tree)
+    },
+    buttonLabel: async (key: string) => {
+      const tree = await render()
+      const find = (node: any): any => {
+        if (!node || typeof node !== 'object') return undefined
+        if ((node.key ?? node.props?.key) === key) return node
+        const children = Array.isArray(node) ? node : node.props?.children ?? node.children ?? []
+        for (const child of Array.isArray(children) ? children : [children]) {
+          const found = find(child)
+          if (found) return found
+        }
+      }
+      return find(tree)?.props?.label
+    },
+    text: async () => {
+      const tree = await render()
+      const collect = (node: any): string => {
+        if (typeof node === 'string' || typeof node === 'number') return String(node)
+        if (!node || typeof node !== 'object') return ''
+        const children = Array.isArray(node) ? node : node.props?.children ?? node.children ?? []
+        return (Array.isArray(children) ? children : [children]).map(collect).join('')
+      }
+      return collect(tree)
     },
     scrolls,
     placedAtScroll,
@@ -127,9 +165,31 @@ async function harness(surface: 'terminal' | 'desktop', bodyRows = 30) {
       })
     },
     setSnapshot: (value: string) => { currentSnapshot = value },
+    viewport: (offset: number, rows = bodyRows) => { scrollOffset = offset; paneBodyRows = rows },
+    restart: async (id: string) => {
+      sessionId = id
+      await invoke('session.start', { cwd: '/work/demo', surface, isInteractive: true }, { cwd: '/work/demo' })
+    },
+    time: () => now,
+    advance: (ms: number) => {
+      const target = now + ms
+      while (true) {
+        const due = [...timers].filter(timer => !timer.canceled && timer.due <= target).sort((a, b) => a.due - b.due)[0]
+        if (!due) break
+        now = due.due
+        due.fn()
+        due.due += due.ms
+      }
+      now = target
+    },
+    timerPeriods: () => [...timers].filter(timer => !timer.canceled).map(timer => timer.ms),
+    invalidations: () => invalidations,
     setExchangeText: (value: string | Promise<string>) => { exchangeText = value },
-    setState: async (key: StateKey, value: readonly (number | string)[]) => { await engine.state.set({ plugin: 'ledger', key }, value as number[] | string[]) },
-    state: async (key: StateKey) => (await engine.state.get({ plugin: 'ledger', key })).value,
+    setState: async (key: StateKey, value: unknown) => { await engine.state.set({ plugin: 'ledger', key }, value as never) },
+    state: async (key: StateKey) => {
+      const value = (await engine.state.get({ plugin: 'ledger', key })).value
+      return value && typeof value === 'object' && 'shape' in value && 'value' in value ? value.value : value
+    },
     failScroll: (value: boolean) => { failScroll = value },
     holdRead: (key: string) => {
       let release!: () => void
@@ -149,8 +209,108 @@ async function harness(surface: 'terminal' | 'desktop', bodyRows = 30) {
 }
 
 const turn = (reason: string) => ({ answer: 'Ordinary answer', isAborted: false, reason, turnId: 't1', durationMs: 1 })
+const timestampAgo = (now: number, seconds: number) => new Date(now - seconds * 1000).toISOString()
 
 for (const surface of ['terminal', 'desktop'] as const) {
+  test(`same-session plugin reload preserves pane atoms and a new session resets them on ${surface}`, async () => {
+    const h = await harness(surface)
+    await h.setState('openExchanges', [1])
+    await h.setState('openTurns', ['1:1:reply'])
+    await h.setState('inspected', ['item-1'])
+    await h.setState('toggled', [1])
+    await h.setState('pinned', ['Build'])
+    await h.setState('search', 'question')
+    await h.restart('s1')
+    for (const [key, value] of [
+      ['openExchanges', [1]], ['openTurns', ['1:1:reply']], ['inspected', ['item-1']],
+      ['toggled', [1]], ['pinned', ['Build']], ['search', 'question'],
+    ] as const) expect(await h.state(key)).toEqual(value)
+    expect(await h.state('sessionId')).toBe('s1')
+    await h.restart('s2')
+    for (const [key, value] of [
+      ['openExchanges', []], ['openTurns', []], ['inspected', []],
+      ['toggled', []], ['pinned', []], ['search', ''],
+    ] as const) expect(await h.state(key)).toEqual(value)
+    expect(await h.state('sessionId')).toBe('s2')
+  })
+
+  test(`legacy thread toggles migrate to absolute state and do not invert when a thread is added on ${surface}`, async () => {
+    const h = await harness(surface)
+    const value = JSON.parse(snapshot())
+    value.exchanges[0].thread = 'Older'
+    value.exchanges[1].thread = 'Latest'
+    h.setSnapshot(JSON.stringify(value))
+    await h.setState('threadStates', null)
+    await h.setState('toggled', [2]) // Latest was explicitly closed under the old latest-relative scheme.
+    await h.restart('s1')
+    expect(await h.state('threadStates')).toEqual({ '2': false })
+    expect(await h.buttonLabel('thread:2')).toContain('▶ Latest')
+    value.exchanges.push({ ...value.exchanges[1], n: 3, promptId: 'p3', finalId: 'f3', thread: 'Newest', turns: [{ ...value.exchanges[1].turns[0], startId: 'p3', finalId: 'f3' }] })
+    h.setSnapshot(JSON.stringify(value))
+    await h.invoke('turn.complete', turn('answer'))
+    expect(await h.buttonLabel('thread:2')).toContain('▶ Latest')
+    expect(await h.buttonLabel('thread:3')).toContain('▼ Newest')
+  })
+
+  test(`expanded turn previews show the appropriate age on ${surface}`, async () => {
+    const h = await harness(surface)
+    const value = JSON.parse(snapshot())
+    const now = h.time()
+    value.exchanges[0].turns[0] = {
+      ...value.exchanges[0].turns[0],
+      startTs: timestampAgo(now, 42),
+      finalTs: timestampAgo(now, 2 * 60 * 60 + 34 * 60),
+      inputs: [{ uuid: 'mid-turn', kind: 'you', text: 'Mid-turn input', ts: timestampAgo(now, 24 * 60 * 60) }],
+    }
+    h.setSnapshot(JSON.stringify(value))
+    await h.invoke('turn.complete', turn('answer'))
+    await h.setState('openExchanges', [1])
+    expect(await h.text()).not.toContain('ago')
+    await h.press('turn:1:1:prompt')
+    await h.press('turn:1:1:input:0')
+    await h.press('turn:1:1:reply')
+    const text = await h.text()
+    expect(text).toContain('you · 42s ago')
+    expect(text).toContain('↪ you · 1d0h0m ago')
+    expect(text).toContain('reply · 2h34m ago')
+  })
+
+  test(`terminal age labels take width from clipped body text`, async () => {
+    if (surface !== 'terminal') return
+    const h = await harness(surface, 30, 44)
+    const value = JSON.parse(snapshot())
+    value.exchanges[0].turns[0].finalTs = timestampAgo(h.time(), (2 * 365 + 302) * 24 * 60 * 60 + 5 * 60 * 60 + 23 * 60)
+    h.setSnapshot(JSON.stringify(value))
+    await h.invoke('turn.complete', turn('answer'))
+    await h.setState('openExchanges', [1])
+    const before = await h.buttonLabel('turn-text:1:1:reply')
+    await h.press('turn:1:1:reply')
+    const after = await h.buttonLabel('turn-text:1:1:reply')
+    expect(after.length).toBeLessThan(before.length)
+    expect(await h.text()).toContain('reply · 2y302d5h23m ago')
+  })
+
+  test(`opened preview clock refreshes quickly, slows after ten minutes, and stops when closed on ${surface}`, async () => {
+    const h = await harness(surface)
+    const value = JSON.parse(snapshot())
+    value.exchanges[0].turns[0].finalTs = timestampAgo(h.time(), 9 * 60 + 59)
+    h.setSnapshot(JSON.stringify(value))
+    await h.invoke('turn.complete', turn('answer'))
+    await h.setState('openExchanges', [1])
+    await h.setState('openTurns', ['1:1:reply'])
+    await h.render()
+    expect(h.timerPeriods()).toEqual([1000])
+    const before = h.invalidations()
+    h.advance(999)
+    expect(h.invalidations()).toBe(before)
+    h.advance(1)
+    expect(h.invalidations()).toBe(before + 1)
+    await h.render()
+    expect(h.timerPeriods()).toEqual([60000])
+    await h.press('turn:1:1:reply')
+    expect(h.timerPeriods()).toEqual([])
+  })
+
   test(`item links mark a landing, back centres the origin, and the next press clears it on ${surface}`, async () => {
     const h = await harness(surface)
     await h.press('x:1')
@@ -323,11 +483,46 @@ for (const surface of ['terminal', 'desktop'] as const) {
       // Anchored now and again after the host has redrawn: the first scroll meets the stale frame,
       // where the row is still visible, so rows inserted above it (an inspector closing) would push it off.
       const anchors = key === 'open-collapse-all' ? 1 : 2 // a failed first scroll skips the re-anchor
-      expect(h.scrolls).toEqual(Array.from({ length: anchors }, () => ({ to: { key: anchor }, in: 'ledger', block: 'nearest' })))
+      const block = /^(ask:|closed:|item-expand-all:)/.test(key) ? 'start' : 'nearest'
+      expect(h.scrolls).toEqual(Array.from({ length: anchors }, () => ({ to: { key: anchor }, in: 'ledger', block })))
       expect(await h.hasKey(anchor)).toBe(true)
       await h.render()
       expect(h.scrolls).toHaveLength(anchors)
     }
+  })
+
+  test(`changed loads preserve a keyed top row or end position, but unchanged loads do not scroll on ${surface}`, async () => {
+    const h = await harness(surface, 2)
+    await h.invoke('ui.open', { id: 'ledger' })
+    h.scrolls.length = 0
+    h.viewport(0)
+    await h.render()
+    const value = JSON.parse(snapshot())
+    value.exchanges[0].gist = 'Changed content'
+    h.setSnapshot(JSON.stringify(value))
+    await h.invoke('turn.complete', turn('answer'))
+    expect(h.scrolls).toEqual([{ to: { key: 'thread:1' }, in: 'ledger', block: 'start' }])
+
+    h.scrolls.length = 0
+    await h.invoke('turn.complete', turn('answer'))
+    expect(h.scrolls).toEqual([])
+
+    h.viewport(0, 1000)
+    await h.render()
+    value.exchanges[0].gist = 'Changed again'
+    h.setSnapshot(JSON.stringify(value))
+    await h.invoke('turn.complete', turn('answer'))
+    expect(h.scrolls).toEqual([{ to: 'end', in: 'ledger' }])
+  })
+
+  test(`item inspector open and close keep its header at the top on ${surface}`, async () => {
+    const h = await harness(surface)
+    h.scrolls.length = 0
+    await h.press('ask:item-1')
+    await h.press('ask:item-1')
+    expect(h.scrolls).toEqual(Array.from({ length: 4 }, () => ({
+      to: { key: 'ask:item-1' }, in: 'ledger', block: 'start',
+    })))
   })
 
   test(`Archived paging and each archived header zone anchor a surviving key on ${surface}`, async () => {
@@ -351,7 +546,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
       await h.press(key)
       // Anchored now and again after the host has redrawn: the first scroll meets the stale frame,
       // where the row is still visible, so rows inserted above it (an inspector closing) would push it off.
-      expect(h.scrolls).toEqual(Array.from({ length: 2 }, () => ({ to: { key: anchor }, in: 'ledger', block: 'nearest' })))
+      const block = key.startsWith('closed:') ? 'start' : 'nearest'
+      expect(h.scrolls).toEqual(Array.from({ length: 2 }, () => ({ to: { key: anchor }, in: 'ledger', block })))
       expect(await h.hasKey(anchor)).toBe(true)
       await h.render()
       expect(h.scrolls).toHaveLength(2)
@@ -417,18 +613,20 @@ for (const surface of ['terminal', 'desktop'] as const) {
     value.exchanges[1].gist = 'Changed while input open'
     h.setSnapshot(JSON.stringify(value))
     await h.invoke('turn.complete', turn('answer'))
-    expect(h.scrolls).toEqual([])
+    expect(h.scrolls).toEqual([{ to: 'end', in: 'ledger' }])
+    h.scrolls.length = 0
     expect(await h.state('openTurns')).toEqual(['2:1:input:0'])
     await h.setState('openExchanges', [2])
     await h.press('turn-jump:2:1:input:0')
     expect(h.scrolls).toEqual([{ to: { requestId: 'mid-turn-uuid' }, block: 'start' }])
     expect(h.processCalls.filter(argv => argv[1] === 'exchange')).toEqual([])
+    h.scrolls.length = 0
     await h.setState('openExchanges', [])
     value.exchanges[1].turns[0].inputs = []
     h.setSnapshot(JSON.stringify(value))
     await h.invoke('turn.complete', turn('answer'))
     expect(await h.state('openTurns')).toEqual([])
-    expect(h.scrolls).toEqual([{ to: { requestId: 'mid-turn-uuid' }, block: 'start' }])
+    expect(h.scrolls).toEqual([{ to: 'end', in: 'ledger' }])
   })
 
   test(`turn jumps target the part's message UUID on ${surface}`, async () => {

@@ -8,6 +8,8 @@ export { stripLedgerTrailer } from './ledger'
 
 const PANE = 'ledger'
 const toggled = atom({ plugin: 'ledger', key: 'toggled' } as const, [])
+const threadStates = atom({ plugin: 'ledger', key: 'threadStates' } as const, null, { shape: 'thread-open-map-v1' })
+const activeSession = atom({ plugin: 'ledger', key: 'sessionId' } as const, null)
 const appliedTitle = atom({ plugin: 'ledger', key: 'appliedTitle' } as const, null)
 const interactive = atom({ plugin: 'ledger', key: 'interactive' } as const, false)
 const search = atom({ plugin: 'ledger', key: 'search' } as const, '')
@@ -335,11 +337,23 @@ async function load($: EngineInterface) {
   const exchanges = parsed.threads.flatMap(thread => thread.exchanges)
   const asks = [...parsed.open, ...parsed.closed]
   const tagDocument = parseTagDocument(tagsText, exchanges.map(exchange => exchange.n), asks.map(ask => ask.id))
+  const previousTags = currentTags
   currentTags = tagDocument.tags
   currentReviewed = tagDocument.reviewed
   autoTagEnabled = tagDocument.auto
   const ledger = parsed.count > 0 ? parsed : null
-  const changed = JSON.stringify(currentLedger) !== JSON.stringify(ledger)
+  const changed = JSON.stringify(currentLedger) !== JSON.stringify(ledger) || JSON.stringify(previousTags) !== JSON.stringify(tagDocument.tags)
+  const previousLayout = changed ? paneLayout : null
+  const pressVersion = panePressVersion
+  let scrollToAfterLoad: { to: { key: string }; block: 'start' } | { to: 'end' } | null = null
+  if (previousLayout && (await $.ui.panes()).some(pane => pane.id === PANE)) {
+    if (previousLayout.offset + previousLayout.bodyRows >= previousLayout.totalRows - 1) scrollToAfterLoad = { to: 'end' }
+    else {
+      const row = previousLayout.headers.find(header => header.row >= previousLayout.offset)
+        ?? previousLayout.headers.at(-1)
+      if (row) scrollToAfterLoad = { to: { key: row.key }, block: 'start' }
+    }
+  }
   currentLedger = ledger
   const openItemIds = new Set(currentLedger?.open.map(item => item.id) ?? [])
   for (const id of itemArchiveConfirmations.keys()) if (!openItemIds.has(id)) itemArchiveConfirmations.delete(id)
@@ -358,8 +372,18 @@ async function load($: EngineInterface) {
     const selected = itemSelections.get(id)
     if (selected && !keys.has(eventKey(selected.n, selected.k))) itemSelections.delete(id)
   }
+  await refreshAgeTimer($)
   // The snapshot is not $.state, so nothing redraws by itself.
   $.ui.invalidate('ui.render')
+  if (scrollToAfterLoad && version === loadVersion) {
+    try {
+      await $.clock.sleep(REANCHOR_MS)
+      if (version === loadVersion && pressVersion === panePressVersion) {
+        if (scrollToAfterLoad.to === 'end') await $.ui.scroll({ to: 'end', in: PANE })
+        else await $.ui.scroll({ to: scrollToAfterLoad.to, in: PANE, block: scrollToAfterLoad.block })
+      }
+    } catch { /* Pane no longer placed. */ }
+  }
   return version === loadVersion && changed
 }
 
@@ -883,9 +907,23 @@ const titleLabel = (change: Ledger['titles'][number]) => `── ✎ [${change.b
 const compactLabel = (compact: Ledger['compactions'][number]) =>
   `── compacted (${compact.trigger}) ${tokenLabel(compact.preTokens)}→${tokenLabel(compact.postTokens)} ──`
 
-/** The latest thread starts open, every other closed; a press flips one. */
-const isOpen = (l: Ledger, thread: Thread, flipped: number[]) =>
-  (thread === l.threads[l.threads.length - 1]!) !== flipped.includes(thread.exchanges[0]!.n)
+type ThreadOpenStates = Record<string, boolean>
+
+async function threadOpenStatesFor($: EngineInterface, ledger: Ledger): Promise<ThreadOpenStates> {
+  const states = await read($, threadStates)
+  if (states !== null) return states
+  const legacy = await read($, toggled)
+  const latest = ledger.threads.at(-1)?.exchanges[0]?.n
+  const valid = new Set(ledger.threads.map(thread => thread.exchanges[0]!.n))
+  const migrated = Object.fromEntries(legacy.filter(first => valid.has(first)).map(first => [String(first), first !== latest]))
+  await update($, threadStates, () => migrated)
+  return migrated
+}
+
+const isOpen = (l: Ledger, thread: Thread, states: ThreadOpenStates) => {
+  const first = thread.exchanges[0]!.n
+  return states[String(first)] ?? thread === l.threads.at(-1)
+}
 
 export async function scrollTo($: { ui: Pick<EngineInterface['ui'], 'scroll'> }, _n: number, messageId: string, fallbackId?: string): Promise<boolean> {
   const scroll = async (requestId: string) => {
@@ -1033,6 +1071,10 @@ function showTags(tags: readonly SemanticTag[], exchangeNs: readonly number[], a
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const isTopInteractive = e.isInteractive && e.surface !== null
+    const sessionId = await $.session.id()
+    const previousSessionId = await read($, activeSession)
+    const sameSession = previousSessionId === null || previousSessionId === sessionId
+    await update($, activeSession, () => sessionId)
     titleFailuresNotified.clear()
     backfillRunning = false
     backfillProgress = null
@@ -1057,9 +1099,17 @@ export const register: Register = on => {
     focusSignature = ''
     focusShowAll = false
     unfoldedExchanges.clear()
-    await update($, inspected, () => [])
-    await update($, openExchanges, () => [])
-    await update($, openTurns, () => [])
+    paneLayout = null
+    if (!sameSession) {
+      await update($, inspected, () => [])
+      await update($, openExchanges, () => [])
+      await update($, openTurns, () => [])
+      await update($, toggled, () => [])
+      await update($, threadStates, () => null)
+      await update($, pinned, () => [])
+      await update($, search, () => '')
+      await update($, appliedTitle, () => null)
+    }
     await update($, interactive, () => isTopInteractive)
     await $.command.register({ name: 'ledger', description: 'Show this session’s ledger beside the chat' })
     if (isTopInteractive) {
@@ -1092,6 +1142,7 @@ export const register: Register = on => {
       })
     }
     await load($)
+    if (currentLedger) await threadOpenStatesFor($, currentLedger)
     await applyLoadedTitle($)
     return next(e)
   })
@@ -1196,7 +1247,7 @@ export const register: Register = on => {
       if ((await read($, pinned)).length > 0) await update($, pinned, () => [])
       // Keep a content toggle where it was pressed; fetching or rendering never scrolls.
       let key = e.element === 'archived-section-collapse' ? 'archived-section-toggle'
-        : /^(x:|thread:|turn:|turn-text:|ask:|closed:|item-event:|item-insert:|item-archive-(done|drop|confirm|cancel):|focus-gap:)/.test(e.element) ||
+        : /^(x:|thread:|turn:|turn-text:|ask:|closed:|item-expand-all:|item-event:|item-insert:|item-archive-(done|drop|confirm|cancel):|focus-gap:)/.test(e.element) ||
           ['expand-all', 'collapse-all', 'open-collapse-all', 'archived-section-toggle', 'archived-older', 'focus-show-all'].includes(e.element) ? e.element : null
       // Disappearing controls anchor real headers, not blank Text (whose keys the native renderer drops).
       if (key === 'focus-show-all') key = 'threads-header'
@@ -1209,10 +1260,11 @@ export const register: Register = on => {
       }
       // Anchor again once the host has redrawn: the first scroll meets the stale frame, where the
       // row is still visible, so rows inserted above it (an inspector closing) would push it off.
+      const block = /^(ask:|closed:|item-expand-all:)/.test(e.element) ? 'start' : 'nearest'
       if (key) try {
-        await $.ui.scroll({ to: { key }, in: PANE, block: 'nearest' })
+        await $.ui.scroll({ to: { key }, in: PANE, block })
         await $.clock.sleep(REANCHOR_MS)
-        await $.ui.scroll({ to: { key }, in: PANE, block: 'nearest' })
+        await $.ui.scroll({ to: { key }, in: PANE, block })
       } catch { /* Pane no longer placed. */ }
     }
     return result
@@ -1354,8 +1406,8 @@ export const register: Register = on => {
     const l = currentLedger
     if (unavailableReason !== null) return <Text dimColor wrap="truncate-end">{`agent-ledger unavailable: ${unavailableReason.replace(/\s+/g, ' ').trim()} (make install)`}</Text>
     if (!l) return <Text dimColor>No ledger yet for this session.</Text>
-    // This atom is unshaped: reading it cannot migrate or write state during render.
     const flipped = await read($, toggled)
+    const threadOpenValue = (await read($, threadStates)) ?? {}
     const query = (await read($, search)).trim()
     const pins = await read($, pinned)
     const exchangeNs = await read($, openExchanges)
@@ -1376,7 +1428,8 @@ export const register: Register = on => {
       unfoldedExchanges.clear()
     }
     const closedOpen = !!query || v.closed.some(ask => pinnedAsks.has(ask.id) || inspectedIds.includes(ask.id)) || flipped.includes(0)
-    const threadOpen = (thread: Thread) => query || thread.exchanges.some(exchange => focus.has(exchange.n) || unfoldedExchanges.has(exchange.n) || pinnedNs.has(exchange.n) || exchangeNs.includes(exchange.n)) ? true : isOpen(l, thread, flipped)
+    const baseThreadOpen = (thread: Thread) => isOpen(l, thread, threadOpenValue)
+    const threadOpen = (thread: Thread) => query || thread.exchanges.some(exchange => focus.has(exchange.n) || unfoldedExchanges.has(exchange.n) || pinnedNs.has(exchange.n) || exchangeNs.includes(exchange.n)) ? true : baseThreadOpen(thread)
     const sortedClosed = [...v.closed].sort((a, b) => a.closedN - b.closedN || a.n - b.n)
     // Keep inspected archives in view even when new closures push them off a page.
     if (!query) for (const [index, item] of sortedClosed.entries()) {
@@ -1447,14 +1500,19 @@ export const register: Register = on => {
     const wrapped = (text: string, columns: number) => text.split(/\r?\n/).reduce((rows, line) => rows + Math.max(1, Math.ceil([...line].length / columns)), 0)
     const panelRows = (text: string | null | undefined, prompt: boolean) => text == null || /[^\x20-\x7e\r\n]/.test(text) ? Infinity
       : !prompt && /```|^\s*\|/m.test(text) ? Infinity : wrapped(text, prompt ? Math.max(1, innerWidth - 2) : contentWidth) + (prompt ? 0 : 2)
-    let estimatedRows = 0
+    const pendingAtTop = l.threads.some(thread => thread.exchanges.some(exchange => exchange.pending)) && !backfillRunning
+    let estimatedRows = (l.title ? 1 : 0) + 1 + (Input ? 1 : 0) + (query ? 1 : 0) + 1 + (tagProgress ? 1 : 0) +
+      (pendingAtTop ? 1 : 0) + 1 + 1 + l.compactions.filter(compact => compact.n === 0).length + l.titles.filter(title => title.n === 0).length
+    const rowHeaders: { key: string; row: number }[] = []
     let firstFocusRow: number | undefined
     let lastItemRow = 0
     for (const thread of v.threads) {
+      rowHeaders.push({ key: `thread:${thread.exchanges[0]!.n}`, row: estimatedRows })
       estimatedRows++
       if (!threadOpen(thread)) continue
       for (const exchange of thread.exchanges) {
         if (focus.has(exchange.n) && firstFocusRow === undefined) firstFocusRow = estimatedRows
+        rowHeaders.push({ key: `x:${exchange.n}`, row: estimatedRows })
         estimatedRows++
         if (exchangeNs.includes(exchange.n)) estimatedRows += 2 // Outer border.
         if (exchangeNs.includes(exchange.n)) for (const turn of turnsOf(exchange)) {
@@ -1469,6 +1527,7 @@ export const register: Register = on => {
       }
     }
     const estimateItem = (id: string) => {
+      rowHeaders.push({ key: l.open.some(item => item.id === id) ? `ask:${id}` : `closed:${id}:raised`, row: estimatedRows })
       estimatedRows++
       if (!inspectedIds.includes(id)) return
       const item = l.items?.find(item => item.id === id)
@@ -1497,6 +1556,12 @@ export const register: Register = on => {
     const fits = terminal && e.props.bodyColumns > 0 && firstFocusRow !== undefined &&
       Number.isFinite(lastItemRow - firstFocusRow) && lastItemRow - firstFocusRow <= e.props.scroll.bodyRows
     const filtering = focus.size > 0 && !fits && !focusShowAll
+    paneLayout = {
+      offset: e.props.scroll.offset,
+      bodyRows: e.props.scroll.bodyRows,
+      totalRows: estimatedRows + (filtering ? 1 : 0),
+      headers: filtering ? rowHeaders.map(header => ({ ...header, row: header.row + 1 })) : rowHeaders,
+    }
     // Inspecting collapses every thread to the item's exchanges, but exchanges the person expanded stay.
     const kept = (n: number) => focus.has(n) || unfoldedExchanges.has(n) || exchangeNs.includes(n)
     const gaps = new Map<number, number[]>()
@@ -1835,19 +1900,19 @@ export const register: Register = on => {
             key="expand-all"
             label="▼"
             hotkey="e"
-            onPress={() => void update($, toggled, list => [
-              ...list.filter(n => n === 0),
-              ...l.threads.slice(0, -1).map(thread => thread.exchanges[0]!.n),
-            ])}
+            onPress={() => void update($, threadStates, states => ({
+              ...states,
+              ...Object.fromEntries(l.threads.map(thread => [String(thread.exchanges[0]!.n), true])),
+            }))}
           />
           <Button
             key="collapse-all"
             label="▶"
             hotkey="c"
-            onPress={() => void update($, toggled, list => [
-              ...list.filter(n => n === 0),
-              ...(l.threads.length > 0 ? [l.threads[l.threads.length - 1]!.exchanges[0]!.n] : []),
-            ])}
+            onPress={() => void update($, threadStates, states => ({
+              ...states,
+              ...Object.fromEntries(l.threads.map(thread => [String(thread.exchanges[0]!.n), false])),
+            }))}
           />
         </Box>
         {l.compactions.flatMap((compact, index) => compact.n === 0 ? [<Text key={`compact:${index}`} dimColor>{compactLabel(compact)}</Text>] : [])}
@@ -1857,9 +1922,11 @@ export const register: Register = on => {
           const header = row(
             `thread:${first}`,
             `${threadOpen(thread) ? '▼' : '▶'} ${thread.label} ${span(thread)}`,
-            () => void update($, toggled, list =>
-              list.includes(first) ? list.filter(n => n !== first) : [...list, first],
-            ),
+            () => void update($, threadStates, states => {
+              const current = states ?? {}
+              const key = String(first)
+              return { ...current, [key]: !(current[key] ?? thread === l.threads.at(-1)) }
+            }),
           )
           if (!filtering && !threadOpen(thread)) return [header]
           return [
