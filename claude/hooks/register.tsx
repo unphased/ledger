@@ -41,6 +41,30 @@ const REPLY_BORDER = '#67e8f9'
 const ITEM_BLOCK_HOVER = '#262626'
 const ARCHIVED_PAGE = 25
 const REANCHOR_MS = 50
+let ageTimer: { cancel: () => void } | null = null
+let ageTimerPeriod = 0
+type PaneLayout = { offset: number; bodyRows: number; totalRows: number; headers: { key: string; row: number }[] }
+let paneLayout: PaneLayout | null = null
+
+export function formatAgo(timestamp: string, now: number): string {
+  const elapsed = Date.parse(timestamp)
+  if (!Number.isFinite(elapsed) || elapsed > now) return 'just now'
+  const seconds = Math.floor((now - elapsed) / 1000)
+  if (seconds < 60) return `${seconds}s ago`
+  const minutes = Math.floor(seconds / 60)
+  if (seconds < 10 * 60) return `${minutes}m${seconds % 60}s ago`
+  if (seconds < 60 * 60) return `${minutes}m ago`
+  const hours = Math.floor(minutes / 60)
+  const minute = minutes % 60
+  if (seconds < 24 * 60 * 60) return `${hours}h${minute}m ago`
+  const days = Math.floor(hours / 24)
+  const hour = hours % 24
+  if (seconds < 90 * 24 * 60 * 60) return `${days}d${hour}h${minute}m ago`
+  const totalDays = Math.floor(seconds / (24 * 60 * 60))
+  if (seconds < 365 * 24 * 60 * 60) return `${Math.floor(totalDays / 30)}mo${totalDays % 30}d${hour}h${minute}m ago`
+  return `${Math.floor(totalDays / 365)}y${totalDays % 365}d${hour}h${minute}m ago`
+}
+
 // Hover follow scopes nest one Text each; hosts refuse trees deeper than 32.
 const FOLLOW_CAP = 20
 /** A tag's item ids that a chip or slice follows on hover: open items first, capped. */
@@ -89,6 +113,48 @@ const turnExists = (key: string) => {
   const turn = exchange && turnsOf(exchange).find(turn => turn.k === Number(k))
   return !!(turn && (part === 'input' ? turn.inputs?.[Number(i)]?.kind === 'you'
     : part === 'prompt' ? turn.k === 1 : part === 'reply' && hasTrailer(currentLedger!, Number(n), turn)))
+}
+const timestampForPart = (turn: Turn, part: TurnPart) => part === 'prompt' ? turn.startTs
+  : part === 'reply' ? turn.finalTs
+    : turn.inputs?.[Number(part.split(':')[1])]?.ts
+const openPreviewTimestamps = (exchangeNs: readonly number[], turnKeys: readonly string[]) => {
+  const timestamps: string[] = []
+  for (const exchange of currentLedger?.threads.flatMap(thread => thread.exchanges) ?? []) {
+    if (!exchangeNs.includes(exchange.n)) continue
+    for (const turn of turnsOf(exchange)) {
+      const parts: TurnPart[] = [...(turn.k === 1 ? ['prompt' as const] : []),
+        ...(turn.inputs ?? []).flatMap((input, i) => input.kind === 'you' ? [`input:${i}` as const] : []),
+        ...(hasTrailer(currentLedger!, exchange.n, turn) ? ['reply' as const] : [])]
+      for (const part of parts) {
+        if (!turnKeys.includes(`${exchange.n}:${turn.k}:${part}`)) continue
+        const timestamp = timestampForPart(turn, part)
+        if (timestamp) timestamps.push(timestamp)
+      }
+    }
+  }
+  return timestamps
+}
+const stopAgeTimer = () => {
+  ageTimer?.cancel()
+  ageTimer = null
+  ageTimerPeriod = 0
+}
+const syncAgeTimer = ($: EngineInterface, timestamps: readonly string[], now: number) => {
+  if (timestamps.length === 0) { stopAgeTimer(); return }
+  const period = timestamps.some(timestamp => {
+    const parsed = Date.parse(timestamp)
+    return !Number.isFinite(parsed) || now - parsed < 10 * 60 * 1000
+  }) ? 1000 : 60_000
+  if (ageTimer && ageTimerPeriod === period) return
+  stopAgeTimer()
+  ageTimerPeriod = period
+  ageTimer = $.clock.every(period, () => $.ui.invalidate('ui.render'))
+}
+const refreshAgeTimer = async ($: EngineInterface) => {
+  const [exchangeNs, turnKeys] = await Promise.all([read($, openExchanges), read($, openTurns)])
+  const timestamps = openPreviewTimestamps(exchangeNs, turnKeys)
+  if (timestamps.length === 0) { stopAgeTimer(); return }
+  syncAgeTimer($, timestamps, await $.clock.now())
 }
 // Keep raw history for links; only the inspector's effective changes become timeline rows.
 const visibleItemEvents = (history: SnapshotItem['history']) => {
@@ -891,6 +957,7 @@ async function toggleTurn($: EngineInterface, n: number, k: number, part: TurnPa
   const key = `${n}:${k}:${part}`
   const list = await update($, openTurns, list => list.includes(key)
     ? list.filter(open => open !== key) : turnExists(key) ? [...list, key] : list)
+  await refreshAgeTimer($)
   if (!list.includes(key)) { turnRequests.delete(key); return }
   if (part !== 'prompt' && part !== 'reply') return
   const request = Symbol()
@@ -980,6 +1047,7 @@ export const register: Register = on => {
     changeSummary = ''
     turnText.clear()
     turnRequests.clear()
+    stopAgeTimer()
     itemSelections.clear()
     itemArchiveConfirmations.clear()
     itemPreviews.clear()
@@ -1343,6 +1411,10 @@ export const register: Register = on => {
     const turnParts = (n: number, turn: Turn): TurnPart[] => [...(turn.k === 1 ? ['prompt' as const] : []),
       ...(turn.inputs ?? []).flatMap((input, i) => input.kind === 'you' ? [`input:${i}` as const] : []),
       ...(hasTrailer(l, n, turn) ? ['reply' as const] : [])]
+    const visibleExchangeNs = exchangeNs.filter(n => v.threads.some(thread => thread.exchanges.some(exchange => exchange.n === n)))
+    const timestamps = openPreviewTimestamps(visibleExchangeNs, turnKeys)
+    const now = timestamps.length > 0 ? await $.clock.now() : 0
+    syncAgeTimer($, timestamps, now)
     const turnItems = (n: number, k: number) => (l.items ?? []).flatMap(item => {
       const events = visibleItemEvents(item.history)
       let occurrence = 0
@@ -1809,9 +1881,12 @@ export const register: Register = on => {
               const columns = exchangeOpen ? innerWidth : width
               // Collapsed rows indent under their thread; inside the open frame the header aligns with its ├ rows.
               const exchangeLabel = `${exchangeOpen ? '' : '   '}#${exchange.n} ${label}`
-              const onPress = () => update($, openExchanges, list => list.includes(exchange.n)
-                ? list.filter(n => n !== exchange.n)
-                : currentLedger?.threads.some(thread => thread.exchanges.some(e => e.n === exchange.n)) ? [...list, exchange.n] : list)
+              const onPress = async () => {
+                await update($, openExchanges, list => list.includes(exchange.n)
+                  ? list.filter(n => n !== exchange.n)
+                  : currentLedger?.threads.some(thread => thread.exchanges.some(e => e.n === exchange.n)) ? [...list, exchange.n] : list)
+                await refreshAgeTimer($)
+              }
               const subscriptions = exchangeFollow(exchange.n)
               const item = row(key, exchangeLabel, onPress, exchange.pending, { scope: key }, ROW_HOVER, subscriptions, columns)
               const highlighted = tagged(item, 'exchange', `${exchange.n}`, tag => tag.exchanges.includes(exchange.n), exchangeLabel, exchange.pending === true, [
@@ -1833,21 +1908,27 @@ export const register: Register = on => {
                     // Reserve eight columns for [ jump ] and two inter-field gaps.
                     const items = turnItems(exchange.n, turn.k)
                     const last = childKeys.at(-1) === `turn:${key}`
-                    const label = rowLabel(`${last ? '└' : '├'} ${field}`, Math.max(1, childWidth - 10))
-                    const bodyWidth = Math.max(0, childWidth - label.length - 10)
+                    const expanded = turnKeys.includes(key)
+                    const timestamp = expanded ? timestampForPart(turn, part) : undefined
+                    const ago = timestamp ? formatAgo(timestamp, now) : ''
+                    const ageLabel = ago ? ` · ${ago}` : ''
+                    const labelWidth = Math.max(1, childWidth - 10 - (terminal ? ageLabel.length : 0))
+                    const label = rowLabel(`${last ? '└' : '├'} ${field}`, labelWidth)
+                    const bodyWidth = Math.max(0, childWidth - label.length - ageLabel.length - 10)
                     const hover = { scope: `t:${exchange.n}:${turn.k}`, color: hoverTint(prompt ? '#d8b4fe' : turn.k === 1 ? '#67e8f9' : '#99c9d4') }
                     const subscriptions = turnFollow(exchange.n, turn.k)
                     const toggle = () => toggleTurn($, exchange.n, turn.k, part)
                     const text = input ? input.text : turnText.get(key)
                     const request = turnRequests.get(key)
-                    const expanded = turnKeys.includes(key)
                     const inlineText = prompt && expanded && text != null
                       ? inlinePromptText(text, bodyWidth, childWidth, terminal) : null
                     const body = inlineText ? inlineText.first : rowLabel(preview, bodyWidth)
                     return <Box key={`turn-row:${key}`} flexDirection="column">
                       <Box key={`turn-fields:${key}`} flexDirection="row" columnGap={1}>
                         <Button key={`turn:${key}`} plain label={label} onPress={toggle}>
-                          <Text bold hover={hover}>{followLabel(label, subscriptions)}</Text>
+                          <Text bold hover={hover}>
+                            {followLabel(label, subscriptions)}{ageLabel ? <Text dimColor>{ageLabel}</Text> : null}
+                          </Text>
                         </Button>
                         <Button key={`turn-jump:${key}`} label="jump" onPress={async () => {
                           const target = input ? input.uuid : part === 'prompt' ? turn.startId : turn.finalId

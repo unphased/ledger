@@ -23,7 +23,7 @@ export type Turn = {
   finalTs?: string
   gist?: string
   finalLast?: string
-  inputs?: { uuid: string; kind: 'you' | 'notification'; text: string }[]
+  inputs?: { uuid: string; kind: 'you' | 'notification'; text: string; ts?: string }[]
 }
 
 export type Exchange = {

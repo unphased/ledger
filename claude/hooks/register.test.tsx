@@ -3,10 +3,29 @@ import type { EngineInterface, On, SessionStartInput, TextHoverProps } from 'cla
 import type { Engine } from 'claude-code/testing'
 
 import type { Snapshot, SnapshotItem } from '../types'
-import { closedAskRevealTargets, closedAskStatusGlyph, exchangeRevealId, HOVER_TINT_STRENGTH, hoverTint, scrollTo } from './register'
+import { closedAskRevealTargets, closedAskStatusGlyph, exchangeRevealId, formatAgo, HOVER_TINT_STRENGTH, hoverTint, scrollTo } from './register'
 import { tagColor } from './ledger'
 
 const ITEM_HOVER_COLOR = '#c4b5fd'
+
+test('formatAgo floors all units and switches at every prescribed boundary', () => {
+  const now = Date.parse('2025-01-01T00:00:00Z')
+  const day = 24 * 60 * 60
+  const cases: [number, string][] = [
+    [59, '59s ago'], [60, '1m0s ago'], [9 * 60 + 59, '9m59s ago'],
+    [10 * 60, '10m ago'], [59 * 60 + 59, '59m ago'], [60 * 60, '1h0m ago'],
+    [23 * 60 * 60 + 59 * 60, '23h59m ago'], [day, '1d0h0m ago'],
+    [89 * day, '89d0h0m ago'], [90 * day, '3mo0d0h0m ago'],
+    [364 * day, '12mo4d0h0m ago'], [365 * day, '1y0d0h0m ago'],
+    [46 * day + 2 * 60 * 60 + 34 * 60, '46d2h34m ago'],
+    [(5 * 30 + 23) * day + 2 * 60 * 60 + 32 * 60, '5mo23d2h32m ago'],
+    [(2 * 365 + 302) * day + 5 * 60 * 60 + 23 * 60, '2y302d5h23m ago'],
+  ]
+  for (const [seconds, expected] of cases) {
+    expect(formatAgo(new Date(now - seconds * 1000).toISOString(), now)).toBe(expected)
+  }
+  expect(formatAgo(new Date(now + 1).toISOString(), now)).toBe('just now')
+})
 const FILE = '/h/.local/state/ledger/s1.jsonl'
 const TAG_FILE = '/h/.local/state/ledger/s1.tags.json'
 const CONFIG = '/cfg'
