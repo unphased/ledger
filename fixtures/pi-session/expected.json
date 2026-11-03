@@ -1,0 +1,92 @@
+{
+  "compactions": [
+    { "n": 2, "preTokens": 12000, "trigger": "auto" }
+  ],
+  "exchanges": [
+    {
+      "finalId": "a0000002",
+      "finalLast": "After the tool call.",
+      "gist": "First reply",
+      "n": 1,
+      "pending": false,
+      "prompt": "First request",
+      "promptId": "a0000001",
+      "thread": "Pi parsing",
+      "turns": [
+        {
+          "finalId": "a0000002",
+          "finalLast": "After the tool call.",
+          "finalTs": "2026-01-01T00:00:02.000Z",
+          "gist": "First reply",
+          "k": 1,
+          "startId": "a0000001",
+          "startTs": "2026-01-01T00:00:01.000Z",
+          "trigger": "you"
+        }
+      ]
+    },
+    {
+      "finalId": "a0000005",
+      "finalLast": "Second reply",
+      "gist": "Second answer",
+      "n": 2,
+      "pending": false,
+      "prompt": "Second request",
+      "promptId": "a0000004",
+      "thread": "Pi parsing",
+      "turns": [
+        {
+          "finalId": "a0000005",
+          "finalLast": "Second reply",
+          "finalTs": "2026-01-01T00:00:05.000Z",
+          "gist": "Second answer",
+          "k": 1,
+          "startId": "a0000004",
+          "startTs": "2026-01-01T00:00:04.000Z",
+          "trigger": "you"
+        }
+      ]
+    },
+    {
+      "finalId": "a000000a",
+      "finalLast": "Active branch reply",
+      "gist": "",
+      "n": 3,
+      "pending": true,
+      "prompt": "Active branch prompt",
+      "promptId": "a0000009",
+      "thread": "Pi parsing",
+      "turns": [
+        {
+          "finalId": "a000000a",
+          "finalLast": "Active branch reply",
+          "finalTs": "2026-01-01T00:00:10.000Z",
+          "k": 1,
+          "startId": "a0000009",
+          "startTs": "2026-01-01T00:00:09.000Z",
+          "trigger": "you"
+        }
+      ]
+    }
+  ],
+  "items": [
+    {
+      "changedN": 2,
+      "history": [
+        { "k": 1, "line": 0, "lineId": "a0000002", "n": 1, "on": "working", "text": "Parse Pi sessions" },
+        { "k": 1, "n": 2, "on": "done" }
+      ],
+      "id": "pi-item",
+      "n": 1,
+      "on": "done",
+      "text": "Parse Pi sessions"
+    }
+  ],
+  "session": {
+    "harness": "pi",
+    "id": "transcript",
+    "transcript": "fixtures/pi-session/transcript.jsonl"
+  },
+  "titles": [],
+  "v": 1
+}

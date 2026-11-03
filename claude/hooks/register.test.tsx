@@ -2934,7 +2934,7 @@ test('item inspectors expose prompt insertion and open items expose archive cont
   expect(archivedActions && visitTree(archivedActions).filter(node => node.type === 'Button').map(node => node.props?.key))
     .toEqual(['item-expand-all:closed', 'item-insert:closed'])
   await pane.press({ key: 'item-insert:closed' })
-  expect(started.promptFills).toEqual([{ text: 'closed (#1: Closed task) ', mode: 'insert' }])
+  expect(started.promptFills).toEqual([{ text: 'ledger item closed (#1: Closed task) ', mode: 'insert' }])
   await pane.unmount()
 })
 
@@ -3041,7 +3041,7 @@ for (const filled of [true, false]) {
     const pane = await $.ui.mount(PANE)
     await pane.press({ key: 'ask:open' })
     await pane.press({ key: 'item-insert:open' })
-    expect(started.promptFills).toEqual([{ text: 'open (#1: Edited task) ', mode: 'insert' }])
+    expect(started.promptFills).toEqual([{ text: 'ledger item open (#1: Edited task) ', mode: 'insert' }])
     expect(started.toasts).toEqual(filled ? [] : ['prompt box unavailable'])
     await pane.unmount()
   })
@@ -3512,8 +3512,9 @@ test('search filters threads, exchanges and asks live, and clearing restores the
     for (const child of Array.isArray(children) ? children : [children]) visit(child)
   }
   visit(await pane.drawn())
-  expect(keys.at(-1)).toBe('search')
-  expect(keys.indexOf('search')).toBeGreaterThan(keys.indexOf('ask:a'))
+  // Search sits near the top again: at the bottom, filtering moved it and the host dropped focus.
+  expect(keys.indexOf('search')).toBeGreaterThan(-1)
+  expect(keys.indexOf('search')).toBeLessThan(keys.indexOf('ask:a'))
   await $.ui.input({ plugin: 'ledger', key: 'search', text: 'build MOD' })
   let shown = await texts(pane)
   expect(shown.some(text => text.includes('#7 Build the mod'))).toBe(true)
@@ -3971,3 +3972,34 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await pane.unmount()
   })
 }
+
+test('the search Input keeps its position as filtering changes the content below it', async ($, on) => {
+  await start($, on, {}, { binary: command => ({ stdout: command === 'show' ? JSON.stringify(binarySnapshot()) : '' }) })
+  const pane = await $.ui.mount(PANE)
+  type Node = { type: string; props?: { key?: string }; children?: Node[] }
+  const searchIndex = async () => (((await serializedTree(pane)) as Node).children ?? []).findIndex(node => node.props?.key === 'search')
+  const before = await searchIndex()
+  expect(before).toBeGreaterThan(-1)
+  for (const text of ['Ship', 'zzz-no-match', '']) {
+    await pane.input({ key: 'search', text })
+    expect(await searchIndex()).toBe(before)
+  }
+  await pane.unmount()
+})
+
+test('archived items list their event rows when inspected', async ($, on) => {
+  const snapshot = binarySnapshot()
+  snapshot.items = [
+    { id: 'born-done', n: 7, changedN: 7, on: 'done', text: 'Born closed', history: [{ n: 7, k: 1, on: 'done', text: 'Born closed' }] },
+    { id: 'two-step', n: 6, changedN: 7, on: 'dropped', text: 'Two step', history: [{ n: 6, k: 1, on: 'agent', text: 'Two step' }, { n: 7, k: 1, on: 'dropped' }] },
+  ]
+  await start($, on, {}, { binary: command => ({ stdout: command === 'show' ? JSON.stringify(snapshot) : '## #7 prompt\nQ\n\n## reply\nA' }) })
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'archived-section-toggle' })
+  for (const id of ['born-done', 'two-step']) {
+    await pane.press({ key: `closed:${id}:text` })
+    const rows = (await pane.findAll({ type: 'Button' })).filter(button => button.key?.startsWith(`item-event:${id}:`))
+    expect(rows.length).toBeGreaterThan(0)
+  }
+  await pane.unmount()
+})

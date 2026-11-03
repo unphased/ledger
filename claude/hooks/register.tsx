@@ -42,7 +42,10 @@ const USER_TURN_FG = '#d8b4fe'
 const REPLY_BORDER = '#67e8f9'
 const ITEM_BLOCK_HOVER = '#262626'
 const ARCHIVED_PAGE = 25
+// Re-anchor delays after a press: no API reports the redrawn frame, and a big pane can take
+// longer than one short delay to lay out, so repeat (an anchored row re-anchors as a no-op).
 const REANCHOR_MS = 50
+const REANCHOR_SCHEDULE = [50, 150, 400]
 let ageTimer: { cancel: () => void } | null = null
 let ageTimerPeriod = 0
 type PaneLayout = { offset: number; bodyRows: number; totalRows: number; headers: { key: string; row: number }[] }
@@ -1150,6 +1153,26 @@ async function toggleTurn($: EngineInterface, n: number, k: number, part: TurnPa
     ? list.filter(open => open !== key) : turnExists(key) ? [...list, key] : list)
   await refreshAgeTimer($)
   if (!list.includes(key)) { turnRequests.delete(key); return }
+  await fetchTurnText($, n, k, part)
+}
+
+async function restoreOpenPanels($: EngineInterface) {
+  const [turnKeys, inspectedIds] = await Promise.all([read($, openTurns), read($, inspected)])
+  await Promise.all([
+    ...turnKeys.filter(turnExists).map(key => {
+      const [n, k, part] = key.split(':')
+      return fetchTurnText($, Number(n), Number(k), part as TurnPart)
+    }),
+    ...inspectedIds.map(id => {
+      const item = currentLedger?.items?.find(item => item.id === id)
+      const event = item && visibleItemEvents(item.history).at(-1)
+      return event && !itemPreviews.get(id)?.size ? inspectItem($, id, event.n, event.k ?? 1) : undefined
+    }),
+  ])
+}
+
+async function fetchTurnText($: EngineInterface, n: number, k: number, part: TurnPart) {
+  const key = `${n}:${k}:${part}`
   if (part !== 'prompt' && part !== 'reply') return
   const request = Symbol()
   turnRequests.set(key, request)
@@ -1297,6 +1320,8 @@ export const register: Register = on => {
     await load($)
     if (currentLedger) await threadOpenStatesFor($, currentLedger)
     await applyLoadedTitle($)
+    // A plugin reload keeps which panels are open but not their fetched text: fetch it again.
+    if (sameSession && previousSessionId !== null) void restoreOpenPanels($)
     return next(e)
   })
 
@@ -1415,9 +1440,13 @@ export const register: Register = on => {
       // row is still visible, so rows inserted above it (an inspector closing) would push it off.
       const block = /^(ask:|closed:|item-expand-all:)/.test(e.element) ? 'start' : 'nearest'
       if (key) try {
+        const press = panePressVersion
         await $.ui.scroll({ to: { key }, in: PANE, block })
-        await $.clock.sleep(REANCHOR_MS)
-        await $.ui.scroll({ to: { key }, in: PANE, block })
+        for (const ms of REANCHOR_SCHEDULE) {
+          await $.clock.sleep(ms)
+          if (press !== panePressVersion) break // a newer press owns the scroll now
+          await $.ui.scroll({ to: { key }, in: PANE, block })
+        }
       } catch { /* Pane no longer placed. */ }
     }
     return result
@@ -1668,7 +1697,7 @@ export const register: Register = on => {
     const panelRows = (text: string | null | undefined, prompt: boolean) => text == null || /[^\x20-\x7e\r\n]/.test(text) ? Infinity
       : !prompt && /```|^\s*\|/m.test(text) ? Infinity : wrapped(text, prompt ? Math.max(1, innerWidth - 2) : contentWidth) + (prompt ? 0 : 2)
     const pendingAtTop = l.threads.some(thread => thread.exchanges.some(exchange => exchange.pending)) && !backfillRunning
-    let estimatedRows = (l.title ? 1 : 0) + 1 + (query ? 1 : 0) + 1 + (tagProgress ? 1 : 0) +
+    let estimatedRows = (l.title ? 1 : 0) + 1 + (Input ? 1 : 0) + (query ? 1 : 0) + 1 + (tagProgress ? 1 : 0) +
       (pendingAtTop ? 1 : 0) + 1 + 1 + l.compactions.filter(compact => compact.n === 0).length + l.titles.filter(title => title.n === 0).length
     const rowHeaders: { key: string; row: number }[] = []
     let firstFocusRow: number | undefined
@@ -1722,7 +1751,6 @@ export const register: Register = on => {
     }
     if (v.open.length) estimatedRows += 2
     for (const item of sortedOpen) estimateItem(item.id)
-    if (Input) estimatedRows++ // Search now sits after the Open items section.
     const fits = terminal && e.props.bodyColumns > 0 && firstFocusRow !== undefined &&
       Number.isFinite(lastItemRow - firstFocusRow) && lastItemRow - firstFocusRow <= e.props.scroll.bodyRows
     const filtering = focus.size > 0 && !fits && !focusShowAll
@@ -1959,7 +1987,7 @@ export const register: Register = on => {
         }
       }} />
       const promptButton = <Button key={`item-insert:${id}`} label="↙ prompt" onPress={async () => {
-        const result = await $.prompt.fill({ text: `${id} (#${item.n}: ${item.text ?? ''}) `, mode: 'insert' })
+        const result = await $.prompt.fill({ text: `ledger item ${id} (#${item.n}: ${item.text ?? ''}) `, mode: 'insert' })
         if (!result.isFilled) $.ui.toast('prompt box unavailable')
       }} />
       const archiveButtons = open && (pending
@@ -2188,6 +2216,16 @@ export const register: Register = on => {
         <Text dimColor>
           {l.count} exchanges · {threadCount}
         </Text>
+        {/* Search stays near the top: focus follows an element's position, and nothing above it changes while filtering. */}
+        {Input && (
+          <Input
+            key="search"
+            placeholder="search…"
+            value={query}
+            onInput={(value: string) => void searchItems($, value)}
+            onSubmit={(value: string) => void searchItems($, value)}
+          />
+        )}
         {query && (
           <Box flexDirection="row" columnGap={1}>
             <Text color="#f9e2af" weight="bold">
@@ -2481,15 +2519,6 @@ export const register: Register = on => {
           const backWidth = back ? 1 + [...`[ ← back to #${back.n}·${back.k} ]`].length : 0
           return itemInspector(ask.id, item, { width: headerWidth + backWidth, columns })
         })}
-        {Input && (
-          <Input
-            key="search"
-            placeholder="search…"
-            value={query}
-            onInput={(value: string) => void searchItems($, value)}
-            onSubmit={(value: string) => void searchItems($, value)}
-          />
-        )}
       </Box>
     )
   })

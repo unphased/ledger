@@ -4,6 +4,8 @@ import type { Snapshot } from '../types'
 import { register } from './register'
 
 const TRANSCRIPT = '/cfg/projects/-work-demo/s1.jsonl'
+// One immediate anchor plus the re-anchor schedule (50, 150, 400 ms) for each content-toggle press.
+const ANCHORS_PER_PRESS = 4
 type SnapshotOptions = { exchanges?: number; items?: number; turns?: boolean }
 const snapshot = (gist = 'First', { exchanges: exchangeCount = 2, items: itemCount = 2, turns = true }: SnapshotOptions = {}) => {
   const value: Snapshot = {
@@ -234,6 +236,20 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await h.state('sessionId')).toBe('s2')
   })
 
+  test(`same-session reload refetches text for restored turn panels and item previews on ${surface}`, async () => {
+    const h = await harness(surface)
+    await h.setState('openExchanges', [1])
+    await h.setState('openTurns', ['1:1:reply'])
+    await h.setState('inspected', ['item-1'])
+    h.processCalls.length = 0
+    await h.restart('s1')
+    for (let i = 0; i < 200; i++) await Promise.resolve()
+    const exchanges = h.processCalls.filter(argv => argv[1] === 'exchange').map(argv => argv.slice(3).join(' '))
+    // Restored panels must not sit at "loading exchange…": their text is fetched again.
+    expect(exchanges.some(args => args.includes('--turn 1') && args.includes('--part reply'))).toBe(true)
+    expect(exchanges.some(args => !args.includes('--part'))).toBe(true)
+  })
+
   test(`legacy thread toggles migrate to absolute state and do not invert when a thread is added on ${surface}`, async () => {
     const h = await harness(surface)
     const value = JSON.parse(snapshot())
@@ -394,8 +410,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await h.press('item-expand-all:item-1')
     // Item toggles land at the top: expanding/collapsing reflows the timeline above.
     expect(h.scrolls).toEqual([
-      { to: { key: 'item-expand-all:item-1' }, in: 'ledger', block: 'start' },
-      { to: { key: 'item-expand-all:item-1' }, in: 'ledger', block: 'start' },
+      ...Array.from({ length: ANCHORS_PER_PRESS }, () => ({ to: { key: 'item-expand-all:item-1' }, in: 'ledger', block: 'start' })),
     ])
   })
 
@@ -514,8 +529,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
       await h.press('archived-section-toggle')
       await h.press('archived-section-collapse')
     }
-    // Two anchors per press while scrolling works; a failed first scroll skips the re-anchor.
-    expect(h.scrolls).toEqual(Array.from({ length: 6 }, () => (
+    // ANCHORS_PER_PRESS per press while scrolling works; a failed first scroll skips the re-anchors.
+    expect(h.scrolls).toEqual(Array.from({ length: 2 * ANCHORS_PER_PRESS + 2 }, () => (
       { to: { key: 'archived-section-toggle' }, in: 'ledger', block: 'nearest' }
     )))
   })
@@ -539,7 +554,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
       const anchor = key === 'focus-show-all' ? 'threads-header' : key === 'open-collapse-all' ? 'open-items-header' : key
       // Anchored now and again after the host has redrawn: the first scroll meets the stale frame,
       // where the row is still visible, so rows inserted above it (an inspector closing) would push it off.
-      const anchors = key === 'open-collapse-all' ? 1 : 2 // a failed first scroll skips the re-anchor
+      const anchors = key === 'open-collapse-all' ? 1 : ANCHORS_PER_PRESS // a failed first scroll skips the re-anchors
       const block = /^(ask:|closed:|item-expand-all:)/.test(key) ? 'start' : 'nearest'
       expect(h.scrolls).toEqual(Array.from({ length: anchors }, () => ({ to: { key: anchor }, in: 'ledger', block })))
       expect(await h.hasKey(anchor)).toBe(true)
@@ -590,7 +605,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     h.scrolls.length = 0
     await h.press('ask:item-1')
     await h.press('ask:item-1')
-    expect(h.scrolls).toEqual(Array.from({ length: 4 }, () => ({
+    expect(h.scrolls).toEqual(Array.from({ length: 2 * ANCHORS_PER_PRESS }, () => ({
       to: { key: 'ask:item-1' }, in: 'ledger', block: 'start',
     })))
   })
@@ -617,10 +632,10 @@ for (const surface of ['terminal', 'desktop'] as const) {
       // Anchored now and again after the host has redrawn: the first scroll meets the stale frame,
       // where the row is still visible, so rows inserted above it (an inspector closing) would push it off.
       const block = key.startsWith('closed:') ? 'start' : 'nearest'
-      expect(h.scrolls).toEqual(Array.from({ length: 2 }, () => ({ to: { key: anchor }, in: 'ledger', block })))
+      expect(h.scrolls).toEqual(Array.from({ length: ANCHORS_PER_PRESS }, () => ({ to: { key: anchor }, in: 'ledger', block })))
       expect(await h.hasKey(anchor)).toBe(true)
       await h.render()
-      expect(h.scrolls).toHaveLength(2)
+      expect(h.scrolls).toHaveLength(ANCHORS_PER_PRESS)
     }
   })
 

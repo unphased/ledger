@@ -26,7 +26,8 @@ flowchart LR
 ```
 
 - **Engine: Rust only.** It owns replay and content, reads transcripts itself,
-  and never needs aghist. The Claude plugin handles presentation and UI state.
+  and never needs aghist. It reads Claude transcripts and Pi session JSONL; the
+  Claude plugin handles presentation and UI state.
 - **Frontends** handle layout only. Each harness gets a thin one; the Claude
   pane is the default for most users.
 - Integration levels, from least to most effort:
@@ -36,6 +37,28 @@ flowchart LR
   | Capture only | the instruction in `AGENTS.md` / `CLAUDE.md` (`agent-ledger init`) |
   | Receipts + brief | a settings `UserPromptSubmit` command hook; manual `agent-ledger brief` works everywhere |
   | Frontend | a mod or extension that spawns `agent-ledger watch` |
+
+## Transcript replay
+
+Pi sessions are JSONL trees, not chronological transcripts. Ledger selects the
+active path by starting at the final entry and following `parentId` to the root,
+then replays that path forward. Abandoned `/tree` branches in the same file are
+ignored. User messages begin exchanges, assistant text parts are reply text, and
+compactions become compaction rows; tool results are not prompts. Pi records
+`tokensBefore` but no post-compaction token count, so Ledger maps it to
+`preTokens`, assumes `trigger: auto`, and omits `postTokens`. Pi's persisted
+format has no distinct queued/steering-input record, so Ledger does not invent
+mid-turn `inputs` for Pi.
+
+```mermaid
+flowchart LR
+  F[Pi JSONL · branches] --> L[last entry]
+  L -->|parentId to root| P[active path]
+  P --> R[ledger row replay]
+```
+
+This path selection keeps one in-file branch active while preserving the
+existing exchange and trailer replay rules.
 
 ## Session lineage
 
@@ -64,22 +87,22 @@ already carries the copied tail. Snapshot session metadata lists parents nearest
 first; ancestor logs are replayed oldest-first, with post-fork exchange events
 excluded, then the current child's log is applied.
 
-### Turns, exchanges, and UUIDs
+### Turns, exchanges, and source record IDs
 
 Exchanges remain the chronological spine; turns are the event granularity
-inside each exchange. Prompt and reply UUIDs are the join keys to transcript
-records and aghist:
+inside each exchange. Prompt and reply IDs link back to transcript records and
+aghist. Claude uses UUIDs; Pi uses its usual eight-hex entry IDs:
 
 ```mermaid
 flowchart LR
   E["exchange #n · promptId"] --> T1["turn 1 · you"]
   E --> T2["turn k · notification"]
-  T1 -. startId / finalId UUIDs .-> A[transcript / aghist]
-  T2 -. startId / finalId UUIDs .-> A
+  T1 -. startId / finalId record IDs .-> A[transcript / aghist]
+  T2 -. startId / finalId record IDs .-> A
 ```
 
-The diagram shows that turn numbering is local to an exchange; UUIDs link each
-turn back to the source transcript and aghist.
+The diagram shows that turn numbering is local to an exchange; source record IDs
+link each turn back to its transcript and aghist.
 
 Arrival order is recorded on the spine as turn `inputs`; answer order lives
 in item events `#n·k`. Mid-turn questions are items raised and closed in the

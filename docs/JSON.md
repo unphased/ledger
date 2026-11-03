@@ -2,7 +2,11 @@
 
 `agent-ledger show <s> --json` prints one snapshot. `watch` prints one snapshot
 per change as NDJSON. Sessions are small, so full snapshots are cheap and
-there's no diffing.
+there's no diffing. `session.harness` is `"claude"` or `"pi"`. Claude session
+and entry identifiers are UUIDs; Pi `session.id` is its header ID and Pi entry
+IDs used by `promptId`, `startId`, `finalId`, and `lineId` are typically eight
+hex characters. Consumers must treat source IDs as opaque strings, not validate
+every ID as a UUID.
 
 ```json
 {
@@ -36,7 +40,10 @@ there's no diffing.
 }
 ```
 
-- **`session.parents`** is optional and appears only for continued sessions. It lists ancestor sessions nearest first as `{id, transcript}`; their records and ledger logs are already included in the snapshot replay.
+- **`session.parents`** is optional and appears only for continued Claude
+  sessions. It lists ancestor sessions nearest first as `{id, transcript}`;
+  their records and ledger logs are already included in the snapshot replay.
+  Pi sessions are never Claude continuations.
 - **`exchanges`** are in order. `prompt` is clipped; `exchange <s> <n>` returns
   the full exchange, and `--turn k` selects one turn. Add `--part prompt|reply`
   with `--turn k` to print only that turn's full triggering prompt followed by
@@ -45,9 +52,10 @@ there's no diffing.
   has a `turns` array in transcript order, with one-based `k`. Turn 1 starts at the user prompt,
   even if unanswered; a later turn is included only when assistant text follows
   its prompt before the next prompt. `trigger` is `you`, `notification`,
-  `interrupt`, or `other`; `startId` is that prompt's UUID, and turn `finalId`
-  is the last assistant-text UUID in that turn or null. `startTs` is the prompt
-  record's RFC 3339 `timestamp`, verbatim, when present; `finalTs` is the last
+  `interrupt`, or `other`; `startId` is that prompt's source record ID, and turn
+  `finalId` is the last assistant-text record ID in that turn or null.
+  `startTs` is the prompt record's RFC 3339 `timestamp`, verbatim, when present;
+  `finalTs` is the last
   assistant-text record's timestamp, verbatim, and is omitted when there is no
   such record or timestamp. Each input's optional `ts` is its attachment record's
   timestamp, verbatim. A turn's optional `gist` is its first trailer gist; `finalLast` uses the same last-1,500-character
@@ -57,8 +65,10 @@ there's no diffing.
   the attachment row's anchor and `text` is its `prompt`, verbatim. `kind` is
   `you` when `commandMode` is `prompt` or `origin.kind` is `human`, otherwise
   `notification`. Inputs belong to the running turn, never a new turn or
-  exchange. Exchange text prints them before that turn's `## reply` as
-  `## #n·k you (mid-turn)` or `## #n·k notification (mid-turn)`; only notification
+  exchange. Pi's persisted format has no distinct queued/steering input entry,
+  so Pi replay currently emits no mid-turn `inputs`. Exchange text prints them
+  before that turn's `## reply` as `## #n·k you (mid-turn)` or
+  `## #n·k notification (mid-turn)`; only notification
   text is clipped to 300 characters. Turn 1's prompt block remains first.
   Exchange numbering and `promptId` are unchanged. **Deliberate behavior change:**
   exchange `finalId` and `finalLast` now describe turn 1 (the answer to the user),
@@ -74,7 +84,7 @@ there's no diffing.
   `Merged into <id>` closures may also have `into` and `derived: true`.
   Trailer-originated events carry `k`, the one-based turn number within `n`, and
   may carry `line` (zero-based line in the stripped reply) plus `lineId` (the
-  assistant text record UUID containing that line). End-of-reply trailers and
+  assistant text record ID containing that line). End-of-reply trailers and
   non-trailer events have no anchor fields. Append-only `amend` events also
   carry `k` and `by: "you" | "agent"`; `by` is omitted for trailer events
   (implicitly the agent). Legacy log-file annotation events have no `k` or `by`,
