@@ -1322,12 +1322,15 @@ export const register: Register = on => {
     const fits = terminal && e.props.bodyColumns > 0 && firstFocusRow !== undefined &&
       Number.isFinite(lastItemRow - firstFocusRow) && lastItemRow - firstFocusRow <= e.props.scroll.bodyRows
     const filtering = focus.size > 0 && !fits && !focusShowAll
+    // Inspecting adds, never hides: threads the person had open stay whole, expanded exchanges stay.
+    const keptByView = new Set(v.threads.filter(thread => isOpen(l, thread, flipped)).flatMap(thread => thread.exchanges.map(exchange => exchange.n)))
+    const kept = (n: number) => focus.has(n) || unfoldedExchanges.has(n) || exchangeNs.includes(n) || keptByView.has(n)
     const gaps = new Map<number, number[]>()
     if (filtering) {
       let run: number[] = []
       const flush = () => { if (run.length) gaps.set(run[0]!, run); run = [] }
       for (const exchange of v.threads.flatMap(thread => thread.exchanges)) {
-        if (focus.has(exchange.n) || unfoldedExchanges.has(exchange.n)) flush()
+        if (kept(exchange.n)) flush()
         else run.push(exchange.n)
       }
       flush()
@@ -1655,9 +1658,9 @@ export const register: Register = on => {
           )
           if (!filtering && !threadOpen(thread)) return [header]
           return [
-            ...(!filtering || thread.exchanges.some(exchange => focus.has(exchange.n) || unfoldedExchanges.has(exchange.n)) ? [header] : []),
+            ...(!filtering || thread.exchanges.some(exchange => kept(exchange.n)) ? [header] : []),
             ...thread.exchanges.flatMap(exchange => {
-              if (filtering && !focus.has(exchange.n) && !unfoldedExchanges.has(exchange.n)) {
+              if (filtering && !kept(exchange.n)) {
                 const run = gaps.get(exchange.n)
                 if (!run) return []
                 const gapKey = `focus-gap:${run[0]}:${run.at(-1)}`
