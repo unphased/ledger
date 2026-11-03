@@ -2719,7 +2719,7 @@ test('an expanded open item exposes non-plain done/drop archive controls only wh
   }
   const actions = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'item-actions:open')!
   expect(visitTree(actions).filter(node => node.type === 'Button').map(node => node.props?.key))
-    .toEqual(['item-insert:open', 'item-archive-done:open', 'item-archive-drop:open', 'item-expand-all:open'])
+    .toEqual(['item-expand-all:open', 'item-insert:open', 'item-archive-done:open', 'item-archive-drop:open']) // least to most dangerous
   await pane.press({ key: 'open-collapse-all' })
   expect(await pane.find({ key: 'item-archive-done:open' })).toBeUndefined()
   expect(await pane.find({ key: 'item-archive-drop:open' })).toBeUndefined()
@@ -2759,7 +2759,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect((await pane.find({ type: 'Button', key: 'item-expand-all:open' }))?.props.label).toBe('▶ all')
     const openActions = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'item-actions:open')
     expect(openActions && visitTree(openActions).filter(node => node.type === 'Button').map(node => node.props?.key))
-      .toEqual(['item-insert:open', 'item-archive-done:open', 'item-archive-drop:open', 'item-expand-all:open'])
+      .toEqual(['item-expand-all:open', 'item-insert:open', 'item-archive-done:open', 'item-archive-drop:open']) // least to most dangerous
     await pane.press({ key: 'item-expand-all:open' })
     for (const n of [1, 2, 6, 7]) expect(await pane.find({ type: 'Box', key: `item-event:open:${n}:preview` })).toBeUndefined()
     expect((await pane.find({ type: 'Button', key: 'item-expand-all:open' }))?.props.label).toBe('▼ all')
