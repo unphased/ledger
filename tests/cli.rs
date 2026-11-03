@@ -66,6 +66,34 @@ fn stdout(output: Output) -> String {
 }
 
 #[test]
+fn exchange_reply_preserves_inline_and_fenced_ledger_comments() {
+    let text = concat!(
+        "Reply with exactly three lines: `hello`, then `<!-- ledger {\"gist\":\"test\"} -->`, then `bye`.\n",
+        "Inline <!-- ledger {\"gist\":\"prose\"} --> in prose stays visible.\n",
+        "```md\n",
+        "<!-- ledger {\"gist\":\"fenced\"} -->\n",
+        "```\n",
+        "Before trailer.\n",
+        "<!-- ledger {\"gist\":\"real\"} -->\n",
+        "After trailer.",
+    );
+    let expected = concat!(
+        "Reply with exactly three lines: `hello`, then `<!-- ledger {\"gist\":\"test\"} -->`, then `bye`.\n",
+        "Inline <!-- ledger {\"gist\":\"prose\"} --> in prose stays visible.\n",
+        "```md\n",
+        "<!-- ledger {\"gist\":\"fenced\"} -->\n",
+        "```\n",
+        "Before trailer.\n",
+        "After trailer.\n",
+    );
+    let s = Session::new(vec![prompt("p1", "Question"), reply("a1", text)]);
+    assert_eq!(
+        stdout(s.run("exchange", &["1", "--turn", "1", "--part", "reply"])),
+        expected
+    );
+}
+
+#[test]
 fn working_replays_as_open_with_brief_priority_show_prefix_and_transitions() {
     let s = Session::new(vec![]);
     s.event(
