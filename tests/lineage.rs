@@ -539,49 +539,123 @@ fn three_generation_receipt_cursor_skips_only_parent_acknowledged_amendments() {
     let grandparent = s.0.join("grand-id.jsonl");
     let parent = s.0.join("parent-id.jsonl");
     let child = s.0.join("child-id.jsonl");
-    let compact = |uuid: &str| json!({"type":"system","subtype":"compact_boundary","uuid":uuid,"compactMetadata":{"trigger":"auto","preTokens":10,"postTokens":1}}).to_string();
-    let prompt = |uuid: &str, text: &str| json!({"type":"user","uuid":uuid,"message":{"role":"user","content":text}}).to_string();
-    let reply = |uuid: &str| json!({"type":"assistant","uuid":uuid,"message":{"role":"assistant","content":[{"type":"text","text":"Reply"}]}}).to_string();
-    fs::write(&grandparent, [prompt("g1", "Root"), reply("ga1"), compact("g-fork"), prompt("old-p2", "Old branch"), reply("old-a2")].join("\n")).unwrap();
-    fs::write(&parent, [compact("g-fork"), prompt("p2", "Parent branch"), reply("pa2"), compact("p-fork"), prompt("p3", "Shared parent tail"), reply("pa3")].join("\n")).unwrap();
-    fs::write(&child, [compact("p-fork"), prompt("p3", "Shared parent tail"), reply("pa3"), prompt("p4", "Child work"), reply("ca4")].join("\n")).unwrap();
+    let compact = |uuid: &str| {
+        json!({"type":"system","subtype":"compact_boundary","uuid":uuid,"compactMetadata":{"trigger":"auto","preTokens":10,"postTokens":1}}).to_string()
+    };
+    let prompt = |uuid: &str, text: &str| {
+        json!({"type":"user","uuid":uuid,"message":{"role":"user","content":text}}).to_string()
+    };
+    let reply = |uuid: &str| {
+        json!({"type":"assistant","uuid":uuid,"message":{"role":"assistant","content":[{"type":"text","text":"Reply"}]}}).to_string()
+    };
+    fs::write(
+        &grandparent,
+        [
+            prompt("g1", "Root"),
+            reply("ga1"),
+            compact("g-fork"),
+            prompt("old-p2", "Old branch"),
+            reply("old-a2"),
+        ]
+        .join("\n"),
+    )
+    .unwrap();
+    fs::write(
+        &parent,
+        [
+            compact("g-fork"),
+            prompt("p2", "Parent branch"),
+            reply("pa2"),
+            compact("p-fork"),
+            prompt("p3", "Shared parent tail"),
+            reply("pa3"),
+        ]
+        .join("\n"),
+    )
+    .unwrap();
+    fs::write(
+        &child,
+        [
+            compact("p-fork"),
+            prompt("p3", "Shared parent tail"),
+            reply("pa3"),
+            prompt("p4", "Child work"),
+            reply("ca4"),
+        ]
+        .join("\n"),
+    )
+    .unwrap();
 
     let state_dir = s.0.join("state");
     fs::create_dir_all(&state_dir).unwrap();
     fs::write(state_dir.join("grand-id.jsonl"), format!("{}\n{}", json!({"v":2,"kind":"amend","by":"you","at":{"n":1,"k":1},"gist":"Grandparent acknowledged"}), json!({"v":2,"kind":"amend","by":"you","at":{"n":2,"k":1},"gist":"Discarded branch"}))).unwrap();
-    fs::write(state_dir.join("parent-id.jsonl"), json!({"v":2,"kind":"amend","by":"you","at":{"n":3,"k":1},"gist":"Parent acknowledged"}).to_string()).unwrap();
+    fs::write(
+        state_dir.join("parent-id.jsonl"),
+        json!({"v":2,"kind":"amend","by":"you","at":{"n":3,"k":1},"gist":"Parent acknowledged"})
+            .to_string(),
+    )
+    .unwrap();
     let child_log = s.0.join("child.log.jsonl");
-    fs::write(&child_log, json!({"v":2,"kind":"amend","by":"you","at":{"n":4,"k":1},"gist":"New child metadata"}).to_string()).unwrap();
+    fs::write(
+        &child_log,
+        json!({"v":2,"kind":"amend","by":"you","at":{"n":4,"k":1},"gist":"New child metadata"})
+            .to_string(),
+    )
+    .unwrap();
     let parent_state = s.0.join("cache/agent-ledger/parent-id.delivered.json");
     fs::create_dir_all(parent_state.parent().unwrap()).unwrap();
-    fs::write(&parent_state, json!({"lastN":3,"compactions":0,"items":{},"anomalies":[],"amendCount":2}).to_string()).unwrap();
+    fs::write(
+        &parent_state,
+        json!({"lastN":3,"compactions":0,"items":{},"anomalies":[],"amendCount":2}).to_string(),
+    )
+    .unwrap();
 
-    let receipt = stdout(s.run(&[
-        "delta",
-        child.to_str().unwrap(),
-        "--log",
-        child_log.to_str().unwrap(),
-        "--state",
-        s.0.join("three-generation.delivered.json").to_str().unwrap(),
-    ]));
-    assert!(receipt.contains("✎ #4 gist (by you): New child metadata"), "{receipt}");
-    assert!(!receipt.contains("Grandparent acknowledged"), "{receipt}");
-    assert!(!receipt.contains("Parent acknowledged"), "{receipt}");
+    let receipt = stdout(
+        s.run(&[
+            "delta",
+            child.to_str().unwrap(),
+            "--log",
+            child_log.to_str().unwrap(),
+            "--state",
+            s.0.join("three-generation.delivered.json")
+                .to_str()
+                .unwrap(),
+        ]),
+    );
+    assert!(
+        receipt.contains("✎ #4 gist (by you): New child metadata"),
+        "{receipt}"
+    );
+    assert!(
+        !receipt.contains("✎ #1 gist (by you): Grandparent acknowledged"),
+        "{receipt}"
+    );
+    assert!(
+        !receipt.contains("✎ #3 gist (by you): Parent acknowledged"),
+        "{receipt}"
+    );
 }
 
 #[test]
 fn sibling_search_checks_a_bounded_tail_for_late_compaction_boundaries() {
     let s = Sandbox::new();
     let parent = s.0.join("parent.jsonl");
-    let record = json!({"type":"user","uuid":"late-boundary","message":{"role":"user","content":"Parent"}}).to_string();
-    fs::write(&parent, format!("{}\n{record}", " ".repeat(4 * 1024 * 1024 + 128 * 1024))).unwrap();
+    let record =
+        json!({"type":"user","uuid":"late-boundary","message":{"role":"user","content":"Parent"}})
+            .to_string();
+    fs::write(
+        &parent,
+        format!("{}\n{record}", " ".repeat(4 * 1024 * 1024 + 128 * 1024)),
+    )
+    .unwrap();
     let child = s.0.join("child.jsonl");
     fs::write(
         &child,
         json!({"type":"system","subtype":"compact_boundary","uuid":"late-boundary","compactMetadata":{"trigger":"auto","preTokens":10,"postTokens":1}}).to_string(),
     )
     .unwrap();
-    let snapshot: Value = serde_json::from_str(&stdout(s.run(&["show", child.to_str().unwrap(), "--json"]))).unwrap();
+    let snapshot: Value =
+        serde_json::from_str(&stdout(s.run(&["show", child.to_str().unwrap(), "--json"]))).unwrap();
     assert_eq!(snapshot["session"]["parents"][0]["id"], "parent");
 }
 
