@@ -72,6 +72,7 @@ type ItemPreview = { n: number; k: number; text?: string | null }
 const itemPreviews = new Map<string, Map<string, ItemPreview>>()
 const eventKey = (n: number, k = 1) => `${n}:${k}`
 const itemSelections = new Map<string, { n: number; k: number }>()
+const itemArchiveConfirmations = new Map<string, 'done' | 'dropped'>()
 let landing: { target: string; origin: string; n: number; k: number } | null = null
 let panePressVersion = 0
 
@@ -274,6 +275,8 @@ async function load($: EngineInterface) {
   const ledger = parsed.count > 0 ? parsed : null
   const changed = JSON.stringify(currentLedger) !== JSON.stringify(ledger)
   currentLedger = ledger
+  const openItemIds = new Set(currentLedger?.open.map(item => item.id) ?? [])
+  for (const id of itemArchiveConfirmations.keys()) if (!openItemIds.has(id)) itemArchiveConfirmations.delete(id)
   await update($, openExchanges, list => list.filter(n =>
     currentLedger?.threads.some(thread => thread.exchanges.some(exchange => exchange.n === n))))
   await update($, openTurns, list => list.filter(turnExists))
@@ -763,6 +766,45 @@ function renderTable($: EngineInterface, source: string, width: number, isCurren
 
 const clip = (text: string, width: number) =>
   width <= 0 ? '' : text.length <= width ? text : `${text.slice(0, width - 1)}…`
+const firstLineChunk = (line: string, width: number): [string, string] => {
+  if (width <= 0) return ['', line]
+  if (line.length <= width) return [line, '']
+  const chars = [...line]
+  let count = 0
+  let units = 0
+  while (count < chars.length && units + chars[count]!.length <= width) {
+    units += chars[count]!.length
+    count++
+  }
+  const boundary = chars.slice(0, count).lastIndexOf(' ')
+  const cut = boundary > 0 && chars.slice(0, boundary).some(char => char !== ' ') ? boundary : count
+  const rest = chars.slice(cut)
+  while (rest[0] === ' ') rest.shift()
+  return [chars.slice(0, cut).join('').trimEnd(), rest.join('')]
+}
+const wrapLine = (line: string, width: number): string[] => {
+  const rows: string[] = []
+  let rest = line
+  while (width > 0 && rest.length > width) {
+    const [row, next] = firstLineChunk(rest, width)
+    rows.push(row)
+    rest = next
+  }
+  rows.push(rest)
+  return rows
+}
+const inlinePromptText = (text: string, firstWidth: number, lineWidth: number, terminal: boolean) => {
+  const lines = text.trimEnd().split(/\r?\n/)
+  if (!terminal) return { first: lines.shift() ?? '', rest: lines.length ? [lines.join('\n')] : [] }
+  const [first, remainder] = firstLineChunk(lines[0] ?? '', firstWidth)
+  return {
+    first,
+    rest: [
+      ...(remainder ? [remainder] : []),
+      ...lines.slice(1),
+    ].flatMap(line => wrapLine(line, lineWidth)),
+  }
+}
 
 const span = (thread: Thread) => {
   const first = thread.exchanges[0]!.n
@@ -936,6 +978,7 @@ export const register: Register = on => {
     turnText.clear()
     turnRequests.clear()
     itemSelections.clear()
+    itemArchiveConfirmations.clear()
     itemPreviews.clear()
     landing = null
     panePressVersion++
@@ -1069,16 +1112,25 @@ export const register: Register = on => {
         landing = null
         $.ui.invalidate('ui.render')
       }
+      const retained = /^item-archive-(?:confirm|cancel):(.+)$/.exec(e.element)?.[1]
+      let canceled = false
+      for (const id of itemArchiveConfirmations.keys()) if (id !== retained) {
+        itemArchiveConfirmations.delete(id)
+        canceled = true
+      }
+      if (canceled) $.ui.invalidate('ui.render')
     }
     const result = await next(e)
     if (e.plugin === 'ledger' && e.component === 'Pane') {
       if ((await read($, pinned)).length > 0) await update($, pinned, () => [])
       // Keep a content toggle where it was pressed; fetching or rendering never scrolls.
       let key = e.element === 'archived-section-collapse' ? 'archived-section-toggle'
-        : /^(x:|thread:|turn:|turn-text:|ask:|closed:|item-event:|focus-gap:)/.test(e.element) ||
+        : /^(x:|thread:|turn:|turn-text:|ask:|closed:|item-event:|item-insert:|item-archive-(done|drop|confirm|cancel):|focus-gap:)/.test(e.element) ||
           ['expand-all', 'collapse-all', 'open-collapse-all', 'archived-section-toggle', 'archived-older', 'focus-show-all'].includes(e.element) ? e.element : null
       // Disappearing controls anchor real headers, not blank Text (whose keys the native renderer drops).
       if (key === 'focus-show-all') key = 'threads-header'
+      const archiveId = /^item-archive-(?:done|drop|confirm|cancel):(.+)$/.exec(e.element)?.[1]
+      if (archiveId) key = currentLedger?.open.some(item => item.id === archiveId) ? `ask:${archiveId}` : 'open-items-header'
       if (key === 'archived-older' && closedLimit >= (currentLedger?.closed.length ?? 0)) key = 'archived-section-toggle'
       if (key === 'open-collapse-all' && currentLedger) {
         const visible = filterLedger(currentLedger, (await read($, search)).trim())
@@ -1477,31 +1529,62 @@ export const register: Register = on => {
         try { await $.ui.scroll({ to: { key: link.origin }, in: PANE, block: 'center' }) } catch { /* Pane no longer placed. */ }
       }} />
     }
-    const itemInspector = (id: string, header: JSX.Element) => {
-      if (!inspectedIds.includes(id)) return header
+    const itemInspector = (id: string, header: JSX.Element | ((actions: JSX.Element | null) => JSX.Element), layout?: { width: number; columns: number }) => {
+      const renderHeader = (actions: JSX.Element | null) => typeof header === 'function' ? header(actions) : header
+      if (!inspectedIds.includes(id)) return renderHeader(null)
       const item = l.items?.find(item => item.id === id)
       if (!item?.history.length) return null
       const lines = itemTimeline(item)
       const single = history.get(id)?.length === 1
       const previews = itemPreviews.get(id)
+      const open = item.on === 'agent' || item.on === 'working' || item.on === 'user'
+      const pending = itemArchiveConfirmations.get(id)
+      const promptButton = open && <Button key={`item-insert:${id}`} label="→ prompt" onPress={async () => {
+        const result = await $.prompt.fill({ text: `${id} (#${item.n}: ${item.text ?? ''}) `, mode: 'insert' })
+        if (!result.isFilled) $.ui.toast('prompt box unavailable')
+      }} />
+      const archiveButtons = open && (pending
+        ? <>
+            <Text dimColor>{`${pending === 'done' ? 'done' : 'drop'} ${id}?`}</Text>
+            <Button key={`item-archive-confirm:${id}`} label="confirm" onPress={async () => {
+              itemArchiveConfirmations.delete(id)
+              $.ui.invalidate('ui.render')
+              try {
+                const [transcript, path] = await Promise.all([transcriptFile($), pathFor($)])
+                await runLedger($, ['amend', transcript, '--log', path, '--by', 'you', '--item', `${id}=${pending}`])
+                await load($)
+                $.ui.toast(`archived ${id} as ${pending}`)
+              } catch (error) {
+                $.ui.toast(error instanceof Error ? error.message : String(error))
+              }
+            }} />
+            <Button key={`item-archive-cancel:${id}`} label="cancel" onPress={() => {
+              itemArchiveConfirmations.delete(id)
+              $.ui.invalidate('ui.render')
+            }} />
+          </>
+        : (['done', 'dropped'] as const).map(state => <Button
+            key={`item-archive-${state === 'done' ? 'done' : 'drop'}:${id}`}
+            label={state === 'done' ? '✓ done' : '✗ drop'}
+            onPress={() => {
+              itemArchiveConfirmations.set(id, state)
+              $.ui.invalidate('ui.render')
+            }} />))
+      const controls = open ? <Box key={`item-actions:${id}`} flexDirection="row" columnGap={1}>
+        {promptButton}
+        {archiveButtons}
+      </Box> : null
+      const promptText = pending && `${pending === 'done' ? 'done' : 'drop'} ${id}?`
+      const buttonWidth = (label: string) => [...label].length + 4
+      const actionsWidth = pending
+        ? buttonWidth('→ prompt') + promptText!.length + buttonWidth('confirm') + buttonWidth('cancel') + 3
+        : buttonWidth('→ prompt') + buttonWidth('✓ done') + buttonWidth('✗ drop') + 2
+      const inline = !!controls && !!layout && (!terminal || layout.width + 1 + actionsWidth <= layout.columns)
+      const headerNode = renderHeader(inline ? controls : null)
       return (
         <Box key={`item-inline:${id}`} flexDirection="column" borderStyle="double" borderDimColor hover={{ backgroundColor: ITEM_BLOCK_HOVER }}>
-          {header}
-          {(item.on === 'agent' || item.on === 'working' || item.on === 'user') && <Box flexDirection="row" columnGap={1}>
-            {(['done', 'dropped'] as const).map(state => <Button
-              key={`item-archive-${state === 'done' ? 'done' : 'drop'}:${id}`}
-              label={state === 'done' ? '✓ done' : '✗ drop'}
-              onPress={async () => {
-                try {
-                  const [transcript, path] = await Promise.all([transcriptFile($), pathFor($)])
-                  await runLedger($, ['amend', transcript, '--log', path, '--by', 'you', '--item', `${id}=${state}`])
-                  await load($)
-                  $.ui.toast(`archived ${id} as ${state}`)
-                } catch (error) {
-                  $.ui.toast(error instanceof Error ? error.message : String(error))
-                }
-              }} />)}
-          </Box>}
+          {headerNode}
+          {controls && !inline && controls}
           {lines.map((line, index) => {
             const label = rowLabel(`#${line.n}${line.k > 1 ? `·${line.k}` : ''} ${line.changes.join(', ')}`.replace(/[\r\n\t]+/g, ' '), Math.max(1, innerWidth - 14))
             const key = `item-event:${id}:${line.n}${line.k > 1 ? `:${line.k}` : ''}`
@@ -1741,12 +1824,16 @@ export const register: Register = on => {
                     const items = turnItems(exchange.n, turn.k)
                     const last = childKeys.at(-1) === `turn:${key}`
                     const label = rowLabel(`${last ? '└' : '├'} ${field}`, Math.max(1, childWidth - 10))
-                    const body = rowLabel(preview, Math.max(0, childWidth - label.length - 10))
+                    const bodyWidth = Math.max(0, childWidth - label.length - 10)
                     const hover = { scope: `t:${exchange.n}:${turn.k}`, color: hoverTint(prompt ? '#d8b4fe' : turn.k === 1 ? '#67e8f9' : '#99c9d4') }
                     const subscriptions = turnFollow(exchange.n, turn.k)
                     const toggle = () => toggleTurn($, exchange.n, turn.k, part)
                     const text = input ? input.text : turnText.get(key)
                     const request = turnRequests.get(key)
+                    const expanded = turnKeys.includes(key)
+                    const inlineText = prompt && expanded && text != null
+                      ? inlinePromptText(text, bodyWidth, childWidth, terminal) : null
+                    const body = inlineText ? inlineText.first : rowLabel(preview, bodyWidth)
                     return <Box key={`turn-row:${key}`} flexDirection="column">
                       <Box key={`turn-fields:${key}`} flexDirection="row" columnGap={1}>
                         <Button key={`turn:${key}`} plain label={label} onPress={toggle}>
@@ -1759,9 +1846,11 @@ export const register: Register = on => {
                           }
                         }} />
                         <Button key={`turn-text:${key}`} plain label={body} onPress={toggle}>
-                          <Text hover={hover}>{followLabel(body, subscriptions)}</Text>
+                          <Text color={prompt ? USER_TURN_FG : undefined} hover={hover}>{followLabel(body, subscriptions)}</Text>
                         </Button>
                       </Box>
+                      {inlineText && inlineText.rest.length > 0 && <Text color={USER_TURN_FG}>{inlineText.rest.join('\n')}</Text>}
+                      {prompt && expanded && text === null && <Text dimColor>exchange text unavailable</Text>}
                       {part === parts.at(-1) && items.length > 0 && <Box key={`turn-items:${exchange.n}:${turn.k}`} flexDirection="column">
                         {items.map(item => <Box key={`${item.key}:row`} flexDirection="row">
                           <Text>{`${childKeys.at(-1) === item.key ? '└' : '├'} `}</Text>
@@ -1771,11 +1860,9 @@ export const register: Register = on => {
                           {item.on && <Text dimColor>{` [${item.on}]`}</Text>}
                         </Box>)}
                       </Box>}
-                      {turnKeys.includes(key) && <Box key={`turn-panel:${key}`} flexDirection="column" paddingX={1}
-                        borderStyle={prompt ? undefined : 'round'} borderColor={prompt ? undefined : REPLY_BORDER}
-                        borderDimColor={!prompt && turn.k > 1 || undefined}>
-                        {text != null ? prompt ? <Text color={USER_TURN_FG}>{text.trimEnd()}</Text>
-                          : exchangeBody(text, `turn-panel:${key}`, () => turnRequests.get(key) === request && turnText.get(key) === text, Math.max(1, contentWidth - 1))
+                      {expanded && !prompt && <Box key={`turn-panel:${key}`} flexDirection="column" paddingX={1}
+                        borderStyle="round" borderColor={REPLY_BORDER} borderDimColor={turn.k > 1 || undefined}>
+                        {text != null ? exchangeBody(text, `turn-panel:${key}`, () => turnRequests.get(key) === request && turnText.get(key) === text, Math.max(1, contentWidth - 1))
                           : <Text dimColor>{text === null ? 'exchange text unavailable' : 'loading exchange…'}</Text>}
                       </Box>}
                     </Box>
@@ -1890,15 +1977,20 @@ export const register: Register = on => {
           const label = `${jump ? '' : glyph}#${ask.n} ${ask.text}`
           const onPress = () => inspectItem($, ask.id)
           const columns = inspectedIds.includes(ask.id) ? innerWidth : width
-          const item = <Box key={`item-header:${ask.id}`} flexDirection="row" flexWrap="wrap">
+          const item = (actions: JSX.Element | null) => <Box key={`item-header:${ask.id}`} flexDirection="row"
+            flexWrap={actions ? 'nowrap' : 'wrap'} columnGap={actions ? 1 : undefined}>
             <Box flexDirection="row" columnGap={jump ? 1 : undefined}>
               {jump && <Text bold={marked || undefined}>{glyph}</Text>}
               {jump}
               {row(key, label, onPress, false, { scope: `item:${ask.id}` }, ITEM_HOVER, itemFollow(ask.id), Math.max(1, columns - (jump ? glyph.length + 10 : 0)), marked)}
             </Box>
+            {actions}
             {backButton(ask.id)}
           </Box>
-          return itemInspector(ask.id, item)
+          const headerWidth = jump ? [...glyph].length + 1 + 'jump'.length + 4 + 1 + [...label].length : [...label].length
+          const back = landingFor(ask.id) ? landing : null
+          const backWidth = back ? 1 + [...`[ ← back to #${back.n}·${back.k} ]`].length : 0
+          return itemInspector(ask.id, item, { width: headerWidth + backWidth, columns })
         })}
       </Box>
     )
