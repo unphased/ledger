@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, TextHoverProps } from 'claude-code'
 
-import type { Annotation, ClosedAsk, Exchange, Item, Ledger, SnapshotItem, Thread, Turn } from '../types'
+import type { Annotation, ClosedAsk, Exchange, Item, Ledger, Snapshot, SnapshotItem, Thread, Turn } from '../types'
 import { buildAutoTagPrompt, buildBackfillPrompt, buildTagPrompt, filterLedger, fromSnapshot, replaceTags, ledgerPath, mergeAutoTags, mergeTags, parseTagDocument, selectUntaggedItems, stripLedgerTrailer, tagColor, tagScope, tagsPath, transcriptPath, validateAutoTagOutput, validateBackfillOutput, validateTagOutput } from './ledger'
 import type { ReviewedItems, SemanticTag, TagInput } from './ledger'
 export { stripLedgerTrailer } from './ledger'
@@ -27,6 +27,7 @@ let backfillProgress: { done: number; total: number } | null = null
 const titleFailuresNotified = new Set<string>()
 let tagRunning = false
 let tagProgress: string | null = null
+const tagFileWrites = new Map<string, Promise<void>>()
 let questionHint = false
 let autoTagEnabled = false
 let unavailableReason: string | null = null
@@ -166,6 +167,44 @@ async function pathExists($: EngineInterface, path: string) {
   }
 }
 
+async function withTagFileLock<T>(path: string, action: () => Promise<T>): Promise<T> {
+  const previous = tagFileWrites.get(path) ?? Promise.resolve()
+  let release!: () => void
+  const current = new Promise<void>(resolve => { release = resolve })
+  const queued = previous.then(() => current)
+  tagFileWrites.set(path, queued)
+  await previous
+  try {
+    return await action()
+  } finally {
+    release()
+    if (tagFileWrites.get(path) === queued) tagFileWrites.delete(path)
+  }
+}
+
+async function writeTags($: EngineInterface, path: string, text: string) {
+  return withTagFileLock(path, () => $.fs.write(path, text))
+}
+
+async function tagsForLoad($: EngineInterface, path: string, parents: Snapshot['session']['parents'] = []) {
+  return withTagFileLock(path, async () => {
+    if (await pathExists($, path)) return readFile($, path)
+    for (const parent of parents ?? []) {
+      const parentPath = path.replace(/[^/]+\.tags\.json$/, `${parent.id}.tags.json`)
+      if (!(await pathExists($, parentPath))) continue
+      const inherited = await readFile($, parentPath)
+      if (await pathExists($, path)) return readFile($, path)
+      try {
+        await $.fs.write(path, inherited)
+        return inherited
+      } catch {
+        return readFile($, path)
+      }
+    }
+    return ''
+  })
+}
+
 async function transcriptFile($: EngineInterface) {
   const [configuredRoot, home, cwd, sessionId] = await Promise.all([
     $.env.get('CLAUDE_CONFIG_DIR'),
@@ -210,11 +249,12 @@ async function exchangeText($: EngineInterface, n: number, k?: number, part?: Pa
 async function load($: EngineInterface) {
   const version = ++loadVersion
   const [{ ledger: ledgerFile, tags: tagsFile }, transcript] = await Promise.all([pathsFor($), transcriptFile($)])
-  const tagsText = await readFile($, tagsFile)
+  let snapshot: Snapshot
   let parsed: Ledger
   let reason: string | null = null
   try {
-    parsed = fromSnapshot(JSON.parse(await runLedger($, ['show', '--json', transcript, '--log', ledgerFile])))
+    snapshot = JSON.parse(await runLedger($, ['show', '--json', transcript, '--log', ledgerFile])) as Snapshot
+    parsed = fromSnapshot(snapshot)
   } catch (error) {
     reason = error instanceof Error ? error.message : String(error)
     if (version !== loadVersion) return false
@@ -224,6 +264,7 @@ async function load($: EngineInterface) {
   }
   if (version !== loadVersion) return false
   unavailableReason = null
+  const tagsText = await tagsForLoad($, tagsFile, snapshot.session.parents)
   const exchanges = parsed.threads.flatMap(thread => thread.exchanges)
   const asks = [...parsed.open, ...parsed.closed]
   const tagDocument = parseTagDocument(tagsText, exchanges.map(exchange => exchange.n), asks.map(ask => ask.id))
@@ -363,7 +404,7 @@ async function tagAxis($: EngineInterface, rawAxis: string) {
     )
     if (incoming.length === 0) throw new Error('No valid tags in response')
     const createsTag = incoming.some(tag => !existing.tags.some(current => current.name.toLowerCase() === tag.name.toLowerCase()))
-    await $.fs.write(path, JSON.stringify({
+    await writeTags($, path, JSON.stringify({
       tags: mergeTags(existing.tags, incoming),
       auto: existing.auto,
       reviewed: createsTag ? { exchanges: [], asks: [] } : existing.reviewed,
@@ -390,7 +431,7 @@ async function removeTag($: EngineInterface, name: string) {
       exchanges.map(exchange => exchange.n),
       asks.map(ask => ask.id),
     )
-    await $.fs.write(path, JSON.stringify({ tags: document.tags.filter(tag => tag.name !== name), auto: document.auto, reviewed: document.reviewed }))
+    await writeTags($, path, JSON.stringify({ tags: document.tags.filter(tag => tag.name !== name), auto: document.auto, reviewed: document.reviewed }))
     await load($)
   } catch (error) {
     $.ui.toast(`Tag removal failed: ${error instanceof Error ? error.message : String(error)}`)
@@ -467,7 +508,7 @@ async function runAutoTag($: EngineInterface, force = false) {
         ...stillUntagged.flatMap(item => item.kind === 'ask' && !taggedAsks.has(item.id) ? [item.id] : []),
       ])],
     }
-    await $.fs.write(path, JSON.stringify({ tags, auto: document.auto, reviewed }))
+    await writeTags($, path, JSON.stringify({ tags, auto: document.auto, reviewed }))
     await load($)
   } catch (error) {
     $.ui.toast(`Auto-tagging stopped: ${error instanceof Error ? error.message : String(error)}`)
@@ -491,7 +532,7 @@ async function toggleAutoTag($: EngineInterface) {
       exchanges.map(exchange => exchange.n),
       asks.map(ask => ask.id),
     )
-    await $.fs.write(path, JSON.stringify({ tags: document.tags, auto: enabled, reviewed: document.reviewed }))
+    await writeTags($, path, JSON.stringify({ tags: document.tags, auto: enabled, reviewed: document.reviewed }))
     await load($)
     if (enabled) await runAutoTag($, true)
   } catch (error) {
@@ -1009,7 +1050,7 @@ export const register: Register = on => {
       if (input.action === 'set_tags') {
         if (!Array.isArray(input.tags)) return { result: 'set_tags needs tags: [{ name, from?, exchanges, asks }].' }
         const next = replaceTags(document.tags, document.reviewed, input.tags, exchangeNs, askIds)
-        await $.fs.write(path, JSON.stringify({ tags: next.tags, auto: document.auto, reviewed: next.reviewed }))
+        await writeTags($, path, JSON.stringify({ tags: next.tags, auto: document.auto, reviewed: next.reviewed }))
         await load($)
         return { result: showTags(next.tags, exchangeNs, askIds) }
       }

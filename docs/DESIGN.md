@@ -37,6 +37,26 @@ flowchart LR
   | Receipts + brief | a settings `UserPromptSubmit` command hook; manual `agent-ledger brief` works everywhere |
   | Frontend | a mod or extension that spawns `agent-ledger watch` |
 
+## Session lineage
+
+Claude Code can continue a backgrounded conversation under a new session id.
+The new transcript starts at a shared `compact_boundary` UUID and carries a
+copied tail; Ledger joins that tail to the matching sibling transcript, then
+replays only the child's new records. Ordinary transcripts do not search
+siblings. The discovered ancestry is cached by session id and boundary UUID.
+
+```mermaid
+flowchart LR
+  P[ancestor transcript] -->|through shared UUID| C[continued transcript]
+  C --> R[one replay with shared numbering]
+  P -. parent log .-> R
+  C -. child log .-> R
+```
+
+The parent transcript is truncated at the shared boundary because the child
+already carries the copied tail. Snapshot session metadata lists parents nearest
+first; amendments remain in the current child's log.
+
 ### Turns, exchanges, and UUIDs
 
 Exchanges remain the chronological spine; turns are the event granularity
@@ -163,8 +183,9 @@ its stdout.
 ```
 <state>/agent-ledger/<session-id>.jsonl          append-only log
   {"v":1,"harness":"claude","transcript":"/…/<id>.jsonl"}   header
-  …amends · board decisions · parent links · backfill
+  …amends · board decisions · backfill
 <cache>/agent-ledger/<session-id>.snapshot.json  disposable: replay + byte offset
+<cache>/agent-ledger/<session-id>.lineage.json   disposable: sibling discovery result
 ```
 
 - **What goes where.** Trailers stay in the transcript. The log holds only what

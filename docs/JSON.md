@@ -7,7 +7,8 @@ there's no diffing.
 ```json
 {
   "v": 1,
-  "session": { "id": "a183…", "harness": "claude", "transcript": "/…/a183….jsonl", "title": "Ledger as a task engine" },
+  "session": { "id": "a183…", "harness": "claude", "transcript": "/…/a183….jsonl", "title": "Ledger as a task engine",
+    "parents": [{ "id": "older-session", "transcript": "/…/older-session.jsonl" }] },
   "exchanges": [
     { "n": 1, "promptId": "…", "finalId": "…", "prompt": "first line of the prompt…",
       "gist": "…", "thread": "…", "pending": false, "finalLast": "Last visible reply line",
@@ -30,6 +31,7 @@ there's no diffing.
 }
 ```
 
+- **`session.parents`** is optional and appears only for continued sessions. It lists ancestor sessions nearest first as `{id, transcript}`; their records and ledger logs are already included in the snapshot replay.
 - **`exchanges`** are in order. `prompt` is clipped; `exchange <s> <n>` returns
   the full exchange, and `--turn k` selects one turn. Add `--part prompt|reply`
   with `--turn k` to print only that turn's full triggering prompt followed by

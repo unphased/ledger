@@ -438,6 +438,8 @@ export function fromSnapshot(value: unknown): Ledger {
   const optionalText = (s: unknown) => s === undefined || text(s)
   if (!s || s.v !== 1 || !s.session || !text(s.session.id) || !text(s.session.harness) ||
       !text(s.session.transcript) || !optionalText(s.session.title) ||
+      (s.session.parents !== undefined && (!Array.isArray(s.session.parents) || s.session.parents.some(parent =>
+        !parent || !text(parent.id) || !text(parent.transcript)))) ||
       !Array.isArray(s.exchanges) || !Array.isArray(s.items) || !Array.isArray(s.compactions) || !Array.isArray(s.titles)) {
     throw new Error('Invalid ledger snapshot')
   }

@@ -89,7 +89,7 @@ export type SnapshotItem = {
 
 export type Snapshot = {
   v: number
-  session: { id: string; harness: string; transcript: string; title?: string }
+  session: { id: string; harness: string; transcript: string; title?: string; parents?: { id: string; transcript: string }[] }
   exchanges: { n: number; promptId: string; finalId: string | null; prompt: string; gist: string; thread?: string; pending: boolean; finalLast?: string; turns?: Turn[] }[]
   items: SnapshotItem[]
   compactions: Compaction[]

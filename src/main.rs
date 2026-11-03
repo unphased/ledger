@@ -2,7 +2,6 @@ use agent_ledger::{ExchangePart, Ledger, default_log_path};
 use std::{
     env,
     ffi::{OsStr, OsString},
-    fs,
     io::{self, Read, Write},
     path::PathBuf,
 };
@@ -10,6 +9,7 @@ use std::{
 mod amend;
 mod cache;
 mod diagram;
+mod lineage;
 mod receipt;
 mod table;
 
@@ -69,11 +69,8 @@ fn run() -> Result<(), String> {
     if positional.len() != expected {
         return Err(USAGE.into());
     }
-    let transcript = PathBuf::from(&positional[0]);
-    let session_id = transcript
-        .file_stem()
-        .ok_or("transcript has no file stem")?
-        .to_string_lossy();
+    let transcript = lineage::resolve(&PathBuf::from(&positional[0]))?;
+    let session_id = &transcript.session_id;
     let state = if command == "delta" {
         Some(match state {
             Some(path) => path,
@@ -88,16 +85,15 @@ fn run() -> Result<(), String> {
     };
     let ledger = load(
         &transcript,
-        log.unwrap_or_else(|| default_log_path(&session_id)),
+        log.unwrap_or_else(|| default_log_path(session_id)),
     )?;
-    let path = transcript.to_string_lossy();
+    let path = transcript.path.to_string_lossy();
     if let Some(state) = state {
         return receipt::deliver(&ledger, &path, &state, dry_run, receipt::write_stdout);
     }
     let output = if command == "show" {
         if json {
-            serde_json::to_string(&ledger.snapshot(&session_id, &path))
-                .map_err(|e| e.to_string())?
+            serde_json::to_string(&ledger.snapshot(session_id, &path)).map_err(|e| e.to_string())?
         } else {
             ledger.show()
         }
@@ -124,15 +120,8 @@ fn run() -> Result<(), String> {
     }
 }
 
-fn load(transcript: &PathBuf, log_path: PathBuf) -> Result<Ledger, String> {
-    let source =
-        fs::read_to_string(transcript).map_err(|e| format!("{}: {e}", transcript.display()))?;
-    let log = match fs::read_to_string(&log_path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
-        Err(e) => return Err(format!("{}: {e}", log_path.display())),
-    };
-    Ok(Ledger::replay(&source, &log))
+fn load(transcript: &lineage::Transcript, log_path: PathBuf) -> Result<Ledger, String> {
+    Ok(lineage::load(transcript, Some(log_path))?.ledger)
 }
 
 fn hook() -> Result<(), String> {
@@ -148,17 +137,14 @@ fn claude_prompt_hook() -> Result<(), String> {
     io::stdin()
         .read_to_string(&mut input)
         .map_err(|e| e.to_string())?;
-    let transcript = receipt::transcript_path(&input)?;
-    let sid = transcript
-        .file_stem()
-        .ok_or("transcript has no file stem")?
-        .to_string_lossy();
+    let transcript = lineage::resolve(&receipt::transcript_path(&input)?)?;
+    let sid = &transcript.session_id;
     let state = cache::dir()?.join(format!("{sid}.delivered.json"));
     let _lock = receipt::lock(&state)?;
-    let ledger = load(&transcript, default_log_path(&sid))?;
+    let ledger = load(&transcript, default_log_path(sid))?;
     receipt::deliver(
         &ledger,
-        &transcript.to_string_lossy(),
+        &transcript.path.to_string_lossy(),
         &state,
         false,
         receipt::hook_output,

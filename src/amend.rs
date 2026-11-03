@@ -1,4 +1,4 @@
-use agent_ledger::{Ledger, default_log_path};
+use agent_ledger::default_log_path;
 use serde_json::{Value, json};
 use std::{
     collections::HashSet,
@@ -74,20 +74,19 @@ pub fn run() -> Result<(), String> {
     {
         return Err("nothing to amend".into());
     }
-    let transcript = transcript.ok_or("amend requires a transcript path")?;
-    let sid = transcript
-        .file_stem()
-        .ok_or("transcript has no file stem")?
-        .to_string_lossy();
-    let log_path = log_path.unwrap_or_else(|| default_log_path(&sid));
-    let source =
-        fs::read_to_string(&transcript).map_err(|e| format!("{}: {e}", transcript.display()))?;
-    let log = match fs::read_to_string(&log_path) {
+    let transcript =
+        crate::lineage::resolve(&transcript.ok_or("amend requires a transcript path")?)?;
+    let sid = &transcript.session_id;
+    let log_path = log_path.unwrap_or_else(|| default_log_path(sid));
+    let loaded = crate::lineage::load(&transcript, Some(log_path.clone()))?;
+    let child_log = match fs::read_to_string(&log_path) {
         Ok(log) => log,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => return Err(format!("{}: {e}", log_path.display())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(format!("{}: {error}", log_path.display())),
     };
-    let snapshot = Ledger::replay(&source, &log).snapshot(&sid, &transcript.to_string_lossy());
+    let snapshot = loaded
+        .ledger
+        .snapshot(sid, &transcript.path.to_string_lossy());
     let exchanges = snapshot["exchanges"].as_array().unwrap();
     let (n, k) = match at {
         Some(at) => {
@@ -138,7 +137,7 @@ pub fn run() -> Result<(), String> {
     record["ts"] = json!(timestamp());
     record["items"] = Value::Array(items);
     let mut line = Vec::new();
-    if !log.is_empty() && !log.ends_with('\n') {
+    if !child_log.is_empty() && !child_log.ends_with('\n') {
         line.push(b'\n');
     }
     serde_json::to_writer(&mut line, &record).map_err(|e| e.to_string())?;

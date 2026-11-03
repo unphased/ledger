@@ -152,6 +152,12 @@ struct Item {
     closed_n: usize,
 }
 
+#[derive(Clone, Debug, Serialize)]
+pub struct Parent {
+    pub id: String,
+    pub transcript: String,
+}
+
 #[derive(Clone, Copy)]
 pub enum ExchangePart {
     Prompt,
@@ -168,6 +174,10 @@ pub struct Ledger {
     compactions: Vec<Value>,
     titles: Vec<Value>,
     amends: Vec<Value>,
+    parents: Vec<Parent>,
+    lineage_ids: Vec<String>,
+    earlier_exchanges: usize,
+    parent_amend_retained: Vec<bool>,
 }
 
 fn string(value: &Value, key: &str) -> Option<String> {
@@ -617,6 +627,10 @@ impl Ledger {
             compactions: vec![],
             titles: vec![],
             amends,
+            parents: vec![],
+            lineage_ids: vec![],
+            earlier_exchanges: 0,
+            parent_amend_retained: vec![],
         };
         let mut carried_thread = String::new();
         for (i, row) in rows.iter().enumerate() {
@@ -975,6 +989,36 @@ impl Ledger {
         result
     }
 
+    /// Attach the filesystem lineage discovered by the CLI loader.
+    pub fn set_lineage(
+        &mut self,
+        parents: Vec<Parent>,
+        lineage_ids: Vec<String>,
+        earlier_exchanges: usize,
+        parent_amend_retained: Vec<bool>,
+    ) {
+        self.parents = parents;
+        self.lineage_ids = lineage_ids;
+        self.earlier_exchanges = earlier_exchanges;
+        self.parent_amend_retained = parent_amend_retained;
+    }
+
+    pub fn lineage_ids(&self) -> &[String] {
+        &self.lineage_ids
+    }
+
+    pub fn earlier_exchanges(&self) -> usize {
+        self.earlier_exchanges
+    }
+
+    pub fn translate_parent_amend_cursor(&self, cursor: usize) -> usize {
+        self.parent_amend_retained
+            .iter()
+            .take(cursor)
+            .filter(|retained| **retained)
+            .count()
+    }
+
     /// Accepted amend records in log order, for receipt acknowledgment.
     pub fn amends(&self) -> &[Value] {
         &self.amends
@@ -984,6 +1028,9 @@ impl Ledger {
         let mut session = json!({"id":session_id,"harness":"claude","transcript":path});
         if let Some(title) = &self.title {
             session["title"] = json!(title);
+        }
+        if !self.parents.is_empty() {
+            session["parents"] = json!(self.parents);
         }
         let exchanges: Vec<_> = self.exchanges.iter().map(|e| {
             let first = &e.turns[0];

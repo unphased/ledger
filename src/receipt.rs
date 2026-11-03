@@ -25,6 +25,8 @@ struct Delivered {
     anomalies: Vec<String>,
     #[serde(default)]
     amend_count: Option<usize>,
+    #[serde(default)]
+    lineage: Vec<String>,
 }
 
 /// Prepare once, print once, then atomically acknowledge the delivered snapshot.
@@ -69,14 +71,41 @@ pub fn deliver(
             .collect(),
         anomalies: keys,
         amend_count: Some(amendments.len()),
+        lineage: ledger.lineage_ids().to_vec(),
     };
-    let previous: Option<Delivered> = match fs::read(state_path) {
+    let mut previous: Option<Delivered> = match fs::read(state_path) {
         Ok(bytes) => serde_json::from_slice(&bytes).ok(),
         Err(e) if e.kind() == io::ErrorKind::NotFound => None,
         Err(e) => return Err(format!("{}: {e}", state_path.display())),
     };
+    let mut continued = false;
+    let mut seeded_from_parent = false;
+    if !current.lineage.is_empty() {
+        if previous.is_none() {
+            previous = parent_delivered(&snapshot)?;
+            if let Some(old) = &mut previous {
+                old.amend_count =
+                    Some(ledger.translate_parent_amend_cursor(old.amend_count.unwrap_or(0)));
+                old.lineage = current.lineage.clone();
+                seeded_from_parent = true;
+            }
+            continued = true;
+        } else if previous
+            .as_ref()
+            .is_some_and(|old| old.lineage != current.lineage)
+        {
+            continued = true;
+        }
+    }
     let mut lines = vec![];
-    if let Some(previous) = previous {
+    if continued {
+        let parent = &current.lineage[0];
+        lines.push(format!(
+            "Ledger continued from {parent} ({} earlier exchanges).",
+            ledger.earlier_exchanges()
+        ));
+    }
+    if let Some(previous) = previous.filter(|_| !continued || seeded_from_parent) {
         let amend_cursor = previous.amend_count.unwrap_or(0).min(amendments.len());
         let metadata = amendment_metadata(&amendments[amend_cursor..]);
         let old_anomalies: HashSet<_> = previous.anomalies.iter().collect();
@@ -86,6 +115,7 @@ pub fn deliver(
             .filter(|(_, key)| !old_anomalies.contains(key))
             .map(|(a, _)| format!("! #{}: {}", a["n"], a["detail"].as_str().unwrap()))
             .collect();
+        let receipt_start = lines.len();
         if current.compactions > previous.compactions {
             lines.push(ledger.brief(transcript));
             lines.extend(metadata);
@@ -152,7 +182,7 @@ pub fn deliver(
             }
             lines.extend(metadata);
             lines.extend(new_anomalies);
-            if !lines.is_empty() {
+            if lines.len() > receipt_start {
                 lines.insert(0, format!("Ledger receipt since #{} (how your trailers were recorded; fix mismatches in your next trailer):", previous.last_n));
                 let open = current
                     .items
@@ -191,6 +221,22 @@ pub fn deliver(
         pending.commit(state_path)?;
     }
     Ok(())
+}
+
+fn parent_delivered(snapshot: &Value) -> Result<Option<Delivered>, String> {
+    let Some(parent) = snapshot["session"]["parents"]
+        .as_array()
+        .and_then(|parents| parents.first())
+        .and_then(|parent| parent["id"].as_str())
+    else {
+        return Ok(None);
+    };
+    let path = crate::cache::dir()?.join(format!("{parent}.delivered.json"));
+    match fs::read(&path) {
+        Ok(bytes) => Ok(serde_json::from_slice(&bytes).ok()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("{}: {error}", path.display())),
+    }
 }
 
 fn amendment_metadata(amendments: &[Value]) -> Vec<String> {
