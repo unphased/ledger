@@ -40,22 +40,29 @@ flowchart LR
 ## Session lineage
 
 Claude Code can continue a backgrounded conversation under a new session id.
-The new transcript starts at a shared `compact_boundary` UUID and carries a
-copied tail; Ledger joins that tail to the matching sibling transcript, then
-replays only the child's new records. Ordinary transcripts do not search
-siblings. The discovered ancestry is cached by session id and boundary UUID.
+At continuation, Claude appends a `continued-in` record to the parent transcript,
+naming the child session id. Ledger only searches siblings when the child's
+first UUID-bearing record is a `system`/`compact_boundary`; it follows those
+explicit markers (up to eight ancestors), matching agent-history's Claude
+continuation-family behavior rather than guessing from shared UUIDs. Ancestor
+records stop before the marker for their next generation, then the child is
+replayed; duplicate UUIDs keep the earliest ancestor copy. Ordinary transcripts
+do no sibling work. The parent chain is cached by child session id; found chains
+remain usable while parent files exist and negative results are retried after
+60 seconds.
 
 ```mermaid
 flowchart LR
-  P[ancestor transcript] -->|through shared UUID| C[continued transcript]
+  P[ancestor transcript] -->|continued-in → child id| C[continued transcript]
   C --> R[one replay with shared numbering]
   P -. parent log .-> R
   C -. child log .-> R
 ```
 
-The parent transcript is truncated at the shared boundary because the child
+Each ancestor transcript ends at its `continued-in` marker because the child
 already carries the copied tail. Snapshot session metadata lists parents nearest
-first; amendments remain in the current child's log.
+first; ancestor logs are replayed oldest-first, with post-fork exchange events
+excluded, then the current child's log is applied.
 
 ### Turns, exchanges, and UUIDs
 
@@ -185,7 +192,7 @@ its stdout.
   {"v":1,"harness":"claude","transcript":"/…/<id>.jsonl"}   header
   …amends · board decisions · backfill
 <cache>/agent-ledger/<session-id>.snapshot.json  disposable: replay + byte offset
-<cache>/agent-ledger/<session-id>.lineage.json   disposable: sibling discovery result
+<cache>/agent-ledger/<session-id>.lineage.json   disposable: continued-in parent chain
 ```
 
 - **What goes where.** Trailers stay in the transcript. The log holds only what

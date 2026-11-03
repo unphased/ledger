@@ -177,7 +177,6 @@ pub struct Ledger {
     parents: Vec<Parent>,
     lineage_ids: Vec<String>,
     earlier_exchanges: usize,
-    parent_amend_retained: Vec<bool>,
 }
 
 fn string(value: &Value, key: &str) -> Option<String> {
@@ -601,9 +600,78 @@ fn final_last(text: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
+fn filter_ancestor_log(
+    log: &str,
+    last_ancestor_exchange: usize,
+    exchange_numbers: &HashMap<String, usize>,
+) -> String {
+    log.lines()
+        .filter(|line| {
+            let Ok(record) = serde_json::from_str::<Value>(line) else {
+                return true;
+            };
+            if record["v"] == 2 && record["kind"] == "amend" {
+                return record["at"]["n"]
+                    .as_u64()
+                    .is_none_or(|number| number as usize <= last_ancestor_exchange);
+            }
+            if let Some(prompt_id) = record["prompt_id"].as_str() {
+                return exchange_numbers
+                    .get(prompt_id)
+                    .is_some_and(|number| *number <= last_ancestor_exchange);
+            }
+            true
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 impl Ledger {
     pub fn replay(transcript: &str, log: &str) -> Self {
+        Self::replay_rows(rows(transcript), log)
+    }
+
+    /// Replay a continuation, capping each ancestor log at that transcript's fork.
+    /// Logs and UUID sets are ordered oldest-first and describe each source prefix.
+    pub fn replay_with_ancestor_logs(
+        transcript: &str,
+        ancestor_logs: &[String],
+        child_log: &str,
+        ancestor_uuid_sets: &[HashSet<String>],
+    ) -> Self {
         let rows = rows(transcript);
+        let mut exchange_number = 0;
+        let mut exchange_numbers = HashMap::new();
+        for row in &rows {
+            if let Row::Prompt {
+                id, trigger: "you", ..
+            } = row
+            {
+                exchange_number += 1;
+                exchange_numbers.insert(id.clone(), exchange_number);
+            }
+        }
+        let mut included_uuids = HashSet::new();
+        let mut last_ancestor_exchange = 0;
+        let mut logs = Vec::with_capacity(ancestor_logs.len() + 1);
+        for (log, uuids) in ancestor_logs.iter().zip(ancestor_uuid_sets) {
+            included_uuids.extend(uuids.iter().cloned());
+            let bound = exchange_numbers
+                .iter()
+                .filter(|(prompt_id, _)| included_uuids.contains(*prompt_id))
+                .map(|(_, number)| *number)
+                .max()
+                .unwrap_or(0);
+            last_ancestor_exchange = bound;
+            logs.push(filter_ancestor_log(log, bound, &exchange_numbers));
+        }
+        logs.push(child_log.to_owned());
+        let mut ledger = Self::replay_rows(rows, &logs.join("\n"));
+        ledger.earlier_exchanges = last_ancestor_exchange;
+        ledger
+    }
+
+    fn replay_rows(rows: Vec<Row>, log: &str) -> Self {
         let mut by_prompt = HashMap::new();
         let mut amends = vec![];
         for raw in log.lines() {
@@ -630,7 +698,6 @@ impl Ledger {
             parents: vec![],
             lineage_ids: vec![],
             earlier_exchanges: 0,
-            parent_amend_retained: vec![],
         };
         let mut carried_thread = String::new();
         for (i, row) in rows.iter().enumerate() {
@@ -995,12 +1062,10 @@ impl Ledger {
         parents: Vec<Parent>,
         lineage_ids: Vec<String>,
         earlier_exchanges: usize,
-        parent_amend_retained: Vec<bool>,
     ) {
         self.parents = parents;
         self.lineage_ids = lineage_ids;
         self.earlier_exchanges = earlier_exchanges;
-        self.parent_amend_retained = parent_amend_retained;
     }
 
     pub fn lineage_ids(&self) -> &[String] {
@@ -1009,14 +1074,6 @@ impl Ledger {
 
     pub fn earlier_exchanges(&self) -> usize {
         self.earlier_exchanges
-    }
-
-    pub fn translate_parent_amend_cursor(&self, cursor: usize) -> usize {
-        self.parent_amend_retained
-            .iter()
-            .take(cursor)
-            .filter(|retained| **retained)
-            .count()
     }
 
     /// Accepted amend records in log order, for receipt acknowledgment.

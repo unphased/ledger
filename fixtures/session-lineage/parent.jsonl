@@ -3,5 +3,6 @@
 {"type":"system","subtype":"compact_boundary","uuid":"fork","sessionId":"parent","compactMetadata":{"trigger":"auto","preTokens":100000,"postTokens":10000}}
 {"type":"user","uuid":"p2","sessionId":"parent","message":{"role":"user","content":"Copied parent request"}}
 {"type":"assistant","uuid":"a2","sessionId":"parent","message":{"role":"assistant","content":[{"type":"text","text":"Copied answer\n<!-- ledger {\"gist\":\"Copied tail\",\"items\":[{\"id\":\"work\",\"on\":\"working\"}]} -->"}]}}
+{"type":"continued-in","timestamp":"2025-01-01T00:00:00Z","sessionId":"parent-id","continuedInSessionId":"child-id"}
 {"type":"user","uuid":"parent-only-prompt","sessionId":"parent","message":{"role":"user","content":"Parent-only future"}}
 {"type":"assistant","uuid":"parent-only-reply","sessionId":"parent","message":{"role":"assistant","content":[{"type":"text","text":"Parent-only answer\n<!-- ledger {\"items\":[{\"id\":\"wrong\",\"on\":\"agent\",\"text\":\"Must be omitted\"}]} -->"}]}}
