@@ -3,6 +3,7 @@ use memchr::memmem;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet},
     env,
     fs::{self, File},
@@ -53,6 +54,21 @@ struct Cache {
     first_timestamp_nanos: Option<i128>,
     parents: Vec<CachedParent>,
     directory_mtime: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct UuidField<'a> {
+    #[serde(borrow)]
+    uuid: Option<Cow<'a, str>>,
+}
+
+#[derive(Deserialize)]
+struct AmendHeader<'a> {
+    v: Option<u8>,
+    #[serde(borrow)]
+    kind: Option<Cow<'a, str>>,
+    #[serde(borrow)]
+    by: Option<Cow<'a, str>>,
 }
 
 pub struct Loaded {
@@ -142,49 +158,82 @@ pub fn load(transcript: &Transcript, child_log: Option<PathBuf>) -> Result<Loade
         .and_then(|uuid| timestamp_for_uuid(&child_source, uuid));
     let parents = discover(path, session_id, first_uuid.as_deref(), first_timestamp)?;
 
-    let mut sources = Vec::new();
-    let mut ancestor_uuids = HashSet::new();
+    let mut sources = Vec::with_capacity(parents.len());
     for parent in &parents {
-        let source = read_source(&parent.transcript)?;
-        for uuid in record_uuids(&source) {
-            ancestor_uuids.insert(uuid);
-        }
-        sources.push((parent, source));
+        sources.push((parent, read_source(&parent.transcript)?));
     }
+    let mut ancestor_uuids = HashSet::new();
 
-    let mut stitched = Vec::new();
-    let mut seen = HashSet::new();
-    // Ancestors are nearest-first in metadata, but replay proceeds oldest-first.
-    for (parent, source) in sources.iter().rev() {
-        for line in through_fork(source, &parent.fork_uuid) {
-            append_once(&mut stitched, &mut seen, line);
-        }
-    }
-    // Parent records after the shared fork are intentionally discarded: the child
-    // contains the copied tail from that boundary onward, followed by new records.
-    for line in child_source.lines() {
-        append_once(&mut stitched, &mut seen, line);
-    }
-    let effective_transcript = stitched.join("\n");
-
-    let immediate_parent_transcript = if parents.is_empty() {
-        String::new()
+    let effective_transcript = if parents.is_empty() {
+        child_source
     } else {
-        parent_effective_transcript(0, &parents, &sources)
+        let mut stitched = String::new();
+        let mut first = true;
+        let mut seen = HashSet::new();
+        // Ancestors are nearest-first in metadata, but replay proceeds oldest-first.
+        for (parent, source) in sources.iter().rev() {
+            let mut found_fork = false;
+            for line in source.lines() {
+                let uuid = record_uuid(line);
+                if let Some(uuid) = &uuid {
+                    ancestor_uuids.insert(uuid.to_string());
+                }
+                if found_fork {
+                    continue;
+                }
+                found_fork = uuid.as_deref() == Some(parent.fork_uuid.as_str());
+                append_once(&mut stitched, &mut first, &mut seen, line, uuid);
+            }
+        }
+        // Parent records after the shared fork are intentionally discarded: the child
+        // contains the copied tail from that boundary onward, followed by new records.
+        for line in child_source.lines() {
+            append_once(
+                &mut stitched,
+                &mut first,
+                &mut seen,
+                line,
+                record_uuid(line),
+            );
+        }
+        stitched
     };
-    let mut logs = Vec::new();
-    let mut parent_amend_retained = Vec::new();
+
+    let mut parent_logs = Vec::with_capacity(parents.len());
     for index in (0..parents.len()).rev() {
-        let parent = &parents[index];
-        let path = default_log_path(&parent.id);
-        let log = read_optional_log(&path)?;
-        let source_transcript = parent_effective_transcript(index, &parents, &sources);
-        let (filtered, retained) = filter_parent_amends(
-            &log,
-            &source_transcript,
-            &immediate_parent_transcript,
-            &effective_transcript,
-        );
+        let log = read_optional_log(&default_log_path(&parents[index].id))?;
+        let has_amends = has_parent_amends(&log);
+        parent_logs.push((index, log, has_amends));
+    }
+    let amend_targets = parent_logs
+        .iter()
+        .any(|(_, _, has_amends)| *has_amends)
+        .then(|| {
+            let immediate_parent = parent_effective_transcript(0, &parents, &sources);
+            (immediate_parent, exchange_target_map(&effective_transcript))
+        });
+    let parent_targets = amend_targets
+        .as_ref()
+        .map(|(transcript, _)| exchange_target_map(transcript));
+
+    let mut logs = Vec::with_capacity(parents.len() + 1);
+    let mut parent_amend_retained = Vec::new();
+    for (index, log, has_amends) in parent_logs {
+        let (filtered, retained) = if has_amends {
+            let additional_source =
+                (index != 0).then(|| parent_effective_transcript(index, &parents, &sources));
+            let source_transcript = additional_source
+                .as_deref()
+                .unwrap_or(&amend_targets.as_ref().unwrap().0);
+            filter_parent_amends(
+                &log,
+                source_transcript,
+                parent_targets.as_ref().unwrap(),
+                &amend_targets.as_ref().unwrap().1,
+            )
+        } else {
+            (log, Vec::new())
+        };
         logs.push(filtered);
         parent_amend_retained.extend(retained);
     }
@@ -226,41 +275,78 @@ fn parent_effective_transcript(
     parents: &[CachedParent],
     sources: &[(&CachedParent, String)],
 ) -> String {
-    let mut output = Vec::new();
+    let mut output = String::new();
+    let mut first = true;
     let mut seen = HashSet::new();
     for ancestor in (index + 1..parents.len()).rev() {
-        for line in through_fork(&sources[ancestor].1, &parents[ancestor].fork_uuid) {
-            append_once(&mut output, &mut seen, line);
-        }
+        append_through_fork(
+            &mut output,
+            &mut first,
+            &mut seen,
+            &sources[ancestor].1,
+            &parents[ancestor].fork_uuid,
+        );
     }
     for line in sources[index].1.lines() {
-        append_once(&mut output, &mut seen, line);
+        append_once(&mut output, &mut first, &mut seen, line, record_uuid(line));
     }
-    output.join("\n")
+    output
+}
+
+type ExchangeTargets = Vec<(Option<String>, Vec<Option<String>>)>;
+type ExchangeTargetMap = HashMap<String, Vec<Option<String>>>;
+
+fn exchange_targets(transcript: &str) -> ExchangeTargets {
+    Ledger::replay(transcript, "").snapshot("", "")["exchanges"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|exchange| {
+            (
+                exchange["promptId"].as_str().map(str::to_owned),
+                exchange["turns"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|turn| turn["startId"].as_str().map(str::to_owned))
+                    .collect(),
+            )
+        })
+        .collect()
+}
+
+fn exchange_target_map(transcript: &str) -> ExchangeTargetMap {
+    exchange_targets(transcript)
+        .into_iter()
+        .filter_map(|(prompt_id, turns)| Some((prompt_id?, turns)))
+        .collect()
+}
+
+fn has_target(exchanges: &ExchangeTargetMap, prompt_id: &str, turn: usize, start_id: &str) -> bool {
+    exchanges
+        .get(prompt_id)
+        .and_then(|turns| turns.get(turn))
+        .and_then(Option::as_deref)
+        == Some(start_id)
+}
+
+fn has_parent_amends(log: &str) -> bool {
+    log.lines().any(|line| {
+        serde_json::from_str::<AmendHeader<'_>>(line).is_ok_and(|record| {
+            record.v == Some(2)
+                && record.kind.as_deref() == Some("amend")
+                && matches!(record.by.as_deref(), Some("you" | "agent"))
+        })
+    })
 }
 
 fn filter_parent_amends(
     log: &str,
     source_transcript: &str,
-    parent_transcript: &str,
-    effective_transcript: &str,
+    parent_targets: &ExchangeTargetMap,
+    effective_targets: &ExchangeTargetMap,
 ) -> (String, Vec<bool>) {
-    let source_exchanges = Ledger::replay(source_transcript, "").snapshot("", "")["exchanges"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default();
-    let exchange_map = |transcript: &str| -> HashMap<String, Value> {
-        Ledger::replay(transcript, "").snapshot("", "")["exchanges"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|exchange| {
-                Some((exchange["promptId"].as_str()?.to_owned(), exchange.clone()))
-            })
-            .collect()
-    };
-    let parent_exchanges = exchange_map(parent_transcript);
-    let effective_exchanges = exchange_map(effective_transcript);
+    let source_exchanges = exchange_targets(source_transcript);
     let mut retained_amends = Vec::new();
     let filtered = log
         .lines()
@@ -280,27 +366,16 @@ fn filter_parent_amends(
             let Some(k) = record["at"]["k"].as_u64().and_then(|k| k.checked_sub(1)) else {
                 return false;
             };
-            let Some(source_exchange) = source_exchanges.get(n as usize) else {
+            let Some((Some(prompt_id), turns)) = source_exchanges.get(n as usize) else {
                 return false;
             };
-            let Some(source_turn) = source_exchange["turns"].get(k as usize) else {
+            let Some(source_start) = turns.get(k as usize).and_then(Option::as_deref) else {
                 return false;
             };
-            let prompt_id = source_exchange["promptId"].as_str().unwrap_or_default();
-            let Some(source_start) = source_turn["startId"].as_str() else {
-                return false;
-            };
-            let matches_target = |exchanges: &HashMap<String, Value>| {
-                exchanges
-                    .get(prompt_id)
-                    .and_then(|exchange| exchange["turns"].get(k as usize))
-                    .and_then(|turn| turn["startId"].as_str())
-                    .is_some_and(|start| start == source_start)
-            };
-            if !matches_target(&parent_exchanges) {
+            if !has_target(&parent_targets, prompt_id, k as usize, source_start) {
                 return false;
             }
-            let retained = matches_target(&effective_exchanges);
+            let retained = has_target(effective_targets, prompt_id, k as usize, source_start);
             retained_amends.push(retained);
             retained
         })
@@ -368,14 +443,11 @@ fn system_time_nanos(time: SystemTime) -> i128 {
     }
 }
 
-fn record_uuids(source: &str) -> impl Iterator<Item = String> + '_ {
-    source.lines().filter_map(|line| {
-        serde_json::from_str::<Value>(line)
-            .ok()?
-            .get("uuid")?
-            .as_str()
-            .map(str::to_owned)
-    })
+fn record_uuid(line: &str) -> Option<Cow<'_, str>> {
+    if !line.trim_start().starts_with('{') {
+        return None;
+    }
+    serde_json::from_str::<UuidField<'_>>(line).ok()?.uuid
 }
 
 fn canonical(path: &Path) -> PathBuf {
@@ -621,33 +693,39 @@ fn time_distance(left: SystemTime, right: SystemTime) -> u128 {
     system_time_nanos(left).abs_diff(system_time_nanos(right))
 }
 
-fn through_fork<'a>(source: &'a str, fork_uuid: &str) -> impl Iterator<Item = &'a str> {
-    let mut found = false;
-    source.lines().take_while(move |line| {
+fn append_through_fork(
+    output: &mut String,
+    first: &mut bool,
+    seen: &mut HashSet<String>,
+    source: &str,
+    fork_uuid: &str,
+) {
+    for line in source.lines() {
+        let uuid = record_uuid(line);
+        let found = uuid.as_deref() == Some(fork_uuid);
+        append_once(output, first, seen, line, uuid);
         if found {
-            return false;
+            break;
         }
-        if serde_json::from_str::<Value>(line)
-            .ok()
-            .and_then(|row| {
-                row.get("uuid")
-                    .and_then(Value::as_str)
-                    .map(|id| id == fork_uuid)
-            })
-            .unwrap_or(false)
-        {
-            found = true;
-        }
-        true
-    })
+    }
 }
 
-fn append_once(output: &mut Vec<String>, seen: &mut HashSet<String>, line: &str) {
-    if let Ok(row) = serde_json::from_str::<Value>(line)
-        && let Some(uuid) = row.get("uuid").and_then(Value::as_str)
-        && !seen.insert(uuid.to_owned())
-    {
-        return;
+fn append_once(
+    output: &mut String,
+    first: &mut bool,
+    seen: &mut HashSet<String>,
+    line: &str,
+    uuid: Option<Cow<'_, str>>,
+) {
+    if let Some(uuid) = uuid {
+        if seen.contains(uuid.as_ref()) {
+            return;
+        }
+        seen.insert(uuid.into_owned());
     }
-    output.push(line.to_owned());
+    if !*first {
+        output.push('\n');
+    }
+    output.push_str(line);
+    *first = false;
 }
