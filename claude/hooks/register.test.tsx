@@ -852,6 +852,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await start($, on, {}, { binary: () => ({ stdout: JSON.stringify(snapshot) }) })
     const pane = await $.ui.mount({ ...PANE, surface, props: { ...PANE.props, scroll: { offset: 0, bodyRows: 2 } } })
     expect(await pane.find({ type: 'Button', key: 'focus-show-all' })).toBeUndefined()
+    await pane.press({ key: 'thread:4' }) // collapse the default-open Beta: open threads are never filtered
     await pane.press({ key: 'ask:focus-a' })
     await pane.press({ key: 'ask:focus-b' })
     expect((await pane.find({ type: 'Text', text: /filtered to 2 exchanges of focus-a, focus-b ·/ }))?.text).toContain('filtered to 2 exchanges of focus-a, focus-b ·')
@@ -876,6 +877,30 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await pane.find({ key: 'focus-gap:3:7' })).not.toBeUndefined()
     await pane.press({ key: 'ask:focus-a' })
     expect(await pane.find({ type: 'Button', key: 'focus-show-all' })).toBeUndefined()
+    await pane.unmount()
+  })
+
+  test(`${surface} item focus keeps open threads whole and expanded exchanges visible`, async ($, on) => {
+    const snapshot = snapshotCopy()
+    snapshot.exchanges = Array.from({ length: 9 }, (_, index) => {
+      const n = index + 1
+      return { n, promptId: `p${n}`, finalId: `f${n}`, prompt: `Prompt ${n}`, gist: `Exchange ${n}`,
+        thread: n <= 3 ? 'Alpha' : n <= 6 ? 'Beta' : 'Gamma', pending: false,
+        turns: [{ k: 1, trigger: 'you', startId: `p${n}`, finalId: `f${n}`, gist: `Exchange ${n}` }] }
+    })
+    snapshot.items = [{ id: 'focus-a', n: 2, changedN: 2, on: 'agent', text: 'A', history: [{ n: 2, k: 1, on: 'agent', text: 'A' }] }]
+    await start($, on, {}, { binary: () => ({ stdout: JSON.stringify(snapshot) }) })
+    const pane = await $.ui.mount({ ...PANE, surface, props: { ...PANE.props, scroll: { offset: 0, bodyRows: 2 } } })
+    // Beta: opened, one exchange expanded, then collapsed again. Gamma: open by default.
+    await pane.press({ key: 'thread:4' })
+    await pane.press({ key: 'x:5' })
+    await pane.press({ key: 'thread:4' })
+    await pane.press({ key: 'ask:focus-a' })
+    expect(await pane.find({ type: 'Text', text: /filtered to/ })).not.toBeUndefined()
+    for (const n of [2, 5, 7, 8, 9]) expect(await pane.find({ key: `x:${n}` })).not.toBeUndefined()
+    for (const n of [1, 3, 4, 6]) expect(await pane.find({ key: `x:${n}` })).toBeUndefined()
+    expect(await pane.find({ key: 'focus-gap:3:4' })).not.toBeUndefined()
+    expect(await pane.find({ key: 'focus-gap:6:6' })).not.toBeUndefined()
     await pane.unmount()
   })
 
