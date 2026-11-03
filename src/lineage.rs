@@ -6,6 +6,7 @@ use std::{
     borrow::Cow,
     collections::HashSet,
     env, fs,
+    io::{BufRead, BufReader},
     path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -52,20 +53,28 @@ pub struct Transcript {
     pub session_id: String,
 }
 
-/// Resolve either an explicit transcript path or a Claude session id.
+/// Resolve an explicit transcript path or a Claude/Pi session ID.
 pub fn resolve(input: &Path) -> Result<Transcript, String> {
     if input.is_file() {
-        let session_id = input
-            .file_stem()
-            .ok_or("transcript has no file stem")?
-            .to_string_lossy()
-            .into_owned();
+        let session_id = pi_header_id(input)
+            .or_else(|| {
+                input
+                    .file_stem()
+                    .map(|stem| stem.to_string_lossy().into_owned())
+            })
+            .ok_or("transcript has no file stem")?;
         return Ok(Transcript {
             path: input.to_path_buf(),
             session_id,
         });
     }
     let id = input.to_string_lossy().into_owned();
+    if let Some(path) = find_pi_session(&id) {
+        return Ok(Transcript {
+            path,
+            session_id: id,
+        });
+    }
     let projects = claude_config_dir()?.join("projects");
     let mut matches = Vec::new();
     if let Ok(entries) = fs::read_dir(&projects) {
@@ -109,6 +118,59 @@ pub fn resolve(input: &Path) -> Result<Transcript, String> {
     ))
 }
 
+fn pi_header_id(path: &Path) -> Option<String> {
+    let line = BufReader::new(fs::File::open(path).ok()?)
+        .lines()
+        .next()?
+        .ok()?;
+    agent_ledger::pi::session_id(&line)
+}
+
+/// Search Pi's standard session store one directory below its root. Filenames
+/// include the session ID suffix, so this stays bounded without scanning JSONL content.
+fn find_pi_session(id: &str) -> Option<PathBuf> {
+    let root = env::var_os("HOME")
+        .map(PathBuf::from)?
+        .join(".pi/agent/sessions");
+    let suffix = format!("_{id}.jsonl");
+    let mut matches = Vec::new();
+    for entry in fs::read_dir(&root).ok()?.flatten() {
+        let path = entry.path();
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            if let Ok(files) = fs::read_dir(path) {
+                for file in files.flatten() {
+                    let candidate = file.path();
+                    if file.file_type().is_ok_and(|kind| kind.is_file())
+                        && candidate
+                            .file_name()
+                            .is_some_and(|name| name.to_string_lossy().ends_with(&suffix))
+                    {
+                        matches.push((
+                            fs::metadata(&candidate)
+                                .and_then(|metadata| metadata.modified())
+                                .unwrap_or(SystemTime::UNIX_EPOCH),
+                            candidate,
+                        ));
+                    }
+                }
+            }
+        } else if entry.file_type().is_ok_and(|kind| kind.is_file())
+            && path
+                .file_name()
+                .is_some_and(|name| name.to_string_lossy().ends_with(&suffix))
+        {
+            matches.push((
+                fs::metadata(&path)
+                    .and_then(|metadata| metadata.modified())
+                    .unwrap_or(SystemTime::UNIX_EPOCH),
+                path,
+            ));
+        }
+    }
+    matches.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    matches.into_iter().next().map(|(_, path)| path)
+}
+
 fn claude_config_dir() -> Result<PathBuf, String> {
     if let Some(path) = env::var_os("CLAUDE_CONFIG_DIR").filter(|path| !path.is_empty()) {
         return Ok(PathBuf::from(path));
@@ -122,7 +184,9 @@ fn claude_config_dir() -> Result<PathBuf, String> {
 /// Load a transcript and the explicit Claude continuation chain into one replay.
 pub fn load(transcript: &Transcript, child_log: Option<PathBuf>) -> Result<Loaded, String> {
     let child_source = read_source(&transcript.path)?;
-    let parents = if first_continuation_uuid(&child_source).is_some() {
+    let parents = if agent_ledger::pi::is_session(&child_source) {
+        Vec::new()
+    } else if first_continuation_uuid(&child_source).is_some() {
         discover(&transcript.path, &transcript.session_id)?
     } else {
         Vec::new()

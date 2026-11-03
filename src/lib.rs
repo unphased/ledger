@@ -1,3 +1,5 @@
+pub mod pi;
+
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
@@ -68,7 +70,7 @@ struct Anomaly {
 }
 
 #[derive(Debug)]
-enum Row {
+pub(crate) enum Row {
     Prompt {
         id: String,
         prompt_id: Option<String>,
@@ -93,7 +95,7 @@ enum Row {
 }
 
 #[derive(Clone, Debug, Serialize)]
-struct Input {
+pub(crate) struct Input {
     uuid: String,
     kind: &'static str,
     text: String,
@@ -184,6 +186,7 @@ pub enum ExchangePart {
 
 /// One replay, shared by the snapshot and the three CLI views.
 pub struct Ledger {
+    harness: &'static str,
     title: Option<String>,
     exchanges: Vec<Exchange>,
     items: Vec<Item>,
@@ -806,7 +809,14 @@ fn filter_ancestor_log(
 
 impl Ledger {
     pub fn replay(transcript: &str, log: &str) -> Self {
-        Self::replay_rows(rows(transcript), log)
+        let (rows, harness) = if pi::is_session(transcript) {
+            (pi::rows(transcript), "pi")
+        } else {
+            (rows(transcript), "claude")
+        };
+        let mut ledger = Self::replay_rows(rows, log);
+        ledger.harness = harness;
+        ledger
     }
 
     /// Replay a continuation, capping each ancestor log at that transcript's fork.
@@ -865,6 +875,7 @@ impl Ledger {
             }
         }
         let mut result = Self {
+            harness: "claude",
             title: None,
             exchanges: vec![],
             items: vec![],
@@ -1269,7 +1280,7 @@ impl Ledger {
     }
 
     pub fn snapshot(&self, session_id: &str, path: &str) -> Value {
-        let mut session = json!({"id":session_id,"harness":"claude","transcript":path});
+        let mut session = json!({"id":session_id,"harness":self.harness,"transcript":path});
         if let Some(title) = &self.title {
             session["title"] = json!(title);
         }

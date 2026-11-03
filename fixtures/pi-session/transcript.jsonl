@@ -1,0 +1,11 @@
+{"type":"session","version":3,"id":"12345678-1234-5678-9abc-123456789abc","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/tmp/pi-ledger"}
+{"type":"message","id":"a0000001","parentId":null,"timestamp":"2026-01-01T00:00:01.000Z","message":{"role":"user","content":"First request"}}
+{"type":"message","id":"a0000002","parentId":"a0000001","timestamp":"2026-01-01T00:00:02.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Before the tool call.\n"},{"type":"toolCall","id":"call-1","name":"bash","arguments":{}},{"type":"text","text":"<!-- ledger {\"gist\":\"First reply\",\"thread\":\"Pi parsing\",\"items\":[{\"id\":\"pi-item\",\"on\":\"working\",\"text\":\"Parse Pi sessions\"}]} -->\nAfter the tool call.\n"}]}}
+{"type":"message","id":"a0000003","parentId":"a0000002","timestamp":"2026-01-01T00:00:03.000Z","message":{"role":"toolResult","toolCallId":"call-1","toolName":"bash","content":[{"type":"text","text":"Tool output"}],"isError":false}}
+{"type":"message","id":"a0000004","parentId":"a0000003","timestamp":"2026-01-01T00:00:04.000Z","message":{"role":"user","content":"Second request"}}
+{"type":"message","id":"a0000005","parentId":"a0000004","timestamp":"2026-01-01T00:00:05.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Second reply\n<!-- ledger {\"gist\":\"Second answer\",\"items\":[{\"id\":\"pi-item\",\"on\":\"done\"}]} -->"}]}}
+{"type":"compaction","id":"a0000006","parentId":"a0000005","timestamp":"2026-01-01T00:00:06.000Z","summary":"Earlier messages summarized","firstKeptEntryId":"a0000005","tokensBefore":12000}
+{"type":"message","id":"a0000007","parentId":"a0000006","timestamp":"2026-01-01T00:00:07.000Z","message":{"role":"user","content":"Abandoned branch prompt"}}
+{"type":"message","id":"a0000008","parentId":"a0000007","timestamp":"2026-01-01T00:00:08.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Abandoned branch reply"}]}}
+{"type":"message","id":"a0000009","parentId":"a0000006","timestamp":"2026-01-01T00:00:09.000Z","message":{"role":"user","content":"Active branch prompt"}}
+{"type":"message","id":"a000000a","parentId":"a0000009","timestamp":"2026-01-01T00:00:10.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Active branch reply"}]}}
