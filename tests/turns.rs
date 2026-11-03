@@ -734,6 +734,76 @@ fn provenance_records_and_derives_item_relations() {
 }
 
 #[test]
+fn relation_targets_resolve_forward_across_trailers_and_turns() {
+    let s = snapshot(
+        vec![
+            prompt("p1", "Forward references"),
+            reply(
+                "a1",
+                "<!-- ledger {\"items\":[{\"id\":\"inferred-drop\",\"on\":\"dropped\",\"text\":\"Merged into absorber\"},{\"id\":\"explicit-drop\",\"on\":\"done\",\"text\":\"Merged\",\"into\":\"absorber\"},{\"id\":\"child\",\"on\":\"agent\",\"text\":\"Child\",\"from\":\"future-parent\"},{\"id\":\"orphan\",\"on\":\"agent\",\"text\":\"Orphan\",\"from\":\"rooot\"},{\"id\":\"absorber\",\"on\":\"agent\",\"text\":\"Absorber\"},{\"id\":\"root\",\"on\":\"agent\",\"text\":\"Root\"}]} -->",
+            ),
+            prompt("p2", "Create forward target"),
+            reply(
+                "a2",
+                "<!-- ledger {\"items\":[{\"id\":\"future-parent\",\"on\":\"agent\",\"text\":\"Future parent\"}]} -->",
+            ),
+        ],
+        "",
+    );
+
+    let items = s["items"].as_array().unwrap();
+    let inferred_drop = items
+        .iter()
+        .find(|item| item["id"] == "inferred-drop")
+        .unwrap();
+    let explicit_drop = items
+        .iter()
+        .find(|item| item["id"] == "explicit-drop")
+        .unwrap();
+    let child = items.iter().find(|item| item["id"] == "child").unwrap();
+    let absorber = items.iter().find(|item| item["id"] == "absorber").unwrap();
+    let future_parent = items
+        .iter()
+        .find(|item| item["id"] == "future-parent")
+        .unwrap();
+    assert_eq!(inferred_drop["history"][0]["into"], "absorber");
+    assert_eq!(inferred_drop["history"][0]["derived"], true);
+    assert_eq!(inferred_drop["into"], "absorber");
+    assert_eq!(explicit_drop["history"][0]["into"], "absorber");
+    assert_eq!(child["history"][0]["from"], "future-parent");
+    assert_eq!(
+        child["parents"],
+        json!([{"id":"future-parent","rel":"split","n":1}])
+    );
+    assert_eq!(
+        future_parent["children"],
+        json!([{"id":"child","rel":"split","n":1}])
+    );
+    assert_eq!(
+        absorber["absorbed"],
+        json!([
+            {"id":"inferred-drop","n":1},
+            {"id":"explicit-drop","n":1}
+        ])
+    );
+
+    let unknown: Vec<_> = s["anomalies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|anomaly| anomaly["kind"] == "unknown-relation")
+        .collect();
+    assert_eq!(unknown.len(), 1, "{}", s["anomalies"]);
+    assert_eq!(unknown[0]["id"], "orphan");
+    assert!(
+        unknown[0]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("Did you mean root?")
+    );
+}
+
+#[test]
 fn misplaced_unknown_and_self_relations_are_ignored_with_diagnostics() {
     let s = snapshot(
         vec![
