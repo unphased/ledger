@@ -3290,3 +3290,20 @@ test(`turn-item landing is marked until the next pane press on ${surface}`, asyn
   await pane.unmount()
 })
 }
+
+test('a tag with many items keeps band and pane trees within the host depth limit', async ($, on) => {
+  const asks = Array.from({ length: 60 }, (_, i) => `item-${i}`)
+  const snapshot = snapshotCopy()
+  snapshot.items = asks.map(id => ({ id, on: 'agent', text: id, n: 7, changedN: 7, history: [{ n: 7, k: 1, on: 'agent', text: id }] }))
+  engineBand(on)
+  await start($, on, { [TAG_FILE]: JSON.stringify({ tags: [{ name: 'Big', axis: 'topic', exchanges: [7], asks }] }) }, {
+    binary: command => command === 'show' ? { stdout: JSON.stringify(snapshot) } : null,
+  })
+  const band = await $.ui.mount(BAND)
+  const depth = (node: any): number => 1 + Math.max(0, ...((node?.children ?? []) as any[]).map(depth))
+  expect(depth(await band.drawn())).toBeLessThanOrEqual(32)
+  const pane = await $.ui.mount(PANE)
+  expect(depth(await pane.drawn())).toBeLessThanOrEqual(32)
+  await band.unmount()
+  await pane.unmount()
+})
