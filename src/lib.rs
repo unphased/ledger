@@ -715,47 +715,25 @@ fn trailer(
     (found.then_some(merged), diagnostics)
 }
 
-/// Remove ledger comments for visible text, including inline/fenced examples,
-/// matching stripLedgerTrailer (which is intentionally not trailer recognition).
+/// Remove standalone ledger trailer lines from visible text, but leave inline
+/// comments and examples inside code fences untouched.
 pub fn strip_ledger_trailer(text: &str) -> String {
     if !text.contains("<!-- ledger ") {
         return text.to_owned();
     }
     let mut visible = vec![];
+    let mut fenced = false;
     for line in text.split('\n') {
         let clean = trim(line);
-        if clean.starts_with("<!-- ledger ")
-            && clean.ends_with(" -->")
-            && !clean.contains(['\r', '\u{2028}', '\u{2029}'])
-        {
+        if clean.starts_with("```") {
+            fenced = !fenced;
+            visible.push(line);
             continue;
         }
-        let (mut search, mut copied) = (0, 0);
-        let mut output = String::new();
-        while let Some(opener) = line[search..].find("<!-- ledger ").map(|i| search + i) {
-            let Some(close) = line[opener..].find(" -->").map(|i| opener + i + 4) else {
-                break;
-            };
-            if line[opener..close].contains(['\r', '\u{2028}', '\u{2029}']) {
-                search = opener + "<!-- ledger ".len();
-                continue;
-            }
-            let start = line[..opener]
-                .trim_end_matches([' ', '\t'])
-                .len()
-                .max(search);
-            let end = line.len() - line[close..].trim_start_matches([' ', '\t']).len();
-            output.push_str(&line[copied..start]);
-            // JS replace callbacks receive offsets in the original line, even
-            // when an earlier match has already disappeared from the output.
-            if start > 0 && end < line.len() {
-                output.push(' ');
-            }
-            copied = end;
-            search = end;
+        if !fenced && clean.starts_with("<!-- ledger ") && clean.ends_with(" -->") {
+            continue;
         }
-        output.push_str(&line[copied..]);
-        visible.push(output);
+        visible.push(line);
     }
     visible.join("\n")
 }
