@@ -1,7 +1,7 @@
 export type ItemState = 'agent' | 'working' | 'user' | 'done' | 'dropped'
 export type Item = { id: string; on: ItemState; text?: string }
 /** Internal normalized event also represents legacy text-only v1 updates. */
-export type ItemEvent = { id: string; on?: ItemState; text?: string }
+export type ItemEvent = { id: string; on?: ItemState; text?: string; line?: number; lineId?: string }
 /** Legacy v1 annotation fields, accepted when loading old sessions and backfill lines. */
 export type Ask = { id: string; text: string }
 export type Update = { id: string; status?: string; text?: string; n?: number }

@@ -66,10 +66,13 @@ there's no diffing.
   `n` is the exchange that raised the item and `changedN` the one that last
   changed it. Reopening keeps the original raising exchange and position.
   `history` retains every accepted normalized event, including text-only edits.
-  Trailer-originated events carry `k`, the one-based turn number within `n`.
-  Append-only `amend` events also carry `k` and `by: "you" | "agent"`;
-  `by` is omitted for trailer events (implicitly the agent). Legacy log-file
-  annotation events have no `k` or `by`, including backfill annotations.
+  Trailer-originated events carry `k`, the one-based turn number within `n`, and
+  may carry `line` (zero-based line in the stripped reply) plus `lineId` (the
+  assistant text record UUID containing that line). End-of-reply trailers and
+  non-trailer events have no anchor fields. Append-only `amend` events also
+  carry `k` and `by: "you" | "agent"`; `by` is omitted for trailer events
+  (implicitly the agent). Legacy log-file annotation events have no `k` or `by`,
+  including backfill annotations.
   The pane calls `done` and `dropped` items **archived**.
 - **`anomalies`** is omitted when replay found none. Each entry has the one-based
   exchange number `n`, a `kind`, a human-readable `detail`, and an optional item
@@ -77,11 +80,12 @@ there's no diffing.
   `invalid-on` (`on` present but not agent/working/user/done/dropped), `missing-on` (v2
   entry missing both `on` and `text`), `new-id-without-text` (new item state
   without text), `closed-unknown-id` (an id's first event is `done` or `dropped`
-  with text, and a currently open id is within edit distance 3), and
-  `answer-without-trailer` (a `you` turn has assistant text,
-  a later prompt boundary of any kind is present, its turn has no valid trailer,
-  and no matching log-file annotation exists). Unanswered and still-in-progress
-  turns do not get this anomaly. `closed-unknown-id` details read
+  with text, and a currently open id is within edit distance 3),
+  `anchor-not-found` (an item's optional trailer `at` quote matches no
+  stripped-reply line), and `answer-without-trailer` (a `you` turn has assistant
+  text, a later prompt boundary of any kind is present, its turn has no valid
+  trailer, and no matching log-file annotation exists). Unanswered and
+  still-in-progress turns do not get this anomaly. `closed-unknown-id` details read
   `"<id>" was closed but never opened. Did you mean <nearest>?`, suggesting the
   nearest existing id that is open (`agent`/`working`/`user`) at that event.
   Without a near open match, a one-shot closure with text is normal, not an

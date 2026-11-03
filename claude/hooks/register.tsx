@@ -94,8 +94,48 @@ const rowHover = (key: string, color = ROW_HOVER): TextHoverProps => {
   for (const character of key) hash = BigInt.asUintN(64, (hash ^ BigInt(character.codePointAt(0)!)) * 0x100000001b3n)
   return { scope: `row:${hash.toString(16)}`, color: hoverTint(color) }
 }
-type ItemPreview = { n: number; k: number; text?: string | null }
+type ItemPreview = { n: number; k: number; text?: string | null; line?: number; lineId?: string; state?: SnapshotItem['on'] }
 const itemPreviews = new Map<string, Map<string, ItemPreview>>()
+const anchorContexts = new Set<string>()
+type AnchoredEvent = { id: string; on: SnapshotItem['on']; line: number; lineId?: string }
+const anchorContextKey = (id: string, n: number, k: number, side: 'above' | 'below') => `${side}:${encodeURIComponent(id)}:${n}:${k}`
+const anchorBlock = (lines: string[], line: number): [number, number] => {
+  if (!Number.isInteger(line) || line < 0 || line >= lines.length) return [0, Math.max(0, lines.length - 1)]
+  let start = -1
+  let marker = ''
+  let length = 0
+  for (let index = 0; index <= line; index++) {
+    const fence = /^ {0,3}(`{3,}|~{3,})/.exec(lines[index] ?? '')
+    if (!fence) continue
+    if (!marker) { start = index; marker = fence[1]![0]!; length = fence[1]!.length }
+    else if (fence[1]![0] === marker && fence[1]!.length >= length) {
+      if (index === line) return [start, index]
+      marker = ''; start = -1
+    }
+  }
+  if (marker && start >= 0) {
+    let end = lines.length - 1
+    for (let index = start + 1; index < lines.length; index++) {
+      const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(lines[index] ?? '')
+      if (close && close[1]![0] === marker && close[1]!.length >= length) { end = index; break }
+    }
+    return [start, end]
+  }
+  const isPipe = (value: string) => value.includes('|') && value.trim() !== ''
+  if (isPipe(lines[line] ?? '')) {
+    let first = line
+    let last = line
+    while (first > 0 && isPipe(lines[first - 1]!)) first--
+    while (last + 1 < lines.length && isPipe(lines[last + 1]!)) last++
+    const table = lines.slice(first, last + 1)
+    if (table.length > 1 && table.some(value => /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(value))) return [first, last]
+  }
+  let first = line
+  let last = line
+  while (first > 0 && lines[first - 1]!.trim() !== '') first--
+  while (last + 1 < lines.length && lines[last + 1]!.trim() !== '') last++
+  return [first, last]
+}
 const eventKey = (n: number, k = 1) => `${n}:${k}`
 const itemSelections = new Map<string, { n: number; k: number }>()
 const itemArchiveConfirmations = new Map<string, 'done' | 'dropped'>()
@@ -163,17 +203,18 @@ const visibleItemEvents = (history: SnapshotItem['history']) => {
   let on: SnapshotItem['on'] | undefined
   let text: string | undefined
   return history.flatMap((event, index) => {
-    const changed = { ...event,
+    const state = event.on ?? on
+    const changed = { ...event, state,
       on: event.on !== on ? event.on : undefined,
       text: event.text !== text ? event.text : undefined,
     }
-    on = event.on ?? on
+    on = state
     text = event.text ?? text
-    return index === 0 || changed.on !== undefined || changed.text !== undefined ? [changed] : []
+    return index === 0 || changed.on !== undefined || changed.text !== undefined || event.line !== undefined ? [changed] : []
   })
 }
 const itemTimeline = (item: SnapshotItem) => {
-  const lines: { n: number; k: number; changes: string[] }[] = []
+  const lines: { n: number; k: number; changes: string[]; anchors: AnchoredEvent[] }[] = []
   visibleItemEvents(item.history).forEach((event, index) => {
     const changes = index === 0
       ? [`${event.on ? STATE_GLYPHS[event.on] : '○'} raised${event.on ? ` [${event.on}]` : ''}${event.text ? ` ${event.text}` : ''}`]
@@ -181,8 +222,11 @@ const itemTimeline = (item: SnapshotItem) => {
         ...(event.text !== undefined ? [`✎ ${event.text}`] : [])]
     const previous = lines.at(-1)
     const k = event.k ?? 1
-    if (previous?.n === event.n && previous.k === k) previous.changes.push(...changes)
-    else lines.push({ n: event.n, k, changes })
+    const anchors = event.line === undefined ? [] : [{ id: item.id, on: event.state ?? item.on, line: event.line, lineId: event.lineId }]
+    if (previous?.n === event.n && previous.k === k) {
+      previous.changes.push(...changes)
+      previous.anchors.push(...anchors)
+    } else lines.push({ n: event.n, k, changes, anchors })
   })
   return lines
 }
@@ -948,7 +992,11 @@ async function inspectItem($: EngineInterface, id: string, selectedN?: number, s
   if (!item?.history.length) return
   const requested = selectedN === undefined ? itemSelections.get(id) : { n: selectedN, k: selectedK }
   const events = visibleItemEvents(item.history)
-  const event = events.find(event => event.n === requested?.n && (event.k ?? 1) === requested?.k) ?? events.at(-1)!
+  const event = requested
+    ? events.findLast(event => event.n === requested.n && (event.k ?? 1) === requested.k && event.line !== undefined)
+      ?? events.find(event => event.n === requested.n && (event.k ?? 1) === requested.k)
+      ?? events.at(-1)!
+    : events.at(-1)!
   const { n } = event
   const k = event.k ?? 1
   itemSelections.set(id, { n, k })
@@ -960,7 +1008,9 @@ async function inspectItem($: EngineInterface, id: string, selectedN?: number, s
     $.ui.invalidate('ui.render')
     return
   }
-  const preview: ItemPreview = { n, k }
+  const preview: ItemPreview = { n, k,
+    ...(event.line !== undefined ? { line: event.line, lineId: event.lineId, state: event.state ?? item.on } : {}),
+  }
   previews.set(key, preview)
   $.ui.invalidate('ui.render')
   if (!openIds.includes(id)) await update($, inspected, list => currentLedger?.items?.some(item => item.id === id)
@@ -1247,7 +1297,7 @@ export const register: Register = on => {
       if ((await read($, pinned)).length > 0) await update($, pinned, () => [])
       // Keep a content toggle where it was pressed; fetching or rendering never scrolls.
       let key = e.element === 'archived-section-collapse' ? 'archived-section-toggle'
-        : /^(x:|thread:|turn:|turn-text:|ask:|closed:|item-expand-all:|item-event:|item-insert:|item-archive-(done|drop|confirm|cancel):|focus-gap:)/.test(e.element) ||
+        : /^(x:|thread:|turn:|turn-text:|ask:|closed:|item-event:|item-insert:|item-expand-all:|item-archive-(done|drop|confirm|cancel):|focus-gap:|anchor-(above|below):)/.test(e.element) ||
           ['expand-all', 'collapse-all', 'open-collapse-all', 'archived-section-toggle', 'archived-older', 'focus-show-all'].includes(e.element) ? e.element : null
       // Disappearing controls anchor real headers, not blank Text (whose keys the native renderer drops).
       if (key === 'focus-show-all') key = 'threads-header'
@@ -1480,6 +1530,15 @@ export const register: Register = on => {
         return [{ id: item.id, key, glyph, on: index > 0 && (event.on === 'agent' || event.on === 'working' || event.on === 'user') ? event.on : undefined }]
       })
     })
+    const turnAnchors = (n: number, k: number): AnchoredEvent[] => (l.items ?? []).flatMap(item => {
+      let state: SnapshotItem['on'] | undefined
+      return item.history.flatMap(event => {
+        state = event.on ?? state
+        return event.n === n && (event.k ?? 1) === k && event.line !== undefined
+          ? [{ id: item.id, on: state ?? item.on, line: event.line, lineId: event.lineId }]
+          : []
+      })
+    })
     const revealItem = async (id: string, origin: string, n: number, k: number) => {
       const version = panePressVersion
       const archived = [...l.closed].sort((a, b) => a.closedN - b.closedN || a.n - b.n)
@@ -1654,11 +1713,66 @@ export const register: Register = on => {
         return <Image key={`${key}:diagram:${index}`} source={{ file: diagram.path, format: 'png' }} columns={columns} rows={rows} alt="diagram" />
       })
     }
+    const anchorCaption = (events: AnchoredEvent[], key: string) => events.length === 1
+      ? <Text key={key} color={STATE_COLORS[events[0]!.on]} dimColor>{`▸ ${STATE_GLYPHS[events[0]!.on]} ${events[0]!.id} → ${events[0]!.on}`}</Text>
+      : <Text key={key} dimColor>
+          {'▸ '}{events.map((event, index) => <Text key={`${key}:event:${index}`} color={STATE_COLORS[event.on]}>
+            {`${index ? ' · ' : ''}${STATE_GLYPHS[event.on]} ${event.id} → ${event.on}`}
+          </Text>)}
+        </Text>
+    const anchorRail = (text: string, key: string, events: AnchoredEvent[], isCurrent: () => boolean, bodyWidth = contentWidth) => {
+      // Box border styles frame all sides; a glyph gutter provides a left-only rail.
+      const color = STATE_COLORS[events[0]!.on]
+      return <Box key={`anchor-rail:${key}`} flexDirection="column">
+        {anchorCaption(events, `anchor-caption:${key}`)}
+        <Box key={`anchor-rail:${key}:body`} flexDirection="row">
+          <Text color={color} bold>{text.split('\n').map(() => '┃').join('\n')}</Text>
+          <Box flexDirection="column" paddingLeft={1}>{exchangeBody(text, `${key}:body`, isCurrent, bodyWidth)}</Box>
+        </Box>
+      </Box>
+    }
+    const anchoredReply = (text: string, key: string, isCurrent: () => boolean, events: AnchoredEvent[], bodyWidth = contentWidth) => {
+      if (!events.length) return exchangeBody(text, key, isCurrent, bodyWidth)
+      const lines = text.split('\n')
+      const groups: { start: number; end: number; events: AnchoredEvent[] }[] = []
+      for (const event of events) {
+        if (event.line < 0 || event.line >= lines.length) continue
+        const [start, end] = anchorBlock(lines, event.line)
+        const group = groups.find(group => group.start === start && group.end === end)
+        if (group) group.events.push(event)
+        else groups.push({ start, end, events: [event] })
+      }
+      if (!groups.length) return exchangeBody(text, key, isCurrent, bodyWidth)
+      groups.sort((a, b) => a.start - b.start)
+      const rendered: JSX.Element[] = []
+      const appendBody = (body: string, bodyKey: string) => {
+        const content = exchangeBody(body, bodyKey, isCurrent, bodyWidth)
+        rendered.push(...(Array.isArray(content) ? content : [content]))
+      }
+      let cursor = 0
+      for (const [index, group] of groups.entries()) {
+        if (group.start < cursor) continue
+        if (group.start > cursor) {
+          const before = lines.slice(cursor, group.start).join('\n') + '\n'
+          appendBody(before, `${key}:before:${index}`)
+        }
+        rendered.push(anchorRail(lines.slice(group.start, group.end + 1).join('\n'), `${key}:${group.start}`, group.events, isCurrent, bodyWidth))
+        cursor = group.end + 1
+      }
+      if (cursor < lines.length) {
+        const after = '\n' + lines.slice(cursor).join('\n')
+        appendBody(after, `${key}:after`)
+      }
+      return rendered
+    }
     const itemJump = (id: string, n: number, k: number, single = false) => (
       <Button key={`item-jump:${id}${single ? '' : `:${n}${k > 1 ? `·${k}` : ''}`}`} label="jump" onPress={async () => {
         const exchange = l.threads.flatMap(thread => thread.exchanges).find(exchange => exchange.n === n)
         const turn = exchange && turnsOf(exchange).find(turn => turn.k === k)
-        if (!turn || !await scrollTo($, n, turn.finalId ?? turn.startId, turn.startId))
+        const item = l.items?.find(item => item.id === id)
+        const lineId = item?.history.findLast(event => event.n === n && (event.k ?? 1) === k && event.line !== undefined)?.lineId
+        const target = turn && (turn.finalId ?? turn.startId)
+        if (!turn || !await scrollTo($, n, lineId ?? target!, lineId ? target : turn.startId))
           $.ui.toast(`#${n} is no longer in the transcript (before a compaction)`)
       }} />
     )
@@ -1687,6 +1801,20 @@ export const register: Register = on => {
       const previews = itemPreviews.get(id)
       const open = item.on === 'agent' || item.on === 'working' || item.on === 'user'
       const pending = itemArchiveConfirmations.get(id)
+      const allPreviewsOpen = lines.length > 0 && lines.every(line => previews?.has(eventKey(line.n, line.k)))
+      const somePreviewsOpen = lines.some(line => previews?.has(eventKey(line.n, line.k)))
+      // Shows the children's state like a disclosure triangle; pressing opens all unless all are open.
+      const expandAllGlyph = allPreviewsOpen ? '▼' : somePreviewsOpen ? '▽' : '▶'
+      const expandAllButton = <Button key={`item-expand-all:${id}`} label={`${expandAllGlyph} all`} onPress={async () => {
+        if (lines.every(line => itemPreviews.get(id)?.has(eventKey(line.n, line.k)))) {
+          itemPreviews.delete(id)
+          $.ui.invalidate('ui.render')
+          return
+        }
+        for (const line of lines) {
+          if (!itemPreviews.get(id)?.has(eventKey(line.n, line.k))) await inspectItem($, id, line.n, line.k)
+        }
+      }} />
       const promptButton = open && <Button key={`item-insert:${id}`} label="→ prompt" onPress={async () => {
         const result = await $.prompt.fill({ text: `${id} (#${item.n}: ${item.text ?? ''}) `, mode: 'insert' })
         if (!result.isFilled) $.ui.toast('prompt box unavailable')
@@ -1718,15 +1846,20 @@ export const register: Register = on => {
               itemArchiveConfirmations.set(id, state)
               $.ui.invalidate('ui.render')
             }} />))
-      const controls = open ? <Box key={`item-actions:${id}`} flexDirection="row" columnGap={1}>
+      const controls = <Box key={`item-actions:${id}`} flexDirection="row" columnGap={1}>
+        {/* Least to most dangerous: view, draft, archive. */}
+        {expandAllButton}
         {promptButton}
         {archiveButtons}
-      </Box> : null
+      </Box>
       const promptText = pending && `${pending === 'done' ? 'done' : 'drop'} ${id}?`
       const buttonWidth = (label: string) => [...label].length + 4
-      const actionsWidth = pending
-        ? buttonWidth('→ prompt') + promptText!.length + buttonWidth('confirm') + buttonWidth('cancel') + 3
-        : buttonWidth('→ prompt') + buttonWidth('✓ done') + buttonWidth('✗ drop') + 2
+      const expandAllWidth = buttonWidth('▼ all')
+      const actionsWidth = open
+        ? pending
+          ? buttonWidth('→ prompt') + promptText!.length + buttonWidth('confirm') + buttonWidth('cancel') + expandAllWidth + 4
+          : buttonWidth('→ prompt') + buttonWidth('✓ done') + buttonWidth('✗ drop') + expandAllWidth + 3
+        : expandAllWidth
       const inline = !!controls && !!layout && (!terminal || layout.width + 1 + actionsWidth <= layout.columns)
       const headerNode = renderHeader(inline ? controls : null)
       return (
@@ -1748,6 +1881,7 @@ export const register: Register = on => {
                   onPress={() => inspectItem($, id, line.n, line.k)}>
                   <Text wrap="truncate-end" weight={preview ? 'bold' : undefined}>{label}</Text>
                 </Button>
+                {line.anchors.length > 0 && <Text key={`${key}:anchor-marker`} dimColor>¶</Text>}
               </Box>}
               {preview && <Box key={`${key}:preview`} flexDirection="column">
                 {parts ? <>
@@ -1756,7 +1890,40 @@ export const register: Register = on => {
                   </Box>}
                   <Box key={`${key}:reply`} flexDirection="column" borderStyle="round" borderColor={REPLY_BORDER}
                     borderDimColor={line.k > 1 || undefined} paddingX={1}>
-                    {exchangeBody(parts.reply, `${key}:reply`, isCurrent)}
+                    {preview.line === undefined ? exchangeBody(parts.reply, `${key}:reply`, isCurrent) : (() => {
+                      const body = parts.reply!.replace(/^## reply[ \t]*\r?\n?/, '')
+                      const replyLines = body.split('\n')
+                      if (preview.line! < 0 || preview.line! >= replyLines.length) return exchangeBody(parts.reply, `${key}:reply`, isCurrent)
+                      const [start, end] = anchorBlock(replyLines, preview.line!)
+                      const aboveFirst = Math.max(0, start - 3)
+                      const aboveStart = aboveFirst < start ? anchorBlock(replyLines, aboveFirst)[0] : start
+                      const belowFirst = end + 1
+                      const belowLast = Math.min(replyLines.length - 1, belowFirst + 2)
+                      const belowEnd = belowFirst <= belowLast ? anchorBlock(replyLines, belowLast)[1] + 1 : belowFirst
+                      const aboveHidden = aboveStart
+                      const belowHidden = replyLines.length - belowEnd
+                      const aboveKey = anchorContextKey(id, line.n, line.k, 'above')
+                      const belowKey = anchorContextKey(id, line.n, line.k, 'below')
+                      const aboveExpanded = anchorContexts.has(aboveKey)
+                      const belowExpanded = anchorContexts.has(belowKey)
+                      const above = aboveExpanded ? replyLines.slice(0, start) : replyLines.slice(aboveStart, start)
+                      const below = belowExpanded ? replyLines.slice(end + 1) : replyLines.slice(end + 1, belowEnd)
+                      const state = preview.state ?? item.on
+                      const event = { id, on: state, line: preview.line!, lineId: preview.lineId }
+                      const toggleContext = (contextKey: string) => {
+                        anchorContexts.add(contextKey)
+                        $.ui.invalidate('ui.render')
+                      }
+                      return <Box flexDirection="column">
+                        {aboveHidden > 0 && !aboveExpanded && <Button key={`anchor-above:${id}:${line.n}:${aboveHidden}:${line.k}`} plain dimColor
+                          label={`≡ ${aboveHidden} lines above`} onPress={() => toggleContext(aboveKey)} />}
+                        {above.length > 0 && exchangeBody(`${above.join('\n')}\n`, `${key}:above`, isCurrent)}
+                        {anchorRail(replyLines.slice(start, end + 1).join('\n'), `${key}:reply:${start}`, [event], isCurrent)}
+                        {belowHidden > 0 && !belowExpanded && <Button key={`anchor-below:${id}:${line.n}:${belowHidden}:${line.k}`} plain dimColor
+                          label={`≡ ${belowHidden} lines below`} onPress={() => toggleContext(belowKey)} />}
+                        {below.length > 0 && exchangeBody(`\n${below.join('\n')}`, `${key}:below`, isCurrent)}
+                      </Box>
+                    })()}
                   </Box>
                 </> : <Text dimColor>{text === null ? 'exchange text unavailable' : 'loading exchange…'}</Text>}
               </Box>}
@@ -2012,7 +2179,8 @@ export const register: Register = on => {
                       </Box>}
                       {expanded && !prompt && <Box key={`turn-panel:${key}`} flexDirection="column" paddingX={1}
                         borderStyle="round" borderColor={REPLY_BORDER} borderDimColor={turn.k > 1 || undefined}>
-                        {text != null ? exchangeBody(text, `turn-panel:${key}`, () => turnRequests.get(key) === request && turnText.get(key) === text, Math.max(1, contentWidth - 1))
+                        {text != null ? anchoredReply(text, `turn-panel:${key}`, () => turnRequests.get(key) === request && turnText.get(key) === text,
+                          turnAnchors(exchange.n, turn.k), Math.max(1, contentWidth - 1))
                           : <Text dimColor>{text === null ? 'exchange text unavailable' : 'loading exchange…'}</Text>}
                       </Box>}
                     </Box>
@@ -2056,6 +2224,9 @@ export const register: Register = on => {
           const jump = singleJump(ask.id)
           const columns = inspectedIds.includes(ask.id) ? innerWidth : width
           const textLabel = rowLabel(` ${ask.text}`, Math.max(1, columns - prefix - (jump ? 10 : 0) - (landingFor(ask.id) ? 2 : 0)))
+          const headerWidth = (landingFor(ask.id) ? 2 : 0) + prefix + (jump ? 10 : 0) + [...textLabel].length
+          const back = landingFor(ask.id) ? landing : null
+          const backWidth = back ? 1 + [...`[ ← back to #${back.n}·${back.k} ]`].length : 0
           const subscriptions = itemFollow(ask.id)
           const itemText = (label: string) => <Text bold={landingFor(ask.id) || undefined} hover={{ scope: `item:${ask.id}`, color: hoverTint(ITEM_HOVER) }}>{followLabel(label, subscriptions)}</Text>
           const item = (
@@ -2096,7 +2267,9 @@ export const register: Register = on => {
             </Box>
           )
           return <Box key={`closed:${ask.id}`} flexDirection="column">
-            {itemInspector(ask.id, <Box flexDirection="row" flexWrap="wrap">{item}{backButton(ask.id)}</Box>)}
+            {itemInspector(ask.id, actions => <Box flexDirection="row" flexWrap="wrap" columnGap={actions ? 1 : undefined}>
+              {item}{actions}{backButton(ask.id)}
+            </Box>, { width: headerWidth + backWidth, columns })}
           </Box>
         })}
         {closedOpen && v.closed.length > 0 && <Button
@@ -2132,7 +2305,7 @@ export const register: Register = on => {
           const marked = landingFor(ask.id)
           const stateGlyph = STATE_GLYPHS[ask.on]
           const prefix = `${marked ? '➜ ' : ''}${stateGlyph} `
-          const label = `#${ask.n} ${ask.text}`
+          const label = `${ask.id} #${ask.n} ${ask.text}`
           const onPress = () => inspectItem($, ask.id)
           const itemHover = { scope: `item:${ask.id}` }
           const itemTextHover = { ...itemHover, color: hoverTint(ITEM_HOVER) }

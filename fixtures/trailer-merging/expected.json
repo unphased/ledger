@@ -62,6 +62,8 @@
             "history": [
                 {
                     "k": 1,
+                    "line": 3,
+                    "lineId": "a1",
                     "n": 1,
                     "on": "done",
                     "text": "First event"

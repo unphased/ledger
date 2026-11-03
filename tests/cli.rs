@@ -312,7 +312,7 @@ fn exchange_renders_mid_turn_inputs_before_each_reply_and_prompt_part_includes_o
         reply("a2", "Later answer"),
     ]);
     let first = format!(
-        "## #1 prompt\nQuestion\n\n## #1·1 you (mid-turn)\n{human}\n\n## #1·1 notification (mid-turn)\n{}\n\n## #1·1 you (mid-turn)\nAnother question\n\n## reply\nAnswer",
+        "## #1 prompt\nQuestion\n\n## #1·1 you (mid-turn)\n{human}\n\n## #1·1 notification (mid-turn)\n{}\n\n## #1·1 you (mid-turn)\nAnother question\n\n## reply\nWorking\nAnswer",
         "🔔".repeat(300)
     );
     let second = "## #1·2 notification\n<task-notification>Job done\n\n## #1·2 you (mid-turn)\nTurn two question\n\n## reply\nLater answer";
@@ -334,7 +334,7 @@ fn exchange_renders_mid_turn_inputs_before_each_reply_and_prompt_part_includes_o
     );
     assert_eq!(
         stdout(s.run("exchange", &["1", "--turn", "1", "--part", "reply"])),
-        "Answer\n"
+        "Working\nAnswer\n"
     );
 }
 

@@ -649,7 +649,7 @@ for (const tagged of [false, true]) {
     expect((await pane.find({ type: 'Box', key: 'exchange-children:7' }))?.props.paddingLeft).toBe(1)
     await pane.press({ key: 'x:7' })
     // State glyphs now render beside, rather than inside, the row button label.
-    expect((await pane.find({ type: 'Button', key: 'ask:open' }))?.props.label).toBe(`#1 ${label}`)
+    expect((await pane.find({ type: 'Button', key: 'ask:open' }))?.props.label).toBe(`open #1 ${label}`) // id leads the row
     await pane.press({ key: 'archived-section-toggle' })
     expect((await pane.find({ type: 'Button', key: 'closed:done:text' }))?.props.label).toBe(` ${label}`)
     const band = await $.ui.mount({ ...BAND, surface: 'desktop' })
@@ -1086,7 +1086,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
       }
       const itemButton = await pane.find({ type: 'Button', key: 'ask:open' })
       // State glyphs moved out of the Button label into a separately colored Text.
-      expect(itemButton?.props.label).toBe(`#1 ${open.text}`)
+      expect(itemButton?.props.label).toBe(`${open.id} #1 ${open.text}`)
       const itemHeader = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'item-header:open')!
       const itemGlyph = visitTree(itemHeader).find(node => node.type === 'Text' &&
         node.props?.color === colors[glyphs[0] as keyof typeof colors] && textContent(node).trim() === glyphs[0])
@@ -1611,6 +1611,109 @@ for (const zone of ['raised', 'closed', 'text']) {
     await pane.press({ key: 'closed:dropped:text' })
     expect((await pane.find({ type: 'Button', key: 'item-event:dropped:7' }))?.props.label).toBe('#7 ✗ dropped')
     expect(scrolls).toEqual([])
+    await pane.unmount()
+  })
+}
+
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`${surface} anchored item preview focuses the paragraph and expands hidden context in place`, async ($, on) => {
+    const snapshot = binarySnapshot()
+    snapshot.items = [{ id: 'anchored', on: 'working', text: 'Anchored task', n: 1, changedN: 7, history: [
+      { n: 1, k: 1, on: 'agent', text: 'Raised', line: 1, lineId: 'old-paragraph' },
+      { n: 1, k: 1, on: 'agent', text: 'Raised revised', line: 8, lineId: 'raised-paragraph' },
+      { n: 7, k: 1, on: 'working', text: 'Anchored task', line: 8, lineId: 'paragraph-uuid' },
+    ] as never }]
+    const reply = 'Above zero\n\nAbove one\n\nAbove two\n\nAbove three\n\nTarget paragraph first line\ncontinued target line\n\nBelow zero\n\nBelow one\n\nBelow two\n\nBelow three'
+    const started = await start($, on, {}, { binary: (command, argv) => ({ stdout: command === 'show'
+      ? JSON.stringify(snapshot) : `## #7 prompt\nQuestion\n\n## reply\n${reply}` }) })
+    const pane = await $.ui.mount({ ...PANE, surface })
+    await pane.press({ key: 'ask:anchored' })
+    const tree = await serializedTree(pane)
+    expect(visitTree(tree).some(node => node.type === 'Text' && textContent(node) === '¶' && node.props?.dimColor === true)).toBe(true)
+    const caption = visitTree(tree).find(node => node.type === 'Text' && textContent(node) === '▸ ◐ anchored → working')
+    expect(caption?.props?.color).toBe('#fcd34d')
+    expect(caption?.props?.dimColor).toBe(true)
+    const bodies = (await pane.findAll({ type: 'Markdown' })).map(node => String(node.props.text))
+    expect(bodies).toEqual(['Above two\n\nAbove three\n\n', 'Target paragraph first line\ncontinued target line', '\n\nBelow zero\n\nBelow one'])
+    expect((await pane.find({ type: 'Button', key: 'anchor-above:anchored:7:4:1' }))?.props.label).toBe('≡ 4 lines above')
+    expect((await pane.find({ type: 'Button', key: 'anchor-below:anchored:7:4:1' }))?.props.label).toBe('≡ 4 lines below')
+    const rail = visitTree(tree).find(node => String(node.props?.key).startsWith('anchor-rail:item-event:anchored:7:reply:'))
+    const railMark = rail && visitTree(rail).find(node => node.type === 'Text' && textContent(node).includes('┃'))
+    expect(railMark?.props?.color).toBe('#fcd34d')
+    expect(railMark?.props?.bold).toBe(true)
+    expect(rail?.props?.borderStyle).toBeUndefined()
+    await pane.press({ key: 'item-event:anchored:1' })
+    expect((await pane.find({ type: 'Button', key: 'anchor-above:anchored:1:4:1' }))?.props.label).toBe('≡ 4 lines above')
+    expect((await pane.find({ type: 'Button', key: 'anchor-above:anchored:7:4:1' }))?.props.label).toBe('≡ 4 lines above')
+    await pane.press({ key: 'anchor-above:anchored:1:4:1' })
+    expect(await pane.find({ type: 'Button', key: 'anchor-above:anchored:1:4:1' })).toBeUndefined()
+    expect(await pane.find({ type: 'Button', key: 'anchor-above:anchored:7:4:1' })).not.toBeUndefined()
+    await pane.press({ key: 'anchor-below:anchored:7:4:1' })
+    expect((await pane.findAll({ type: 'Markdown' })).at(-1)?.props.text).toContain('Below two\n\nBelow three')
+    expect(await pane.find({ type: 'Button', key: 'anchor-below:anchored:7:4:1' })).toBeUndefined()
+    expect(started.processCalls.filter(call => call.argv[1] === 'exchange').map(call => call.argv.at(-1))).toContain('1')
+    await pane.unmount()
+  })
+
+  test(`${surface} focused preview context includes adjacent tables and fenced blocks whole`, async ($, on) => {
+    const snapshot = binarySnapshot()
+    snapshot.items = [{ id: 'context', on: 'working', text: 'Context item', n: 7, changedN: 7, history: [
+      { n: 7, k: 1, on: 'working', text: 'Context item', line: 6, lineId: 'context-paragraph' },
+    ] }]
+    const table = '| Name | Value |\n| --- | --- |\n| one | 1 |\n| two | 2 |\n| three | 3 |'
+    const fence = '```text\nfirst\nsecond\nthird\n```'
+    const reply = `${table}\n\nTarget paragraph\n\n${fence}\n\nTail`
+    const started = await start($, on, {}, { binary: (command, argv) => ({ stdout: command === 'show' ? JSON.stringify(snapshot)
+      : command === 'table' ? '{"lines":[[{"text":"rendered context table"}]]}'
+        : argv.includes('--part') ? reply : `## #7 prompt\nQuestion\n\n## reply\n${reply}` }) })
+    const pane = await $.ui.mount({ ...PANE, surface })
+    await pane.press({ key: 'ask:context' })
+    const markdown = (await pane.findAll({ type: 'Markdown' })).map(node => String(node.props.text))
+    if (surface === 'terminal') {
+      expect(started.processCalls.find(call => call.argv[1] === 'table')?.init?.stdin?.trimEnd()).toBe(table)
+    } else {
+      expect(markdown.some(text => text.includes(table))).toBe(true)
+    }
+    expect(markdown.some(text => text.includes(fence))).toBe(true)
+    await pane.unmount()
+  })
+
+  test(`${surface} expanded reply rails group same-paragraph events and preserve whole Markdown blocks`, async ($, on) => {
+    const snapshot = binarySnapshot()
+    snapshot.items = [
+      { id: 'state-colors', on: 'working', text: 'Working task', n: 7, changedN: 7, history: [
+        { n: 7, k: 1, on: 'working', text: 'Working task', line: 2, lineId: 'table-row' },
+      ] },
+      { id: 'foo', on: 'done', text: 'Finished task', n: 7, changedN: 7, history: [
+        { n: 7, k: 1, on: 'done', text: 'Finished task', line: 3, lineId: 'table-row' },
+      ] },
+      { id: 'fence', on: 'agent', text: 'Fence task', n: 7, changedN: 7, history: [
+        { n: 7, k: 1, on: 'agent', text: 'Fence task', line: 9, lineId: 'diagram-row' },
+      ] },
+    ] as never
+    const table = '| Name | Value |\n| --- | --- |\n| whole | table |'
+    const fence = '```mermaid\nflowchart LR\n  A-->B\n```'
+    const reply = `Intro\n\n${table}\n\nAfter table\n\n${fence}\n\nEnding`
+    const started = await start($, on, {}, { binary: (command, argv) => ({ stdout: command === 'show' ? JSON.stringify(snapshot)
+      : command === 'table' ? '{"lines":[[{"text":"rendered full table"}]]}'
+        : argv.includes('--part') ? reply : `## #7 prompt\nQuestion\n\n## reply\n${reply}` }) })
+    const pane = await $.ui.mount({ ...PANE, surface })
+    await openReply(pane, 7)
+    const tree = await serializedTree(pane)
+    const firstCaption = visitTree(tree).find(node => node.type === 'Text' && textContent(node) === '▸ ◐ state-colors → working · ✓ foo → done')
+    expect(firstCaption?.props?.dimColor).toBe(true)
+    expect(visitTree(tree).some(node => node.type === 'Text' && textContent(node) === '▸ ○ fence → agent')).toBe(true)
+    expect(visitTree(tree).some(node => node.type === 'Text' && node.props?.color === '#fcd34d' && textContent(node).includes('◐ state-colors'))).toBe(true)
+    expect(visitTree(tree).some(node => node.type === 'Text' && node.props?.color === '#93c5fd' && textContent(node).includes('○ fence'))).toBe(true)
+    if (surface === 'terminal') {
+      expect(await pane.find({ type: 'Text', text: 'rendered full table' })).not.toBeUndefined()
+      expect(started.processCalls.find(call => call.argv[1] === 'table')?.init?.stdin?.trimEnd()).toBe(table)
+    } else {
+      expect((await pane.findAll({ type: 'Markdown' })).some(node => String(node.props.text).includes(table))).toBe(true)
+      expect(started.processCalls.filter(call => call.argv[1] === 'table')).toHaveLength(0)
+    }
+    expect((await pane.findAll({ type: 'Markdown' })).some(node => String(node.props.text).includes(fence))).toBe(true)
+    expect(started.processCalls.filter(call => call.argv[1] === 'diagram')).toHaveLength(1)
     await pane.unmount()
   })
 }
@@ -2375,8 +2478,8 @@ test(`the ${surface} pane lists open asks, collapses older threads and expands t
   expect((await ui.find({ type: 'Text', text: /Ledger work/ }))?.text).toContain('Ledger work')
   const buttons = await texts(ui)
   // State glyphs now render beside, rather than inside, the row button label.
-  expect(buttons.some(t => t.startsWith('#1 Clean worktrees'))).toBe(true)
-  expect((await ui.find({ type: 'Button', key: 'ask:a' }))?.text).toBe('#1 Clean worktrees')
+  expect(buttons.some(t => t.startsWith('a #1 Clean worktrees'))).toBe(true)
+  expect((await ui.find({ type: 'Button', key: 'ask:a' }))?.text).toBe('a #1 Clean worktrees')
   expect(buttons.some(t => t.includes('idle') || t.startsWith('◌'))).toBe(false)
   expect(buttons.some(t => t.includes('#7') && t.includes('Ship it'))).toBe(true)
   expect(buttons.some(t => t.includes('▶') && t.includes('Old'))).toBe(true)
@@ -2539,7 +2642,7 @@ test('open rows sort agent, working, user with ascending raising exchanges in ea
   const pane = await $.ui.mount(PANE)
   // State glyphs now render beside, rather than inside, each row button label.
   expect((await pane.findAll({ type: 'Button' })).filter(button => button.key?.startsWith('ask:')).map(button => button.props.label))
-    .toEqual(['#1 agent 1', '#7 agent 7', '#1 working 1', '#7 working 7', '#1 user 1', '#7 user 7'])
+    .toEqual(['agent-1 #1 agent 1', 'agent-7 #7 agent 7', 'working-1 #1 working 1', 'working-7 #7 working 7', 'user-1 #1 user 1', 'user-7 #7 user 7'])
   expect((await pane.findAll({ type: 'Text' })).some(node => node.text?.includes('○ 2 agent · ◐ 2 working · ↩ 2 waits on you'))).toBe(true)
   await pane.unmount()
 })
@@ -2633,9 +2736,9 @@ test('an expanded open item exposes non-plain done/drop archive controls only wh
     expect(button?.props.label).toBe(label)
     expect(button?.props.plain).not.toBe(true)
   }
-  const header = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'item-header:open')!
-  expect(visitTree(header).filter(node => node.type === 'Button').map(node => node.props?.key))
-    .toContain('item-archive-done:open') // Short headers share a row with the archive pair when they fit.
+  const actions = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'item-actions:open')!
+  expect(visitTree(actions).filter(node => node.type === 'Button').map(node => node.props?.key))
+    .toEqual(['item-expand-all:open', 'item-insert:open', 'item-archive-done:open', 'item-archive-drop:open']) // least to most dangerous
   await pane.press({ key: 'open-collapse-all' })
   expect(await pane.find({ key: 'item-archive-done:open' })).toBeUndefined()
   expect(await pane.find({ key: 'item-archive-drop:open' })).toBeUndefined()
@@ -2646,8 +2749,53 @@ test('an expanded open item exposes non-plain done/drop archive controls only wh
   await pane.unmount()
 })
 
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`${surface} item expand-all toggles every timeline preview once and keeps archived actions minimal`, async ($, on) => {
+    const snapshot = binarySnapshot()
+    snapshot.items = [
+      { id: 'open', on: 'working', text: 'Latest work', n: 1, changedN: 7, history: [
+        { n: 1, k: 1, on: 'agent', text: 'Raised' },
+        { n: 2, k: 1, on: 'user', text: 'Waiting' },
+        { n: 6, k: 1, on: 'working', text: 'Updated', line: 1, lineId: 'target-paragraph' },
+        { n: 7, k: 1, on: 'working', text: 'Latest work' },
+      ] },
+      { id: 'archived', on: 'done', text: 'Archived work', n: 1, changedN: 6, history: [
+        { n: 1, k: 1, on: 'agent', text: 'Archived work' },
+        { n: 6, k: 1, on: 'done', text: 'Closed' },
+      ] },
+    ]
+    const started = await start($, on, {}, { binary: (command, argv) => ({ stdout: command === 'show' ? JSON.stringify(snapshot)
+      : `## #${argv[3]} prompt\nQuestion\n\n## reply\n${argv[3] === '6' ? 'Above\nTarget paragraph\nAfter' : `Reply ${argv[3]}`}` }) })
+    const pane = await $.ui.mount({ ...PANE, surface })
+    await pane.press({ key: 'ask:open' })
+    // The glyph shows the children's state: ▶ none open, ▽ some (opening auto-expands one), ▼ all.
+    expect((await pane.find({ type: 'Button', key: 'item-expand-all:open' }))?.props.label).toBe('▽ all')
+    await pane.press({ key: 'item-expand-all:open' })
+    const exchangeCalls = () => started.processCalls.filter(call => call.argv[1] === 'exchange').map(call => call.argv[3])
+    expect(exchangeCalls().sort()).toEqual(['1', '2', '6', '7'])
+    for (const n of [1, 2, 6, 7]) expect(await pane.find({ type: 'Box', key: `item-event:open:${n}:preview` })).not.toBeUndefined()
+    const tree = visitTree(await serializedTree(pane))
+    expect(tree.some(node => node.type === 'Text' && textContent(node).includes('┃'))).toBe(true)
+    expect((await pane.find({ type: 'Button', key: 'item-expand-all:open' }))?.props.label).toBe('▼ all')
+    const openActions = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'item-actions:open')
+    expect(openActions && visitTree(openActions).filter(node => node.type === 'Button').map(node => node.props?.key))
+      .toEqual(['item-expand-all:open', 'item-insert:open', 'item-archive-done:open', 'item-archive-drop:open']) // least to most dangerous
+    await pane.press({ key: 'item-expand-all:open' })
+    for (const n of [1, 2, 6, 7]) expect(await pane.find({ type: 'Box', key: `item-event:open:${n}:preview` })).toBeUndefined()
+    expect((await pane.find({ type: 'Button', key: 'item-expand-all:open' }))?.props.label).toBe('▶ all')
+    expect(exchangeCalls().sort()).toEqual(['1', '2', '6', '7'])
+    await pane.press({ key: 'archived-section-toggle' })
+    await pane.press({ key: 'closed:archived:text' })
+    const archivedActions = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'item-actions:archived')
+    expect(archivedActions && visitTree(archivedActions).filter(node => node.type === 'Button').map(node => node.props?.key))
+      .toEqual(['item-expand-all:archived'])
+    expect((await pane.find({ type: 'Button', key: 'item-expand-all:archived' }))?.props.label).toBe('▽ all') // one auto-expanded of several
+    await pane.unmount()
+  })
+}
+
 for (const layout of [
-  { surface: 'terminal' as const, width: 60, text: 'Short', inline: true },
+  { surface: 'terminal' as const, width: 80, text: 'Short', inline: true },
   { surface: 'terminal' as const, width: 56, text: 'Short', inline: false },
   { surface: 'terminal' as const, width: 40, text: 'A deliberately long task header', inline: false },
   { surface: 'desktop' as const, width: 28, text: 'A deliberately long task header', inline: true },
@@ -2663,6 +2811,7 @@ for (const layout of [
     const keys = visitTree(header).filter(node => node.type === 'Button').map(node => node.props?.key)
     expect(keys.includes('item-archive-done:layout')).toBe(layout.inline)
     expect(keys.includes('item-insert:layout')).toBe(layout.inline)
+    expect(keys.includes('item-expand-all:layout')).toBe(layout.inline)
     expect(await pane.find({ key: 'item-archive-done:layout' })).not.toBeUndefined()
     if (!layout.inline && layout.surface === 'terminal') {
       const label = await pane.find({ key: 'ask:layout' })
@@ -3304,8 +3453,8 @@ test('open user items render last with one return marker and dropped items use t
   const labels = await texts(pane)
   const paneText = (await pane.findAll({ type: 'Text' })).map(item => item.text ?? '')
   // State glyphs now render beside, rather than inside, each row button label.
-  expect(labels.indexOf('#1 Agent work')).toBeLessThan(labels.indexOf('#1 User call'))
-  expect(labels).toContain('#1 Wait for user')
+  expect(labels.indexOf('agent #1 Agent work')).toBeLessThan(labels.indexOf('user-first #1 User call'))
+  expect(labels).toContain('waiting #1 Wait for user')
   expect(paneText.some(text => text.includes('Open items (3)'))).toBe(true)
   expect(paneText.some(text => text.includes('Archived (1) · ✗ dropped'))).toBe(true)
   await pane.unmount()
