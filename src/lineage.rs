@@ -235,10 +235,12 @@ fn record_uuid(line: &str) -> Option<Cow<'_, str>> {
 }
 
 fn is_continued_in(line: &str, session_id: &str) -> bool {
-    serde_json::from_str::<ContinuedIn<'_>>(line).is_ok_and(|record| {
-        record.record_type.as_deref() == Some("continued-in")
-            && record.continued_in_session_id.as_deref() == Some(session_id)
-    })
+    // Cheap prefilter: the stitch loop calls this for every ancestor line.
+    line.contains(session_id)
+        && serde_json::from_str::<ContinuedIn<'_>>(line).is_ok_and(|record| {
+            record.record_type.as_deref() == Some("continued-in")
+                && record.continued_in_session_id.as_deref() == Some(session_id)
+        })
 }
 
 fn canonical(path: &Path) -> PathBuf {
