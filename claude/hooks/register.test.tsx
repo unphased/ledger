@@ -3142,17 +3142,17 @@ test('InfoNotice and notification rows strip ledger trailers before rendering', 
   await start($, on, {})
   const info = await $.ui.mount({
     plugin: 'ledger', component: 'InfoNotice', requestId: 'away-summary', surface: 'terminal',
-    props: { text: `While you were away ${trailer}`, command: null },
+    props: { text: `While you were away ${trailer}\n${trailer}`, command: null },
   })
   await info.unmount()
   const userMessage = await $.ui.mount({
     plugin: 'ledger', component: 'UserMessage', requestId: 'notification', surface: 'terminal',
-    props: { text: `Task summary ${trailer}`, origin: { kind: 'task-notification' }, isExpanded: true },
+    props: { text: `Task summary ${trailer}\n${trailer}`, origin: { kind: 'task-notification' }, isExpanded: true },
   })
   await userMessage.unmount()
 
-  expect(notice).toBe('While you were away')
-  expect(notification).toBe('Task summary')
+  expect(notice).toBe(`While you were away ${trailer}`)
+  expect(notification).toBe(`Task summary ${trailer}`)
 })
 
 test('an empty CLI snapshot produces the empty-ledger state', async ($, on) => {

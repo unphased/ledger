@@ -54,15 +54,15 @@ function clipChars(text: string, width: number) {
 
 export function stripLedgerTrailer(text: string) {
   if (!text.includes('<!-- ledger ')) return text
-  const visible = text.split('\n').flatMap(line => {
-    if (/^\s*<!-- ledger .* -->\s*$/.test(line)) return []
-    return [line.replace(/[ \t]*<!-- ledger .*? -->[ \t]*/g, (trailer, offset) => {
-      const hasTextBefore = offset > 0
-      const hasTextAfter = offset + trailer.length < line.length
-      return hasTextBefore && hasTextAfter && /[ \t]/.test(trailer) ? ' ' : ''
-    })]
-  })
-  return visible.join('\n')
+  let fenced = false
+  return text.split('\n').filter(line => {
+    const trimmed = line.trim()
+    if (trimmed.startsWith('```')) {
+      fenced = !fenced
+      return true
+    }
+    return fenced || !trimmed.startsWith('<!-- ledger ') || !trimmed.endsWith(' -->')
+  }).join('\n')
 }
 
 export function buildBackfillPrompt(exchanges: readonly BackfillInput[], previousThread: string) {
