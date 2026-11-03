@@ -1706,9 +1706,10 @@ export const register: Register = on => {
               $.ui.invalidate('ui.render')
             }} />))
       const controls = <Box key={`item-actions:${id}`} flexDirection="row" columnGap={1}>
+        {/* Least to most dangerous: view, draft, archive. */}
+        {expandAllButton}
         {promptButton}
         {archiveButtons}
-        {expandAllButton}
       </Box>
       const promptText = pending && `${pending === 'done' ? 'done' : 'drop'} ${id}?`
       const buttonWidth = (label: string) => [...label].length + 4
