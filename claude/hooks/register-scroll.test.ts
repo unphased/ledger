@@ -169,17 +169,46 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const h = await harness(surface)
     const value = JSON.parse(snapshot())
     value.exchanges[0].turns.push({ k: 2, trigger: 'you', startId: 'p1b', finalId: 'f1b' })
-    value.items[0].history.push({ n: 1, k: 2, on: 'user' })
+    value.items[0].history[0].line = 0
+    value.items[0].history[0].lineId = 'raised-paragraph'
+    value.items[0].history.push({ n: 1, k: 2, on: 'user', line: 2, lineId: 'handoff-paragraph' })
     h.setSnapshot(JSON.stringify(value))
     await h.invoke('turn.complete', turn('answer'))
     await h.press('ask:item-1')
     h.scrolls.length = 0
     await h.press('item-jump:item-1:1·2')
-    expect(h.scrolls).toEqual([{ to: { requestId: 'f1b' }, block: 'start' }])
+    expect(h.scrolls).toEqual([{ to: { requestId: 'handoff-paragraph' }, block: 'start' }])
     await h.press('ask:item-2')
     h.scrolls.length = 0
     await h.press('item-jump:item-2')
     expect(h.scrolls).toEqual([{ to: { requestId: 'f2' }, block: 'start' }])
+  })
+
+  test(`grouped timeline jumps use the last anchored event from that turn on ${surface}`, async () => {
+    const h = await harness(surface)
+    const value = JSON.parse(snapshot())
+    value.items[0].history = [
+      { n: 1, k: 1, on: 'agent', text: 'Task 1', line: 0, lineId: 'first-paragraph' },
+      { n: 1, k: 1, on: 'working', text: 'Task update', line: 1, lineId: 'last-paragraph' },
+      { n: 2, k: 1, on: 'working', text: 'Task update' },
+    ]
+    h.setSnapshot(JSON.stringify(value))
+    await h.invoke('turn.complete', turn('answer'))
+    await h.press('ask:item-1')
+    h.scrolls.length = 0
+    await h.press('item-jump:item-1:1')
+    expect(h.scrolls).toEqual([{ to: { requestId: 'last-paragraph' }, block: 'start' }])
+  })
+
+  test(`item expand-all presses stay anchored on ${surface}`, async () => {
+    const h = await harness(surface)
+    await h.press('ask:item-1')
+    h.scrolls.length = 0
+    await h.press('item-expand-all:item-1')
+    expect(h.scrolls).toEqual([
+      { to: { key: 'item-expand-all:item-1' }, in: 'ledger', block: 'nearest' },
+      { to: { key: 'item-expand-all:item-1' }, in: 'ledger', block: 'nearest' },
+    ])
   })
 
   test(`a newer pane press cancels a delayed link landing on ${surface}`, async () => {

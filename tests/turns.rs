@@ -398,6 +398,238 @@ fn clipped_fenced_example_is_not_a_turn_trailer() {
 }
 
 #[test]
+fn mid_reply_trailer_anchors_its_event_to_the_previous_stripped_line() {
+    let s = snapshot(
+        vec![
+            prompt("p1", "Question"),
+            reply(
+                "a1",
+                "Opening\nParagraph about the task.\n<!-- ledger {\"items\":[{\"id\":\"task\",\"on\":\"agent\",\"text\":\"Task\"}]} -->\nClosing paragraph",
+            ),
+        ],
+        "",
+    );
+    assert_eq!(
+        s["items"][0]["history"][0],
+        json!({"n":1,"k":1,"on":"agent","text":"Task","line":1,"lineId":"a1"})
+    );
+}
+
+#[test]
+fn separate_mid_reply_trailers_anchor_each_item_independently() {
+    let s = snapshot(
+        vec![
+            prompt("p1", "Question"),
+            reply(
+                "a1",
+                "Alpha paragraph\n<!-- ledger {\"items\":[{\"id\":\"alpha\",\"on\":\"agent\",\"text\":\"Alpha\"}]} -->\nBeta paragraph\n<!-- ledger {\"items\":[{\"id\":\"beta\",\"on\":\"working\",\"text\":\"Beta\"}]} -->\nFinal note",
+            ),
+        ],
+        "",
+    );
+    assert_eq!(s["items"][0]["history"][0]["line"], 0);
+    assert_eq!(s["items"][1]["history"][0]["line"], 1);
+    assert_eq!(s["items"][0]["history"][0]["lineId"], "a1");
+    assert_eq!(s["items"][1]["history"][0]["lineId"], "a1");
+}
+
+#[test]
+fn multiple_items_in_one_mid_reply_trailer_share_an_anchor() {
+    let s = snapshot(
+        vec![
+            prompt("p1", "Question"),
+            reply(
+                "a1",
+                "One paragraph\n<!-- ledger {\"items\":[{\"id\":\"one\",\"on\":\"agent\",\"text\":\"One\"},{\"id\":\"two\",\"on\":\"user\",\"text\":\"Two\"}]} -->\nMore reply",
+            ),
+        ],
+        "",
+    );
+    assert_eq!(s["items"][0]["history"][0]["line"], 0);
+    assert_eq!(s["items"][1]["history"][0]["line"], 0);
+    assert_eq!(s["items"][0]["history"][0]["lineId"], "a1");
+    assert_eq!(s["items"][1]["history"][0]["lineId"], "a1");
+}
+
+#[test]
+fn end_reply_trailers_do_not_get_placement_anchors() {
+    let s = snapshot(
+        vec![
+            prompt("p1", "Question"),
+            reply(
+                "a1",
+                "The only paragraph.\n\n<!-- ledger {\"items\":[{\"id\":\"task\",\"on\":\"agent\",\"text\":\"Task\"}]} -->\n",
+            ),
+        ],
+        "",
+    );
+    assert!(s["items"][0]["history"][0].get("line").is_none());
+    assert!(s["items"][0]["history"][0].get("lineId").is_none());
+}
+
+#[test]
+fn at_resolves_whitespace_normalized_quote_and_placement_wins() {
+    let s = snapshot(
+        vec![
+            prompt("p1", "Question"),
+            reply(
+                "a1",
+                "Target   paragraph starts here.\nMore target text.\n<!-- ledger {\"items\":[{\"id\":\"quoted\",\"on\":\"agent\",\"text\":\"Quoted\",\"at\":\"Target paragraph starts\"}]} -->",
+            ),
+        ],
+        "",
+    );
+    assert_eq!(s["items"][0]["history"][0]["line"], 0);
+    assert_eq!(s["items"][0]["history"][0]["lineId"], "a1");
+    assert!(s.get("anomalies").is_none());
+
+    let positioned = snapshot(
+        vec![
+            prompt("p1", "Question"),
+            reply(
+                "a1",
+                "Paragraph for placement\n<!-- ledger {\"items\":[{\"id\":\"both\",\"on\":\"agent\",\"text\":\"Both\",\"at\":\"not present\"}]} -->\nLater text",
+            ),
+        ],
+        "",
+    );
+    assert_eq!(positioned["items"][0]["history"][0]["line"], 0);
+    assert!(positioned.get("anomalies").is_none());
+}
+
+#[test]
+fn crlf_trailer_lines_do_not_shift_quote_anchor_coordinates() {
+    let s = snapshot(
+        vec![
+            prompt("p1", "Question"),
+            reply(
+                "a1",
+                "Before\r\n<!-- ledger {\"gist\":\"A note\"} -->\r\nAfter\r\n<!-- ledger {\"items\":[{\"id\":\"crlf\",\"on\":\"agent\",\"text\":\"Quoted\",\"at\":\"After\"}]} -->",
+            ),
+        ],
+        "",
+    );
+    assert_eq!(s["items"][0]["history"][0]["line"], 1);
+    assert_eq!(s["items"][0]["history"][0]["lineId"], "a1");
+}
+
+#[test]
+fn replaced_trailers_do_not_leak_anchor_not_found_diagnostics() {
+    let annotation = json!({
+        "prompt_id": "p1",
+        "source": "manual",
+        "items": [{"id":"from-file","on":"agent","text":"File item"}]
+    });
+    let s = snapshot(
+        vec![
+            prompt("p1", "Question"),
+            reply(
+                "a1",
+                "Answer\n<!-- ledger {\"items\":[{\"id\":\"missing\",\"on\":\"agent\",\"text\":\"Missing quote\",\"at\":\"not present\"}]} -->",
+            ),
+        ],
+        &annotation.to_string(),
+    );
+    assert_eq!(s["items"][0]["id"], "from-file");
+    assert!(s.get("anomalies").is_none());
+}
+
+#[test]
+fn anchor_coordinates_count_lines_not_utf8_bytes_or_utf16_code_units() {
+    let s = snapshot(
+        vec![
+            prompt("p1", "Question"),
+            reply(
+                "a1",
+                "🧵 a Unicode line with emoji 😀\nParagraph about 🌈\n<!-- ledger {\"items\":[{\"id\":\"unicode\",\"on\":\"agent\",\"text\":\"Unicode paragraph\"}]} -->\nClosing line",
+            ),
+        ],
+        "",
+    );
+    assert_eq!(s["items"][0]["history"][0]["line"], 1);
+    assert_eq!(s["items"][0]["history"][0]["lineId"], "a1");
+}
+
+#[test]
+fn unresolved_at_emits_anchor_not_found_but_keeps_event() {
+    let s = snapshot(
+        vec![
+            prompt("p1", "Question"),
+            reply(
+                "a1",
+                "Reply without the requested paragraph\n<!-- ledger {\"items\":[{\"id\":\"missing-quote\",\"on\":\"agent\",\"text\":\"Still recorded\",\"at\":\"a passage absent from reply\"}]} -->",
+            ),
+        ],
+        "",
+    );
+    assert_eq!(s["items"][0]["history"][0]["on"], "agent");
+    assert!(s["items"][0]["history"][0].get("line").is_none());
+    assert_eq!(s["anomalies"][0]["kind"], "anchor-not-found");
+    assert_eq!(s["anomalies"][0]["id"], "missing-quote");
+    assert!(
+        s["anomalies"][0]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("missing-quote")
+    );
+    assert!(
+        s["anomalies"][0]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("a passage absent from reply")
+    );
+}
+
+#[test]
+fn anchors_follow_text_record_ids_across_tool_calls() {
+    let tool = json!({"type":"assistant","uuid":"tool-call","message":{"role":"assistant","content":[{"type":"tool_use","name":"Read"}]}});
+    let s = snapshot(
+        vec![
+            prompt("p1", "Question"),
+            reply("a1", "Earlier paragraph"),
+            tool.clone(),
+            reply(
+                "a2",
+                "Task paragraph\n<!-- ledger {\"items\":[{\"id\":\"task\",\"on\":\"agent\",\"text\":\"Task\"}]} -->\nFinal note",
+            ),
+        ],
+        "",
+    );
+    assert_eq!(s["items"][0]["history"][0]["line"], 1);
+    assert_eq!(s["items"][0]["history"][0]["lineId"], "a2");
+    let reply = Ledger::replay(
+        &[
+            prompt("p1", "Question").to_string(),
+            reply("a1", "Earlier paragraph").to_string(),
+            tool.to_string(),
+            reply("a2", "Task paragraph\n<!-- ledger {\"items\":[{\"id\":\"task\",\"on\":\"agent\",\"text\":\"Task\"}]} -->\nFinal note").to_string(),
+        ].join("\n"),
+        "",
+    ).exchange_turn_part(1, 1, agent_ledger::ExchangePart::Reply).unwrap();
+    assert_eq!(reply, "Earlier paragraph\nTask paragraph\nFinal note");
+}
+
+#[test]
+fn stripped_trailers_do_not_shift_later_quote_coordinates_and_fences_stay_ignored() {
+    let s = snapshot(
+        vec![
+            prompt("p1", "Question"),
+            reply(
+                "a1",
+                "<!-- ledger {\"items\":[{\"id\":\"intro\",\"on\":\"agent\",\"text\":\"Intro\"}]} -->\nTarget paragraph\n```md\n<!-- ledger {\"items\":[{\"id\":\"example\",\"on\":\"agent\",\"text\":\"Example\"}]} -->\n```\n<!-- ledger {\"items\":[{\"id\":\"target\",\"on\":\"working\",\"text\":\"Target\",\"at\":\"Target paragraph\"}]} -->",
+            ),
+        ],
+        "",
+    );
+    assert_eq!(s["items"][0]["id"], "intro");
+    assert!(s["items"][0]["history"][0].get("line").is_none());
+    assert_eq!(s["items"][1]["id"], "target");
+    assert_eq!(s["items"][1]["history"][0]["line"], 0);
+    assert_eq!(s["items"][1]["history"][0]["lineId"], "a1");
+    assert_eq!(s["items"].as_array().unwrap().len(), 2);
+}
+
+#[test]
 fn log_events_have_no_turn_but_backfilled_trailer_events_do() {
     let rows = vec![
         prompt("p1", "Question"),
