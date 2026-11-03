@@ -20,7 +20,7 @@
     "exchanges": [
         {
             "finalId": "a1",
-            "finalLast": "a  b",
+            "finalLast": "a<!-- ledger {} --><!-- ledger {} -->b",
             "gist": "",
             "n": 1,
             "pending": true,
@@ -30,7 +30,7 @@
             "turns": [
                 {
                     "finalId": "a1",
-                    "finalLast": "a  b",
+                    "finalLast": "a<!-- ledger {} --><!-- ledger {} -->b",
                     "k": 1,
                     "startId": "p1",
                     "trigger": "you"
@@ -39,7 +39,7 @@
         },
         {
             "finalId": "a2",
-            "finalLast": "x<!-- ledger a\r -->y z",
+            "finalLast": "x<!-- ledger a\r -->y<!-- ledger {} -->z",
             "gist": "",
             "n": 2,
             "pending": true,
@@ -49,7 +49,7 @@
             "turns": [
                 {
                     "finalId": "a2",
-                    "finalLast": "x<!-- ledger a\r -->y z",
+                    "finalLast": "x<!-- ledger a\r -->y<!-- ledger {} -->z",
                     "k": 1,
                     "startId": "p2",
                     "trigger": "you"
