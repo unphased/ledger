@@ -343,7 +343,7 @@ test('fromSnapshot accepts optional lineage metadata and rejects malformed paren
     { id: 'parent', transcript: '/tmp/parent.jsonl' },
   ]
   expect(fromSnapshot(continued).count).toBe(2)
-  const invalid = structuredClone(continued) as Snapshot & { session: Snapshot['session'] & { parents: unknown } }
+  const invalid = structuredClone(continued) as unknown as { session: { parents: unknown } }
   invalid.session.parents = [{ id: 'parent' }]
   expect(() => fromSnapshot(invalid)).toThrow('Invalid ledger snapshot')
 })
