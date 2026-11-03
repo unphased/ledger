@@ -39,6 +39,7 @@ async function harness(surface: 'terminal' | 'desktop', bodyRows = 30) {
   const scrolls: unknown[] = []
   const placedAtScroll: boolean[] = []
   const processCalls: string[][] = []
+  const promptFills: { text: string; mode: string }[] = []
   let currentSnapshot = snapshot()
   let exchangeText: string | Promise<string> = ''
   let placed = false
@@ -63,6 +64,7 @@ async function harness(surface: 'terminal' | 'desktop', bodyRows = 30) {
     },
     env: { get: async (name: string) => ({ HOME: '/h', CLAUDE_CONFIG_DIR: '/cfg' } as Record<string, string>)[name] },
     session: { id: async () => 's1', cwd: async () => '/work/demo' },
+    prompt: { fill: async (input: { text: string; mode: string }) => { promptFills.push(input); return { isFilled: true } } },
     fs: { read: async () => '', exists: async () => true, list: async () => [] },
     process: { run: async (argv: readonly string[]) => {
       processCalls.push([...argv])
@@ -104,6 +106,7 @@ async function harness(surface: 'terminal' | 'desktop', bodyRows = 30) {
     scrolls,
     placedAtScroll,
     processCalls,
+    promptFills,
     invoke,
     press: async (key: string) => {
       const tree = await render()
@@ -309,7 +312,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await h.invoke('turn.complete', turn('answer'))
     for (const key of [
       'x:2', 'turn:2:1:prompt', 'turn-text:2:1:prompt', 'x:2',
-      'ask:item-1', 'item-event:item-1:1', 'item-event:item-1:1',
+      'ask:item-1', 'item-insert:item-1', 'item-event:item-1:1', 'item-event:item-1:1',
       'focus-gap:2:2', 'focus-show-all', 'ask:item-1',
       'thread:1', 'thread:1', 'expand-all', 'collapse-all', 'ask:item-2', 'open-collapse-all',
     ]) {

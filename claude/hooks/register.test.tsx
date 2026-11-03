@@ -86,6 +86,7 @@ type StartOptions = {
   interactive?: boolean
   onTurnComplete?: (snapshots: Record<string, Snapshot>) => void
   renameError?: string
+  promptFilled?: boolean
   modelResponse?: (request: { model: string; prompt: string }, call: number) => { text: string } | { error: string } | Promise<{ text: string } | { error: string }>
 }
 
@@ -107,6 +108,7 @@ async function start(
   const writes: string[] = []
   const modelCalls: { model: string; prompt: string }[] = []
   const renameCalls: { command: string; args: string }[] = []
+  const promptFills: { text: string; mode: string }[] = []
   const toasts: string[] = []
 
 
@@ -160,6 +162,10 @@ async function start(
   })
   on('prompt.compose', () => ({ sections: [] }))
   on('prompt.context', (_, e) => ({ blocks: e.blocks }))
+  on('prompt.fill', (_, e) => {
+    promptFills.push({ text: e.text, mode: e.mode })
+    return { isFilled: options.promptFilled ?? true }
+  })
   on('turn.complete', (_, e) => {
     options.onTurnComplete?.(snapshots)
     return { text: e.answer }
@@ -180,7 +186,7 @@ async function start(
     surface: 'terminal',
     isInteractive: options.interactive ?? true,
   })
-  return { snapshots, processCalls, writes, modelCalls, renameCalls, toasts, panes }
+  return { snapshots, processCalls, writes, modelCalls, renameCalls, promptFills, toasts, panes }
 }
 
 const binarySnapshot = () => snapshotCopy()
@@ -320,6 +326,37 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await pane.unmount()
   })
 
+  test(`${surface} prompt and input expansions flow through their rows without prompt panels`, async ($, on) => {
+    const snapshot = binarySnapshot()
+    snapshot.exchanges.at(-1)!.prompt = 'First prompt words should wrap at a word boundary\nSecond prompt line also wraps cleanly'
+    snapshot.exchanges.at(-1)!.turns![0]!.inputs = [{ uuid: 'input', kind: 'you', text: 'First input words should wrap at a word boundary\n\nSecond input line continues here' }]
+    const prompt = 'First prompt words should wrap at a word boundary\nSecond prompt line also wraps cleanly'
+    const started = await start($, on, {}, { binary: (command, argv) => ({ stdout: command === 'show' ? JSON.stringify(snapshot) : argv.at(-1) === 'prompt' ? prompt : 'Reply' }) })
+    const pane = await $.ui.mount({ ...PANE, surface, props: { ...PANE.props, bodyColumns: 32 } })
+    await pane.press({ key: 'x:7' })
+    for (const key of ['7:1:prompt', '7:1:input:0']) await pane.press({ key: `turn:${key}` })
+    const tree = await serializedTree(pane)
+    for (const [key, source] of [['7:1:prompt', prompt], ['7:1:input:0', snapshot.exchanges.at(-1)!.turns![0]!.inputs[0]!.text]] as const) {
+      expect(await pane.find({ key: `turn-panel:${key}` })).toBeUndefined()
+      const row = visitTree(tree).find(node => node.props?.key === `turn-row:${key}`)!
+      const body = await pane.find({ key: `turn-text:${key}` })
+      if (surface === 'desktop') expect(body?.props.label).toBe(source.split(/\r?\n/)[0])
+      else expect(typeof body?.props.label).toBe('string')
+      const continuation = visitTree(row).filter(node => node.type === 'Text' && node.props?.color === '#d8b4fe')
+      if (surface === 'terminal') {
+        const field = await pane.find({ key: `turn:${key}` })
+        const available = 29 - String(field?.props.label).length - 10
+        expect(String(body?.props.label).length).toBeLessThanOrEqual(available)
+        expect(continuation.every(node => String(node.text ?? '').length <= 29)).toBe(true)
+      } else {
+        expect(body?.props.label).toBe(source.split(/\r?\n/)[0])
+      }
+      expect(continuation.map(node => node.text ?? '').join('\n')).toContain(source.split(/\r?\n/).at(-1)!.trim())
+    }
+    expect(started.processCalls.filter(call => call.argv[1] === 'exchange').map(call => call.argv.at(-1))).toContain('prompt')
+    await pane.unmount()
+  })
+
   test(`${surface} turn rows order bold label, bracketed jump, normal text and keep panels text-only`, async ($, on) => {
     const started = await start($, on, {}, { binary: command => ({ stdout: command === 'show' ? JSON.stringify(inputSnapshot()) : 'Panel body' }) })
     const pane = await $.ui.mount({ ...PANE, surface, props: { ...PANE.props, bodyColumns: 48 } })
@@ -339,6 +376,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
       expect(label?.children?.[0]?.props?.bold).toBe(true)
       expect((await pane.find({ type: 'Button', key: `turn:${key}` }))?.text).toBe(`├ ${field}`)
       expect(text?.children?.[0]?.props?.bold).not.toBe(true)
+      if (key!.endsWith(':prompt') || key!.includes(':input:')) expect(text?.children?.[0]?.props?.color).toBe('#d8b4fe')
       for (const toggle of [label, text]) {
         expect(toggle?.type).toBe('Button')
         expect(toggle?.props?.plain).toBe(true)
@@ -350,12 +388,18 @@ for (const surface of ['terminal', 'desktop'] as const) {
       await pane.press({ key: `turn-jump:${key}` })
       expect(await pane.find({ key: `turn-panel:${key}` })).toBeUndefined()
       await pane.press({ key: `turn:${key}` })
-      expect(await pane.find({ key: `turn-panel:${key}` })).not.toBeUndefined()
+      const inline = key!.endsWith(':prompt') || key!.includes(':input:')
+      // Prompt/input expansion deliberately stays in the row; replies retain their separate panel.
+      if (inline) expect(await pane.find({ key: `turn-panel:${key}` })).toBeUndefined()
+      else expect(await pane.find({ key: `turn-panel:${key}` })).not.toBeUndefined()
       await pane.press({ key: `turn-jump:${key}` })
-      expect(await pane.find({ key: `turn-panel:${key}` })).not.toBeUndefined()
-      const expanded = (await pane.findAll({ type: 'Box' }))[0] as Node
-      const panel = visit(expanded).find(node => node.props?.key === `turn-panel:${key}`)!
-      expect(visit(panel).filter(node => node.type === 'Button')).toHaveLength(0)
+      if (!inline) expect(await pane.find({ key: `turn-panel:${key}` })).not.toBeUndefined()
+      else expect(await pane.find({ key: `turn-panel:${key}` })).toBeUndefined()
+      if (!inline) {
+        const expanded = (await pane.findAll({ type: 'Box' }))[0] as Node
+        const panel = visit(expanded).find(node => node.props?.key === `turn-panel:${key}`)!
+        expect(visit(panel).filter(node => node.type === 'Button')).toHaveLength(0)
+      }
       await pane.press({ key: `turn-text:${key}` })
       expect(await pane.find({ key: `turn-panel:${key}` })).toBeUndefined()
     }
@@ -375,23 +419,26 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(started.processCalls.filter(call => call.argv[1] === 'exchange')).toHaveLength(0)
     expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual([])
     const inputBody = snapshot.exchanges.at(-1)!.turns![0]!.inputs[0]!.text
-    const inputText = (await pane.findAll({ type: 'Text' })).find(node => node.text === inputBody.trimEnd()) // verbatim except trailing blank lines
-    expect(inputText?.props.color).toBe('#d8b4fe')
-    expect((await pane.find({ key: 'turn-panel:7:1:input:0' }))?.props.backgroundColor).toBeUndefined()
+    const inputText = (await pane.findAll({ type: 'Text' })).find(node => node.text === inputBody.split(/\r?\n/)[0])
+    expect(inputText?.props.color).toBe('#d8b4fe') // Collapsed prompt/input bodies are now coloured too.
+    expect(await pane.find({ key: 'turn-panel:7:1:input:0' })).toBeUndefined()
+    await pane.press({ key: 'turn:7:1:input:0' })
+    expect(await pane.find({ key: 'turn-panel:7:1:input:0' })).toBeUndefined()
     await pane.press({ key: 'turn:7:1:prompt' })
     await pane.press({ key: 'turn:7:1:reply' })
     const bodies = (await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)
     expect(bodies).toEqual(['Reply body'])
     const promptText = (await pane.findAll({ type: 'Text' })).find(node => node.text === 'Prompt body\nwith --- inside a line')
     expect(promptText?.props.color).toBe('#d8b4fe')
-    expect((await pane.find({ key: 'turn-panel:7:1:prompt' }))?.props.backgroundColor).toBeUndefined()
+    expect(await pane.find({ key: 'turn-panel:7:1:prompt' })).toBeUndefined() // Prompt text expands inline; the fetched prompt still excludes mid-turn inputs.
     expect((await pane.findAll({ type: 'Text' })).some(node => node.text?.includes('Repeated mid-turn input'))).toBe(false)
     expect(started.processCalls.filter(call => call.argv[1] === 'exchange')).toHaveLength(2)
     await pane.press({ key: 'turn-jump:7:1:input:0' })
     expect(started.toasts).toEqual(['#7 is no longer in the transcript (before a compaction)'])
     await pane.press({ key: 'turn:7:1:input:0' })
     expect(await pane.find({ key: 'turn-panel:7:1:input:0' })).toBeUndefined()
-    for (const key of ['7:1:input:2', '7:1:prompt', '7:1:reply']) expect(await pane.find({ key: `turn-panel:${key}` })).not.toBeUndefined()
+    for (const key of ['7:1:input:2', '7:1:prompt']) expect(await pane.find({ key: `turn-panel:${key}` })).toBeUndefined()
+    expect(await pane.find({ key: 'turn-panel:7:1:reply' })).not.toBeUndefined()
     await pane.unmount()
   })
 
@@ -409,14 +456,14 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await $.ui.input({ plugin: 'ledger', key: 'search', text: 'no matching exchange' })
     expect(await pane.find({ key: 'turn-panel:7:1:input:0' })).toBeUndefined()
     await $.ui.input({ plugin: 'ledger', key: 'search', text: '' })
-    for (const i of [0, 2]) expect(await pane.find({ key: `turn-panel:7:1:input:${i}` })).not.toBeUndefined()
+    for (const i of [0, 2]) expect(await pane.find({ key: `turn-panel:7:1:input:${i}` })).toBeUndefined() // Input expansions persist in place across reloads.
     const inputs = snapshot.exchanges.at(-1)!.turns![0]!.inputs
     const vanished = inputs.pop()!
     await completeTurn($)
-    expect(await pane.find({ key: 'turn-panel:7:1:input:0' })).not.toBeUndefined()
+    expect(await pane.find({ key: 'turn-panel:7:1:input:0' })).toBeUndefined()
     inputs.push(vanished)
     await completeTurn($)
-    expect(await pane.find({ key: 'turn-panel:7:1:input:2' })).toBeUndefined()
+    expect(await pane.find({ type: 'Button', key: 'turn:7:1:input:2' })).toBeUndefined()
     expect(started.processCalls.filter(call => call.argv[1] === 'exchange')).toHaveLength(0)
     await pane.unmount()
   })
@@ -442,7 +489,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await pane.press({ key: 'turn:7:1:prompt' })
     await pane.press({ key: 'turn:7:1:reply' })
     await pane.press({ key: 'turn:7:2:reply' })
-    expect((await pane.find({ type: 'Box', key: 'turn-panel:7:1:prompt' }))?.props.backgroundColor).toBeUndefined()
+    expect(await pane.find({ type: 'Box', key: 'turn-panel:7:1:prompt' })).toBeUndefined() // Expanded prompt is now part of its row.
     expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual([
       'Reply body for turn 1', 'Reply body for turn 2',
     ])
@@ -2448,6 +2495,9 @@ test('an expanded open item exposes non-plain done/drop archive controls only wh
     expect(button?.props.label).toBe(label)
     expect(button?.props.plain).not.toBe(true)
   }
+  const header = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'item-header:open')!
+  expect(visitTree(header).filter(node => node.type === 'Button').map(node => node.props?.key))
+    .toContain('item-archive-done:open') // Short headers share a row with the archive pair when they fit.
   await pane.press({ key: 'open-collapse-all' })
   expect(await pane.find({ key: 'item-archive-done:open' })).toBeUndefined()
   expect(await pane.find({ key: 'item-archive-drop:open' })).toBeUndefined()
@@ -2455,6 +2505,71 @@ test('an expanded open item exposes non-plain done/drop archive controls only wh
   await pane.press({ key: 'closed:closed:text' })
   expect(await pane.find({ key: 'item-archive-done:closed' })).toBeUndefined()
   expect(await pane.find({ key: 'item-archive-drop:closed' })).toBeUndefined()
+  await pane.unmount()
+})
+
+for (const layout of [
+  { surface: 'terminal' as const, width: 60, text: 'Short', inline: true },
+  { surface: 'terminal' as const, width: 28, text: 'A deliberately long task header', inline: false },
+  { surface: 'desktop' as const, width: 28, text: 'A deliberately long task header', inline: true },
+]) {
+  test(`${layout.surface} archive controls ${layout.inline ? 'share' : 'follow'} the item header when width allows`, async ($, on) => {
+    const snapshot = snapshotCopy()
+    snapshot.items = [{ id: 'layout', on: 'agent', text: layout.text, n: 7, changedN: 7,
+      history: [{ n: 7, k: 1, on: 'agent', text: layout.text }] }]
+    await start($, on, {}, { snapshot })
+    const pane = await $.ui.mount({ ...PANE, surface: layout.surface, props: { ...PANE.props, bodyColumns: layout.width } })
+    await pane.press({ key: 'ask:layout' })
+    const header = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'item-header:layout')!
+    const keys = visitTree(header).filter(node => node.type === 'Button').map(node => node.props?.key)
+    expect(keys.includes('item-archive-done:layout')).toBe(layout.inline)
+    expect(keys.includes('item-insert:layout')).toBe(layout.inline)
+    expect(await pane.find({ key: 'item-archive-done:layout' })).not.toBeUndefined()
+    if (!layout.inline && layout.surface === 'terminal') {
+      const label = await pane.find({ key: 'ask:layout' })
+      expect(String(label?.props.label).length).toBeLessThanOrEqual(layout.width - 2 - 12)
+    }
+    if (layout.surface === 'desktop') expect((await pane.find({ key: 'ask:layout' }))?.props.label).toContain(layout.text)
+    await pane.unmount()
+  })
+}
+
+for (const filled of [true, false]) {
+  test(`item prompt insertion uses the raising exchange and reports ${filled ? 'success' : 'unavailable'}`, async ($, on) => {
+    const snapshot = itemSnapshot()
+    const started = await start($, on, {}, { snapshot, promptFilled: filled })
+    const pane = await $.ui.mount(PANE)
+    await pane.press({ key: 'ask:open' })
+    await pane.press({ key: 'item-insert:open' })
+    expect(started.promptFills).toEqual([{ text: 'open (#1: Edited task) ', mode: 'insert' }])
+    expect(started.toasts).toEqual(filled ? [] : ['prompt box unavailable'])
+    await pane.unmount()
+  })
+}
+
+test('cancel and unrelated pane presses restore archive controls; a reload cancels a stale confirmation', async ($, on) => {
+  const snapshot = itemSnapshot()
+  await start($, on, {}, { snapshot, binary: (command, argv) => ({ stdout: command === 'show' ? JSON.stringify(snapshot) : `Exchange ${argv[3]} context` }) })
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'ask:open' })
+  await pane.press({ key: 'item-archive-done:open' })
+  expect(await pane.find({ key: 'item-archive-confirm:open' })).not.toBeUndefined()
+  expect(await pane.find({ key: 'item-insert:open' })).not.toBeUndefined() // Prompt insertion remains available during confirmation.
+  await pane.press({ key: 'item-archive-cancel:open' })
+  expect(await pane.find({ key: 'item-archive-done:open' })).not.toBeUndefined()
+  await pane.press({ key: 'item-archive-drop:open' })
+  await pane.press({ key: 'x:7' })
+  expect(await pane.find({ key: 'item-archive-confirm:open' })).toBeUndefined()
+  expect(await pane.find({ key: 'item-archive-drop:open' })).not.toBeUndefined()
+  await pane.press({ key: 'item-archive-done:open' })
+  await pane.press({ key: 'ask:open' }) // Collapsing an item cancels its pending action.
+  await pane.press({ key: 'ask:open' })
+  expect(await pane.find({ key: 'item-archive-done:open' })).not.toBeUndefined()
+  await pane.press({ key: 'item-archive-drop:open' })
+  snapshot.items.find(item => item.id === 'open')!.on = 'done'
+  await completeTurn($)
+  expect(await pane.find({ key: 'item-archive-confirm:open' })).toBeUndefined()
+  expect(await pane.find({ key: 'item-archive-drop:open' })).toBeUndefined()
   await pane.unmount()
 })
 
@@ -2476,6 +2591,12 @@ test(`archiving an open item as ${state} uses the CLI, reloads and toasts the re
   const pane = await $.ui.mount(PANE)
   await pane.press({ key: 'ask:open' })
   await pane.press({ key: `item-archive-${state === 'done' ? 'done' : 'drop'}:open` })
+  expect(calls.filter(argv => argv[1] === 'amend')).toHaveLength(0) // First press only asks for confirmation.
+  expect((await pane.findAll({ type: 'Text' })).some(node => node.text === `${state === 'done' ? 'done' : 'drop'} open?` && node.props.dimColor)).toBe(true)
+  expect(await pane.find({ key: 'item-archive-confirm:open' })).not.toBeUndefined()
+  expect(await pane.find({ key: 'item-archive-cancel:open' })).not.toBeUndefined()
+  await pane.press({ key: 'item-archive-confirm:open' })
+  expect(calls.filter(argv => argv[1] === 'amend')).toHaveLength(1)
   expect(calls.find(argv => argv[1] === 'amend')).toEqual([
     'agent-ledger', 'amend', TRANSCRIPT, '--log', FILE, '--by', 'you', '--item', `open=${state}`,
   ])
@@ -2496,6 +2617,8 @@ test('a failed archive amendment reports stderr and leaves the item open', async
   const pane = await $.ui.mount(PANE)
   await pane.press({ key: 'ask:open' })
   await pane.press({ key: 'item-archive-drop:open' })
+  expect(started.processCalls.filter(call => call.argv[1] === 'amend')).toHaveLength(0)
+  await pane.press({ key: 'item-archive-confirm:open' })
   expect(started.toasts.some(text => text.includes('read-only log'))).toBe(true)
   expect((await pane.find({ type: 'Button', key: 'ask:open' }))?.text).toContain('Edited task')
   expect(await pane.find({ key: 'item-archive-drop:open' })).not.toBeUndefined()
