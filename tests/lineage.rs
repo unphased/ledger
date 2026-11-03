@@ -645,7 +645,11 @@ fn sibling_search_checks_a_bounded_tail_for_late_compaction_boundaries() {
             .to_string();
     fs::write(
         &parent,
-        format!("{}\n{record}", " ".repeat(4 * 1024 * 1024 + 128 * 1024)),
+        format!(
+            "{}\n{record}\n{}",
+            " ".repeat(8 * 1024 * 1024),
+            " ".repeat(3 * 1024 * 1024),
+        ),
     )
     .unwrap();
     let child = s.0.join("child.jsonl");
