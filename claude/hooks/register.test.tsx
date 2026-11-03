@@ -375,7 +375,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(started.processCalls.filter(call => call.argv[1] === 'exchange')).toHaveLength(0)
     expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual([])
     const inputBody = snapshot.exchanges.at(-1)!.turns![0]!.inputs[0]!.text
-    const inputText = (await pane.findAll({ type: 'Text' })).find(node => node.text === inputBody)
+    const inputText = (await pane.findAll({ type: 'Text' })).find(node => node.text === inputBody.trimEnd()) // verbatim except trailing blank lines
     expect(inputText?.props.color).toBe('#d8b4fe')
     expect((await pane.find({ key: 'turn-panel:7:1:input:0' }))?.props.backgroundColor).toBeUndefined()
     await pane.press({ key: 'turn:7:1:prompt' })
