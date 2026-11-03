@@ -105,6 +105,7 @@ type BinaryResult = { stdout: string; stderr?: string; exitCode?: number } | nul
 type StartOptions = {
   snapshot?: Snapshot
   binary?: (command: string, argv: readonly string[]) => BinaryResult | Promise<BinaryResult>
+  processRun?: (argv: readonly string[], init?: { timeoutMs?: number; env?: Record<string, string> }) => BinaryResult | Promise<BinaryResult>
   binaryPath?: string
   env?: Record<string, string>
   snapshots?: Record<string, Snapshot>
@@ -130,7 +131,7 @@ async function start(
   options: StartOptions = {},
 ) {
   const snapshots = options.snapshots ?? { [TRANSCRIPT]: options.snapshot ?? snapshotCopy() }
-  const processCalls: { argv: readonly string[]; init?: { timeoutMs?: number; stdin?: string } }[] = []
+  const processCalls: { argv: readonly string[]; init?: { timeoutMs?: number; stdin?: string; env?: Record<string, string> } }[] = []
   const writes: string[] = []
   const modelCalls: { model: string; prompt: string }[] = []
   const renameCalls: { command: string; args: string }[] = []
@@ -164,13 +165,15 @@ async function start(
   on('process.run', async (_, e) => {
     processCalls.push({ argv: e.argv, init: e.init })
     const command = e.argv[1]!
-    const result = options.binary
-      ? await options.binary(command, e.argv)
-      : command === 'show'
-        ? { stdout: snapshotJson(snapshots[e.argv[e.argv.includes('--json') ? 3 : 2]!] ?? options.snapshot ?? DEFAULT_SNAPSHOT) }
-        : command === 'exchange'
-          ? { stdout: `Exchange ${e.argv[3]} prompt\nExchange ${e.argv[3]} reply` }
-          : null
+    const result = options.processRun
+      ? await options.processRun(e.argv, e.init)
+      : options.binary
+        ? await options.binary(command, e.argv)
+        : command === 'show'
+          ? { stdout: snapshotJson(snapshots[e.argv[e.argv.includes('--json') ? 3 : 2]!] ?? options.snapshot ?? DEFAULT_SNAPSHOT) }
+          : command === 'exchange'
+            ? { stdout: `Exchange ${e.argv[3]} prompt\nExchange ${e.argv[3]} reply` }
+            : null
     return { value: { exitCode: result?.exitCode ?? (result ? 0 : 127), stdout: result?.stdout ?? '', stderr: result?.stderr ?? (result ? '' : 'binary unavailable'), isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('command.register', () => ({ value: { command: 'ledger' } }))
@@ -485,7 +488,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect((await pane.findAll({ type: 'Text' })).some(node => node.text?.includes('Repeated mid-turn input'))).toBe(false)
     expect(started.processCalls.filter(call => call.argv[1] === 'exchange')).toHaveLength(2)
     await pane.press({ key: 'turn-jump:7:1:input:0' })
-    expect(started.toasts).toEqual(['#7 is no longer in the transcript (before a compaction)'])
+    expect(started.toasts).toEqual(['#7 is not in the transcript and no way to open agent history was found (no Herdr plugin root or frontmost Ghostty)'])
     await pane.press({ key: 'turn:7:1:input:0' })
     expect(await pane.find({ key: 'turn-panel:7:1:input:0' })).toBeUndefined()
     for (const key of ['7:1:input:2', '7:1:prompt']) expect(await pane.find({ key: `turn-panel:${key}` })).toBeUndefined()
@@ -572,8 +575,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
     // Imperative calls bypass the kit's ui.scroll notification. The narrow harness
     // in register-scroll.test.ts checks exact targets; here unavailable jumps toast.
     expect(started.toasts).toEqual([
-      '#7 is no longer in the transcript (before a compaction)',
-      '#7 is no longer in the transcript (before a compaction)',
+      '#7 is not in the transcript and no way to open agent history was found (no Herdr plugin root or frontmost Ghostty)',
+      '#7 is not in the transcript and no way to open agent history was found (no Herdr plugin root or frontmost Ghostty)',
     ])
     await pane.unmount()
   })
@@ -837,6 +840,101 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await pane.unmount()
   })
 }
+
+const mountMissingJump = async ($: Engine) => {
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'x:7' })
+  await pane.press({ key: 'turn-jump:7:1:reply' })
+  return pane
+}
+
+test('a missing agent-history binary produces a diagnostic toast without probing other openers', async ($, on) => {
+  const started = await start($, on, {}, { processRun: argv => argv[1] === 'show'
+    ? { stdout: snapshotJson() }
+    : { exitCode: 1, stdout: '' } })
+  const before = started.processCalls.length
+  const pane = await mountMissingJump($)
+  expect(started.processCalls.slice(before).map(call => call.argv)).toEqual([
+    ['sh', '-c', 'command -v agent-history'],
+  ])
+  expect(started.toasts).toEqual(['#7 is not in the transcript and no way to open agent history was found (agent-history binary not found)'])
+  await pane.unmount()
+})
+
+test('the Herdr agent-history plugin opener receives exact session and turn selectors', async ($, on) => {
+  const pluginList = '6 plugins installed:\n- local.agent-history (Agent History) enabled [local:/opt/agent history]\n'
+  const started = await start($, on, {}, {
+    env: { HERDR_ENV: '1', HERDR_BIN_PATH: '/opt/herdr', HERDR_PANE_ID: 'pane-42', PATH: '/custom/bin' },
+    processRun: (argv, init) => argv[1] === 'show' ? { stdout: snapshotJson() }
+      : argv[1] === '-c' && argv[2] === 'command -v agent-history' ? { stdout: '/h/util/agent-history' }
+        : argv[1] === 'plugin' && argv[2] === 'list' ? { stdout: pluginList }
+          : argv[0] === '/opt/agent history/open-history.py' ? { stdout: '' }
+            : { exitCode: 1, stdout: '' },
+  })
+  const before = started.processCalls.length
+  const pane = await mountMissingJump($)
+  const calls = started.processCalls.slice(before)
+  expect(calls[0]?.argv).toEqual(['sh', '-c', 'command -v agent-history'])
+  expect(calls[0]?.init?.env?.PATH).toBe('/h/util:/h/.local/bin:/h/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/custom/bin')
+  expect(calls[1]?.argv).toEqual(['/opt/herdr', 'plugin', 'list'])
+  expect(calls[2]).toEqual({
+    argv: ['/opt/agent history/open-history.py'],
+    init: { timeoutMs: 2000, env: {
+      HERDR_BIN_PATH: '/opt/herdr', HERDR_PANE_ID: 'pane-42',
+      AGHIST_SELECT_SESSION: 'claude:id:s1', AGHIST_SELECT_ENTRY: 'f7',
+    } },
+  })
+  expect(calls.every(call => call.init?.timeoutMs === 2000)).toBe(true)
+  expect(started.toasts).toEqual(['opened #7 in agent history (herdr split)'])
+  await pane.unmount()
+})
+
+test('without a Herdr plugin root, Ghostty opens an executable exact-entry script', async ($, on) => {
+  const pluginList = '5 plugins installed:\n- local.other (Other) enabled [local:/plugins/other]\n'
+  const started = await start($, on, {}, {
+    env: { HERDR_ENV: '1', HERDR_BIN_PATH: '/opt/herdr' },
+    processRun: argv => argv[1] === 'show' ? { stdout: snapshotJson() }
+      : argv[1] === '-c' && argv[2] === 'command -v agent-history' ? { stdout: '/h/bin/agent-history' }
+        : argv[1] === 'plugin' && argv[2] === 'list' ? { stdout: pluginList }
+          : argv[1] === '-c' && argv[2] === 'lsappinfo info -only name "$(lsappinfo front)"' ? { stdout: '"LSDisplayName"="Ghostty"' }
+            : { stdout: '' },
+  })
+  const before = started.processCalls.length
+  const pane = await mountMissingJump($)
+  const calls = started.processCalls.slice(before)
+  const chmod = calls.find(call => call.argv[0] === 'chmod')
+  const open = calls.find(call => call.argv[0] === 'open')
+  expect(chmod?.argv[1]).toBe('700')
+  const scriptPath = chmod?.argv[2]
+  expect(scriptPath).toContain('/h/.cache/agent-ledger/agent-history/')
+  expect(started.files[scriptPath!]).toBe('#!/bin/sh\nexec \'/h/bin/agent-history\' --select-session \'claude:id:s1\' --select-entry \'f7\'\n')
+  expect(open?.argv).toEqual(['open', '-a', 'Ghostty', scriptPath])
+  expect(open?.init?.timeoutMs).toBe(2000)
+  expect(calls.every(call => call.init?.timeoutMs === 2000)).toBe(true)
+  expect(started.toasts).toEqual(['opened #7 in agent history (new Ghostty window)'])
+  await pane.unmount()
+})
+
+test('without a Herdr action or frontmost Ghostty, a jump reports no available opener', async ($, on) => {
+  const started = await start($, on, {}, {
+    processRun: argv => argv[1] === 'show' ? { stdout: snapshotJson() }
+      : argv[1] === '-c' && argv[2] === 'command -v agent-history' ? { stdout: '/h/bin/agent-history' }
+        : argv[1] === '-c' && argv[2] === 'lsappinfo info -only name "$(lsappinfo front)"' ? { stdout: '"LSDisplayName"="Terminal"' }
+          : { stdout: '' },
+  })
+  const pane = await mountMissingJump($)
+  expect(started.toasts).toEqual(['#7 is not in the transcript and no way to open agent history was found (no Herdr plugin root or frontmost Ghostty)'])
+  await pane.unmount()
+})
+
+test('process errors during history fallback are swallowed into the final toast', async ($, on) => {
+  const started = await start($, on, {}, {
+    processRun: argv => argv[1] === 'show' ? { stdout: snapshotJson() } : Promise.reject(new Error('process unavailable')),
+  })
+  const pane = await mountMissingJump($)
+  expect(started.toasts).toEqual(['#7 is not in the transcript and no way to open agent history was found (agent-history binary not found)'])
+  await pane.unmount()
+})
 
 // The kit has no imperative ui.scroll; successful moves are tested against
 // the same production helper with a narrow fake engine, not the notification hook.
@@ -1367,7 +1465,8 @@ test(`item timeline events preview independently and collapse from the item head
   expect(await pane.find({ type: 'Button', key: 'item-close:open' })).toBeUndefined()
   expect((await pane.find({ type: 'Button', key: 'open-collapse-all' }))?.props.plain).toBe(true)
   expect(String((await pane.find({ type: 'Button', key: 'open-collapse-all' }))?.props.label)).toContain('collapse all')
-  expect((await pane.find({ type: 'Button', key: 'item-jump:open' }))?.props.plain).not.toBe(true)
+  expect(await pane.find({ type: 'Button', key: 'item-jump:open' })).toBeUndefined()
+  expect((await pane.find({ type: 'Button', key: 'item-jump:open:1' }))?.props.plain).not.toBe(true)
   await pane.press({ key: 'open-collapse-all' })
   expect(await pane.find({ type: 'Box', key: 'item-inline:open' })).toBeUndefined()
   expect(await pane.findAll({ type: 'Markdown' })).toHaveLength(0)
@@ -1572,7 +1671,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
   })
 
   for (const multiple of [false, true]) {
-    test(`single-exchange item history (${multiple ? 'many events' : 'one event'}) skips its redundant timeline on ${surface}`, async ($, on) => {
+    test(`single-exchange item history still lists its events (${multiple ? 'many source events' : 'one source event'}) on ${surface}`, async ($, on) => {
       const snapshot = binarySnapshot()
       snapshot.items = [{ id: 'single', n: 7, changedN: 7, on: 'agent', text: 'Only exchange', history: [
         { n: 7, on: 'agent', text: 'Only exchange' }, ...(multiple ? [{ n: 7, text: 'Edited here' }, { n: 7, on: 'agent' as const }] : []),
@@ -1582,9 +1681,11 @@ for (const surface of ['terminal', 'desktop'] as const) {
       const pane = await $.ui.mount({ ...PANE, surface })
       await pane.press({ key: 'ask:single' })
       const buttons = await pane.findAll({ type: 'Button' })
-      expect(buttons.filter(button => button.key?.startsWith('item-event:single:'))).toHaveLength(0)
+      expect(buttons.filter(button => button.key?.startsWith('item-event:single:')).map(button => button.key))
+        .toEqual(['item-event:single:7'])
+      expect(await pane.find({ type: 'Button', key: 'item-jump:single:7' })).not.toBeUndefined()
+      expect(await pane.find({ type: 'Button', key: 'item-jump:single' })).toBeUndefined()
       expect(await pane.find({ type: 'Button', key: 'item-close:single' })).toBeUndefined()
-      expect(await pane.find({ type: 'Button', key: 'item-jump:single' })).not.toBeUndefined()
       expect(await pane.findAll({ type: 'Markdown' })).toHaveLength(1)
       expect(visitTree(await serializedTree(pane)).find(node => node.props?.key === 'item-inline:single')?.hover)
         .toEqual({ backgroundColor: '#262626' })
@@ -2285,7 +2386,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
       }
     }
     // Native/control buttons must not acquire row tinting.
-    for (const key of ['expand-all', 'collapse-all', 'tag-auto', 'open-collapse-all', 'item-jump:open']) {
+    for (const key of ['expand-all', 'collapse-all', 'tag-auto', 'open-collapse-all', 'item-jump:open:1']) {
       expect(buttons.find(button => button.key === key)?.hover).toBeUndefined()
     }
     await pane.unmount()
@@ -2725,9 +2826,9 @@ test('the band reports working and user counts plus this-turn working transition
   await band.unmount()
 })
 
-test('an expanded open item exposes non-plain done/drop archive controls only while open', async ($, on) => {
+test('item inspectors expose prompt insertion and open items expose archive controls', async ($, on) => {
   const snapshot = itemSnapshot()
-  await start($, on, {}, { binary: (command, argv) => ({ stdout: command === 'show' ? JSON.stringify(snapshot) : `Exchange ${argv[3]} context` }) })
+  const started = await start($, on, {}, { binary: (command, argv) => ({ stdout: command === 'show' ? JSON.stringify(snapshot) : `Exchange ${argv[3]} context` }) })
   const pane = await $.ui.mount(PANE)
   for (const key of ['item-archive-done:open', 'item-archive-drop:open']) expect(await pane.find({ key })).toBeUndefined()
   await pane.press({ key: 'ask:open' })
@@ -2736,6 +2837,7 @@ test('an expanded open item exposes non-plain done/drop archive controls only wh
     expect(button?.props.label).toBe(label)
     expect(button?.props.plain).not.toBe(true)
   }
+  expect((await pane.find({ type: 'Button', key: 'item-insert:open' }))?.props.label).toBe('↙ prompt')
   const actions = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'item-actions:open')!
   expect(visitTree(actions).filter(node => node.type === 'Button').map(node => node.props?.key))
     .toEqual(['item-expand-all:open', 'item-insert:open', 'item-archive-done:open', 'item-archive-drop:open']) // least to most dangerous
@@ -2746,6 +2848,12 @@ test('an expanded open item exposes non-plain done/drop archive controls only wh
   await pane.press({ key: 'closed:closed:text' })
   expect(await pane.find({ key: 'item-archive-done:closed' })).toBeUndefined()
   expect(await pane.find({ key: 'item-archive-drop:closed' })).toBeUndefined()
+  expect((await pane.find({ type: 'Button', key: 'item-insert:closed' }))?.props.label).toBe('↙ prompt')
+  const archivedActions = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'item-actions:closed')
+  expect(archivedActions && visitTree(archivedActions).filter(node => node.type === 'Button').map(node => node.props?.key))
+    .toEqual(['item-expand-all:closed', 'item-insert:closed'])
+  await pane.press({ key: 'item-insert:closed' })
+  expect(started.promptFills).toEqual([{ text: 'closed (#1: Closed task) ', mode: 'insert' }])
   await pane.unmount()
 })
 
@@ -2788,7 +2896,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await pane.press({ key: 'closed:archived:text' })
     const archivedActions = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'item-actions:archived')
     expect(archivedActions && visitTree(archivedActions).filter(node => node.type === 'Button').map(node => node.props?.key))
-      .toEqual(['item-expand-all:archived'])
+      .toEqual(['item-expand-all:archived', 'item-insert:archived'])
     expect((await pane.find({ type: 'Button', key: 'item-expand-all:archived' }))?.props.label).toBe('▽ all') // one auto-expanded of several
     await pane.unmount()
   })
@@ -2815,9 +2923,32 @@ for (const layout of [
     expect(await pane.find({ key: 'item-archive-done:layout' })).not.toBeUndefined()
     if (!layout.inline && layout.surface === 'terminal') {
       const label = await pane.find({ key: 'ask:layout' })
-      expect(String(label?.props.label).length).toBeLessThanOrEqual(layout.width - 2 - 12)
+      expect(String(label?.props.label).length).toBeLessThanOrEqual(layout.width - 2)
     }
     if (layout.surface === 'desktop') expect((await pane.find({ key: 'ask:layout' }))?.props.label).toContain(layout.text)
+    await pane.unmount()
+  })
+}
+
+for (const layout of [
+  { surface: 'terminal' as const, width: 80, inline: true },
+  { surface: 'terminal' as const, width: 40, inline: false },
+  { surface: 'desktop' as const, width: 28, inline: true },
+]) {
+  test(`${layout.surface} archived prompt insertion shares its header only when it fits`, async ($, on) => {
+    const snapshot = snapshotCopy()
+    snapshot.items = [{ id: 'archived-layout', on: 'done', text: 'Archived task', n: 7, changedN: 7,
+      history: [{ n: 7, k: 1, on: 'done', text: 'Archived task' }] }]
+    await start($, on, {}, { snapshot })
+    const pane = await $.ui.mount({ ...PANE, surface: layout.surface, props: { ...PANE.props, bodyColumns: layout.width } })
+    await pane.press({ key: 'archived-section-toggle' })
+    await pane.press({ key: 'closed:archived-layout:text' })
+    const tree = visitTree(await serializedTree(pane))
+    const itemInline = tree.find(node => node.props?.key === 'item-inline:archived-layout')!
+    const headerRow = visitTree(itemInline).find(node => node.children?.some(child => child.props?.key === 'item-header:archived-layout'))
+    const inline = !!headerRow?.children?.some(child => child.props?.key === 'item-actions:archived-layout')
+    expect(inline).toBe(layout.inline)
+    expect(await pane.find({ key: 'item-insert:archived-layout' })).not.toBeUndefined()
     await pane.unmount()
   })
 }
@@ -3583,7 +3714,7 @@ test(`rule fillers clip in one row at ${bodyColumns} columns on ${surface}`, asy
 })
 }
 
-test(`timeline jumps precede clipped text and single-event items skip timeline on ${surface}`, async ($, on) => {
+test(`timeline jumps precede clipped text and one-event items keep row jumps on ${surface}`, async ($, on) => {
     const snapshot = linkedGraphSnapshot()
     snapshot.items.push({ id: 'Solo', n: 8, changedN: 8, on: 'done', text: 'One event', history: [{ n: 8, k: 2, on: 'done', text: 'One event' }] })
     await start($, on, {}, { binary: (command, argv) => ({ stdout: command === 'show' ? JSON.stringify(snapshot)
@@ -3604,11 +3735,12 @@ test(`timeline jumps precede clipped text and single-event items skip timeline o
     expect(row?.children?.[1]?.props?.key).toBe('item-jump:A:6·2')
     expect(textContent(tree.find(node => node.props?.key === 'item-event:A:7:2:fields')?.children?.[0] as RenderNode)).toBe('└ ')
     await pane.press({ key: 'closed:Solo:text' })
-    expect(await pane.find({ key: 'item-jump:Solo' })).not.toBeUndefined()
-    expect((await pane.findAll({ type: 'Button' })).some(button => String(button.key).startsWith('item-event:Solo:'))).toBe(false)
+    expect(await pane.find({ key: 'item-jump:Solo' })).toBeUndefined()
+    expect(await pane.find({ key: 'item-jump:Solo:8·2' })).not.toBeUndefined()
+    expect((await pane.findAll({ type: 'Button' })).some(button => String(button.key) === 'item-event:Solo:8:2')).toBe(true)
     const header = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'item-header:Solo')!
     const headerKeys = visitTree(header).filter(node => node.type === 'Button').map(node => node.props?.key)
-    expect(headerKeys.indexOf('item-jump:Solo') < headerKeys.indexOf('closed:Solo:text')).toBe(true)
+    expect(headerKeys).not.toContain('item-jump:Solo')
     expect((await pane.findAll({ type: 'Markdown' })).some(node => String(node.props.text).includes('Event preview'))).toBe(true)
     await pane.press({ key: 'closed:Solo:text' })
     expect(await pane.find({ key: 'item-jump:Solo' })).toBeUndefined()

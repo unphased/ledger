@@ -980,6 +980,84 @@ export async function scrollTo($: { ui: Pick<EngineInterface['ui'], 'scroll'> },
   return await scroll(messageId) || !!(fallbackId && fallbackId !== messageId && await scroll(fallbackId))
 }
 
+const HISTORY_PROCESS_TIMEOUT = 2_000
+const historyProcess = ($: EngineInterface, argv: string[], env?: Record<string, string>) =>
+  $.process.run(argv, { timeoutMs: HISTORY_PROCESS_TIMEOUT, ...(env ? { env } : {}) })
+const shellQuote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`
+
+async function openHistoryFallback($: EngineInterface, n: number, entryId: string) {
+  const toast = async (message: string) => { try { await $.ui.toast(message) } catch { /* Press handlers never throw. */ } }
+  const unavailable = (reason: string) => toast(`#${n} is not in the transcript and no way to open agent history was found (${reason})`)
+  try {
+    if (!entryId) {
+      await unavailable('the turn UUID is unavailable')
+      return
+    }
+    const [home, path, herdrEnv, herdrBin, herdrPaneId, xdgCacheHome, sessionId] = await Promise.all([
+      $.env.get('HOME'), $.env.get('PATH'), $.env.get('HERDR_ENV'), $.env.get('HERDR_BIN_PATH'),
+      $.env.get('HERDR_PANE_ID'), $.env.get('XDG_CACHE_HOME'), $.session.id(),
+    ])
+    const searchPath = [
+      ...(home ? [`${home}/util`, `${home}/.local/bin`, `${home}/.cargo/bin`] : []),
+      '/opt/homebrew/bin', '/usr/local/bin', path,
+    ].filter(Boolean).join(':')
+    const located = await historyProcess($, ['sh', '-c', 'command -v agent-history'], { PATH: searchPath })
+    const binary = located.exitCode === 0 ? located.stdout.trim() : ''
+    if (!binary) {
+      await unavailable('agent-history binary not found')
+      return
+    }
+    const selector = `claude:id:${sessionId}`
+
+    if (herdrEnv === '1' && herdrBin) {
+      try {
+        const plugins = await historyProcess($, [herdrBin, 'plugin', 'list'])
+        const match = plugins.exitCode === 0
+          ? /^-\s+local\.agent-history\b.*\s\[local:(.+)\]\s*$/m.exec(plugins.stdout)
+          : null
+        const root = match?.[1]
+        if (root) {
+          const result = await historyProcess($, [`${root.replace(/\/$/, '')}/open-history.py`], {
+            HERDR_BIN_PATH: herdrBin,
+            ...(herdrPaneId ? { HERDR_PANE_ID: herdrPaneId } : {}),
+            AGHIST_SELECT_SESSION: selector,
+            AGHIST_SELECT_ENTRY: entryId,
+          })
+          if (result.exitCode === 0) {
+            await toast(`opened #${n} in agent history (herdr split)`)
+            return
+          }
+        }
+      } catch {
+        // A missing or failing Herdr plugin should not prevent trying Ghostty.
+      }
+    }
+
+    try {
+      const frontmost = await historyProcess($, ['sh', '-c', 'lsappinfo info -only name "$(lsappinfo front)"'])
+      const cacheRoot = xdgCacheHome || (home ? `${home}/.cache` : '')
+      if (frontmost.exitCode === 0 && frontmost.stdout.includes('Ghostty') && cacheRoot) {
+        const safeSession = String(sessionId).replace(/[^a-zA-Z0-9_-]/g, '_')
+        const scriptPath = `${cacheRoot.replace(/\/$/, '')}/agent-ledger/agent-history/${safeSession}-${Date.now()}.sh`
+        const script = `#!/bin/sh\nexec ${shellQuote(binary)} --select-session ${shellQuote(selector)} --select-entry ${shellQuote(entryId)}\n`
+        await $.fs.write(scriptPath, script)
+        const executable = await historyProcess($, ['chmod', '700', scriptPath])
+        if (executable.exitCode !== 0) throw new Error('could not make history script executable')
+        const opened = await historyProcess($, ['open', '-a', 'Ghostty', scriptPath])
+        if (opened.exitCode === 0) {
+          await toast(`opened #${n} in agent history (new Ghostty window)`)
+          return
+        }
+      }
+    } catch {
+      // This is a best-effort fallback; report the ordinary unavailable toast below.
+    }
+    await unavailable('no Herdr plugin root or frontmost Ghostty')
+  } catch {
+    await unavailable('agent-history binary not found')
+  }
+}
+
 async function closeInspector($: EngineInterface, id: string) {
   itemPreviews.delete(id)
   await update($, inspected, list => list.filter(open => open !== id))
@@ -1770,23 +1848,17 @@ export const register: Register = on => {
       }
       return rendered
     }
-    const itemJump = (id: string, n: number, k: number, single = false) => (
-      <Button key={`item-jump:${id}${single ? '' : `:${n}${k > 1 ? `·${k}` : ''}`}`} label="jump" onPress={async () => {
+    const itemJump = (id: string, n: number, k: number) => (
+      <Button key={`item-jump:${id}:${n}${k > 1 ? `·${k}` : ''}`} label="jump" onPress={async () => {
         const exchange = l.threads.flatMap(thread => thread.exchanges).find(exchange => exchange.n === n)
         const turn = exchange && turnsOf(exchange).find(turn => turn.k === k)
         const item = l.items?.find(item => item.id === id)
         const lineId = item?.history.findLast(event => event.n === n && (event.k ?? 1) === k && event.line !== undefined)?.lineId
-        const target = turn && (turn.finalId ?? turn.startId)
-        if (!turn || !await scrollTo($, n, lineId ?? target!, lineId ? target : turn.startId))
-          $.ui.toast(`#${n} is no longer in the transcript (before a compaction)`)
+        const target = turn && (lineId ?? turn.finalId ?? turn.startId)
+        const fallbackId = turn && (lineId ? turn.finalId ?? turn.startId : turn.startId)
+        if (!turn || !target || !await scrollTo($, n, target, fallbackId)) await openHistoryFallback($, n, target ?? '')
       }} />
     )
-    const singleJump = (id: string) => {
-      const turns = history.get(id)
-      if (!inspectedIds.includes(id) || turns?.length !== 1) return undefined
-      const [n, k] = turns[0]!.split(':').map(Number)
-      return itemJump(id, n!, k!, true)
-    }
     const landingFor = (id: string) => landing?.target === `ask:${id}` || landing?.target === `closed:${id}`
     const backButton = (id: string) => {
       const link = landingFor(id) ? landing : null
@@ -1802,7 +1874,6 @@ export const register: Register = on => {
       const item = l.items?.find(item => item.id === id)
       if (!item?.history.length) return null
       const lines = itemTimeline(item)
-      const single = history.get(id)?.length === 1
       const previews = itemPreviews.get(id)
       const open = item.on === 'agent' || item.on === 'working' || item.on === 'user'
       const pending = itemArchiveConfirmations.get(id)
@@ -1820,7 +1891,7 @@ export const register: Register = on => {
           if (!itemPreviews.get(id)?.has(eventKey(line.n, line.k))) await inspectItem($, id, line.n, line.k)
         }
       }} />
-      const promptButton = open && <Button key={`item-insert:${id}`} label="→ prompt" onPress={async () => {
+      const promptButton = <Button key={`item-insert:${id}`} label="↙ prompt" onPress={async () => {
         const result = await $.prompt.fill({ text: `${id} (#${item.n}: ${item.text ?? ''}) `, mode: 'insert' })
         if (!result.isFilled) $.ui.toast('prompt box unavailable')
       }} />
@@ -1862,9 +1933,9 @@ export const register: Register = on => {
       const expandAllWidth = buttonWidth('▼ all')
       const actionsWidth = open
         ? pending
-          ? buttonWidth('→ prompt') + promptText!.length + buttonWidth('confirm') + buttonWidth('cancel') + expandAllWidth + 4
-          : buttonWidth('→ prompt') + buttonWidth('✓ done') + buttonWidth('✗ drop') + expandAllWidth + 3
-        : expandAllWidth
+          ? buttonWidth('↙ prompt') + promptText!.length + buttonWidth('confirm') + buttonWidth('cancel') + expandAllWidth + 4
+          : buttonWidth('↙ prompt') + buttonWidth('✓ done') + buttonWidth('✗ drop') + expandAllWidth + 3
+        : expandAllWidth + buttonWidth('↙ prompt') + 1
       const inline = !!controls && !!layout && (!terminal || layout.width + 1 + actionsWidth <= layout.columns)
       const headerNode = renderHeader(inline ? controls : null)
       return (
@@ -1879,7 +1950,7 @@ export const register: Register = on => {
             const parts = text != null ? previewParts(text, line.k) : null
             const isCurrent = () => itemPreviews.get(id)?.get(eventKey(line.n, line.k)) === preview && preview?.text === text
             return <Box key={`${key}:block`} flexDirection="column">
-              {!single && <Box key={`${key}:fields`} flexDirection="row" paddingLeft={2} columnGap={1}>
+              <Box key={`${key}:fields`} flexDirection="row" paddingLeft={2} columnGap={1}>
                 <Text>{index === lines.length - 1 ? '└ ' : '├ '}</Text>
                 {itemJump(id, line.n, line.k)}
                 <Button key={key} plain label={label} hover={rowHover(key, ITEM_HOVER)}
@@ -1887,7 +1958,7 @@ export const register: Register = on => {
                   <Text wrap="truncate-end" weight={preview ? 'bold' : undefined}>{label}</Text>
                 </Button>
                 {line.anchors.length > 0 && <Text key={`${key}:anchor-marker`} dimColor>¶</Text>}
-              </Box>}
+              </Box>
               {preview && <Box key={`${key}:preview`} flexDirection="column">
                 {parts ? <>
                   {parts.prompt !== null && <Box key={`${key}:prompt`} flexDirection="column" paddingX={1}>
@@ -2168,9 +2239,7 @@ export const register: Register = on => {
                         </Button>
                         <Button key={`turn-jump:${key}`} label="jump" onPress={async () => {
                           const target = input ? input.uuid : part === 'prompt' ? turn.startId : turn.finalId
-                          if (!target || !await scrollTo($, exchange.n, target)) {
-                            $.ui.toast(`#${exchange.n} is no longer in the transcript (before a compaction)`)
-                          }
+                          if (!target || !await scrollTo($, exchange.n, target)) await openHistoryFallback($, exchange.n, target ?? '')
                         }} />
                         <Button key={`turn-text:${key}`} plain label={body} onPress={toggle}>
                           <Text color={prompt ? USER_TURN_FG : undefined} hover={hover}>{followLabel(body, subscriptions)}</Text>
@@ -2231,10 +2300,9 @@ export const register: Register = on => {
           const prefix = closedCols.raised + closedCols.closed + 4
           const raisedLabel = `${ask.n}`.padStart(closedCols.raised)
           const closedLabel = `${ask.closedN}`.padStart(closedCols.closed)
-          const jump = singleJump(ask.id)
           const columns = inspectedIds.includes(ask.id) ? innerWidth : width
-          const textLabel = rowLabel(` ${ask.text}`, Math.max(1, columns - prefix - (jump ? 10 : 0) - (landingFor(ask.id) ? 2 : 0)))
-          const headerWidth = (landingFor(ask.id) ? 2 : 0) + prefix + (jump ? 10 : 0) + [...textLabel].length
+          const textLabel = rowLabel(` ${ask.text}`, Math.max(1, columns - prefix - (landingFor(ask.id) ? 2 : 0)))
+          const headerWidth = (landingFor(ask.id) ? 2 : 0) + prefix + [...textLabel].length
           const back = landingFor(ask.id) ? landing : null
           const backWidth = back ? 1 + [...`[ ← back to #${back.n}·${back.k} ]`].length : 0
           const subscriptions = itemFollow(ask.id)
@@ -2253,7 +2321,6 @@ export const register: Register = on => {
                 {itemText(raisedLabel)}
               </Button>
               <Text bold={landingFor(ask.id) || undefined} dimColor>{` ${closedAskStatusGlyph(ask.status)} `}</Text>
-              {jump}
               <Button
                 key={`closed:${ask.id}:closed`}
                 plain
@@ -2311,7 +2378,6 @@ export const register: Register = on => {
         </Box>}
         {sortedOpen.map(ask => {
           const key = `ask:${ask.id}`
-          const jump = singleJump(ask.id)
           const marked = landingFor(ask.id)
           const stateGlyph = STATE_GLYPHS[ask.on]
           const prefix = `${marked ? '➜ ' : ''}${stateGlyph} `
@@ -2323,20 +2389,19 @@ export const register: Register = on => {
           const columns = inspectedIds.includes(ask.id) ? innerWidth : width
           const item = (actions: JSX.Element | null) => <Box key={`item-header:${ask.id}`} flexDirection="row"
             flexWrap={actions ? 'nowrap' : 'wrap'} columnGap={actions ? 1 : undefined}>
-            <Box flexDirection="row" columnGap={jump ? 1 : undefined}>
+            <Box flexDirection="row">
               <Box flexDirection="row">
                 {marked && <Text hover={itemTextHover}><Text bold>{followLabel('➜ ', subscriptions)}</Text></Text>}
                 <Text hover={itemTextHover}><Text color={STATE_COLORS[ask.on]} weight={ask.on === 'user' ? 'bold' : undefined}>
                   {followLabel(`${stateGlyph} `, subscriptions)}
                 </Text></Text>
               </Box>
-              {jump}
-              {row(key, label, onPress, false, itemHover, ITEM_HOVER, subscriptions, Math.max(1, columns - [...prefix].length - (jump ? 10 : 0)), marked)}
+              {row(key, label, onPress, false, itemHover, ITEM_HOVER, subscriptions, Math.max(1, columns - [...prefix].length), marked)}
             </Box>
             {actions}
             {backButton(ask.id)}
           </Box>
-          const headerWidth = [...prefix].length + (jump ? 1 + 'jump'.length + 4 + 1 : 0) + [...label].length
+          const headerWidth = [...prefix].length + [...label].length
           const back = landingFor(ask.id) ? landing : null
           const backWidth = back ? 1 + [...`[ ← back to #${back.n}·${back.k} ]`].length : 0
           return itemInspector(ask.id, item, { width: headerWidth + backWidth, columns })
