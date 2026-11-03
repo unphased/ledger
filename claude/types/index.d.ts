@@ -1,7 +1,17 @@
 export type ItemState = 'agent' | 'working' | 'user' | 'done' | 'dropped'
 export type Item = { id: string; on: ItemState; text?: string }
 /** Internal normalized event also represents legacy text-only v1 updates. */
-export type ItemEvent = { id: string; on?: ItemState; text?: string; line?: number; lineId?: string }
+export type ItemEvent = {
+  id: string
+  on?: ItemState
+  text?: string
+  from?: string
+  rel?: 'split' | 'followup'
+  into?: string
+  derived?: boolean
+  line?: number
+  lineId?: string
+}
 /** Legacy v1 annotation fields, accepted when loading old sessions and backfill lines. */
 export type Ask = { id: string; text: string }
 export type Update = { id: string; status?: string; text?: string; n?: number }
@@ -80,12 +90,19 @@ export type ClosedAsk = Omit<OpenAsk, 'on'> & {
   closedFinalId?: string
 }
 
+export type ItemRelation = { id: string; rel: 'split' | 'followup'; n: number }
+export type AbsorbedItem = { id: string; n: number }
+
 export type SnapshotItem = {
   id: string
   on: ItemState
   text: string
   n: number
   changedN: number
+  parents?: ItemRelation[]
+  children?: ItemRelation[]
+  absorbed?: AbsorbedItem[]
+  into?: string
   history: ({ n: number; k?: number } & Omit<ItemEvent, 'id'>)[]
 }
 

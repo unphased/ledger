@@ -23,7 +23,11 @@ there's no diffing.
   "items": [
     { "id": "oss-name", "on": "user", "text": "Confirm agent-ledger as name",
       "n": 120, "changedN": 122,
-      "history": [ { "n": 120, "k": 1, "on": "user" }, { "n": 122, "k": 2, "on": "user", "text": "…" } ] }
+      "parents": [{"id":"thin-out-milestone","rel":"followup","n":120}],
+      "children": [{"id":"ui-md","rel":"split","n":121}],
+      "absorbed": [{"id":"topics-view","n":122}], "into": "ontology-next",
+      "history": [ { "n": 120, "k": 1, "on": "user", "from": "thin-out-milestone", "rel": "followup" },
+        { "n": 122, "k": 2, "on": "user", "text": "…" } ] }
   ],
   "anomalies": [ { "n": 122, "kind": "invalid-on", "id": "oss-name",
     "detail": "Item oss-name has invalid on value waiting; expected agent, working, user, done, or dropped." } ],
@@ -66,6 +70,8 @@ there's no diffing.
   `n` is the exchange that raised the item and `changedN` the one that last
   changed it. Reopening keeps the original raising exchange and position.
   `history` retains every accepted normalized event, including text-only edits.
+  Accepted `from`, `rel`, and `into` remain on their history event; historical
+  `Merged into <id>` closures may also have `into` and `derived: true`.
   Trailer-originated events carry `k`, the one-based turn number within `n`, and
   may carry `line` (zero-based line in the stripped reply) plus `lineId` (the
   assistant text record UUID containing that line). End-of-reply trailers and
@@ -73,7 +79,11 @@ there's no diffing.
   carry `k` and `by: "you" | "agent"`; `by` is omitted for trailer events
   (implicitly the agent). Legacy log-file annotation events have no `k` or `by`,
   including backfill annotations.
-  The pane calls `done` and `dropped` items **archived**.
+  The pane calls `done` and `dropped` items **archived**. Optional derived
+  relation fields are omitted when empty: `parents` and `children` contain
+  `{id, rel, n}`, `absorbed` contains `{id, n}`, and `into` is the target id
+  for an item absorbed by another. They refer to item ids across continued
+  sessions without session qualification.
 - **`anomalies`** is omitted when replay found none. Each entry has the one-based
   exchange number `n`, a `kind`, a human-readable `detail`, and an optional item
   `id`. Kinds are `malformed-trailer` (own-line, outside fences, invalid JSON),
@@ -82,7 +92,10 @@ there's no diffing.
   without text), `closed-unknown-id` (an id's first event is `done` or `dropped`
   with text, and a currently open id is within edit distance 3),
   `anchor-not-found` (an item's optional trailer `at` quote matches no
-  stripped-reply line), and `answer-without-trailer` (a `you` turn has assistant
+  stripped-reply line), `misplaced-relation` (`from` on a non-creating event
+  or `into` on a non-closing event), `unknown-relation` (unknown relation target,
+  with a near match when available), `self-relation` (self-reference), and
+  `answer-without-trailer` (a `you` turn has assistant
   text, a later prompt boundary of any kind is present, its turn has no valid
   trailer, and no matching log-file annotation exists). Unanswered and
   still-in-progress turns do not get this anomaly. `closed-unknown-id` details read

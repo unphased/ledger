@@ -45,6 +45,19 @@ stateDiagram-v2
 
 Open states can change freely; closed items can reopen, including to `working`.
 
+`from` and `into` record item provenance, not tags. A child created from an
+existing item defaults to `rel: "split"`; use `"followup"` when work was raised
+because the parent closed. Set `into` when a closing item was merged into,
+superseded by, or duplicated another item. For example:
+
+```json
+{"items":[{"id":"ui-md","on":"user","text":"Write docs/UI.md now?","from":"thin-out-milestone"}]}
+{"items":[{"id":"topics-view","on":"dropped","text":"Merged","into":"ontology-next"}]}
+```
+
+`agent-ledger amend --item id=on[:text]` accepts `--from id`, `--rel split|followup`,
+and `--into id` for its single `--item`.
+
 - **`agent`:** the agent owes the work.
 - **`working`:** in progress now, this turn or in a running background job (open).
 - **`user`:** waiting on the user (a question, an offer, a decision).
@@ -52,6 +65,9 @@ Open states can change freely; closed items can reopen, including to `working`.
 - **`id`:** unique kebab-case, stable for the life of the session.
 - **`text`:** at most 10 words. Required for a new id; rewrite it to say what
   remains.
+- **`from`:** optional parent item id, only when creating an item.
+- **`rel`:** optional `split` (default) or `followup`, used with `from`.
+- **`into`:** optional absorbed-by item id, only on a `done` or `dropped` event.
 
 ## Where trailers count
 

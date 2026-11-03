@@ -14,12 +14,24 @@ pub fn run() -> Result<(), String> {
     let mut transcript = None;
     let (mut log_path, mut at) = (None, None);
     let mut by = "you".to_owned();
+    let (mut from, mut rel, mut into) = (None, None, None);
     let mut items = vec![];
     let mut record = json!({"v":2,"kind":"amend"});
     while let Some(arg) = args.next() {
         if matches!(
             arg.to_str(),
-            Some("--log" | "--by" | "--at" | "--item" | "--gist" | "--thread" | "--title")
+            Some(
+                "--log"
+                    | "--by"
+                    | "--at"
+                    | "--item"
+                    | "--gist"
+                    | "--thread"
+                    | "--title"
+                    | "--from"
+                    | "--rel"
+                    | "--into"
+            )
         ) {
             let value = args
                 .next()
@@ -34,6 +46,14 @@ pub fn run() -> Result<(), String> {
             match arg.to_str().unwrap() {
                 "--by" => by = value,
                 "--at" => at = Some(value),
+                "--from" => from = Some(value),
+                "--rel" => {
+                    if !matches!(value.as_str(), "split" | "followup") {
+                        return Err("--rel must be split or followup".into());
+                    }
+                    rel = Some(value);
+                }
+                "--into" => into = Some(value),
                 "--item" => {
                     let (id, change) = value
                         .split_once('=')
@@ -67,12 +87,29 @@ pub fn run() -> Result<(), String> {
     if !matches!(by.as_str(), "you" | "agent") {
         return Err("--by must be you or agent".into());
     }
+    if (from.is_some() || rel.is_some() || into.is_some()) && items.len() != 1 {
+        return Err("--from, --rel, and --into require exactly one --item".into());
+    }
+    if rel.is_some() && from.is_none() {
+        return Err("--rel requires --from".into());
+    }
     if items.is_empty()
         && ["gist", "thread", "title"]
             .iter()
             .all(|key| record.get(key).is_none())
     {
         return Err("nothing to amend".into());
+    }
+    if let Some(item) = items.first_mut() {
+        if let Some(from) = from {
+            item["from"] = json!(from);
+        }
+        if let Some(rel) = rel {
+            item["rel"] = json!(rel);
+        }
+        if let Some(into) = into {
+            item["into"] = json!(into);
+        }
     }
     let transcript =
         crate::lineage::resolve(&transcript.ok_or("amend requires a transcript path")?)?;

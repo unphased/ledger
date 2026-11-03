@@ -34,7 +34,10 @@ fn snapshot_turns_and_inputs_keep_transcript_timestamps_verbatim() {
         vec![
             at(prompt("p1", "Question"), "2025-02-03T04:05:06.123Z"),
             at(reply("a1", "Working"), "2025-02-03T04:05:07Z"),
-            at(queued("q1", "Mid-turn", "prompt", Value::Null), "2025-02-03T04:05:08+00:00"),
+            at(
+                queued("q1", "Mid-turn", "prompt", Value::Null),
+                "2025-02-03T04:05:08+00:00",
+            ),
             at(reply("a2", "Answer"), "2025-02-03T04:05:09.900Z"),
         ],
         "",
@@ -44,9 +47,19 @@ fn snapshot_turns_and_inputs_keep_transcript_timestamps_verbatim() {
     assert_eq!(turn["finalTs"], "2025-02-03T04:05:09.900Z");
     assert_eq!(turn["inputs"][0]["ts"], "2025-02-03T04:05:08+00:00");
 
-    let unanswered = snapshot(vec![at(prompt("p2", "Still waiting"), "2025-02-03T04:06:00Z")], "");
-    assert_eq!(unanswered["exchanges"][0]["turns"][0]["startTs"], "2025-02-03T04:06:00Z");
-    assert!(unanswered["exchanges"][0]["turns"][0].get("finalTs").is_none());
+    let unanswered = snapshot(
+        vec![at(prompt("p2", "Still waiting"), "2025-02-03T04:06:00Z")],
+        "",
+    );
+    assert_eq!(
+        unanswered["exchanges"][0]["turns"][0]["startTs"],
+        "2025-02-03T04:06:00Z"
+    );
+    assert!(
+        unanswered["exchanges"][0]["turns"][0]
+            .get("finalTs")
+            .is_none()
+    );
 }
 
 #[test]
@@ -700,12 +713,21 @@ fn provenance_records_and_derives_item_relations() {
     assert_eq!(child["history"][0]["from"], "parent");
     assert_eq!(child["history"][0]["rel"], "followup");
     assert_eq!(child["history"][1]["into"], "parent");
-    assert_eq!(parent["children"], json!([
-        {"id":"child","rel":"followup","n":2},
-        {"id":"piece","rel":"split","n":2}
-    ]));
-    assert_eq!(child["parents"], json!([{"id":"parent","rel":"followup","n":2}]));
-    assert_eq!(piece["parents"], json!([{"id":"parent","rel":"split","n":2}]));
+    assert_eq!(
+        parent["children"],
+        json!([
+            {"id":"child","rel":"followup","n":2},
+            {"id":"piece","rel":"split","n":2}
+        ])
+    );
+    assert_eq!(
+        child["parents"],
+        json!([{"id":"parent","rel":"followup","n":2}])
+    );
+    assert_eq!(
+        piece["parents"],
+        json!([{"id":"parent","rel":"split","n":2}])
+    );
     assert_eq!(child["into"], "parent");
     assert_eq!(parent["absorbed"], json!([{"id":"child","n":3}]));
     assert!(s.get("anomalies").is_none());
@@ -730,10 +752,32 @@ fn misplaced_unknown_and_self_relations_are_ignored_with_diagnostics() {
     );
 
     let anomalies = s["anomalies"].as_array().unwrap();
-    assert_eq!(anomalies.iter().filter(|a| a["kind"] == "misplaced-relation").count(), 2);
-    assert_eq!(anomalies.iter().filter(|a| a["kind"] == "unknown-relation").count(), 1);
-    assert!(anomalies.iter().any(|a| a["detail"].as_str().unwrap().contains("Did you mean root?")));
-    assert_eq!(anomalies.iter().filter(|a| a["kind"] == "self-relation").count(), 2);
+    assert_eq!(
+        anomalies
+            .iter()
+            .filter(|a| a["kind"] == "misplaced-relation")
+            .count(),
+        2
+    );
+    assert_eq!(
+        anomalies
+            .iter()
+            .filter(|a| a["kind"] == "unknown-relation")
+            .count(),
+        1
+    );
+    assert!(
+        anomalies
+            .iter()
+            .any(|a| a["detail"].as_str().unwrap().contains("Did you mean root?"))
+    );
+    assert_eq!(
+        anomalies
+            .iter()
+            .filter(|a| a["kind"] == "self-relation")
+            .count(),
+        2
+    );
     for item in s["items"].as_array().unwrap() {
         assert!(item.get("parents").is_none());
         assert!(item.get("into").is_none());

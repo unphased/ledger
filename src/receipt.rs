@@ -14,6 +14,10 @@ use unicode_width::UnicodeWidthStr;
 struct Item {
     on: String,
     text: String,
+    #[serde(default)]
+    parents: Vec<(String, String)>,
+    #[serde(default)]
+    into: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -65,6 +69,18 @@ pub fn deliver(
                     Item {
                         on: item["on"].as_str().unwrap().to_owned(),
                         text: item["text"].as_str().unwrap().to_owned(),
+                        parents: item["parents"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|parent| {
+                                Some((
+                                    parent["id"].as_str()?.to_owned(),
+                                    parent["rel"].as_str()?.to_owned(),
+                                ))
+                            })
+                            .collect(),
+                        into: item["into"].as_str().map(str::to_owned),
                     },
                 )
             })
@@ -112,12 +128,20 @@ pub fn deliver(
                 let now = &current.items[id];
                 match previous.items.get(id) {
                     None => {
+                        let relation = now
+                            .parents
+                            .first()
+                            .map(|(parent, rel)| format!(" ← {parent} ({rel})"))
+                            .unwrap_or_default();
                         let suffix = if history_by_you(item, None) {
                             " (by you)"
                         } else {
                             ""
                         };
-                        lines.push(format!("+ {id} [{}] {}{suffix}", now.on, now.text));
+                        lines.push(format!(
+                            "+ {id} [{}] {}{relation}{suffix}",
+                            now.on, now.text
+                        ));
                     }
                     Some(old) if old.on != now.on => {
                         let changed_by_you = history_by_you(item, Some("on"));
@@ -138,6 +162,9 @@ pub fn deliver(
                                 change.push_str(&format!(" {}", now.text));
                             }
                         }
+                        if let Some(into) = &now.into {
+                            change.push_str(&format!(" → {into}"));
+                        }
                         if archived_by_you {
                             change.push_str(" (archived by you)");
                         } else if changed_by_you {
@@ -150,6 +177,13 @@ pub fn deliver(
                             states.push_str("   ");
                         }
                         states.push_str(&change);
+                    }
+                    Some(old) if old.into != now.into && now.into.is_some() => {
+                        lines.push(format!(
+                            "{} {id} → {}",
+                            if now.on == "dropped" { "✗" } else { "✓" },
+                            now.into.as_deref().unwrap()
+                        ));
                     }
                     Some(old) if old.text != now.text => {
                         let suffix = if history_by_you(item, Some("text")) {

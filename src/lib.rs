@@ -19,6 +19,14 @@ struct Event {
     #[serde(skip_serializing_if = "Option::is_none")]
     text: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    from: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rel: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    into: Option<String>,
+    #[serde(skip_serializing_if = "is_false")]
+    derived: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
     line: Option<usize>,
     #[serde(rename = "lineId", skip_serializing_if = "Option::is_none")]
     line_id: Option<String>,
@@ -148,9 +156,37 @@ struct Change {
     #[serde(skip_serializing_if = "Option::is_none")]
     text: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    from: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rel: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    into: Option<String>,
+    #[serde(skip_serializing_if = "is_false")]
+    derived: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
     line: Option<usize>,
     #[serde(rename = "lineId", skip_serializing_if = "Option::is_none")]
     line_id: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+struct ItemParent {
+    id: String,
+    rel: String,
+    n: usize,
+}
+
+#[derive(Clone, Debug, Serialize)]
+struct ItemChild {
+    id: String,
+    rel: String,
+    n: usize,
+}
+
+#[derive(Clone, Debug, Serialize)]
+struct ItemAbsorbed {
+    id: String,
+    n: usize,
 }
 
 #[derive(Serialize)]
@@ -158,6 +194,14 @@ struct Item {
     id: String,
     on: String,
     text: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    parents: Vec<ItemParent>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    children: Vec<ItemChild>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    absorbed: Vec<ItemAbsorbed>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    into: Option<String>,
     n: usize,
     #[serde(rename = "changedN")]
     changed_n: usize,
@@ -213,6 +257,10 @@ fn state(text: &str) -> bool {
     matches!(text, "agent" | "working" | "user" | "done" | "dropped")
 }
 
+fn is_false(value: &bool) -> bool {
+    !value
+}
+
 fn is_open(on: &str) -> bool {
     matches!(on, "agent" | "working" | "user")
 }
@@ -232,6 +280,47 @@ fn edit_distance(a: &str, b: &str) -> usize {
         }
     }
     row[b.len()]
+}
+
+fn nearest_item_id<'a>(
+    id: &str,
+    items: &'a [Item],
+    open_only: bool,
+    exclude: Option<&str>,
+) -> Option<&'a str> {
+    items
+        .iter()
+        .filter(|item| !open_only || is_open(&item.on))
+        .filter(|item| Some(item.id.as_str()) != exclude)
+        .map(|item| (item.id.as_str(), edit_distance(id, &item.id)))
+        .filter(|(_, distance)| *distance <= 3)
+        .min_by_key(|(_, distance)| *distance)
+        .map(|(id, _)| id)
+}
+
+fn merged_into(text: &str) -> Option<String> {
+    const PREFIX: &str = "merged into ";
+    if !text.get(..PREFIX.len())?.eq_ignore_ascii_case(PREFIX) {
+        return None;
+    }
+    let rest = &text[PREFIX.len()..];
+    let length = rest
+        .bytes()
+        .take_while(|byte| byte.is_ascii_alphanumeric() || *byte == b'-')
+        .count();
+    if length == 0 {
+        return None;
+    }
+    let id = &rest[..length];
+    let last_word = id
+        .as_bytes()
+        .last()
+        .is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_');
+    let next_word = rest[length..]
+        .chars()
+        .next()
+        .is_some_and(|character| character.is_ascii_alphanumeric() || character == '_');
+    (last_word != next_word).then(|| id.to_ascii_lowercase())
 }
 
 fn annotation(value: &Value) -> Annotation {
@@ -275,6 +364,10 @@ fn annotation(value: &Value) -> Annotation {
                 k: None,
                 on: Some(on),
                 text: string(entry, "text"),
+                from: string(entry, "from"),
+                rel: string(entry, "rel"),
+                into: string(entry, "into"),
+                derived: false,
                 line: None,
                 line_id: None,
                 at: string(entry, "at"),
@@ -289,6 +382,10 @@ fn annotation(value: &Value) -> Annotation {
                 k: None,
                 on: Some("agent".into()),
                 text: Some(text),
+                from: None,
+                rel: None,
+                into: None,
+                derived: false,
                 line: None,
                 line_id: None,
                 at: None,
@@ -315,6 +412,10 @@ fn annotation(value: &Value) -> Annotation {
             k: None,
             on,
             text,
+            from: None,
+            rel: None,
+            into: None,
+            derived: false,
             line: None,
             line_id: None,
             at: None,
@@ -883,7 +984,11 @@ impl Ledger {
                     let mut diagnostics = vec![];
                     for start in i..end {
                         let Row::Prompt {
-                            id, full, timestamp, trigger, ..
+                            id,
+                            full,
+                            timestamp,
+                            trigger,
+                            ..
                         } = &rows[start]
                         else {
                             continue;
@@ -895,7 +1000,13 @@ impl Ledger {
                             .unwrap_or(end);
                         let turn_rows = &rows[start + 1..turn_end];
                         let last = turn_rows.iter().rev().find_map(|row| match row {
-                            Row::Assistant { id, text, full, timestamp, .. } => Some((id, text, full, timestamp)),
+                            Row::Assistant {
+                                id,
+                                text,
+                                full,
+                                timestamp,
+                                ..
+                            } => Some((id, text, full, timestamp)),
                             _ => None,
                         });
                         // Turn 1 always exists; injected prompts need an assistant text
@@ -1029,6 +1140,10 @@ impl Ledger {
                                 by: string(value, "by"),
                                 on,
                                 text,
+                                from: string(entry, "from"),
+                                rel: string(entry, "rel"),
+                                into: string(entry, "into"),
+                                derived: false,
                                 line: None,
                                 line_id: None,
                                 at: None,
@@ -1125,57 +1240,196 @@ impl Ledger {
         let mut seen = HashSet::new();
         for e in &mut result.exchanges {
             for event in &e.annotation.items {
+                let n = e.n;
                 let first_closed = seen.insert(event.id.clone())
                     && event.on.as_deref().is_some_and(|on| !is_open(on));
-                if first_closed && event.text.is_some() {
-                    let nearest = result
-                        .items
-                        .iter()
-                        .filter(|item| is_open(&item.on))
-                        .map(|item| (&item.id, edit_distance(&event.id, &item.id)))
-                        .filter(|(_, distance)| *distance <= 3)
-                        .min_by_key(|(_, distance)| *distance);
-                    if let Some((id, _)) = nearest {
-                        e.anomalies.push(Anomaly {
-                            n: e.n,
-                            kind: "closed-unknown-id".into(),
-                            id: Some(event.id.clone()),
-                            detail: format!(
-                                "{:?} was closed but never opened. Did you mean {id}?",
-                                event.id
-                            ),
-                        });
-                    }
+                if first_closed
+                    && event.text.is_some()
+                    && let Some(id) = nearest_item_id(&event.id, &result.items, true, None)
+                {
+                    e.anomalies.push(Anomaly {
+                        n,
+                        kind: "closed-unknown-id".into(),
+                        id: Some(event.id.clone()),
+                        detail: format!(
+                            "{:?} was closed but never opened. Did you mean {id}?",
+                            event.id
+                        ),
+                    });
                 }
-                let index = if let Some(&index) = indices.get(&event.id) {
-                    index
-                } else {
-                    let Some(on) = &event.on else {
-                        continue;
-                    };
-                    let Some(text) = &event.text else {
-                        e.anomalies.push(Anomaly {
-                            n: e.n,
-                            kind: "new-id-without-text".into(),
-                            id: Some(event.id.clone()),
-                            detail: format!("New item {:?} has an on state but no text.", event.id),
-                        });
-                        continue;
+
+                let existing = indices.get(&event.id).copied();
+                let creates = existing.is_none() && event.on.is_some() && event.text.is_some();
+                let index = if let Some(index) = existing {
+                    Some(index)
+                } else if creates {
+                    let (Some(on), Some(text)) = (&event.on, &event.text) else {
+                        unreachable!()
                     };
                     let index = result.items.len();
                     result.items.push(Item {
                         id: event.id.clone(),
                         on: on.clone(),
                         text: text.clone(),
-                        n: e.n,
-                        changed_n: e.n,
+                        parents: vec![],
+                        children: vec![],
+                        absorbed: vec![],
+                        into: None,
+                        n,
+                        changed_n: n,
                         history: vec![],
-                        raised_n: e.n,
+                        raised_n: n,
                         closed_n: 0,
                     });
                     indices.insert(event.id.clone(), index);
-                    index
+                    Some(index)
+                } else {
+                    if event.from.is_some() {
+                        e.anomalies.push(Anomaly {
+                            n,
+                            kind: "misplaced-relation".into(),
+                            id: Some(event.id.clone()),
+                            detail: format!(
+                                "Item {:?} has from on a non-creating event.",
+                                event.id
+                            ),
+                        });
+                    }
+                    if event.into.is_some()
+                        && !matches!(event.on.as_deref(), Some("done" | "dropped"))
+                    {
+                        e.anomalies.push(Anomaly {
+                            n,
+                            kind: "misplaced-relation".into(),
+                            id: Some(event.id.clone()),
+                            detail: format!("Item {:?} has into on a non-closing event.", event.id),
+                        });
+                    }
+                    if existing.is_none() && event.on.is_some() && event.text.is_none() {
+                        e.anomalies.push(Anomaly {
+                            n,
+                            kind: "new-id-without-text".into(),
+                            id: Some(event.id.clone()),
+                            detail: format!("New item {:?} has an on state but no text.", event.id),
+                        });
+                    }
+                    None
                 };
+                let Some(index) = index else {
+                    continue;
+                };
+
+                let mut from = None;
+                let mut rel = None;
+                if let Some(target) = &event.from {
+                    if !creates {
+                        e.anomalies.push(Anomaly {
+                            n,
+                            kind: "misplaced-relation".into(),
+                            id: Some(event.id.clone()),
+                            detail: format!(
+                                "Item {:?} has from on a non-creating event.",
+                                event.id
+                            ),
+                        });
+                    } else if target == &event.id {
+                        e.anomalies.push(Anomaly {
+                            n,
+                            kind: "self-relation".into(),
+                            id: Some(event.id.clone()),
+                            detail: format!("Item {:?} cannot be from itself.", event.id),
+                        });
+                    } else if let Some(parent) = indices.get(target).copied() {
+                        let relationship = if event.rel.as_deref() == Some("followup") {
+                            "followup"
+                        } else {
+                            "split"
+                        };
+                        from = Some(target.clone());
+                        rel = Some(relationship.to_owned());
+                        result.items[index].parents.push(ItemParent {
+                            id: target.clone(),
+                            rel: relationship.to_owned(),
+                            n,
+                        });
+                        result.items[parent].children.push(ItemChild {
+                            id: event.id.clone(),
+                            rel: relationship.to_owned(),
+                            n,
+                        });
+                    } else {
+                        let suggestion =
+                            nearest_item_id(target, &result.items, false, Some(&event.id))
+                                .map(|id| format!(" Did you mean {id}?"))
+                                .unwrap_or_default();
+                        e.anomalies.push(Anomaly {
+                            n,
+                            kind: "unknown-relation".into(),
+                            id: Some(event.id.clone()),
+                            detail: format!(
+                                "Item {:?} references unknown relation target {:?}.{suggestion}",
+                                event.id, target
+                            ),
+                        });
+                    }
+                }
+
+                let closing = matches!(event.on.as_deref(), Some("done" | "dropped"));
+                let inferred = if event.into.is_none() && closing {
+                    event.text.as_deref().and_then(merged_into)
+                } else {
+                    None
+                };
+                let into_target = event.into.as_ref().or(inferred.as_ref());
+                let mut into = None;
+                let mut derived = false;
+                if let Some(target) = into_target {
+                    if !closing {
+                        e.anomalies.push(Anomaly {
+                            n,
+                            kind: "misplaced-relation".into(),
+                            id: Some(event.id.clone()),
+                            detail: format!("Item {:?} has into on a non-closing event.", event.id),
+                        });
+                    } else if target == &event.id {
+                        e.anomalies.push(Anomaly {
+                            n,
+                            kind: "self-relation".into(),
+                            id: Some(event.id.clone()),
+                            detail: format!("Item {:?} cannot be into itself.", event.id),
+                        });
+                    } else if let Some(absorber) = indices.get(target).copied() {
+                        into = Some(target.clone());
+                        derived = inferred.is_some();
+                        result.items[index].into = Some(target.clone());
+                        result.items[absorber].absorbed.push(ItemAbsorbed {
+                            id: event.id.clone(),
+                            n,
+                        });
+                    } else {
+                        let suggestion =
+                            nearest_item_id(target, &result.items, false, Some(&event.id))
+                                .map(|id| format!(" Did you mean {id}?"))
+                                .unwrap_or_default();
+                        e.anomalies.push(Anomaly {
+                            n,
+                            kind: "unknown-relation".into(),
+                            id: Some(event.id.clone()),
+                            detail: format!(
+                                "Item {:?} references unknown relation target {:?}.{suggestion}",
+                                event.id, target
+                            ),
+                        });
+                    }
+                } else if event.into.is_some() && !closing {
+                    e.anomalies.push(Anomaly {
+                        n,
+                        kind: "misplaced-relation".into(),
+                        id: Some(event.id.clone()),
+                        detail: format!("Item {:?} has into on a non-closing event.", event.id),
+                    });
+                }
+
                 let item = &mut result.items[index];
                 if let Some(text) = &event.text {
                     item.text = text.clone();
@@ -1183,7 +1437,7 @@ impl Ledger {
                 if let Some(on) = &event.on {
                     if is_open(on) {
                         if !is_open(&item.on) {
-                            item.raised_n = e.n;
+                            item.raised_n = n;
                         }
                         result.closed.retain(|&i| i != index);
                         if !result.open.contains(&index) {
@@ -1193,17 +1447,21 @@ impl Ledger {
                         result.open.retain(|&i| i != index);
                         result.closed.retain(|&i| i != index);
                         result.closed.push(index);
-                        item.closed_n = e.n;
+                        item.closed_n = n;
                     }
                     item.on = on.clone();
                 }
-                item.changed_n = e.n;
+                item.changed_n = n;
                 item.history.push(Change {
-                    n: e.n,
+                    n,
                     by: event.by.clone(),
                     k: event.k,
                     on: event.on.clone(),
                     text: event.text.clone(),
+                    from,
+                    rel,
+                    into,
+                    derived,
                     line: event.line,
                     line_id: event.line_id.clone(),
                 });

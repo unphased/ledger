@@ -362,6 +362,31 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(h.scrolls).toEqual([{ to: { requestId: 'last-paragraph' }, block: 'start' }])
   })
 
+  test(`relation link back returns to its landing marker on ${surface}`, async () => {
+    const h = await harness(surface)
+    const value = JSON.parse(snapshot('First', { exchanges: 3 }))
+    value.items = [
+      { id: 'parent', on: 'agent', text: 'Parent', n: 1, changedN: 1,
+        history: [{ n: 1, k: 1, on: 'agent', text: 'Parent' }],
+        children: [{ id: 'child', rel: 'split', n: 2 }] },
+      { id: 'child', on: 'dropped', text: 'Child', n: 2, changedN: 3,
+        history: [
+          { n: 2, k: 1, on: 'agent', text: 'Child', from: 'parent', rel: 'split' },
+          { n: 3, k: 1, on: 'dropped', into: 'parent' },
+        ],
+        parents: [{ id: 'parent', rel: 'split', n: 2 }], into: 'parent' },
+    ]
+    h.setSnapshot(JSON.stringify(value))
+    await h.invoke('turn.complete', turn('answer'))
+    await h.press('ask:parent')
+    h.scrolls.length = 0
+    await h.press('relation-link:parent:child:child')
+    expect(await h.hasKey('link-back')).toBe(true)
+    h.scrolls.length = 0
+    await h.press('link-back')
+    expect(h.scrolls).toEqual([{ to: { key: 'relation-link:parent:child:child' }, in: 'ledger', block: 'center' }])
+  })
+
   test(`item expand-all presses stay anchored on ${surface}`, async () => {
     const h = await harness(surface)
     await h.press('ask:item-1')

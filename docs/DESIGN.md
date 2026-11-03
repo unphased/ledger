@@ -169,7 +169,7 @@ header.
 | `hook claude-prompt` | fail-open settings hook: stdin hook JSON, stdout additionalContext only on change |
 | `hook claude-session` | desktop-only SessionStart instruction, fail-open and skipped when supplied by the shim |
 | `diagram [--format svg\|png]` | Mermaid stdin to cached file plus JSON path/dimensions; default PNG |
-| `amend <s> [--log PATH] [--by you\|agent] [--at N[·K]] --item id=on[:text] … [--gist TEXT] [--thread TEXT] [--title TEXT]` | append one attributed correction event |
+| `amend <s> [--log PATH] [--by you\|agent] [--at N[·K]] [--from ID] [--rel split\|followup] [--into ID] --item id=on[:text] … [--gist TEXT] [--thread TEXT] [--title TEXT]` | append one attributed correction event |
 | `watch <s>` | NDJSON: one full snapshot per change |
 | `init [--agents-md \| --claude-md]` | write the instruction for setups with no extension |
 | `board` | the TUI |
@@ -205,7 +205,8 @@ its stdout.
 - **Precedence.** A legacy per-exchange line still replaces that exchange's
   trailer. `amend` never rewrites it: one v2 event is appended with `O_APPEND`
   in a single write. Events are layered after all trailers of `at: {n, k}`,
-  in file order at the same point. `by` defaults to `you` (or explicitly
+  in file order at the same point. Item provenance (`from`, `rel`, `into`) is
+  preserved per event; snapshot relation lists are derived from valid events. `by` defaults to `you` (or explicitly
   `agent`); item history retains this attribution, unlike implicit-agent
   trailer events. `at` defaults to the latest exchange and its last turn;
   `--at N` uses that exchange's last turn. Gist/thread replace that exchange's

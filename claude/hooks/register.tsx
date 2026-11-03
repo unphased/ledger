@@ -210,16 +210,41 @@ const visibleItemEvents = (history: SnapshotItem['history']) => {
     }
     on = state
     text = event.text ?? text
-    return index === 0 || changed.on !== undefined || changed.text !== undefined || event.line !== undefined ? [changed] : []
+    return index === 0 || changed.on !== undefined || changed.text !== undefined || event.from !== undefined || event.into !== undefined || event.line !== undefined ? [changed] : []
   })
 }
+type ItemChangeSegment = { text: string; color?: string; bold?: boolean }
+type ItemTimelineChange = { text: string; segments: ItemChangeSegment[] }
 const itemTimeline = (item: SnapshotItem) => {
-  const lines: { n: number; k: number; changes: string[]; anchors: AnchoredEvent[] }[] = []
+  const lines: { n: number; k: number; changes: ItemTimelineChange[]; anchors: AnchoredEvent[] }[] = []
   visibleItemEvents(item.history).forEach((event, index) => {
-    const changes = index === 0
-      ? [`${event.on ? STATE_GLYPHS[event.on] : '○'} raised${event.on ? ` [${event.on}]` : ''}${event.text ? ` ${event.text}` : ''}`]
-      : [...(event.on ? [`${STATE_GLYPHS[event.on]} ${event.on}`] : []),
-        ...(event.text !== undefined ? [`✎ ${event.text}`] : [])]
+    const stateColor = event.on ? STATE_COLORS[event.on] : undefined
+    const makeChange = (segments: ItemChangeSegment[]): ItemTimelineChange => ({
+      text: segments.map(segment => segment.text).join(''), segments,
+    })
+    const relation = (kind: 'from' | 'into') => event[kind] ? ` ${kind === 'from' ? '←' : '→'} ${event[kind]}` : ''
+    const changes: ItemTimelineChange[] = []
+    if (index === 0) {
+      const segments: ItemChangeSegment[] = [
+        { text: `${event.on ? STATE_GLYPHS[event.on] : '○'} `, color: stateColor, bold: event.on === 'user' },
+        { text: 'raised' },
+        ...(event.on ? [{ text: ` [${event.on}]`, color: stateColor, bold: event.on === 'user' }] : []),
+        ...(event.text ? [{ text: ` ${event.text}` }] : []),
+        ...(event.from ? [{ text: ` ← ${event.from}` }] : []),
+        ...(event.into ? [{ text: ` → ${event.into}` }] : []),
+      ]
+      changes.push(makeChange(segments))
+    } else {
+      if (event.on) {
+        changes.push(makeChange([
+          { text: STATE_GLYPHS[event.on], color: stateColor, bold: event.on === 'user' },
+          { text: ` ${event.on}${relation('into')}`, color: stateColor, bold: event.on === 'user' },
+        ]))
+      }
+      if (event.text !== undefined) changes.push(makeChange([{ text: `✎ ${event.text}` }]))
+      if (event.from && !event.on) changes.push(makeChange([{ text: `← ${event.from}` }]))
+      if (event.into && !event.on) changes.push(makeChange([{ text: `→ ${event.into}` }]))
+    }
     const previous = lines.at(-1)
     const k = event.k ?? 1
     const anchors = event.line === undefined ? [] : [{ id: item.id, on: event.state ?? item.on, line: event.line, lineId: event.lineId }]
@@ -1674,7 +1699,9 @@ export const register: Register = on => {
       if (!inspectedIds.includes(id)) return
       const item = l.items?.find(item => item.id === id)
       const lines = item ? itemTimeline(item) : []
-      estimatedRows += 2 + (lines.length > 1 ? lines.length : 0) + (l.open.some(item => item.id === id) ? 1 : 0) // Border, timeline, archive controls.
+      const relationRows = item ? (item.parents?.length ?? 0) + (item.children?.length ? 1 : 0) +
+        ((item.on === 'done' || item.on === 'dropped') && item.into ? 1 : 0) + (item.absorbed?.length ? 1 : 0) : 0
+      estimatedRows += 2 + relationRows + (lines.length > 1 ? lines.length : 0) + (l.open.some(item => item.id === id) ? 1 : 0) // Border, timeline, relation links, archive controls.
       for (const preview of itemPreviews.get(id)?.values() ?? []) {
         if (preview.text == null) estimatedRows = Infinity
         else {
@@ -1748,8 +1775,22 @@ export const register: Register = on => {
     }
     const itemFollow = (id: string) => {
       const turns = history.get(id) ?? []
-      return follows(terminal ? [...turns.map(turn => `x:${turn.split(':')[0]}`), ...turns.map(turn => `t:${turn}`)] : [],
-        turns.flatMap(turn => turnMembers.get(turn) ?? []).filter(other => other !== id).map(other => `item:${other}`))
+      const peers = new Set<string>()
+      const item = (l.items ?? []).find(item => item.id === id)
+      for (const related of [
+        ...(item?.parents ?? []).map(relation => relation.id),
+        ...(item?.children ?? []).map(relation => relation.id),
+        ...(item?.absorbed ?? []).map(relation => relation.id),
+        ...(item?.into ? [item.into] : []),
+      ]) if (related !== id) peers.add(related)
+      for (const other of l.items ?? []) {
+        if (other.id === id) continue
+        if (other.into === id || other.parents?.some(relation => relation.id === id) ||
+          other.children?.some(relation => relation.id === id) || other.absorbed?.some(relation => relation.id === id)) peers.add(other.id)
+      }
+      const first = [...peers].map(peer => `item:${peer}`)
+      if (terminal) first.push(...turns.flatMap(turn => [`x:${turn.split(':')[0]}`, `t:${turn}`]))
+      return follows(first, turns.flatMap(turn => turnMembers.get(turn) ?? []).filter(other => other !== id).map(other => `item:${other}`))
     }
     // Always called inside an outer Text. Only that outer Text/its Button heats a row.
     // The host guarantees nested follow-only Text on terminal, not desktop.
@@ -1797,20 +1838,21 @@ export const register: Register = on => {
       })
     }
     const anchorCaption = (events: AnchoredEvent[], key: string) => events.length === 1
-      ? <Text key={key} color={STATE_COLORS[events[0]!.on]} dimColor>{`▸ ${STATE_GLYPHS[events[0]!.on]} ${events[0]!.id} → ${events[0]!.on}`}</Text>
-      : <Text key={key} dimColor>
+      ? <Text key={key} color={STATE_COLORS[events[0]!.on]}>{`▸ ${STATE_GLYPHS[events[0]!.on]} ${events[0]!.id} → ${events[0]!.on}`}</Text>
+      : <Text key={key}>
           {'▸ '}{events.map((event, index) => <Text key={`${key}:event:${index}`} color={STATE_COLORS[event.on]}>
             {`${index ? ' · ' : ''}${STATE_GLYPHS[event.on]} ${event.id} → ${event.on}`}
           </Text>)}
         </Text>
     const anchorRail = (text: string, key: string, events: AnchoredEvent[], isCurrent: () => boolean, bodyWidth = contentWidth) => {
-      // Box border styles frame all sides; a glyph gutter provides a left-only rail.
       const color = STATE_COLORS[events[0]!.on]
       return <Box key={`anchor-rail:${key}`} flexDirection="column">
         {anchorCaption(events, `anchor-caption:${key}`)}
-        <Box key={`anchor-rail:${key}:body`} flexDirection="row">
-          <Text color={color} bold>{text.split('\n').map(() => '┃').join('\n')}</Text>
-          <Box flexDirection="column" paddingLeft={1}>{exchangeBody(text, `${key}:body`, isCurrent, bodyWidth)}</Box>
+        <Box key={`anchor-rail:${key}:body`} flexDirection="row" columnGap={1}>
+          <Box key={`anchor-rail:${key}:gutter`} width={1} backgroundColor={color} />
+          <Box key={`anchor-rail:${key}:content`} flexGrow={1} flexDirection="column">
+            {exchangeBody(text, `${key}:body`, isCurrent, bodyWidth)}
+          </Box>
         </Box>
       </Box>
     }
@@ -1874,6 +1916,31 @@ export const register: Register = on => {
       const item = l.items?.find(item => item.id === id)
       if (!item?.history.length) return null
       const lines = itemTimeline(item)
+      const sourceK = item.history.at(-1)?.k ?? 1
+      const relationLine = (role: string, prefix: string, ids: string[]) => {
+        const targets = [...new Set(ids)]
+        if (targets.length === 0) return null
+        return <Box key={`item-relation:${id}:${role}`} flexDirection="row" flexWrap="wrap">
+          <Text dimColor>{prefix}</Text>
+          {targets.map((target, index) => {
+            const key = `relation-link:${id}:${role}:${target}`
+            const label = rowLabel(target, Math.max(1, innerWidth - [...prefix].length - 2))
+            return <Box key={`${key}:wrap`} flexDirection="row">
+              {index > 0 && <Text dimColor>, </Text>}
+              <Button key={key} plain dimColor label={label}
+                onPress={() => revealItem(target, key, item.changedN, sourceK)}>
+                <Text dimColor>{label}</Text>
+              </Button>
+            </Box>
+          })}
+        </Box>
+      }
+      const relations = [
+        ...(item.parents ?? []).map((parent, index) => relationLine(`parent-${index}`, `↖ ${parent.rel === 'followup' ? 'followup of ' : 'split from '}`, [parent.id])),
+        relationLine('child', '↘ ', (item.children ?? []).map(child => child.id)),
+        ...(item.on === 'done' || item.on === 'dropped' ? [relationLine('into', '→ absorbed into ', item.into ? [item.into] : [])] : []),
+        relationLine('absorbed', '← absorbed ', (item.absorbed ?? []).map(child => child.id)),
+      ].filter((line): line is JSX.Element => line !== null)
       const previews = itemPreviews.get(id)
       const open = item.on === 'agent' || item.on === 'working' || item.on === 'user'
       const pending = itemArchiveConfirmations.get(id)
@@ -1941,9 +2008,10 @@ export const register: Register = on => {
       return (
         <Box key={`item-inline:${id}`} flexDirection="column" borderStyle="double" borderDimColor hover={{ backgroundColor: ITEM_BLOCK_HOVER }}>
           {headerNode}
+          {relations}
           {controls && !inline && controls}
           {lines.map((line, index) => {
-            const label = rowLabel(`#${line.n}${line.k > 1 ? `·${line.k}` : ''} ${line.changes.join(', ')}`.replace(/[\r\n\t]+/g, ' '), Math.max(1, innerWidth - 14))
+            const label = rowLabel(`#${line.n}${line.k > 1 ? `·${line.k}` : ''} ${line.changes.map(change => change.text).join(', ')}`.replace(/[\r\n\t]+/g, ' '), Math.max(1, innerWidth - 14))
             const key = `item-event:${id}:${line.n}${line.k > 1 ? `:${line.k}` : ''}`
             const preview = previews?.get(eventKey(line.n, line.k))
             const text = preview?.text
@@ -1955,7 +2023,14 @@ export const register: Register = on => {
                 {itemJump(id, line.n, line.k)}
                 <Button key={key} plain label={label} hover={rowHover(key, ITEM_HOVER)}
                   onPress={() => inspectItem($, id, line.n, line.k)}>
-                  <Text wrap="truncate-end" weight={preview ? 'bold' : undefined}>{label}</Text>
+                  <Text wrap="truncate-end" weight={preview ? 'bold' : undefined}>
+                    {`#${line.n}${line.k > 1 ? `·${line.k}` : ''} `}
+                    {line.changes.map((change, changeIndex) => <Text key={`${key}:change:${changeIndex}`}>
+                      {changeIndex ? ', ' : ''}{change.segments.map((segment, segmentIndex) => <Text
+                        key={`${key}:change:${changeIndex}:segment:${segmentIndex}`}
+                        color={segment.color} bold={segment.bold}>{segment.text}</Text>)}
+                    </Text>)}
+                  </Text>
                 </Button>
                 {line.anchors.length > 0 && <Text key={`${key}:anchor-marker`} dimColor>¶</Text>}
               </Box>

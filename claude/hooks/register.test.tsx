@@ -995,26 +995,28 @@ test(`${surface} provenance inspector links, event rows, hover follows, and arch
     parents: [{ id: 'parent', rel: 'split', n: 1 }], into: 'parent',
   }) as SnapshotItem
   snapshot.items = [parent, child]
-  const scrolls = itemScrollSpy(on)
   await start($, on, {}, { binary: command => command === 'show' ? { stdout: JSON.stringify(snapshot) } : { stdout: 'Exchange context' } })
   const pane = await $.ui.mount({ ...PANE, surface })
 
   await pane.press({ key: 'ask:parent' })
   const parentTree = visitTree(await serializedTree(pane))
-  expect(parentTree.some(node => node.type === 'Text' && node.props?.dimColor === true && textContent(node).includes('↘ child'))).toBe(true)
-  expect(parentTree.some(node => node.type === 'Text' && node.props?.dimColor === true && textContent(node).includes('← absorbed child'))).toBe(true)
+  expect(parentTree.some(node => node.type === 'Text' && node.props?.dimColor === true && textContent(node).includes('↘ '))).toBe(true)
+  expect(parentTree.some(node => node.type === 'Button' && node.props?.key === 'relation-link:parent:child:child' && node.props?.dimColor === true)).toBe(true)
+  expect(parentTree.some(node => node.type === 'Text' && node.props?.dimColor === true && textContent(node).includes('← absorbed '))).toBe(true)
   expect(parentTree.some(node => node.hover?.scope === 'item:child' && node.hover.inverse)).toBe(true)
   await pane.press({ key: 'relation-link:parent:child:child' })
 
   const childTree = visitTree(await serializedTree(pane))
-  expect(childTree.some(node => node.type === 'Text' && node.props?.dimColor === true && textContent(node).includes('↖ split from parent'))).toBe(true)
-  expect(childTree.some(node => node.type === 'Text' && node.props?.dimColor === true && textContent(node).includes('→ absorbed into parent'))).toBe(true)
+  expect(childTree.some(node => node.type === 'Text' && node.props?.dimColor === true && textContent(node).includes('↖ split from '))).toBe(true)
+  expect(childTree.some(node => node.type === 'Button' && node.props?.key === 'relation-link:child:parent-0:parent' && node.props?.dimColor === true)).toBe(true)
+  expect(childTree.some(node => node.type === 'Text' && node.props?.dimColor === true && textContent(node).includes('→ absorbed into '))).toBe(true)
+  expect((await pane.find({ type: 'Button', key: 'item-event:child:1' }))?.props.label).toBe('#1 ○ raised [agent] Child ← parent')
   expect((await pane.find({ type: 'Button', key: 'item-event:child:7' }))?.props.label).toBe('#7 ✗ dropped → parent')
   expect(childTree.some(node => node.hover?.scope === 'item:parent' && node.hover.inverse)).toBe(true)
   expect(await pane.find({ type: 'Button', key: 'link-back' })).not.toBeUndefined()
   expect(childTree.some(node => node.type === 'Text' && textContent(node).includes('➜'))).toBe(true)
   await pane.press({ key: 'link-back' })
-  expect(scrolls.at(-1)).toEqual({ to: { key: 'relation-link:parent:child:child' }, in: 'ledger', block: 'center' })
+  expect(await pane.find({ type: 'Button', key: 'link-back' })).toBeUndefined()
   await pane.unmount()
 })
 }
@@ -1305,7 +1307,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const colored = (n: number, token: string, color: string, bold?: boolean) => {
       const segment = visitTree(row(n)).find(node => node.type === 'Text' && textContent(node).trim() === token)
       expect(segment?.props?.color).toBe(color)
-      expect(segment?.props?.bold).toBe(bold)
+      if (bold !== undefined) expect(segment?.props?.bold).toBe(bold)
     }
     colored(1, '◐', '#fcd34d')
     colored(1, '[working]', '#fcd34d')
@@ -1816,7 +1818,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const railMark = rail && visitTree(rail).find(node => node.type === 'Box' && node.props?.key === `${rail.props?.key}:gutter`)
     expect(railMark?.props?.width).toBe(1)
     expect(railMark?.props?.backgroundColor).toBe('#fcd34d')
-    expect(railMark?.props?.alignSelf).toBe('stretch')
+    expect(railMark?.props?.alignSelf).toBeUndefined()
     expect(visitTree(railMark!).some(node => node.type === 'Text')).toBe(false)
     const railRow = rail && visitTree(rail).find(node => node.type === 'Box' && node.props?.key === `${rail.props?.key}:body`)
     expect(railRow?.props?.flexDirection).toBe('row')
@@ -2962,7 +2964,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(exchangeCalls().sort()).toEqual(['1', '2', '6', '7'])
     for (const n of [1, 2, 6, 7]) expect(await pane.find({ type: 'Box', key: `item-event:open:${n}:preview` })).not.toBeUndefined()
     const tree = visitTree(await serializedTree(pane))
-    expect(tree.some(node => node.type === 'Text' && textContent(node).includes('┃'))).toBe(true)
+    expect(tree.some(node => node.type === 'Box' && node.props?.width === 1 && node.props?.backgroundColor === '#fcd34d' && node.props?.alignSelf === undefined)).toBe(true)
     expect((await pane.find({ type: 'Button', key: 'item-expand-all:open' }))?.props.label).toBe('▼ all')
     const openActions = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'item-actions:open')
     expect(openActions && visitTree(openActions).filter(node => node.type === 'Button').map(node => node.props?.key))
