@@ -1374,12 +1374,14 @@ export const register: Register = on => {
     const fits = terminal && e.props.bodyColumns > 0 && firstFocusRow !== undefined &&
       Number.isFinite(lastItemRow - firstFocusRow) && lastItemRow - firstFocusRow <= e.props.scroll.bodyRows
     const filtering = focus.size > 0 && !fits && !focusShowAll
+    // Inspecting collapses every thread to the item's exchanges, but exchanges the person expanded stay.
+    const kept = (n: number) => focus.has(n) || unfoldedExchanges.has(n) || exchangeNs.includes(n)
     const gaps = new Map<number, number[]>()
     if (filtering) {
       let run: number[] = []
       const flush = () => { if (run.length) gaps.set(run[0]!, run); run = [] }
       for (const exchange of v.threads.flatMap(thread => thread.exchanges)) {
-        if (focus.has(exchange.n) || unfoldedExchanges.has(exchange.n)) flush()
+        if (kept(exchange.n)) flush()
         else run.push(exchange.n)
       }
       flush()
@@ -1738,14 +1740,14 @@ export const register: Register = on => {
           )
           if (!filtering && !threadOpen(thread)) return [header]
           return [
-            ...(!filtering || thread.exchanges.some(exchange => focus.has(exchange.n) || unfoldedExchanges.has(exchange.n)) ? [header] : []),
+            ...(!filtering || thread.exchanges.some(exchange => kept(exchange.n)) ? [header] : []),
             ...thread.exchanges.flatMap(exchange => {
-              if (filtering && !focus.has(exchange.n) && !unfoldedExchanges.has(exchange.n)) {
+              if (filtering && !kept(exchange.n)) {
                 const run = gaps.get(exchange.n)
                 if (!run) return []
                 const gapKey = `focus-gap:${run[0]}:${run.at(-1)}`
                 return [<Button key={gapKey} plain
-                  label={`⋯ #${run[0]}–#${run.at(-1)} (${run.length})`} onPress={() => {
+                  label={`≡ #${run[0]}–#${run.at(-1)} (${run.length})`} onPress={() => {
                     for (const n of run) unfoldedExchanges.set(n, gapKey)
                     $.ui.invalidate('ui.render')
                   }} />]
