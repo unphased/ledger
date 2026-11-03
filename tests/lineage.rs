@@ -104,14 +104,32 @@ fn lineage_stitching_preserves_turn_and_input_timestamps() {
     child_prompt["timestamp"] = json!("2025-01-02T00:00:00Z");
     let mut child_reply = reply("f2", "Child answer");
     child_reply["timestamp"] = json!("2025-01-02T00:00:01Z");
-    write_rows(&child, [compact("shared-boundary"), child_prompt, child_reply]);
+    write_rows(
+        &child,
+        [compact("shared-boundary"), child_prompt, child_reply],
+    );
 
     let result = snapshot(&s, &["show", child.to_str().unwrap(), "--json"]);
-    assert_eq!(result["exchanges"][0]["turns"][0]["startTs"], "2025-01-01T00:00:00Z");
-    assert_eq!(result["exchanges"][0]["turns"][0]["finalTs"], "2025-01-01T00:00:02Z");
-    assert_eq!(result["exchanges"][0]["turns"][0]["inputs"][0]["ts"], "2025-01-01T00:00:01Z");
-    assert_eq!(result["exchanges"][1]["turns"][0]["startTs"], "2025-01-02T00:00:00Z");
-    assert_eq!(result["exchanges"][1]["turns"][0]["finalTs"], "2025-01-02T00:00:01Z");
+    assert_eq!(
+        result["exchanges"][0]["turns"][0]["startTs"],
+        "2025-01-01T00:00:00Z"
+    );
+    assert_eq!(
+        result["exchanges"][0]["turns"][0]["finalTs"],
+        "2025-01-01T00:00:02Z"
+    );
+    assert_eq!(
+        result["exchanges"][0]["turns"][0]["inputs"][0]["ts"],
+        "2025-01-01T00:00:01Z"
+    );
+    assert_eq!(
+        result["exchanges"][1]["turns"][0]["startTs"],
+        "2025-01-02T00:00:00Z"
+    );
+    assert_eq!(
+        result["exchanges"][1]["turns"][0]["finalTs"],
+        "2025-01-02T00:00:01Z"
+    );
 }
 
 fn write_rows(path: &Path, rows: impl IntoIterator<Item = Value>) {
@@ -205,10 +223,23 @@ fn amend_anchor_prompt_uuid_survives_later_lineage_stitching() {
 
     // Before the continued-in marker exists, the child prompt is exchange #1.
     stdout(s.run(&[
-        "amend", child.to_str().unwrap(), "--log", child_log.to_str().unwrap(),
-        "--at", "1", "--item", "anchored=agent:Stable anchor",
+        "amend",
+        child.to_str().unwrap(),
+        "--log",
+        child_log.to_str().unwrap(),
+        "--at",
+        "1",
+        "--item",
+        "anchored=agent:Stable anchor",
     ]));
-    let record: Value = serde_json::from_str(fs::read_to_string(&child_log).unwrap().lines().next().unwrap()).unwrap();
+    let record: Value = serde_json::from_str(
+        fs::read_to_string(&child_log)
+            .unwrap()
+            .lines()
+            .next()
+            .unwrap(),
+    )
+    .unwrap();
     assert_eq!(record["at"], json!({"n":1,"k":1,"promptId":"child-prompt"}));
 
     write_rows(
@@ -222,9 +253,16 @@ fn amend_anchor_prompt_uuid_survives_later_lineage_stitching() {
     );
     let cache = s.0.join("cache/agent-ledger/child-id.lineage.json");
     let _ = fs::remove_file(cache);
-    let snapshot = snapshot(&s, &[
-        "show", child.to_str().unwrap(), "--json", "--log", child_log.to_str().unwrap(),
-    ]);
+    let snapshot = snapshot(
+        &s,
+        &[
+            "show",
+            child.to_str().unwrap(),
+            "--json",
+            "--log",
+            child_log.to_str().unwrap(),
+        ],
+    );
     assert_eq!(snapshot["exchanges"][0]["promptId"], "parent-prompt");
     assert_eq!(snapshot["exchanges"][1]["promptId"], "child-prompt");
     assert_eq!(snapshot["items"][0]["id"], "anchored");
@@ -479,7 +517,7 @@ fn parent_resumed_after_fork_and_its_later_amends_are_excluded() {
     fs::create_dir_all(parent_log.parent().unwrap()).unwrap();
     fs::write(
         &parent_log,
-        json!({"v":2,"kind":"amend","by":"you","at":{"n":2,"k":1},"items":[{"id":"child-work","on":"working","text":"Parent future amend"}]}).to_string(),
+        json!({"v":2,"kind":"amend","by":"you","at":{"n":1,"k":1,"promptId":"resumed-prompt"},"items":[{"id":"child-work","on":"working","text":"Parent future amend"}]}).to_string(),
     )
     .unwrap();
 
@@ -494,6 +532,8 @@ fn parent_resumed_after_fork_and_its_later_amends_are_excluded() {
     );
     assert_eq!(result["items"][0]["on"], "agent");
     assert_eq!(result["items"][0]["text"], "Child-owned work");
+    assert_eq!(result["items"][0]["n"], 2);
+    assert_eq!(result["items"][0]["history"].as_array().unwrap().len(), 1);
 }
 
 #[test]
