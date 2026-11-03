@@ -1,21 +1,23 @@
 use agent_ledger::{Ledger, Parent, default_log_path};
+use memchr::memmem;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
     env,
     fs::{self, File},
-    io::{Read, Seek, SeekFrom},
+    io::Read,
     path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 const MAX_PARENTS: usize = 8;
 const MAX_SIBLING_ENTRIES: usize = 256;
 const MAX_SIBLING_CANDIDATES: usize = 64;
-const MAX_SIBLING_SCAN_BYTES: u64 = 32 * 1024 * 1024;
-const MAX_CANDIDATE_SCAN_BYTES: u64 = 8 * 1024 * 1024;
+const MAX_SIBLING_SCAN_BYTES: u64 = 1024 * 1024 * 1024;
 const MAX_BOUNDARY_SCAN_BYTES: u64 = 8 * 1024 * 1024;
+const CACHE_VERSION: u8 = 2;
 
 struct DiscoveryBudget {
     entries: usize,
@@ -44,8 +46,11 @@ struct CachedParent {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Cache {
+    version: u8,
     child: PathBuf,
     first_uuid: Option<String>,
+    #[serde(default)]
+    first_timestamp_nanos: Option<i128>,
     parents: Vec<CachedParent>,
     directory_mtime: Option<String>,
 }
@@ -132,7 +137,10 @@ pub fn load(transcript: &Transcript, child_log: Option<PathBuf>) -> Result<Loade
     let session_id = &transcript.session_id;
     let child_source = read_source(path)?;
     let first_uuid = first_compact_uuid(&child_source);
-    let parents = discover(path, session_id, first_uuid.as_deref())?;
+    let first_timestamp = first_uuid
+        .as_deref()
+        .and_then(|uuid| timestamp_for_uuid(&child_source, uuid));
+    let parents = discover(path, session_id, first_uuid.as_deref(), first_timestamp)?;
 
     let mut sources = Vec::new();
     let mut ancestor_uuids = HashSet::new();
@@ -329,6 +337,37 @@ fn first_compact_uuid(source: &str) -> Option<String> {
         .filter(|uuid| !uuid.is_empty())
 }
 
+fn timestamp_for_uuid(source: &str, uuid: &str) -> Option<SystemTime> {
+    let row = source.lines().find_map(|line| {
+        let row: Value = serde_json::from_str(line).ok()?;
+        (row["uuid"].as_str() == Some(uuid)).then_some(row)
+    })?;
+    parse_rfc3339(row["timestamp"].as_str()?)
+}
+
+fn parse_rfc3339(value: &str) -> Option<SystemTime> {
+    let timestamp = OffsetDateTime::parse(value, &Rfc3339)
+        .ok()?
+        .unix_timestamp_nanos();
+    let magnitude = timestamp.unsigned_abs();
+    let duration = Duration::new(
+        u64::try_from(magnitude / 1_000_000_000).ok()?,
+        (magnitude % 1_000_000_000) as u32,
+    );
+    if timestamp < 0 {
+        UNIX_EPOCH.checked_sub(duration)
+    } else {
+        UNIX_EPOCH.checked_add(duration)
+    }
+}
+
+fn system_time_nanos(time: SystemTime) -> i128 {
+    match time.duration_since(UNIX_EPOCH) {
+        Ok(duration) => duration.as_nanos() as i128,
+        Err(error) => -(error.duration().as_nanos() as i128),
+    }
+}
+
 fn record_uuids(source: &str) -> impl Iterator<Item = String> + '_ {
     source.lines().filter_map(|line| {
         serde_json::from_str::<Value>(line)
@@ -363,13 +402,16 @@ fn discover(
     child: &Path,
     session_id: &str,
     first_uuid: Option<&str>,
+    first_timestamp: Option<SystemTime>,
 ) -> Result<Vec<CachedParent>, String> {
     let cache_path = crate::cache::dir()?.join(format!("{session_id}.lineage.json"));
     if let Some(uuid) = first_uuid
         && let Ok(bytes) = fs::read(&cache_path)
         && let Ok(cache) = serde_json::from_slice::<Cache>(&bytes)
+        && cache.version == CACHE_VERSION
         && cache.child == canonical(child)
         && cache.first_uuid.as_deref() == Some(uuid)
+        && cache.first_timestamp_nanos == first_timestamp.map(system_time_nanos)
         && cache
             .parents
             .iter()
@@ -384,14 +426,16 @@ fn discover(
         let mut visited = HashSet::new();
         let mut budget = DiscoveryBudget::new();
         visited.insert(canonical(child));
-        parents = discover_chain(child, uuid, 0, &mut visited, &mut budget);
+        parents = discover_chain(child, uuid, first_timestamp, 0, &mut visited, &mut budget);
     }
     if let Some(parent) = cache_path.parent() {
         let _ = fs::create_dir_all(parent);
     }
     let cache = Cache {
+        version: CACHE_VERSION,
         child: canonical(child),
         first_uuid: first_uuid.map(str::to_owned),
+        first_timestamp_nanos: first_timestamp.map(system_time_nanos),
         parents: parents.clone(),
         directory_mtime: directory_mtime(sibling_directory(child)),
     };
@@ -407,6 +451,7 @@ fn discover(
 fn discover_chain(
     child: &Path,
     fork_uuid: &str,
+    fork_timestamp: Option<SystemTime>,
     depth: usize,
     visited: &mut HashSet<PathBuf>,
     budget: &mut DiscoveryBudget,
@@ -414,7 +459,7 @@ fn discover_chain(
     if depth >= MAX_PARENTS {
         return Vec::new();
     }
-    let Some(parent_path) = find_parent(child, fork_uuid, visited, budget) else {
+    let Some(parent_path) = find_parent(child, fork_uuid, fork_timestamp, visited, budget) else {
         return Vec::new();
     };
     let parent_path = canonical(&parent_path);
@@ -432,10 +477,12 @@ fn discover_chain(
         transcript: parent_path.clone(),
         fork_uuid: fork_uuid.to_owned(),
     }];
-    if let Some(parent_fork) = first_compact_uuid_in_file(&parent_path, budget) {
+    if let Some((parent_fork, parent_timestamp)) = first_compact_uuid_in_file(&parent_path, budget)
+    {
         parents.extend(discover_chain(
             &parent_path,
             &parent_fork,
+            parent_timestamp,
             depth + 1,
             visited,
             budget,
@@ -447,6 +494,7 @@ fn discover_chain(
 fn find_parent(
     child: &Path,
     uuid: &str,
+    fork_timestamp: Option<SystemTime>,
     visited: &HashSet<PathBuf>,
     budget: &mut DiscoveryBudget,
 ) -> Option<PathBuf> {
@@ -479,29 +527,37 @@ fn find_parent(
         candidates.push((metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH), path));
     }
     budget.entries = budget.entries.saturating_sub(entries_seen);
-    candidates.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    candidates.sort_by(|a, b| {
+        let order = match fork_timestamp {
+            Some(timestamp) => time_distance(a.0, timestamp).cmp(&time_distance(b.0, timestamp)),
+            None => b.0.cmp(&a.0),
+        };
+        order.then_with(|| a.1.cmp(&b.1))
+    });
     for (_, path) in candidates.into_iter().take(budget.candidates) {
         budget.candidates = budget.candidates.saturating_sub(1);
         if budget.bytes == 0 {
             break;
         }
-        let Ok(mut file) = File::open(&path) else {
+        let Ok(file) = File::open(&path) else {
             continue;
         };
         let Ok(file_size) = file.metadata().map(|metadata| metadata.len()) else {
             continue;
         };
-        let limit = budget.bytes.min(MAX_CANDIDATE_SCAN_BYTES).min(file_size);
-        budget.bytes = budget.bytes.saturating_sub(limit);
-        let Ok(bytes) = read_scan_window(&mut file, file_size, limit) else {
-            continue;
-        };
-        let compact = format!("\"uuid\":\"{uuid}\"");
-        let spaced = format!("\"uuid\": \"{uuid}\"");
-        if !contains(&bytes, compact.as_bytes()) && !contains(&bytes, spaced.as_bytes()) {
+        if file_size > budget.bytes {
             continue;
         }
-        let text = String::from_utf8_lossy(&bytes);
+        budget.bytes -= file_size;
+        let mut bytes = Vec::new();
+        if file.take(file_size).read_to_end(&mut bytes).is_err()
+            || memmem::find(&bytes, uuid.as_bytes()).is_none()
+        {
+            continue;
+        }
+        let Ok(text) = std::str::from_utf8(&bytes) else {
+            continue;
+        };
         if text.lines().any(|line| {
             serde_json::from_str::<Value>(line)
                 .ok()
@@ -514,22 +570,10 @@ fn find_parent(
     None
 }
 
-fn read_scan_window(file: &mut File, file_size: u64, limit: u64) -> std::io::Result<Vec<u8>> {
-    let mut bytes = Vec::with_capacity(limit as usize + 1);
-    if file_size <= limit {
-        file.take(limit).read_to_end(&mut bytes)?;
-        return Ok(bytes);
-    }
-    let prefix = limit / 2;
-    let suffix = limit - prefix;
-    (&mut *file).take(prefix).read_to_end(&mut bytes)?;
-    bytes.push(b'\n');
-    file.seek(SeekFrom::Start(file_size - suffix))?;
-    (&mut *file).take(suffix).read_to_end(&mut bytes)?;
-    Ok(bytes)
-}
-
-fn first_compact_uuid_in_file(path: &Path, budget: &mut DiscoveryBudget) -> Option<String> {
+fn first_compact_uuid_in_file(
+    path: &Path,
+    budget: &mut DiscoveryBudget,
+) -> Option<(String, Option<SystemTime>)> {
     if budget.bytes == 0 {
         return None;
     }
@@ -560,17 +604,21 @@ fn first_compact_uuid_in_file(path: &Path, budget: &mut DiscoveryBudget) -> Opti
     compact_uuid_record(&line).flatten()
 }
 
-fn compact_uuid_record(line: &[u8]) -> Option<Option<String>> {
+fn compact_uuid_record(line: &[u8]) -> Option<Option<(String, Option<SystemTime>)>> {
     let row: Value = serde_json::from_slice(line).ok()?;
     let uuid = row.get("uuid").and_then(Value::as_str)?;
-    Some((row["type"] == "system" && row["subtype"] == "compact_boundary").then(|| uuid.to_owned()))
+    Some(
+        (row["type"] == "system" && row["subtype"] == "compact_boundary").then(|| {
+            (
+                uuid.to_owned(),
+                row["timestamp"].as_str().and_then(parse_rfc3339),
+            )
+        }),
+    )
 }
 
-fn contains(haystack: &[u8], needle: &[u8]) -> bool {
-    !needle.is_empty()
-        && haystack
-            .windows(needle.len())
-            .any(|window| window == needle)
+fn time_distance(left: SystemTime, right: SystemTime) -> u128 {
+    system_time_nanos(left).abs_diff(system_time_nanos(right))
 }
 
 fn through_fork<'a>(source: &'a str, fork_uuid: &str) -> impl Iterator<Item = &'a str> {
