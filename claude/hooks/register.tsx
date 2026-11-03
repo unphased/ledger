@@ -2129,8 +2129,11 @@ export const register: Register = on => {
       )
     }
 
+    // Two fixed children: the content, then the search box. Focus follows an element's position,
+    // so the search Input must not move when filtering changes how much content precedes it.
     return (
       <Box flexDirection="column">
+      <Box key="pane-content" flexDirection="column">
         {l.title && <Text weight="bold">{rowLabel(l.title)}</Text>}
         <Text dimColor>
           {l.count} exchanges · {threadCount}
@@ -2428,6 +2431,7 @@ export const register: Register = on => {
           const backWidth = back ? 1 + [...`[ ← back to #${back.n}·${back.k} ]`].length : 0
           return itemInspector(ask.id, item, { width: headerWidth + backWidth, columns })
         })}
+      </Box>
         {Input && (
           <Input
             key="search"

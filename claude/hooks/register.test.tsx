@@ -1199,7 +1199,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
         expect(waitingGlyph?.props?.color).toBe(colors['↩'])
       }
       type Node = { type: string; props?: { key?: string }; children?: (Node | string)[] }
-      const root = (await pane.findAll({ type: 'Box' }))[0] as Node
+      // Pane content sits in its own box so the search Input keeps a fixed position.
+      const root = (await pane.find({ type: 'Box', key: 'pane-content' })) as Node
       const children = root.children as Node[]
       const index = children.findIndex(node => node.props?.key === 'open-items-header')
       expect(index).toBeGreaterThan(1)
@@ -3890,3 +3891,16 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await pane.unmount()
   })
 }
+
+test('the search Input keeps a fixed position as filtering changes the content above it', async ($, on) => {
+  await start($, on, {}, { binary: command => ({ stdout: command === 'show' ? JSON.stringify(binarySnapshot()) : '' }) })
+  const pane = await $.ui.mount(PANE)
+  type Node = { type: string; props?: { key?: string }; children?: Node[] }
+  const rootKeys = async () => (((await serializedTree(pane)) as Node).children ?? []).map(node => node.props?.key)
+  expect(await rootKeys()).toEqual(['pane-content', 'search'])
+  await pane.input({ key: 'search', text: 'Ship' })
+  expect(await rootKeys()).toEqual(['pane-content', 'search'])
+  await pane.input({ key: 'search', text: 'zzz-no-match' })
+  expect(await rootKeys()).toEqual(['pane-content', 'search'])
+  await pane.unmount()
+})
