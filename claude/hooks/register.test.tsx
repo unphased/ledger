@@ -3904,3 +3904,20 @@ test('the search Input keeps a fixed position as filtering changes the content a
   expect(await rootKeys()).toEqual(['pane-content', 'search'])
   await pane.unmount()
 })
+
+test('archived items list their event rows when inspected', async ($, on) => {
+  const snapshot = binarySnapshot()
+  snapshot.items = [
+    { id: 'born-done', n: 7, changedN: 7, on: 'done', text: 'Born closed', history: [{ n: 7, k: 1, on: 'done', text: 'Born closed' }] },
+    { id: 'two-step', n: 6, changedN: 7, on: 'dropped', text: 'Two step', history: [{ n: 6, k: 1, on: 'agent', text: 'Two step' }, { n: 7, k: 1, on: 'dropped' }] },
+  ]
+  await start($, on, {}, { binary: command => ({ stdout: command === 'show' ? JSON.stringify(snapshot) : '## #7 prompt\nQ\n\n## reply\nA' }) })
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'archived-section-toggle' })
+  for (const id of ['born-done', 'two-step']) {
+    await pane.press({ key: `closed:${id}:text` })
+    const rows = (await pane.findAll({ type: 'Button' })).filter(button => button.key?.startsWith(`item-event:${id}:`))
+    expect(rows.length).toBeGreaterThan(0)
+  }
+  await pane.unmount()
+})
