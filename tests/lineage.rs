@@ -227,7 +227,8 @@ fn relative_bare_filename_discovers_sibling_parent() {
     let s = Sandbox::new();
     fs::write(
         s.0.join("parent.jsonl"),
-        json!({"type":"user","uuid":"relative-fork","message":{"role":"user","content":"Parent"}}).to_string(),
+        json!({"type":"user","uuid":"relative-fork","message":{"role":"user","content":"Parent"}})
+            .to_string(),
     )
     .unwrap();
     fs::write(
@@ -235,7 +236,10 @@ fn relative_bare_filename_discovers_sibling_parent() {
         json!({"type":"system","subtype":"compact_boundary","uuid":"relative-fork","compactMetadata":{"trigger":"auto","preTokens":10,"postTokens":1}}).to_string(),
     )
     .unwrap();
-    let snapshot: Value = serde_json::from_str(&stdout(s.run_from(&s.0, &["show", "child.jsonl", "--json"]))).unwrap();
+    let snapshot: Value = serde_json::from_str(&stdout(
+        s.run_from(&s.0, &["show", "child.jsonl", "--json"]),
+    ))
+    .unwrap();
     assert_eq!(snapshot["session"]["parents"][0]["id"], "parent");
 }
 
@@ -244,15 +248,23 @@ fn partial_lineage_cache_rescans_when_a_grandparent_is_added() {
     let s = Sandbox::new();
     let parent = s.0.join("parent.jsonl");
     let child = s.0.join("child.jsonl");
-    let compact = |uuid: &str| json!({"type":"system","subtype":"compact_boundary","uuid":uuid,"compactMetadata":{"trigger":"auto","preTokens":10,"postTokens":1}}).to_string();
-    fs::write(&parent, format!("{}\n{}", compact("parent-fork"), compact("child-fork"))).unwrap();
+    let compact = |uuid: &str| {
+        json!({"type":"system","subtype":"compact_boundary","uuid":uuid,"compactMetadata":{"trigger":"auto","preTokens":10,"postTokens":1}}).to_string()
+    };
+    fs::write(
+        &parent,
+        format!("{}\n{}", compact("parent-fork"), compact("child-fork")),
+    )
+    .unwrap();
     fs::write(&child, compact("child-fork")).unwrap();
-    let first: Value = serde_json::from_str(&stdout(s.run(&["show", child.to_str().unwrap(), "--json"]))).unwrap();
+    let first: Value =
+        serde_json::from_str(&stdout(s.run(&["show", child.to_str().unwrap(), "--json"]))).unwrap();
     assert_eq!(first["session"]["parents"].as_array().unwrap().len(), 1);
 
     std::thread::sleep(std::time::Duration::from_millis(25));
     fs::write(s.0.join("grandparent.jsonl"), compact("parent-fork")).unwrap();
-    let second: Value = serde_json::from_str(&stdout(s.run(&["show", child.to_str().unwrap(), "--json"]))).unwrap();
+    let second: Value =
+        serde_json::from_str(&stdout(s.run(&["show", child.to_str().unwrap(), "--json"]))).unwrap();
     assert_eq!(second["session"]["parents"].as_array().unwrap().len(), 2);
     assert_eq!(second["session"]["parents"][1]["id"], "grandparent");
 }
@@ -263,17 +275,53 @@ fn parent_amendments_are_filtered_by_the_effective_turn_start() {
     let parent = s.0.join("parent-id.jsonl");
     let child = s.0.join("child-id.jsonl");
     let compact = json!({"type":"system","subtype":"compact_boundary","uuid":"fork","compactMetadata":{"trigger":"auto","preTokens":10,"postTokens":1}}).to_string();
-    let prompt = |uuid: &str, text: &str| json!({"type":"user","uuid":uuid,"message":{"role":"user","content":text}}).to_string();
-    let reply = |uuid: &str| json!({"type":"assistant","uuid":uuid,"message":{"role":"assistant","content":[{"type":"text","text":"Reply"}]}}).to_string();
-    fs::write(&parent, [compact.clone(), prompt("p1", "Question"), reply("a1"), prompt("parent-notify", "<task-notification>Parent continuation"), reply("a2")].join("\n")).unwrap();
-    fs::write(&child, [compact, prompt("p1", "Question"), reply("a1"), prompt("child-notify", "<task-notification>Child continuation"), reply("a3")].join("\n")).unwrap();
+    let prompt = |uuid: &str, text: &str| {
+        json!({"type":"user","uuid":uuid,"message":{"role":"user","content":text}}).to_string()
+    };
+    let reply = |uuid: &str| {
+        json!({"type":"assistant","uuid":uuid,"message":{"role":"assistant","content":[{"type":"text","text":"Reply"}]}}).to_string()
+    };
+    fs::write(
+        &parent,
+        [
+            compact.clone(),
+            prompt("p1", "Question"),
+            reply("a1"),
+            prompt("parent-notify", "<task-notification>Parent continuation"),
+            reply("a2"),
+        ]
+        .join("\n"),
+    )
+    .unwrap();
+    fs::write(
+        &child,
+        [
+            compact,
+            prompt("p1", "Question"),
+            reply("a1"),
+            prompt("child-notify", "<task-notification>Child continuation"),
+            reply("a3"),
+        ]
+        .join("\n"),
+    )
+    .unwrap();
     let parent_log = s.0.join("state/parent-id.jsonl");
     fs::create_dir_all(parent_log.parent().unwrap()).unwrap();
     fs::write(&parent_log, json!({"v":2,"kind":"amend","by":"you","at":{"n":1,"k":2},"items":[{"id":"parent-turn-only","on":"agent","text":"Wrong branch"}]}).to_string()).unwrap();
 
-    let snapshot: Value = serde_json::from_str(&stdout(s.run(&["show", child.to_str().unwrap(), "--json"]))).unwrap();
-    assert_eq!(snapshot["exchanges"][0]["turns"][1]["startId"], "child-notify");
-    assert!(snapshot["items"].as_array().unwrap().iter().all(|item| item["id"] != "parent-turn-only"));
+    let snapshot: Value =
+        serde_json::from_str(&stdout(s.run(&["show", child.to_str().unwrap(), "--json"]))).unwrap();
+    assert_eq!(
+        snapshot["exchanges"][0]["turns"][1]["startId"],
+        "child-notify"
+    );
+    assert!(
+        snapshot["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|item| item["id"] != "parent-turn-only")
+    );
 }
 
 #[test]
@@ -447,7 +495,8 @@ fn sibling_search_is_bounded_to_the_newest_candidates() {
     let s = Sandbox::new();
     fs::write(
         s.0.join("z-old-parent.jsonl"),
-        json!({"type":"user","uuid":"bounded-fork","message":{"role":"user","content":"Parent"}}).to_string(),
+        json!({"type":"user","uuid":"bounded-fork","message":{"role":"user","content":"Parent"}})
+            .to_string(),
     )
     .unwrap();
     std::thread::sleep(std::time::Duration::from_millis(25));
@@ -460,7 +509,8 @@ fn sibling_search_is_bounded_to_the_newest_candidates() {
         json!({"type":"system","subtype":"compact_boundary","uuid":"bounded-fork","compactMetadata":{"trigger":"auto","preTokens":10,"postTokens":1}}).to_string(),
     )
     .unwrap();
-    let snapshot: Value = serde_json::from_str(&stdout(s.run(&["show", child.to_str().unwrap(), "--json"]))).unwrap();
+    let snapshot: Value =
+        serde_json::from_str(&stdout(s.run(&["show", child.to_str().unwrap(), "--json"]))).unwrap();
     assert!(snapshot["session"].get("parents").is_none());
 }
 
@@ -484,11 +534,64 @@ fn sibling_search_prefers_the_newest_matching_transcript() {
 }
 
 #[test]
+fn three_generation_receipt_cursor_skips_only_parent_acknowledged_amendments() {
+    let s = Sandbox::new();
+    let grandparent = s.0.join("grand-id.jsonl");
+    let parent = s.0.join("parent-id.jsonl");
+    let child = s.0.join("child-id.jsonl");
+    let compact = |uuid: &str| json!({"type":"system","subtype":"compact_boundary","uuid":uuid,"compactMetadata":{"trigger":"auto","preTokens":10,"postTokens":1}}).to_string();
+    let prompt = |uuid: &str, text: &str| json!({"type":"user","uuid":uuid,"message":{"role":"user","content":text}}).to_string();
+    let reply = |uuid: &str| json!({"type":"assistant","uuid":uuid,"message":{"role":"assistant","content":[{"type":"text","text":"Reply"}]}}).to_string();
+    fs::write(&grandparent, [prompt("g1", "Root"), reply("ga1"), compact("g-fork"), prompt("old-p2", "Old branch"), reply("old-a2")].join("\n")).unwrap();
+    fs::write(&parent, [compact("g-fork"), prompt("p2", "Parent branch"), reply("pa2"), compact("p-fork"), prompt("p3", "Shared parent tail"), reply("pa3")].join("\n")).unwrap();
+    fs::write(&child, [compact("p-fork"), prompt("p3", "Shared parent tail"), reply("pa3"), prompt("p4", "Child work"), reply("ca4")].join("\n")).unwrap();
+
+    let state_dir = s.0.join("state");
+    fs::create_dir_all(&state_dir).unwrap();
+    fs::write(state_dir.join("grand-id.jsonl"), format!("{}\n{}", json!({"v":2,"kind":"amend","by":"you","at":{"n":1,"k":1},"gist":"Grandparent acknowledged"}), json!({"v":2,"kind":"amend","by":"you","at":{"n":2,"k":1},"gist":"Discarded branch"}))).unwrap();
+    fs::write(state_dir.join("parent-id.jsonl"), json!({"v":2,"kind":"amend","by":"you","at":{"n":3,"k":1},"gist":"Parent acknowledged"}).to_string()).unwrap();
+    let child_log = s.0.join("child.log.jsonl");
+    fs::write(&child_log, json!({"v":2,"kind":"amend","by":"you","at":{"n":4,"k":1},"gist":"New child metadata"}).to_string()).unwrap();
+    let parent_state = s.0.join("cache/agent-ledger/parent-id.delivered.json");
+    fs::create_dir_all(parent_state.parent().unwrap()).unwrap();
+    fs::write(&parent_state, json!({"lastN":3,"compactions":0,"items":{},"anomalies":[],"amendCount":2}).to_string()).unwrap();
+
+    let receipt = stdout(s.run(&[
+        "delta",
+        child.to_str().unwrap(),
+        "--log",
+        child_log.to_str().unwrap(),
+        "--state",
+        s.0.join("three-generation.delivered.json").to_str().unwrap(),
+    ]));
+    assert!(receipt.contains("✎ #4 gist (by you): New child metadata"), "{receipt}");
+    assert!(!receipt.contains("Grandparent acknowledged"), "{receipt}");
+    assert!(!receipt.contains("Parent acknowledged"), "{receipt}");
+}
+
+#[test]
+fn sibling_search_checks_a_bounded_tail_for_late_compaction_boundaries() {
+    let s = Sandbox::new();
+    let parent = s.0.join("parent.jsonl");
+    let record = json!({"type":"user","uuid":"late-boundary","message":{"role":"user","content":"Parent"}}).to_string();
+    fs::write(&parent, format!("{}\n{record}", " ".repeat(4 * 1024 * 1024 + 128 * 1024))).unwrap();
+    let child = s.0.join("child.jsonl");
+    fs::write(
+        &child,
+        json!({"type":"system","subtype":"compact_boundary","uuid":"late-boundary","compactMetadata":{"trigger":"auto","preTokens":10,"postTokens":1}}).to_string(),
+    )
+    .unwrap();
+    let snapshot: Value = serde_json::from_str(&stdout(s.run(&["show", child.to_str().unwrap(), "--json"]))).unwrap();
+    assert_eq!(snapshot["session"]["parents"][0]["id"], "parent");
+}
+
+#[test]
 fn seeded_receipt_translates_parent_amendment_cursor_after_filtered_entries() {
     let (s, _parent, child, child_log) = fixture_pair();
     fs::write(
         &child_log,
-        json!({"v":2,"kind":"amend","by":"you","at":{"n":4,"k":1},"gist":"Child-only metadata"}).to_string(),
+        json!({"v":2,"kind":"amend","by":"you","at":{"n":4,"k":1},"gist":"Child-only metadata"})
+            .to_string(),
     )
     .unwrap();
     let parent_state = s.0.join("cache/agent-ledger/parent-id.delivered.json");
@@ -507,7 +610,10 @@ fn seeded_receipt_translates_parent_amendment_cursor_after_filtered_entries() {
         "--state",
         state.to_str().unwrap(),
     ]));
-    assert!(receipt.contains("✎ #4 gist (by you): Child-only metadata"), "{receipt}");
+    assert!(
+        receipt.contains("✎ #4 gist (by you): Child-only metadata"),
+        "{receipt}"
+    );
 }
 
 #[test]
