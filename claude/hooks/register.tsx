@@ -42,7 +42,10 @@ const USER_TURN_FG = '#d8b4fe'
 const REPLY_BORDER = '#67e8f9'
 const ITEM_BLOCK_HOVER = '#262626'
 const ARCHIVED_PAGE = 25
+// Re-anchor delays after a press: no API reports the redrawn frame, and a big pane can take
+// longer than one short delay to lay out, so repeat (an anchored row re-anchors as a no-op).
 const REANCHOR_MS = 50
+const REANCHOR_SCHEDULE = [50, 150, 400]
 let ageTimer: { cancel: () => void } | null = null
 let ageTimerPeriod = 0
 type PaneLayout = { offset: number; bodyRows: number; totalRows: number; headers: { key: string; row: number }[] }
@@ -1412,9 +1415,13 @@ export const register: Register = on => {
       // row is still visible, so rows inserted above it (an inspector closing) would push it off.
       const block = /^(ask:|closed:|item-expand-all:)/.test(e.element) ? 'start' : 'nearest'
       if (key) try {
+        const press = panePressVersion
         await $.ui.scroll({ to: { key }, in: PANE, block })
-        await $.clock.sleep(REANCHOR_MS)
-        await $.ui.scroll({ to: { key }, in: PANE, block })
+        for (const ms of REANCHOR_SCHEDULE) {
+          await $.clock.sleep(ms)
+          if (press !== panePressVersion) break // a newer press owns the scroll now
+          await $.ui.scroll({ to: { key }, in: PANE, block })
+        }
       } catch { /* Pane no longer placed. */ }
     }
     return result
