@@ -1,5 +1,4 @@
 {
-    "api": 2,
     "anomalies": [
         {
             "detail": "Answer in #1\u00b71 has no ledger trailer.",
@@ -12,6 +11,7 @@
             "n": 2
         }
     ],
+    "api": 2,
     "compactions": [
         {
             "n": 1,
@@ -40,6 +40,8 @@
                 {
                     "finalId": "a2",
                     "finalLast": "Final answer",
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p1",
                     "trigger": "you"
@@ -59,6 +61,8 @@
                 {
                     "finalId": "a3",
                     "finalLast": "Second final answer",
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p2",
                     "trigger": "you"
@@ -76,6 +80,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p3",
                     "trigger": "you"
@@ -89,6 +95,16 @@
         "id": "transcript",
         "transcript": "fixtures/replay-basics/transcript.jsonl"
     },
+    "threads": [
+        {
+            "exchanges": [
+                1,
+                2,
+                3
+            ],
+            "label": "(not yet in ledger)"
+        }
+    ],
     "titles": [],
     "v": 1
 }

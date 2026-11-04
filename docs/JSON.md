@@ -1,4 +1,4 @@
-# Ledger JSON, v1
+# Ledger JSON, v1 (engine API 2)
 
 `agent-ledger show <s> --json` prints one snapshot. `watch` prints one snapshot
 per change as NDJSON. Sessions are small, so full snapshots are cheap and
@@ -11,7 +11,7 @@ every ID as a UUID.
 ```json
 {
   "v": 1,
-  "api": 1,
+  "api": 2,
   "session": { "id": "a183…", "harness": "claude", "transcript": "/…/a183….jsonl", "title": "Ledger as a task engine",
     "parents": [{ "id": "older-session", "transcript": "/…/older-session.jsonl" }] },
   "exchanges": [
@@ -20,9 +20,10 @@ every ID as a UUID.
       "turns": [
         { "k": 1, "trigger": "you", "startId": "…", "finalId": "…",
           "startTs": "2025-01-01T12:00:00Z", "finalTs": "2025-01-01T12:02:34Z",
-          "gist": "…", "finalLast": "Last visible reply line",
+          "gist": "…", "finalLast": "Last visible reply line", "hasTrailer": true,
+          "items": [ { "id": "oss-name", "kind": "raised", "on": "user" } ],
           "inputs": [ { "uuid": "…", "kind": "you", "text": "A mid-turn question", "ts": "2025-01-01T12:01:00Z" } ] },
-        { "k": 2, "trigger": "notification", "startId": "…", "finalId": "…" }
+        { "k": 2, "trigger": "notification", "startId": "…", "finalId": "…", "hasTrailer": false, "items": [] }
       ] }
   ],
   "items": [
@@ -32,8 +33,12 @@ every ID as a UUID.
       "children": [{"id":"ui-md","rel":"split","n":121}],
       "absorbed": [{"id":"topics-view","n":122}], "into": "ontology-next",
       "history": [ { "n": 120, "k": 1, "on": "user", "from": "thin-out-milestone", "rel": "followup" },
-        { "n": 122, "k": 2, "on": "user", "text": "…" } ] }
+        { "n": 122, "k": 2, "on": "user", "text": "…" } ],
+      "events": [ { "n": 120, "k": 1, "changes": [ { "kind": "raised", "on": "user", "from": "thin-out-milestone", "rel": "followup" } ] },
+        { "n": 122, "k": 2, "changes": [ { "kind": "text", "text": "…" } ] } ],
+      "turns": [ "120:1", "122:2" ] }
   ],
+  "threads": [ { "label": "…", "exchanges": [ 1 ] } ],
   "anomalies": [ { "n": 122, "kind": "invalid-on", "id": "oss-name",
     "detail": "Item oss-name has invalid on value waiting; expected agent, working, user, done, or dropped." } ],
   "compactions": [ { "n": 40, "trigger": "auto", "preTokens": 167000, "postTokens": 12000 } ],
@@ -76,12 +81,20 @@ every ID as a UUID.
   not the last reply in the exchange. Exchange `gist` and `thread` still use the first
   trailer across the exchange, independently of turn boundaries, with the
   existing first-present merge rule. Frontends group runs that share a `thread`.
+  Each turn's `hasTrailer` boolean indicates that a reply-bearing trailer or item
+  event exists; its `items` lists effective item events for that turn as
+  `{id, kind, on?}` so panes need not replay item history to draw turn links.
 - **`items`** are in the order they were raised. `on` is the current state:
   `agent`, `working` (in progress now), and `user` are open; `done` and `dropped` are closed;
   `n` is the exchange that raised the item and `changedN` the one that last
   changed it. Reopening keeps the original raising exchange and position.
   `history` retains every accepted normalized event, including text-only edits.
-  Accepted `from`, `rel`, and `into` remain on their history event; historical
+  `events` groups visible changes by exchange and turn as `{n, k, changes}`;
+  each change has a `kind` (`raised`, `state`, `text`, `from`, or `into`) and
+  the applicable state, text, and relation values. An event may also carry the
+  reply anchor `line`/`lineId`. `turns` lists the item's unique touched turns as
+  ascending `"n:k"` strings. These additive pane projections leave `history`
+  unchanged. Accepted `from`, `rel`, and `into` remain on their history event; historical
   `Merged into <id>` closures may also have `into` and `derived: true`.
   Trailer-originated events carry `k`, the one-based turn number within `n`, and
   may carry `line` (zero-based line in the stripped reply) plus `lineId` (the
@@ -98,6 +111,9 @@ every ID as a UUID.
   `{id, rel, n}`, `absorbed` contains `{id, n}`, and `into` is the target id
   for an item absorbed by another. They refer to item ids across continued
   sessions without session qualification.
+- **`threads`** groups consecutive exchanges that share a thread label. Each
+  `{label, exchanges}` entry lists one-based exchange numbers in order; pending
+  exchanges use `"(not yet in ledger)"`.
 - **`anomalies`** is omitted when replay found none. Each entry has the one-based
   exchange number `n`, a `kind`, a human-readable `detail`, and an optional item
   `id`. Kinds are `malformed-trailer` (own-line, outside fences, invalid JSON),
@@ -126,7 +142,14 @@ every ID as a UUID.
   - `auto`: the harness named the session;
   - `agent`: a trailer set the title;
   - `you`: the user renamed it.
-- **`api`** is the engine's frontend compatibility level (`agent_ledger::API_LEVEL`). It is bumped when a frontend starts relying on new snapshot fields or CLI behaviour; a frontend declares the minimum it needs and, when the installed binary is older, says `make install` instead of misbehaving.
+- **`api`** is the engine's frontend compatibility level (`agent_ledger::API_LEVEL`). It is `2` for the pane's snapshot projections and structured exchange previews. It is bumped when a frontend starts relying on new snapshot fields or CLI behaviour; a frontend declares the minimum it needs and, when the installed binary is older, says `make install` instead of misbehaving.
+- **`exchange --json`** returns a structured turn preview with
+  `agent-ledger exchange <s> <n> --turn <k> --json`. `prompt` and `reply` are
+  the plain strings printed by `--part prompt` and `--part reply`; `inputs`
+  preserves queued human/notification inputs and their UUIDs. `anchors` has one
+  entry per zero-based reply line, with inclusive `{start, end}` bounds for its
+  whole Markdown block (paragraph, table, or fenced block). The optional `k`
+  field is present when `--turn` was specified.
 - **Compatibility:** consumers must tolerate added fields. The turn-1 meaning of
   exchange `finalId`/`finalLast` is an intentional behavior change within v1;
   other removals or semantic changes bump `v`.

@@ -1,5 +1,4 @@
 {
-    "api": 2,
     "anomalies": [
         {
             "detail": "Answer in #1\u00b71 has no ledger trailer.",
@@ -17,6 +16,7 @@
             "n": 3
         }
     ],
+    "api": 2,
     "compactions": [],
     "exchanges": [
         {
@@ -32,6 +32,8 @@
                 {
                     "finalId": "a1",
                     "finalLast": "a<!-- ledger {} --><!-- ledger {} -->b",
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p1",
                     "trigger": "you"
@@ -51,6 +53,8 @@
                 {
                     "finalId": "a2",
                     "finalLast": "x<!-- ledger a\r -->y<!-- ledger {} -->z",
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p2",
                     "trigger": "you"
@@ -70,6 +74,8 @@
                 {
                     "finalId": "a3",
                     "finalLast": "```",
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p3",
                     "trigger": "you"
@@ -87,6 +93,8 @@
             "turns": [
                 {
                     "finalId": "a4",
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p4",
                     "trigger": "you"
@@ -107,6 +115,8 @@
                     "finalId": "a5",
                     "finalLast": "Visible final line",
                     "gist": "",
+                    "hasTrailer": true,
+                    "items": [],
                     "k": 1,
                     "startId": "p5",
                     "trigger": "you"
@@ -121,6 +131,23 @@
         "title": "Last title",
         "transcript": "fixtures/visible-text/transcript.jsonl"
     },
+    "threads": [
+        {
+            "exchanges": [
+                1,
+                2,
+                3
+            ],
+            "label": "(not yet in ledger)"
+        },
+        {
+            "exchanges": [
+                4,
+                5
+            ],
+            "label": ""
+        }
+    ],
     "titles": [],
     "v": 1
 }

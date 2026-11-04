@@ -77,7 +77,7 @@ fn image_companion_keeps_answer_in_the_prompt_turn() {
     assert_eq!(s["exchanges"].as_array().unwrap().len(), 1);
     assert_eq!(
         s["exchanges"][0]["turns"],
-        json!([{"k":1,"trigger":"you","startId":"p1","finalId":"a1","finalLast":"Answer"}])
+        json!([{"k":1,"trigger":"you","startId":"p1","finalId":"a1","finalLast":"Answer","hasTrailer":false,"items":[]}])
     );
     assert_eq!(s["exchanges"][0]["finalId"], "a1");
     assert!(s.get("anomalies").is_none());
@@ -114,8 +114,8 @@ fn image_companion_then_notification_still_has_two_turns() {
     assert_eq!(
         s["exchanges"][0]["turns"],
         json!([
-            {"k":1,"trigger":"you","startId":"p1","finalId":"a1","finalLast":"Answer"},
-            {"k":2,"trigger":"notification","startId":"n1","finalId":"a2","finalLast":"Noted"}
+            {"k":1,"trigger":"you","startId":"p1","finalId":"a1","finalLast":"Answer","hasTrailer":false,"items":[]},
+            {"k":2,"trigger":"notification","startId":"n1","finalId":"a2","finalLast":"Noted","hasTrailer":false,"items":[]}
         ])
     );
 }
@@ -298,15 +298,15 @@ fn notification_preserves_answer_and_owns_its_gist_and_item_events() {
     assert_eq!(
         e["turns"],
         json!([
-            {"k":1,"trigger":"you","startId":"p1","finalId":"a1","gist":"First","finalLast":"The answer"},
-            {"k":2,"trigger":"notification","startId":"n1","finalId":"a2","gist":"Job gist","finalLast":"Job checks out"}
+            {"k":1,"trigger":"you","startId":"p1","finalId":"a1","gist":"First","finalLast":"The answer","hasTrailer":true,"items":[]},
+            {"k":2,"trigger":"notification","startId":"n1","finalId":"a2","gist":"Job gist","finalLast":"Job checks out","hasTrailer":true,"items":[{"id":"job","kind":"raised","on":"done"}]}
         ])
     );
     assert_eq!(s["items"][0]["history"][0]["k"], 2);
     assert_eq!(
         s["exchanges"][1]["turns"],
         json!([
-            {"k":1,"trigger":"you","startId":"p2","finalId":null}
+            {"k":1,"trigger":"you","startId":"p2","finalId":null,"hasTrailer":false,"items":[]}
         ])
     );
     assert!(s.get("anomalies").is_none());

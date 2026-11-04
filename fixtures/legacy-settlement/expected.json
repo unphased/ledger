@@ -13,6 +13,54 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [
+                        {
+                            "id": "open-old",
+                            "kind": "raised",
+                            "on": "agent"
+                        },
+                        {
+                            "id": "aged-closed",
+                            "kind": "raised",
+                            "on": "agent"
+                        },
+                        {
+                            "id": "tie-old",
+                            "kind": "raised",
+                            "on": "agent"
+                        },
+                        {
+                            "id": "done",
+                            "kind": "raised",
+                            "on": "agent"
+                        },
+                        {
+                            "id": "answered",
+                            "kind": "raised",
+                            "on": "agent"
+                        },
+                        {
+                            "id": "declined",
+                            "kind": "raised",
+                            "on": "agent"
+                        },
+                        {
+                            "id": "superseded",
+                            "kind": "raised",
+                            "on": "agent"
+                        },
+                        {
+                            "id": "parked",
+                            "kind": "raised",
+                            "on": "agent"
+                        },
+                        {
+                            "id": "text-only",
+                            "kind": "raised",
+                            "on": "agent"
+                        }
+                    ],
                     "k": 1,
                     "startId": "p1",
                     "trigger": "you"
@@ -30,6 +78,52 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [
+                        {
+                            "id": "aged-closed",
+                            "kind": "state",
+                            "on": "done"
+                        },
+                        {
+                            "id": "done",
+                            "kind": "state",
+                            "on": "done"
+                        },
+                        {
+                            "id": "answered",
+                            "kind": "state",
+                            "on": "done"
+                        },
+                        {
+                            "id": "declined",
+                            "kind": "state",
+                            "on": "dropped"
+                        },
+                        {
+                            "id": "superseded",
+                            "kind": "state",
+                            "on": "dropped"
+                        },
+                        {
+                            "id": "parked",
+                            "kind": "text"
+                        },
+                        {
+                            "id": "text-only",
+                            "kind": "text"
+                        },
+                        {
+                            "id": "recent",
+                            "kind": "raised",
+                            "on": "agent"
+                        },
+                        {
+                            "id": "tie-new",
+                            "kind": "raised",
+                            "on": "agent"
+                        }
+                    ],
                     "k": 1,
                     "startId": "p2",
                     "trigger": "you"
@@ -47,6 +141,24 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [
+                        {
+                            "id": "tie-old",
+                            "kind": "state",
+                            "on": "done"
+                        },
+                        {
+                            "id": "recent",
+                            "kind": "state",
+                            "on": "done"
+                        },
+                        {
+                            "id": "tie-new",
+                            "kind": "state",
+                            "on": "done"
+                        }
+                    ],
                     "k": 1,
                     "startId": "p3",
                     "trigger": "you"
@@ -64,6 +176,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p4",
                     "trigger": "you"
@@ -81,6 +195,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p5",
                     "trigger": "you"
@@ -98,6 +214,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p6",
                     "trigger": "you"
@@ -115,6 +233,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p7",
                     "trigger": "you"
@@ -132,6 +252,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p8",
                     "trigger": "you"
@@ -149,6 +271,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p9",
                     "trigger": "you"
@@ -166,6 +290,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p10",
                     "trigger": "you"
@@ -183,6 +309,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p11",
                     "trigger": "you"
@@ -200,6 +328,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p12",
                     "trigger": "you"
@@ -217,6 +347,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p13",
                     "trigger": "you"
@@ -234,6 +366,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p14",
                     "trigger": "you"
@@ -251,6 +385,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p15",
                     "trigger": "you"
@@ -268,6 +404,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p16",
                     "trigger": "you"
@@ -285,6 +423,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p17",
                     "trigger": "you"
@@ -302,6 +442,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p18",
                     "trigger": "you"
@@ -319,6 +461,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p19",
                     "trigger": "you"
@@ -336,6 +480,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p20",
                     "trigger": "you"
@@ -353,6 +499,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p21",
                     "trigger": "you"
@@ -370,6 +518,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p22",
                     "trigger": "you"
@@ -387,6 +537,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p23",
                     "trigger": "you"
@@ -404,6 +556,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p24",
                     "trigger": "you"
@@ -421,6 +575,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p25",
                     "trigger": "you"
@@ -438,6 +594,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p26",
                     "trigger": "you"
@@ -455,6 +613,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p27",
                     "trigger": "you"
@@ -472,6 +632,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p28",
                     "trigger": "you"
@@ -489,6 +651,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p29",
                     "trigger": "you"
@@ -506,6 +670,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p30",
                     "trigger": "you"
@@ -523,6 +689,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p31",
                     "trigger": "you"
@@ -540,6 +708,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p32",
                     "trigger": "you"
@@ -557,6 +727,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p33",
                     "trigger": "you"
@@ -574,6 +746,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p34",
                     "trigger": "you"
@@ -591,6 +765,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p35",
                     "trigger": "you"
@@ -608,6 +784,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p36",
                     "trigger": "you"
@@ -625,6 +803,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p37",
                     "trigger": "you"
@@ -642,6 +822,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p38",
                     "trigger": "you"
@@ -659,6 +841,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p39",
                     "trigger": "you"
@@ -676,6 +860,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p40",
                     "trigger": "you"
@@ -693,6 +879,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p41",
                     "trigger": "you"
@@ -710,6 +898,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p42",
                     "trigger": "you"
@@ -727,6 +917,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p43",
                     "trigger": "you"
@@ -744,6 +936,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p44",
                     "trigger": "you"
@@ -761,6 +955,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p45",
                     "trigger": "you"
@@ -778,6 +974,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p46",
                     "trigger": "you"
@@ -795,6 +993,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p47",
                     "trigger": "you"
@@ -812,6 +1012,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p48",
                     "trigger": "you"
@@ -829,6 +1031,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p49",
                     "trigger": "you"
@@ -846,6 +1050,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p50",
                     "trigger": "you"
@@ -863,6 +1069,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p51",
                     "trigger": "you"
@@ -880,6 +1088,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p52",
                     "trigger": "you"
@@ -897,6 +1107,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p53",
                     "trigger": "you"
@@ -914,6 +1126,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p54",
                     "trigger": "you"
@@ -931,6 +1145,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p55",
                     "trigger": "you"
@@ -948,6 +1164,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p56",
                     "trigger": "you"
@@ -965,6 +1183,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p57",
                     "trigger": "you"
@@ -982,6 +1202,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p58",
                     "trigger": "you"
@@ -999,6 +1221,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p59",
                     "trigger": "you"
@@ -1016,6 +1240,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p60",
                     "trigger": "you"
@@ -1033,6 +1259,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p61",
                     "trigger": "you"
@@ -1050,6 +1278,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p62",
                     "trigger": "you"
@@ -1067,6 +1297,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p63",
                     "trigger": "you"
@@ -1084,6 +1316,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p64",
                     "trigger": "you"
@@ -1101,6 +1335,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p65",
                     "trigger": "you"
@@ -1118,6 +1354,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p66",
                     "trigger": "you"
@@ -1135,6 +1373,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p67",
                     "trigger": "you"
@@ -1152,6 +1392,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p68",
                     "trigger": "you"
@@ -1169,6 +1411,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p69",
                     "trigger": "you"
@@ -1186,6 +1430,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p70",
                     "trigger": "you"
@@ -1203,6 +1449,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p71",
                     "trigger": "you"
@@ -1220,6 +1468,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p72",
                     "trigger": "you"
@@ -1237,6 +1487,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p73",
                     "trigger": "you"
@@ -1254,6 +1506,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p74",
                     "trigger": "you"
@@ -1271,6 +1525,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p75",
                     "trigger": "you"
@@ -1288,6 +1544,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p76",
                     "trigger": "you"
@@ -1305,6 +1563,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p77",
                     "trigger": "you"
@@ -1322,6 +1582,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p78",
                     "trigger": "you"
@@ -1339,6 +1601,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p79",
                     "trigger": "you"
@@ -1356,6 +1620,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p80",
                     "trigger": "you"
@@ -1373,6 +1639,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p81",
                     "trigger": "you"
@@ -1390,6 +1658,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p82",
                     "trigger": "you"
@@ -1407,6 +1677,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p83",
                     "trigger": "you"
@@ -1424,6 +1696,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p84",
                     "trigger": "you"
@@ -1441,6 +1715,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p85",
                     "trigger": "you"
@@ -1458,6 +1734,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p86",
                     "trigger": "you"
@@ -1475,6 +1753,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p87",
                     "trigger": "you"
@@ -1492,6 +1772,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p88",
                     "trigger": "you"
@@ -1509,6 +1791,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p89",
                     "trigger": "you"
@@ -1526,6 +1810,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p90",
                     "trigger": "you"
@@ -1543,6 +1829,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p91",
                     "trigger": "you"
@@ -1560,6 +1848,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p92",
                     "trigger": "you"
@@ -1577,6 +1867,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p93",
                     "trigger": "you"
@@ -1594,6 +1886,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p94",
                     "trigger": "you"
@@ -1611,6 +1905,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p95",
                     "trigger": "you"
@@ -1628,6 +1924,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p96",
                     "trigger": "you"
@@ -1645,6 +1943,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p97",
                     "trigger": "you"
@@ -1662,6 +1962,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p98",
                     "trigger": "you"
@@ -1679,6 +1981,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p99",
                     "trigger": "you"
@@ -1696,6 +2000,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p100",
                     "trigger": "you"
@@ -1713,6 +2019,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p101",
                     "trigger": "you"
@@ -1730,6 +2038,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p102",
                     "trigger": "you"
@@ -1740,6 +2050,19 @@
     "items": [
         {
             "changedN": 1,
+            "events": [
+                {
+                    "changes": [
+                        {
+                            "kind": "raised",
+                            "on": "agent",
+                            "text": "Still open after many exchanges"
+                        }
+                    ],
+                    "k": 1,
+                    "n": 1
+                }
+            ],
             "history": [
                 {
                     "n": 1,
@@ -1750,10 +2073,36 @@
             "id": "open-old",
             "n": 1,
             "on": "agent",
-            "text": "Still open after many exchanges"
+            "text": "Still open after many exchanges",
+            "turns": [
+                "1:1"
+            ]
         },
         {
             "changedN": 2,
+            "events": [
+                {
+                    "changes": [
+                        {
+                            "kind": "raised",
+                            "on": "agent",
+                            "text": "Old completed request"
+                        }
+                    ],
+                    "k": 1,
+                    "n": 1
+                },
+                {
+                    "changes": [
+                        {
+                            "kind": "state",
+                            "on": "done"
+                        }
+                    ],
+                    "k": 1,
+                    "n": 2
+                }
+            ],
             "history": [
                 {
                     "n": 1,
@@ -1768,10 +2117,37 @@
             "id": "aged-closed",
             "n": 1,
             "on": "done",
-            "text": "Old completed request"
+            "text": "Old completed request",
+            "turns": [
+                "1:1",
+                "2:1"
+            ]
         },
         {
             "changedN": 3,
+            "events": [
+                {
+                    "changes": [
+                        {
+                            "kind": "raised",
+                            "on": "agent",
+                            "text": "Older tied request"
+                        }
+                    ],
+                    "k": 1,
+                    "n": 1
+                },
+                {
+                    "changes": [
+                        {
+                            "kind": "state",
+                            "on": "done"
+                        }
+                    ],
+                    "k": 1,
+                    "n": 3
+                }
+            ],
             "history": [
                 {
                     "n": 1,
@@ -1786,10 +2162,37 @@
             "id": "tie-old",
             "n": 1,
             "on": "done",
-            "text": "Older tied request"
+            "text": "Older tied request",
+            "turns": [
+                "1:1",
+                "3:1"
+            ]
         },
         {
             "changedN": 2,
+            "events": [
+                {
+                    "changes": [
+                        {
+                            "kind": "raised",
+                            "on": "agent",
+                            "text": "Done item"
+                        }
+                    ],
+                    "k": 1,
+                    "n": 1
+                },
+                {
+                    "changes": [
+                        {
+                            "kind": "state",
+                            "on": "done"
+                        }
+                    ],
+                    "k": 1,
+                    "n": 2
+                }
+            ],
             "history": [
                 {
                     "n": 1,
@@ -1804,10 +2207,37 @@
             "id": "done",
             "n": 1,
             "on": "done",
-            "text": "Done item"
+            "text": "Done item",
+            "turns": [
+                "1:1",
+                "2:1"
+            ]
         },
         {
             "changedN": 2,
+            "events": [
+                {
+                    "changes": [
+                        {
+                            "kind": "raised",
+                            "on": "agent",
+                            "text": "Answered item"
+                        }
+                    ],
+                    "k": 1,
+                    "n": 1
+                },
+                {
+                    "changes": [
+                        {
+                            "kind": "state",
+                            "on": "done"
+                        }
+                    ],
+                    "k": 1,
+                    "n": 2
+                }
+            ],
             "history": [
                 {
                     "n": 1,
@@ -1822,10 +2252,37 @@
             "id": "answered",
             "n": 1,
             "on": "done",
-            "text": "Answered item"
+            "text": "Answered item",
+            "turns": [
+                "1:1",
+                "2:1"
+            ]
         },
         {
             "changedN": 2,
+            "events": [
+                {
+                    "changes": [
+                        {
+                            "kind": "raised",
+                            "on": "agent",
+                            "text": "Declined item"
+                        }
+                    ],
+                    "k": 1,
+                    "n": 1
+                },
+                {
+                    "changes": [
+                        {
+                            "kind": "state",
+                            "on": "dropped"
+                        }
+                    ],
+                    "k": 1,
+                    "n": 2
+                }
+            ],
             "history": [
                 {
                     "n": 1,
@@ -1840,10 +2297,37 @@
             "id": "declined",
             "n": 1,
             "on": "dropped",
-            "text": "Declined item"
+            "text": "Declined item",
+            "turns": [
+                "1:1",
+                "2:1"
+            ]
         },
         {
             "changedN": 2,
+            "events": [
+                {
+                    "changes": [
+                        {
+                            "kind": "raised",
+                            "on": "agent",
+                            "text": "Superseded item"
+                        }
+                    ],
+                    "k": 1,
+                    "n": 1
+                },
+                {
+                    "changes": [
+                        {
+                            "kind": "state",
+                            "on": "dropped"
+                        }
+                    ],
+                    "k": 1,
+                    "n": 2
+                }
+            ],
             "history": [
                 {
                     "n": 1,
@@ -1858,10 +2342,37 @@
             "id": "superseded",
             "n": 1,
             "on": "dropped",
-            "text": "Superseded item"
+            "text": "Superseded item",
+            "turns": [
+                "1:1",
+                "2:1"
+            ]
         },
         {
             "changedN": 2,
+            "events": [
+                {
+                    "changes": [
+                        {
+                            "kind": "raised",
+                            "on": "agent",
+                            "text": "Parked item"
+                        }
+                    ],
+                    "k": 1,
+                    "n": 1
+                },
+                {
+                    "changes": [
+                        {
+                            "kind": "text",
+                            "text": "Still parked"
+                        }
+                    ],
+                    "k": 1,
+                    "n": 2
+                }
+            ],
             "history": [
                 {
                     "n": 1,
@@ -1876,10 +2387,37 @@
             "id": "parked",
             "n": 1,
             "on": "agent",
-            "text": "Still parked"
+            "text": "Still parked",
+            "turns": [
+                "1:1",
+                "2:1"
+            ]
         },
         {
             "changedN": 2,
+            "events": [
+                {
+                    "changes": [
+                        {
+                            "kind": "raised",
+                            "on": "agent",
+                            "text": "Text-only item"
+                        }
+                    ],
+                    "k": 1,
+                    "n": 1
+                },
+                {
+                    "changes": [
+                        {
+                            "kind": "text",
+                            "text": "Still open with a new description"
+                        }
+                    ],
+                    "k": 1,
+                    "n": 2
+                }
+            ],
             "history": [
                 {
                     "n": 1,
@@ -1894,10 +2432,37 @@
             "id": "text-only",
             "n": 1,
             "on": "agent",
-            "text": "Still open with a new description"
+            "text": "Still open with a new description",
+            "turns": [
+                "1:1",
+                "2:1"
+            ]
         },
         {
             "changedN": 3,
+            "events": [
+                {
+                    "changes": [
+                        {
+                            "kind": "raised",
+                            "on": "agent",
+                            "text": "Recent item"
+                        }
+                    ],
+                    "k": 1,
+                    "n": 2
+                },
+                {
+                    "changes": [
+                        {
+                            "kind": "state",
+                            "on": "done"
+                        }
+                    ],
+                    "k": 1,
+                    "n": 3
+                }
+            ],
             "history": [
                 {
                     "n": 2,
@@ -1912,10 +2477,37 @@
             "id": "recent",
             "n": 2,
             "on": "done",
-            "text": "Recent item"
+            "text": "Recent item",
+            "turns": [
+                "2:1",
+                "3:1"
+            ]
         },
         {
             "changedN": 3,
+            "events": [
+                {
+                    "changes": [
+                        {
+                            "kind": "raised",
+                            "on": "agent",
+                            "text": "Newer tied request"
+                        }
+                    ],
+                    "k": 1,
+                    "n": 2
+                },
+                {
+                    "changes": [
+                        {
+                            "kind": "state",
+                            "on": "done"
+                        }
+                    ],
+                    "k": 1,
+                    "n": 3
+                }
+            ],
             "history": [
                 {
                     "n": 2,
@@ -1930,7 +2522,11 @@
             "id": "tie-new",
             "n": 2,
             "on": "done",
-            "text": "Newer tied request"
+            "text": "Newer tied request",
+            "turns": [
+                "2:1",
+                "3:1"
+            ]
         }
     ],
     "session": {
@@ -1939,6 +2535,120 @@
         "title": "Latest title",
         "transcript": "fixtures/legacy-settlement/transcript.jsonl"
     },
+    "threads": [
+        {
+            "exchanges": [
+                1,
+                2,
+                3
+            ],
+            "label": ""
+        },
+        {
+            "exchanges": [
+                4,
+                5,
+                6,
+                7,
+                8,
+                9,
+                10,
+                11,
+                12,
+                13,
+                14,
+                15,
+                16,
+                17,
+                18,
+                19,
+                20,
+                21,
+                22,
+                23,
+                24,
+                25,
+                26,
+                27,
+                28,
+                29,
+                30,
+                31,
+                32,
+                33,
+                34,
+                35,
+                36,
+                37,
+                38,
+                39,
+                40,
+                41,
+                42,
+                43,
+                44,
+                45,
+                46,
+                47,
+                48,
+                49,
+                50,
+                51,
+                52,
+                53,
+                54,
+                55,
+                56,
+                57,
+                58,
+                59,
+                60,
+                61,
+                62,
+                63,
+                64,
+                65,
+                66,
+                67,
+                68,
+                69,
+                70,
+                71,
+                72,
+                73,
+                74,
+                75,
+                76,
+                77,
+                78,
+                79,
+                80,
+                81,
+                82,
+                83,
+                84,
+                85,
+                86,
+                87,
+                88,
+                89,
+                90,
+                91,
+                92,
+                93,
+                94,
+                95,
+                96,
+                97,
+                98,
+                99,
+                100,
+                101,
+                102
+            ],
+            "label": "(not yet in ledger)"
+        }
+    ],
     "titles": [],
     "v": 1
 }

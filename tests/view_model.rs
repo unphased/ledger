@@ -10,7 +10,10 @@ fn reply(id: &str, text: &str) -> Value {
 }
 
 fn transcript(rows: Vec<Value>) -> String {
-    rows.iter().map(Value::to_string).collect::<Vec<_>>().join("\n")
+    rows.iter()
+        .map(Value::to_string)
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 #[test]
@@ -50,7 +53,12 @@ fn snapshot_exposes_deduped_item_events_and_turn_projections() {
         "session.jsonl",
     );
 
-    assert_eq!(snapshot["items"][0]["history"].as_array().unwrap().len(), 5, "history: {}", snapshot["items"][0]["history"]);
+    assert_eq!(
+        snapshot["items"][0]["history"].as_array().unwrap().len(),
+        5,
+        "history: {}",
+        snapshot["items"][0]["history"]
+    );
     assert_eq!(
         snapshot["items"][0]["events"],
         json!([{
@@ -60,7 +68,9 @@ fn snapshot_exposes_deduped_item_events_and_turn_projections() {
                 {"kind":"raised","on":"agent","text":"Initial text"},
                 {"kind":"state","on":"working"},
                 {"kind":"text","text":"Updated text"}
-            ]
+            ],
+            "line":2,
+            "lineId":"a3"
         }])
     );
     assert_eq!(snapshot["items"][0]["turns"], json!(["1:1", "1:2"]));
@@ -91,9 +101,15 @@ fn snapshot_keeps_all_touched_turns_even_when_visible_changes_are_empty() {
     let snapshot = snapshot(
         &transcript(vec![
             prompt("p1", "Question"),
-            reply("a1", "First\n<!-- ledger {\"items\":[{\"id\":\"x\",\"on\":\"agent\",\"text\":\"Task\"}]} -->"),
+            reply(
+                "a1",
+                "First\n<!-- ledger {\"items\":[{\"id\":\"x\",\"on\":\"agent\",\"text\":\"Task\"}]} -->",
+            ),
             prompt("n1", "<task-notification>Done</task-notification>"),
-            reply("a2", "No visible change\n<!-- ledger {\"items\":[{\"id\":\"x\",\"on\":\"agent\",\"text\":\"Task\"}]} -->"),
+            reply(
+                "a2",
+                "No visible change\n<!-- ledger {\"items\":[{\"id\":\"x\",\"on\":\"agent\",\"text\":\"Task\"}]} -->",
+            ),
         ]),
         "",
         "session",

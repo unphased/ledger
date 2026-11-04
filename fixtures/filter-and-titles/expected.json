@@ -27,6 +27,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "image-only",
                     "trigger": "you"
@@ -44,6 +46,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "document-only",
                     "trigger": "you"
@@ -61,6 +65,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "blank-with-attachment",
                     "trigger": "you"
@@ -78,6 +84,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "blank",
                     "trigger": "you"
@@ -97,6 +105,14 @@
                 {
                     "finalId": "a1",
                     "finalLast": "A reply",
+                    "hasTrailer": true,
+                    "items": [
+                        {
+                            "id": "valid-user-item",
+                            "kind": "raised",
+                            "on": "user"
+                        }
+                    ],
                     "k": 1,
                     "startId": "p1",
                     "trigger": "you"
@@ -114,6 +130,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p2",
                     "trigger": "you"
@@ -124,6 +142,19 @@
     "items": [
         {
             "changedN": 5,
+            "events": [
+                {
+                    "changes": [
+                        {
+                            "kind": "raised",
+                            "on": "user",
+                            "text": "Waiting on the user"
+                        }
+                    ],
+                    "k": 1,
+                    "n": 5
+                }
+            ],
             "history": [
                 {
                     "k": 1,
@@ -135,7 +166,10 @@
             "id": "valid-user-item",
             "n": 5,
             "on": "user",
-            "text": "Waiting on the user"
+            "text": "Waiting on the user",
+            "turns": [
+                "5:1"
+            ]
         }
     ],
     "session": {
@@ -144,6 +178,29 @@
         "title": "Agent chosen title",
         "transcript": "fixtures/filter-and-titles/transcript.jsonl"
     },
+    "threads": [
+        {
+            "exchanges": [
+                1,
+                2,
+                3,
+                4
+            ],
+            "label": "(not yet in ledger)"
+        },
+        {
+            "exchanges": [
+                5
+            ],
+            "label": ""
+        },
+        {
+            "exchanges": [
+                6
+            ],
+            "label": "(not yet in ledger)"
+        }
+    ],
     "titles": [
         {
             "by": "auto",

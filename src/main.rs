@@ -14,7 +14,7 @@ mod lineage;
 mod receipt;
 mod table;
 
-const USAGE: &str = "usage: agent-ledger show <transcript> [--json] [--log PATH]\n       agent-ledger exchange <transcript> <n> [--turn k] [--part prompt|reply] [--log PATH]\n       agent-ledger images <transcript> <n> [--turn k] [--log PATH]\n       agent-ledger brief <transcript> [--log PATH]\n       agent-ledger delta <transcript> [--log PATH] [--state PATH] [--dry-run]\n       agent-ledger amend <transcript> [--log PATH] [--by you|agent] [--at N[·K]] [--item id=on[:text]]… [--from id] [--rel split|followup] [--into id] [--gist TEXT] [--thread TEXT] [--title TEXT]\n       agent-ledger hook claude-prompt\n       agent-ledger table --width N < table.md\n       agent-ledger diagram [--background CSS] [--theme THEME]";
+const USAGE: &str = "usage: agent-ledger show <transcript> [--json] [--log PATH]\n       agent-ledger exchange <transcript> <n> [--turn k] [--part prompt|reply] [--json] [--log PATH]\n       agent-ledger images <transcript> <n> [--turn k] [--log PATH]\n       agent-ledger brief <transcript> [--log PATH]\n       agent-ledger delta <transcript> [--log PATH] [--state PATH] [--dry-run]\n       agent-ledger amend <transcript> [--log PATH] [--by you|agent] [--at N[·K]] [--item id=on[:text]]… [--from id] [--rel split|followup] [--into id] [--gist TEXT] [--thread TEXT] [--title TEXT]\n       agent-ledger hook claude-prompt\n       agent-ledger table --width N < table.md\n       agent-ledger diagram [--background CSS] [--theme THEME]";
 
 fn run() -> Result<(), String> {
     let mut args = env::args_os().skip(1);
@@ -34,7 +34,7 @@ fn run() -> Result<(), String> {
     let mut turn = None;
     let mut part = None;
     while let Some(arg) = args.next() {
-        if arg == "--json" && command == "show" {
+        if arg == "--json" && (command == "show" || command == "exchange") {
             json = true;
         } else if arg == "--turn" && (command == "exchange" || command == "images") {
             turn = Some(
@@ -68,6 +68,9 @@ fn run() -> Result<(), String> {
     }
     if part.is_some() && turn.is_none() {
         return Err("--part requires --turn".into());
+    }
+    if json && part.is_some() {
+        return Err("--json cannot be combined with --part".into());
     }
     let expected = if command == "exchange" || command == "images" {
         2
@@ -119,14 +122,24 @@ fn run() -> Result<(), String> {
             .to_str()
             .and_then(|s| s.parse().ok())
             .ok_or("exchange number must be a positive integer")?;
-        let selected = match (turn, part) {
-            (Some(k), Some(part)) => ledger.exchange_turn_part(n, k, part),
-            _ => ledger.exchange_turn(n, turn),
-        };
-        selected.ok_or_else(|| match turn {
-            Some(k) => format!("exchange #{n} or turn #{n}·{k} is out of range"),
-            None => format!("exchange #{n} is out of range"),
-        })?
+        if json {
+            let k = turn.unwrap_or(1);
+            let selected = ledger.exchange_json(n, turn);
+            serde_json::to_string(
+                &selected
+                    .ok_or_else(|| format!("exchange #{n} or turn #{n}·{k} is out of range"))?,
+            )
+            .map_err(|error| error.to_string())?
+        } else {
+            let selected = match (turn, part) {
+                (Some(k), Some(part)) => ledger.exchange_turn_part(n, k, part),
+                _ => ledger.exchange_turn(n, turn),
+            };
+            selected.ok_or_else(|| match turn {
+                Some(k) => format!("exchange #{n} or turn #{n}·{k} is out of range"),
+                None => format!("exchange #{n} is out of range"),
+            })?
+        }
     };
     let result = writeln!(io::stdout().lock(), "{output}");
     match result {

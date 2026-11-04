@@ -16,6 +16,8 @@
                     "finalId": "a1",
                     "finalLast": "Trailer answer",
                     "gist": "trailer loses",
+                    "hasTrailer": true,
+                    "items": [],
                     "k": 1,
                     "startId": "p1",
                     "trigger": "you"
@@ -36,6 +38,24 @@
                     "finalId": "a2",
                     "finalLast": "Current answer",
                     "gist": "Live summary",
+                    "hasTrailer": true,
+                    "items": [
+                        {
+                            "id": "old",
+                            "kind": "raised",
+                            "on": "agent"
+                        },
+                        {
+                            "id": "old",
+                            "kind": "state",
+                            "on": "done"
+                        },
+                        {
+                            "id": "keep",
+                            "kind": "raised",
+                            "on": "agent"
+                        }
+                    ],
                     "k": 1,
                     "startId": "p2",
                     "trigger": "you"
@@ -55,6 +75,8 @@
                 {
                     "finalId": "a3",
                     "finalLast": "No annotation here",
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p3",
                     "trigger": "you"
@@ -72,6 +94,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p4",
                     "trigger": "you"
@@ -82,6 +106,23 @@
     "items": [
         {
             "changedN": 2,
+            "events": [
+                {
+                    "changes": [
+                        {
+                            "kind": "raised",
+                            "on": "agent",
+                            "text": "Earlier ask"
+                        },
+                        {
+                            "kind": "state",
+                            "on": "done"
+                        }
+                    ],
+                    "k": 1,
+                    "n": 2
+                }
+            ],
             "history": [
                 {
                     "n": 2,
@@ -97,10 +138,26 @@
             "id": "old",
             "n": 2,
             "on": "done",
-            "text": "Earlier ask"
+            "text": "Earlier ask",
+            "turns": [
+                "2:1"
+            ]
         },
         {
             "changedN": 2,
+            "events": [
+                {
+                    "changes": [
+                        {
+                            "kind": "raised",
+                            "on": "agent",
+                            "text": "Preserve this ask"
+                        }
+                    ],
+                    "k": 1,
+                    "n": 2
+                }
+            ],
             "history": [
                 {
                     "k": 1,
@@ -112,7 +169,10 @@
             "id": "keep",
             "n": 2,
             "on": "agent",
-            "text": "Preserve this ask"
+            "text": "Preserve this ask",
+            "turns": [
+                "2:1"
+            ]
         }
     ],
     "session": {
@@ -121,6 +181,27 @@
         "title": "Current title",
         "transcript": "fixtures/annotation-precedence/transcript.jsonl"
     },
+    "threads": [
+        {
+            "exchanges": [
+                1
+            ],
+            "label": ""
+        },
+        {
+            "exchanges": [
+                2,
+                3
+            ],
+            "label": "Live topic"
+        },
+        {
+            "exchanges": [
+                4
+            ],
+            "label": "(not yet in ledger)"
+        }
+    ],
     "titles": [],
     "v": 1
 }

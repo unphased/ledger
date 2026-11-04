@@ -23,6 +23,24 @@
                     "finalId": "a1",
                     "finalLast": "More visible text",
                     "gist": "Plan agreed",
+                    "hasTrailer": true,
+                    "items": [
+                        {
+                            "id": "legacy",
+                            "kind": "raised",
+                            "on": "agent"
+                        },
+                        {
+                            "id": "build",
+                            "kind": "raised",
+                            "on": "agent"
+                        },
+                        {
+                            "id": "choice",
+                            "kind": "raised",
+                            "on": "user"
+                        }
+                    ],
                     "k": 1,
                     "startId": "p1",
                     "trigger": "you"
@@ -31,6 +49,14 @@
                     "finalId": "a2",
                     "finalLast": "Ready?",
                     "gist": "Not the gist",
+                    "hasTrailer": true,
+                    "items": [
+                        {
+                            "id": "build",
+                            "kind": "state",
+                            "on": "done"
+                        }
+                    ],
                     "k": 2,
                     "startId": "interrupt",
                     "trigger": "interrupt"
@@ -50,6 +76,23 @@
                 {
                     "finalId": "a3",
                     "finalLast": "Continue now?",
+                    "hasTrailer": true,
+                    "items": [
+                        {
+                            "id": "legacy",
+                            "kind": "text"
+                        },
+                        {
+                            "id": "build",
+                            "kind": "state",
+                            "on": "user"
+                        },
+                        {
+                            "id": "choice",
+                            "kind": "state",
+                            "on": "done"
+                        }
+                    ],
                     "k": 1,
                     "startId": "p2",
                     "trigger": "you"
@@ -67,6 +110,8 @@
             "turns": [
                 {
                     "finalId": null,
+                    "hasTrailer": false,
+                    "items": [],
                     "k": 1,
                     "startId": "p3",
                     "trigger": "you"
@@ -77,6 +122,29 @@
     "items": [
         {
             "changedN": 2,
+            "events": [
+                {
+                    "changes": [
+                        {
+                            "kind": "raised",
+                            "on": "agent",
+                            "text": "Legacy follow up"
+                        }
+                    ],
+                    "k": 1,
+                    "n": 1
+                },
+                {
+                    "changes": [
+                        {
+                            "kind": "text",
+                            "text": "Legacy still pending"
+                        }
+                    ],
+                    "k": 1,
+                    "n": 2
+                }
+            ],
             "history": [
                 {
                     "n": 1,
@@ -91,10 +159,57 @@
             "id": "legacy",
             "n": 1,
             "on": "agent",
-            "text": "Legacy still pending"
+            "text": "Legacy still pending",
+            "turns": [
+                "1:1",
+                "2:1"
+            ]
         },
         {
             "changedN": 2,
+            "events": [
+                {
+                    "changes": [
+                        {
+                            "kind": "raised",
+                            "on": "agent",
+                            "text": "Build project"
+                        }
+                    ],
+                    "k": 1,
+                    "line": 0,
+                    "lineId": "a1",
+                    "n": 1
+                },
+                {
+                    "changes": [
+                        {
+                            "kind": "state",
+                            "on": "done"
+                        }
+                    ],
+                    "k": 2,
+                    "line": 0,
+                    "lineId": "a2",
+                    "n": 1
+                },
+                {
+                    "changes": [
+                        {
+                            "kind": "state",
+                            "on": "user"
+                        },
+                        {
+                            "kind": "text",
+                            "text": "Approve build"
+                        }
+                    ],
+                    "k": 1,
+                    "line": 1,
+                    "lineId": "a3",
+                    "n": 2
+                }
+            ],
             "history": [
                 {
                     "k": 1,
@@ -123,10 +238,42 @@
             "id": "build",
             "n": 1,
             "on": "user",
-            "text": "Approve build"
+            "text": "Approve build",
+            "turns": [
+                "1:1",
+                "1:2",
+                "2:1"
+            ]
         },
         {
             "changedN": 2,
+            "events": [
+                {
+                    "changes": [
+                        {
+                            "kind": "raised",
+                            "on": "user",
+                            "text": "Choose color"
+                        }
+                    ],
+                    "k": 1,
+                    "line": 0,
+                    "lineId": "a1",
+                    "n": 1
+                },
+                {
+                    "changes": [
+                        {
+                            "kind": "state",
+                            "on": "done"
+                        }
+                    ],
+                    "k": 1,
+                    "line": 1,
+                    "lineId": "a3",
+                    "n": 2
+                }
+            ],
             "history": [
                 {
                     "k": 1,
@@ -147,7 +294,11 @@
             "id": "choice",
             "n": 1,
             "on": "done",
-            "text": "Choose color"
+            "text": "Choose color",
+            "turns": [
+                "1:1",
+                "2:1"
+            ]
         }
     ],
     "session": {
@@ -156,6 +307,21 @@
         "title": "Final plan",
         "transcript": "fixtures/kitchen-sink/transcript.jsonl"
     },
+    "threads": [
+        {
+            "exchanges": [
+                1,
+                2
+            ],
+            "label": "Build"
+        },
+        {
+            "exchanges": [
+                3
+            ],
+            "label": "(not yet in ledger)"
+        }
+    ],
     "titles": [
         {
             "by": "auto",

@@ -30,6 +30,19 @@
                     "finalId": "a2",
                     "finalLast": "Second reply",
                     "gist": "First gist",
+                    "hasTrailer": true,
+                    "items": [
+                        {
+                            "id": "first",
+                            "kind": "raised",
+                            "on": "done"
+                        },
+                        {
+                            "id": "second",
+                            "kind": "raised",
+                            "on": "agent"
+                        }
+                    ],
                     "k": 1,
                     "startId": "p1",
                     "trigger": "you"
@@ -50,6 +63,8 @@
                     "finalId": "a3",
                     "finalLast": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
                     "gist": "Before clipped text",
+                    "hasTrailer": true,
+                    "items": [],
                     "k": 1,
                     "startId": "p2",
                     "trigger": "you"
@@ -60,6 +75,21 @@
     "items": [
         {
             "changedN": 1,
+            "events": [
+                {
+                    "changes": [
+                        {
+                            "kind": "raised",
+                            "on": "done",
+                            "text": "First event"
+                        }
+                    ],
+                    "k": 1,
+                    "line": 3,
+                    "lineId": "a1",
+                    "n": 1
+                }
+            ],
             "history": [
                 {
                     "k": 1,
@@ -73,10 +103,26 @@
             "id": "first",
             "n": 1,
             "on": "done",
-            "text": "First event"
+            "text": "First event",
+            "turns": [
+                "1:1"
+            ]
         },
         {
             "changedN": 1,
+            "events": [
+                {
+                    "changes": [
+                        {
+                            "kind": "raised",
+                            "on": "agent",
+                            "text": "Second event"
+                        }
+                    ],
+                    "k": 1,
+                    "n": 1
+                }
+            ],
             "history": [
                 {
                     "k": 1,
@@ -88,7 +134,10 @@
             "id": "second",
             "n": 1,
             "on": "agent",
-            "text": "Second event"
+            "text": "Second event",
+            "turns": [
+                "1:1"
+            ]
         }
     ],
     "session": {
@@ -97,6 +146,20 @@
         "title": "Title two",
         "transcript": "fixtures/trailer-merging/transcript.jsonl"
     },
+    "threads": [
+        {
+            "exchanges": [
+                1
+            ],
+            "label": "First thread"
+        },
+        {
+            "exchanges": [
+                2
+            ],
+            "label": "Long response"
+        }
+    ],
     "titles": [],
     "v": 1
 }

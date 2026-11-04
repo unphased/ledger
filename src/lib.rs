@@ -3,7 +3,7 @@ pub mod pi;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     env,
     ffi::OsString,
     path::PathBuf,
@@ -294,6 +294,251 @@ fn state(text: &str) -> bool {
 
 fn is_false(value: &bool) -> bool {
     !value
+}
+
+fn timeline_change(kind: &str, on: Option<&str>, text: Option<&str>, event: &Change) -> Value {
+    let mut change = json!({"kind":kind});
+    if let Some(on) = on {
+        change["on"] = json!(on);
+    }
+    if let Some(text) = text {
+        change["text"] = json!(text);
+    }
+    match kind {
+        "raised" => {
+            if let Some(from) = &event.from {
+                change["from"] = json!(from);
+            }
+            if let Some(into) = &event.into {
+                change["into"] = json!(into);
+            }
+            if let Some(rel) = &event.rel {
+                change["rel"] = json!(rel);
+            }
+        }
+        "state" | "into" => {
+            if let Some(into) = &event.into {
+                change["into"] = json!(into);
+            }
+        }
+        "from" => {
+            if let Some(from) = &event.from {
+                change["from"] = json!(from);
+            }
+            if let Some(rel) = &event.rel {
+                change["rel"] = json!(rel);
+            }
+        }
+        _ => {}
+    }
+    change
+}
+
+/// Effective item timeline changes, using the pane's state/text comparison semantics.
+fn effective_item_changes(
+    item: &Item,
+) -> Vec<(usize, usize, Vec<Value>, Option<usize>, Option<String>)> {
+    let (mut on, mut text) = (None, None);
+    let mut visible_index = 0;
+    let mut result = Vec::new();
+    for event in &item.history {
+        let changed_on = event.on.as_deref().filter(|value| Some(*value) != on);
+        let changed_text = event.text.as_deref().filter(|value| Some(*value) != text);
+        if let Some(value) = event.on.as_deref() {
+            on = Some(value);
+        }
+        if let Some(value) = event.text.as_deref() {
+            text = Some(value);
+        }
+        if visible_index != 0
+            && changed_on.is_none()
+            && changed_text.is_none()
+            && event.from.is_none()
+            && event.into.is_none()
+            && event.line.is_none()
+        {
+            continue;
+        }
+
+        let changes = if visible_index == 0 {
+            vec![timeline_change("raised", changed_on, changed_text, event)]
+        } else {
+            let mut changes = Vec::new();
+            if changed_on.is_some() {
+                changes.push(timeline_change("state", changed_on, None, event));
+            }
+            if changed_text.is_some() {
+                changes.push(timeline_change("text", None, changed_text, event));
+            }
+            if changed_on.is_none() && event.from.is_some() {
+                changes.push(timeline_change("from", None, None, event));
+            }
+            if changed_on.is_none() && event.into.is_some() {
+                changes.push(timeline_change("into", None, None, event));
+            }
+            changes
+        };
+        result.push((
+            event.n,
+            event.k.unwrap_or(1),
+            changes,
+            event.line,
+            event.line_id.clone(),
+        ));
+        visible_index += 1;
+    }
+    result
+}
+
+fn item_events(item: &Item) -> Vec<Value> {
+    let mut grouped: BTreeMap<(usize, usize), (Vec<Value>, Option<(usize, Option<String>)>)> =
+        BTreeMap::new();
+    for (n, k, changes, line, line_id) in effective_item_changes(item) {
+        let entry = grouped.entry((n, k)).or_default();
+        entry.0.extend(changes);
+        if let Some(line) = line {
+            entry.1 = Some((line, line_id));
+        }
+    }
+    grouped
+        .into_iter()
+        .map(|((n, k), (changes, anchor))| {
+            let mut event = json!({"n":n,"k":k,"changes":changes});
+            if let Some((line, line_id)) = anchor {
+                event["line"] = json!(line);
+                if let Some(line_id) = line_id {
+                    event["lineId"] = json!(line_id);
+                }
+            }
+            event
+        })
+        .collect()
+}
+
+fn item_turns(item: &Item) -> Vec<String> {
+    item.history
+        .iter()
+        .map(|event| (event.n, event.k.unwrap_or(1)))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .map(|(n, k)| format!("{n}:{k}"))
+        .collect()
+}
+
+fn turn_items(items: &[Item], n: usize, k: usize) -> Vec<Value> {
+    let mut result = Vec::new();
+    for item in items {
+        for (event_n, event_k, changes, _, _) in effective_item_changes(item) {
+            if event_n != n || event_k != k || changes.is_empty() {
+                continue;
+            }
+            let kind = changes
+                .iter()
+                .find(|change| change["kind"] == "raised")
+                .or_else(|| changes.iter().find(|change| change["kind"] == "state"))
+                .or_else(|| changes.iter().find(|change| change["kind"] == "text"))
+                .or_else(|| changes.iter().find(|change| change["kind"] == "from"))
+                .or_else(|| changes.first());
+            let mut entry = json!({
+                "id":item.id,
+                "kind":kind.map(|change| change["kind"].clone()).unwrap_or(json!("text"))
+            });
+            if let Some(on) = kind.and_then(|change| change.get("on")) {
+                entry["on"] = on.clone();
+            }
+            result.push(entry);
+        }
+    }
+    result
+}
+
+fn markdown_fence(line: &str) -> Option<(char, usize)> {
+    let spaces = line.bytes().take_while(|byte| *byte == b' ').count();
+    if spaces > 3 {
+        return None;
+    }
+    let rest = &line[spaces..];
+    let marker = rest.chars().next()?;
+    if marker != '`' && marker != '~' {
+        return None;
+    }
+    let length = rest.chars().take_while(|&ch| ch == marker).count();
+    (length >= 3).then_some((marker, length))
+}
+
+fn markdown_table_separator(line: &str) -> bool {
+    let cells: Vec<_> = line
+        .trim()
+        .trim_start_matches('|')
+        .trim_end_matches('|')
+        .split('|')
+        .map(str::trim)
+        .collect();
+    cells.len() > 1
+        && cells.iter().all(|cell| {
+            let cell = cell.trim_matches(':');
+            cell.len() >= 3 && cell.bytes().all(|byte| byte == b'-')
+        })
+}
+
+fn anchor_block(lines: &[&str], line: usize) -> (usize, usize) {
+    if line >= lines.len() {
+        return (0, lines.len().saturating_sub(1));
+    }
+    let (mut start, mut marker, mut length) = (None, None, 0);
+    for index in 0..=line {
+        let Some((found, found_length)) = markdown_fence(lines[index]) else {
+            continue;
+        };
+        if marker.is_none() {
+            start = Some(index);
+            marker = Some(found);
+            length = found_length;
+        } else if marker == Some(found) && found_length >= length {
+            if index == line {
+                return (start.unwrap(), index);
+            }
+            marker = None;
+            start = None;
+        }
+    }
+    if let (Some(start), Some(marker)) = (start, marker) {
+        let end = (start + 1..lines.len())
+            .find(|&index| {
+                markdown_fence(lines[index])
+                    .is_some_and(|(found, found_length)| found == marker && found_length >= length)
+                    && lines[index]
+                        .trim_start()
+                        .chars()
+                        .skip_while(|&ch| ch == marker)
+                        .all(char::is_whitespace)
+            })
+            .unwrap_or(lines.len().saturating_sub(1));
+        return (start, end);
+    }
+    let is_pipe = |value: &str| value.contains('|') && !value.trim().is_empty();
+    if is_pipe(lines[line]) {
+        let mut first = line;
+        let mut last = line;
+        while first > 0 && is_pipe(lines[first - 1]) {
+            first -= 1;
+        }
+        while last + 1 < lines.len() && is_pipe(lines[last + 1]) {
+            last += 1;
+        }
+        if last > first && (first..=last).any(|index| markdown_table_separator(lines[index])) {
+            return (first, last);
+        }
+    }
+    let mut first = line;
+    let mut last = line;
+    while first > 0 && !lines[first - 1].trim().is_empty() {
+        first -= 1;
+    }
+    while last + 1 < lines.len() && !lines[last + 1].trim().is_empty() {
+        last += 1;
+    }
+    (first, last)
 }
 
 fn amendment_exchange_index(value: &Value, prompt_ids: &[String]) -> Option<usize> {
@@ -1655,11 +1900,45 @@ impl Ledger {
         }
         let exchanges: Vec<_> = self.exchanges.iter().map(|e| {
             let first = &e.turns[0];
-            let mut value = json!({"n":e.n,"promptId":e.prompt_id,"finalId":first.final_id,"prompt":e.label,"gist":e.annotation.gist.as_deref().unwrap_or(""),"thread":e.thread,"pending":e.pending,"turns":e.turns});
+            let turns: Vec<_> = e.turns.iter().map(|turn| {
+                let mut value = serde_json::to_value(turn).expect("turn serializes to JSON");
+                let has_item_trailer = self.items.iter().any(|item| item.history.iter().any(|event|
+                    event.n == e.n && event.k == Some(turn.k)));
+                value["hasTrailer"] = json!(turn.gist.is_some() || has_item_trailer);
+                value["items"] = json!(turn_items(&self.items, e.n, turn.k));
+                value
+            }).collect();
+            let mut value = json!({"n":e.n,"promptId":e.prompt_id,"finalId":first.final_id,"prompt":e.label,"gist":e.annotation.gist.as_deref().unwrap_or(""),"thread":e.thread,"pending":e.pending,"turns":turns});
             if let Some(last) = &first.final_last { value["finalLast"] = json!(last); }
             value
         }).collect();
-        let mut snapshot = json!({"v":1,"api":API_LEVEL,"session":session,"exchanges":exchanges,"items":self.items,"compactions":self.compactions,"titles":self.titles});
+        let items: Vec<_> = self
+            .items
+            .iter()
+            .map(|item| {
+                let mut value = serde_json::to_value(item).expect("item serializes to JSON");
+                value["events"] = json!(item_events(item));
+                value["turns"] = json!(item_turns(item));
+                value
+            })
+            .collect();
+        let mut threads: Vec<Value> = Vec::new();
+        for exchange in &self.exchanges {
+            let label = if exchange.pending {
+                "(not yet in ledger)"
+            } else {
+                &exchange.thread
+            };
+            if let Some(last) = threads.last_mut().filter(|thread| thread["label"] == label) {
+                last["exchanges"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!(exchange.n));
+            } else {
+                threads.push(json!({"label":label,"exchanges":[exchange.n]}));
+            }
+        }
+        let mut snapshot = json!({"v":1,"api":API_LEVEL,"session":session,"exchanges":exchanges,"items":items,"threads":threads,"compactions":self.compactions,"titles":self.titles});
         let anomalies: Vec<_> = self.exchanges.iter().flat_map(|e| &e.anomalies).collect();
         if !anomalies.is_empty() {
             snapshot["anomalies"] = json!(anomalies);
@@ -1844,6 +2123,38 @@ impl Ledger {
                 .collect::<Vec<_>>()
                 .join("\n\n"),
         )
+    }
+
+    /// Plain, unclipped turn content and reply anchor blocks for machine consumers.
+    pub fn exchange_json(&self, n: usize, selected_k: Option<usize>) -> Option<Value> {
+        let k = selected_k.unwrap_or(1);
+        let turn = self
+            .exchanges
+            .get(n.checked_sub(1)?)?
+            .turns
+            .get(k.checked_sub(1)?)?;
+        let prompt = self.exchange_turn_part(n, k, ExchangePart::Prompt)?;
+        let reply = self.exchange_turn_part(n, k, ExchangePart::Reply)?;
+        let lines: Vec<_> = reply.split('\n').collect();
+        let anchors: Vec<_> = lines
+            .iter()
+            .enumerate()
+            .map(|(line, _)| {
+                let (start, end) = anchor_block(&lines, line);
+                json!({"line":line,"start":start,"end":end})
+            })
+            .collect();
+        let mut value = json!({
+            "n": n,
+            "prompt": format!("{prompt}\n"),
+            "reply": format!("{reply}\n"),
+            "inputs": turn.inputs.iter().map(|input| json!({"kind":input.kind,"uuid":input.uuid,"text":input.text})).collect::<Vec<_>>(),
+            "anchors": anchors,
+        });
+        if let Some(k) = selected_k {
+            value["k"] = json!(k);
+        }
+        Some(value)
     }
 }
 

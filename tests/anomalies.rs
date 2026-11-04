@@ -69,7 +69,7 @@ fn rejected_item_events_are_reported_without_changing_replay() {
         }
         assert_eq!(
             s["items"],
-            json!([{"id":"kept","on":"agent","text":"Original","n":1,"changedN":1,"history":[event]}])
+            json!([{"id":"kept","on":"agent","text":"Original","n":1,"changedN":1,"history":[event],"events":[{"n":1,"k":1,"changes":[{"kind":"raised","on":"agent","text":"Original"}]}],"turns":["1:1"]}])
         );
     }
 }
