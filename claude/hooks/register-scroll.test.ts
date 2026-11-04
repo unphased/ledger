@@ -622,8 +622,6 @@ for (const surface of ['terminal', 'desktop'] as const) {
       ['archived-section-toggle', 'archived-section-toggle'],
       ['archived-older', 'archived-older'],
       ['archived-older', 'archived-section-toggle'],
-      ['closed:archive-0:raised', 'closed:archive-0:raised'],
-      ['closed:archive-0:closed', 'closed:archive-0:closed'],
       ['closed:archive-0:text', 'closed:archive-0:text'],
       ['open-collapse-all', 'archived-section-toggle'],
     ] as const) {

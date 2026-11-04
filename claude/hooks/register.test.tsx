@@ -653,7 +653,7 @@ for (const tagged of [false, true]) {
     // State glyphs now render beside, rather than inside, the row button label.
     expect((await pane.find({ type: 'Button', key: 'ask:open' }))?.props.label).toBe(`open #1 ${label}`) // id leads the row
     await pane.press({ key: 'archived-section-toggle' })
-    expect((await pane.find({ type: 'Button', key: 'closed:done:text' }))?.props.label).toBe(` done ${label}`) // id heads the text, as on open rows
+    expect((await pane.find({ type: 'Button', key: 'closed:done:text' }))?.props.label).toBe(`done #1→#7 ${label}`) // id, then exchange numbers, as on open rows
     const band = await $.ui.mount({ ...BAND, surface: 'desktop' })
     if (tagged) {
       expect(await band.find({ type: 'Button', key: 'tag-pin:Desktop' })).not.toBeUndefined()
@@ -1772,7 +1772,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
   }
 }
 
-for (const zone of ['raised', 'closed', 'text']) {
+for (const zone of ['text']) {
   test(`closed item ${zone} zone opens the latest event inspector`, async ($, on) => {
     const scrolls = itemScrollSpy(on)
     await start($, on, {}, { binary: itemBinary })
@@ -2439,8 +2439,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const colors: Record<string, string> = {
       'thread:1': '#c0c6dc', 'x:3': '#c0c6dc', 'x:7': '#c0c6dc',
       'turn:7:1:prompt': '#d8b4fe', 'turn:7:1:reply': '#67e8f9', 'turn:7:2:reply': '#99c9d4',
-      'ask:open': '#c4b5fd', 'closed:closed:raised': '#c4b5fd',
-      'closed:closed:closed': '#c4b5fd', 'closed:closed:text': '#c4b5fd',
+      'ask:open': '#c4b5fd', 'closed:closed:text': '#c4b5fd',
       'item-event:open:1': '#c4b5fd', 'item-event:open:2': '#c4b5fd',
     }
     if (await pane.find({ key: 'focus-show-all' })) await pane.press({ key: 'focus-show-all' })
@@ -2499,12 +2498,35 @@ for (const surface of ['terminal', 'desktop'] as const) {
         }
       }
     }
-    for (const key of ['ask:open', 'closed:closed:raised', 'closed:closed:closed', 'closed:closed:text']) {
+    for (const key of ['ask:open', 'closed:closed:text']) {
       const button = (await hoverButtons(pane)).find(node => node.key === key)!
       expect(button.hover).toEqual({ scope: key === 'ask:open' ? 'item:open' : 'item:closed' })
       expect(button.children?.[0]?.type).toBe('Text')
       expect(button.children?.[0]?.hover).toEqual({ scope: button.hover?.scope, underline: true })
     }
+    await pane.unmount()
+  })
+
+  test(`open and archived item rows share an id-first layout with a bold id and dim numbers on ${surface}`, async ($, on) => {
+    await start($, on, {}, { binary: command => command === 'show'
+      ? { stdout: JSON.stringify(itemSnapshot()) } : { stdout: 'Item context' } })
+    const pane = await $.ui.mount({ ...PANE, surface })
+    await pane.press({ key: 'archived-section-toggle' })
+    const parts = async (key: string) => {
+      const button = visitTree(await serializedTree(pane)).find(node => node.type === 'Button' && node.props?.key === key)!
+      return visitTree(button).filter(node => node.type === 'Text' && (node.props?.bold || node.props?.dimColor))
+        .map(node => ({ text: textContent(node), bold: node.props?.bold, dim: node.props?.dimColor, color: node.props?.color }))
+    }
+    expect(textContent((await pane.find({ type: 'Button', key: 'ask:open' })) as RenderNode)).toBe('open #1 Edited task')
+    expect(await parts('ask:open')).toEqual([
+      { text: 'open', bold: true, dim: undefined, color: '#93c5fd' },
+      { text: ' #1 ', bold: undefined, dim: true, color: undefined },
+    ])
+    expect(textContent((await pane.find({ type: 'Button', key: 'closed:closed:text' })) as RenderNode)).toBe('closed #1→#6 Closed task')
+    expect(await parts('closed:closed:text')).toEqual([
+      { text: 'closed', bold: true, dim: undefined, color: undefined },
+      { text: ' #1→#6 ', bold: undefined, dim: true, color: undefined },
+    ])
     await pane.unmount()
   })
 
@@ -2633,11 +2655,7 @@ test('exchange rows retain striped tag scopes while item rows do not carry tags'
   expect(exchangeButtons).toHaveLength(2)
   const closedButtons = visit(tree).filter(child => child.type === 'Button' &&
     typeof child.props?.key === 'string' && child.props.key.startsWith('closed:closed:'))
-  expect(closedButtons.map(button => button.props?.key)).toEqual([
-    'closed:closed:raised',
-    'closed:closed:closed',
-    'closed:closed:text',
-  ])
+  expect(closedButtons.map(button => button.props?.key)).toEqual(['closed:closed:text'])
   await pane.unmount()
 })
 
@@ -2716,26 +2734,22 @@ test('the pane lists closed asks dimmed oldest first under a collapsed header', 
   const header = await ui.find({ type: 'Button', key: 'archived-section-toggle' })
   expect(header?.text).toBe('▶')
   expect((await ui.findAll({ type: 'Text' })).some(node => node.text?.includes('Archived (2) · ✓ done'))).toBe(true)
-  expect(await ui.find({ type: 'Button', key: 'closed:older:raised' })).toBeUndefined()
+  expect(await ui.find({ type: 'Button', key: 'closed:older:text' })).toBeUndefined()
   await ui.press({ key: 'archived-section-toggle' })
   const expandedHeader = await ui.find({ type: 'Button', key: 'archived-section-toggle' })
   expect(expandedHeader?.text).toBe('▼')
   const closedButtons = (await ui.findAll({ type: 'Button' })).filter(button =>
     typeof button.props.key === 'string' && (button.props.key.startsWith('closed:newer:') || button.props.key.startsWith('closed:older:')),
   )
-  // Columns align, statuses use one glyph, and text uses the remaining width.
+  // One row per item, read as open rows are: id, raising→closing exchange, then text.
   expect(closedButtons.map(button => button.text)).toEqual([
-    '1',
-    '3',
-    ` ${`older ${longText}`.slice(0, 52)}…`,
-    '2',
-    '3',
-    ' newer Newer ask',
+    `${`older #1→#3 ${longText}`.slice(0, 57)}…`,
+    'newer #2→#3 Newer ask',
   ])
   expect(closedButtons.every(button => button.props.dimColor === true)).toBe(true)
   const statusLabels = (await ui.findAll({ type: 'Text' })).map(text => text.text)
-  expect(statusLabels).not.toContain(' ↩ ')
-  expect(statusLabels).toContain(' ✓ ')
+  expect(statusLabels).not.toContain('↩ ')
+  expect(statusLabels).toContain('✓ ')
   expect(closedAskRevealTargets({
     id: 'newer',
     text: 'Newer ask',
@@ -2749,7 +2763,7 @@ test('the pane lists closed asks dimmed oldest first under a collapsed header', 
     closed: { n: 3, promptId: 'p3' },
   })
   await ui.press({ key: 'archived-section-toggle' })
-  expect(await ui.find({ type: 'Button', key: 'closed:newer:raised' })).toBeUndefined()
+  expect(await ui.find({ type: 'Button', key: 'closed:newer:text' })).toBeUndefined()
   await ui.unmount()
 })
 
@@ -3093,7 +3107,7 @@ test(`archiving an open item as ${state} uses the CLI, reloads and toasts the re
   ])
   expect((await pane.findAll({ type: 'Text' })).some(node => node.text?.includes('Archived ('))).toBe(true)
   expect((await pane.find({ type: 'Button', key: 'closed:open:text' }))?.text).toContain('Edited task')
-  expect((await pane.findAll({ type: 'Text' })).some(node => node.text === (state === 'done' ? ' ✓ ' : ' ✗ '))).toBe(true)
+  expect((await pane.findAll({ type: 'Text' })).some(node => node.text === (state === 'done' ? '✓ ' : '✗ '))).toBe(true)
   expect(started.toasts).toEqual([`archived open as ${state}`])
   expect(await pane.find({ key: 'item-archive-done:open' })).toBeUndefined()
   await pane.unmount()

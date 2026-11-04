@@ -922,6 +922,21 @@ function renderTable($: EngineInterface, source: string, width: number, isCurren
 
 const clip = (text: string, width: number) =>
   width <= 0 ? '' : text.length <= width ? text : `${text.slice(0, width - 1)}…`
+/** A run of a row label with its own styling; the runs read as one label. */
+type LabelPart = { text: string; bold?: boolean; dim?: boolean; color?: string }
+/** On the terminal, clip the joined label to its columns, then cut the result back along the runs. */
+const labelParts = (label: string | LabelPart[], columns: number, terminal: boolean): LabelPart[] => {
+  const parts = typeof label === 'string' ? [{ text: label }] : label
+  const joined = parts.map(part => part.text).join('')
+  const rest = [...(terminal ? clip(joined, columns) : joined)]
+  return parts.flatMap((part, index) => {
+    const text = rest.splice(0, index === parts.length - 1 ? rest.length : [...part.text].length).join('')
+    return text ? [{ ...part, text }] : []
+  })
+}
+/** An item's row: its id (bold, in its state color), its exchange numbers (dim), then its text. */
+const itemLabel = (id: string, numbers: string, text: string, color?: string): LabelPart[] =>
+  [{ text: id, bold: true, color }, { text: ` ${numbers} `, dim: true }, { text }]
 const firstLineChunk = (line: string, width: number): [string, string] => {
   if (width <= 0) return ['', line]
   if (line.length <= width) return [line, '']
@@ -1614,10 +1629,6 @@ export const register: Register = on => {
     const visibleClosed = query ? sortedClosed : sortedClosed.slice(-closedLimit)
     const openOrder = { agent: 0, working: 1, user: 2 }
     const sortedOpen = [...v.open].sort((a, b) => openOrder[a.on] - openOrder[b.on] || a.n - b.n)
-    const closedCols = {
-      raised: Math.max(0, ...l.closed.map(ask => `${ask.n}`.length)),
-      closed: Math.max(0, ...l.closed.map(ask => `${ask.closedN}`.length)),
-    }
     const knownStatuses = Object.keys(CLOSED_STATUS_GLYPHS) as ClosedAsk['status'][]
     const statuses = [...new Set(l.closed.map(ask => ask.status))]
     const legendStatuses = [
@@ -1816,7 +1827,7 @@ export const register: Register = on => {
     }
     // Always called inside an outer Text. Only that outer Text/its Button heats a row.
     // The host guarantees nested follow-only Text on terminal, not desktop.
-    const followLabel = (label: string, subscriptions: Follow[]) => subscriptions.reduce<JSX.Element | string>(
+    const followLabel = (label: JSX.Element | string | (JSX.Element | string)[], subscriptions: Follow[]) => subscriptions.reduce<JSX.Element | string | (JSX.Element | string)[]>(
       (child, hover) => <Text hover={hover}>{child}</Text>, label)
     const ruleFiller = () => <Box flexGrow={1} width={0} minWidth={0} height={1} overflow="hidden">
       <Text>{terminal ? '─'.repeat(400) : ' '}</Text>
@@ -2112,9 +2123,15 @@ export const register: Register = on => {
     }
     const pendingCount = l.threads.flatMap(thread => thread.exchanges).filter(exchange => exchange.pending).length
     const threadCount = `${l.threads.length} ${l.threads.length === 1 ? 'thread' : 'threads'}`
-    const row = (key: string, label: string, onPress: () => void, dim = false, hover = rowHover(key), subscriptions: Follow[] = [], columns = width, bold = false) => {
-      const button = <Button key={key} plain label={rowLabel(label, columns)} dimColor={dim || undefined} hover={hover} onPress={onPress}>
-        {!hover.scope?.startsWith('row:') && <Text bold={bold || undefined} weight={bold ? 'bold' : undefined} hover={{ ...hover, underline: true }}>{followLabel(rowLabel(label, columns), subscriptions)}</Text>}
+    const row = (key: string, label: string | LabelPart[], onPress: () => void, dim = false, hover = rowHover(key), subscriptions: Follow[] = [], columns = width, bold = false) => {
+      const parts = labelParts(label, columns, terminal)
+      const text = parts.map(part => part.text).join('')
+      const button = <Button key={key} plain label={text} dimColor={dim || undefined} hover={hover} onPress={onPress}>
+        {!hover.scope?.startsWith('row:') && <Text bold={bold || undefined} weight={bold ? 'bold' : undefined} hover={{ ...hover, underline: true }}>
+          {followLabel(parts.length === 1 && !parts[0]!.bold && !parts[0]!.dim ? text : parts.map((part, index) => part.bold || part.dim
+            ? <Text key={`${key}:part:${index}`} bold={part.bold || undefined} weight={part.bold ? 'bold' : undefined} dimColor={part.dim || undefined} color={part.color}>{part.text}</Text>
+            : part.text), subscriptions)}
+        </Text>}
       </Button>
       // Graphical surfaces lay rows out as flex items: let the row shrink so its label wraps.
       return terminal ? button : <Box key={`${key}:shrink`} flexShrink={1} minWidth={0}>{button}</Box>
@@ -2413,50 +2430,20 @@ export const register: Register = on => {
           onPress={() => { closedLimit += ARCHIVED_PAGE; $.ui.invalidate('ui.render') }} />}
         {closedOpen && visibleClosed.map(ask => {
           const onPress = () => inspectItem($, ask.id)
-          const prefix = closedCols.raised + closedCols.closed + 4
-          const raisedLabel = `${ask.n}`.padStart(closedCols.raised)
-          const closedLabel = `${ask.closedN}`.padStart(closedCols.closed)
+          const marked = landingFor(ask.id)
+          const glyph = `${closedAskStatusGlyph(ask.status)} `
+          const prefix = `${marked ? '➜ ' : ''}${glyph}`
           const columns = inspectedIds.includes(ask.id) ? innerWidth : width
-          const textLabel = rowLabel(` ${ask.id} ${ask.text}`,Math.max(1, columns - prefix - (landingFor(ask.id) ? 2 : 0)))
-          const headerWidth = (landingFor(ask.id) ? 2 : 0) + prefix + [...textLabel].length
-          const back = landingFor(ask.id) ? landing : null
+          const label = itemLabel(ask.id, `#${ask.n}→#${ask.closedN}`, ask.text)
+          const headerWidth = [...prefix].length + label.reduce((sum, part) => sum + [...part.text].length, 0)
+          const back = marked ? landing : null
           const backWidth = back ? 1 + [...`[ ← back to #${back.n}·${back.k} ]`].length : 0
           const subscriptions = itemFollow(ask.id)
-          const itemText = (label: string) => <Text bold={landingFor(ask.id) || undefined} hover={{ scope: `item:${ask.id}`, underline: true }}>{followLabel(label, subscriptions)}</Text>
+          const itemHover = { scope: `item:${ask.id}` }
           const item = (
-            <Box key={`item-header:${ask.id}`} flexDirection="row">
-              {landingFor(ask.id) && <Text bold>➜ </Text>}
-              <Button
-                key={`closed:${ask.id}:raised`}
-                plain
-                label={raisedLabel}
-                hover={{ scope: `item:${ask.id}` }}
-                dimColor
-                onPress={onPress}
-              >
-                {itemText(raisedLabel)}
-              </Button>
-              <Text bold={landingFor(ask.id) || undefined} dimColor>{` ${closedAskStatusGlyph(ask.status)} `}</Text>
-              <Button
-                key={`closed:${ask.id}:closed`}
-                plain
-                label={closedLabel}
-                hover={{ scope: `item:${ask.id}` }}
-                dimColor
-                onPress={onPress}
-              >
-                {itemText(closedLabel)}
-              </Button>
-              <Button
-                key={`closed:${ask.id}:text`}
-                plain
-                label={textLabel}
-                hover={{ scope: `item:${ask.id}` }}
-                dimColor
-                onPress={onPress}
-              >
-                {itemText(textLabel)}
-              </Button>
+            <Box key={`item-header:${ask.id}`} flexDirection="row" flexShrink={terminal ? undefined : 1} minWidth={terminal ? undefined : 0}>
+              <Text hover={{ ...itemHover, underline: true }}><Text bold={marked || undefined} dimColor>{followLabel(prefix, subscriptions)}</Text></Text>
+              {row(`closed:${ask.id}:text`, label, onPress, true, itemHover, subscriptions, Math.max(1, columns - [...prefix].length), marked)}
             </Box>
           )
           return <Box key={`closed:${ask.id}`} flexDirection="column">
@@ -2497,7 +2484,7 @@ export const register: Register = on => {
           const marked = landingFor(ask.id)
           const stateGlyph = STATE_GLYPHS[ask.on]
           const prefix = `${marked ? '➜ ' : ''}${stateGlyph} `
-          const label = `${ask.id} #${ask.n} ${ask.text}`
+          const label = itemLabel(ask.id, `#${ask.n}`, ask.text, STATE_COLORS[ask.on])
           const onPress = () => inspectItem($, ask.id)
           const itemHover = { scope: `item:${ask.id}` }
           const itemTextHover = { ...itemHover, underline: true as const }
@@ -2517,7 +2504,7 @@ export const register: Register = on => {
             {actions}
             {backButton(ask.id)}
           </Box>
-          const headerWidth = [...prefix].length + [...label].length
+          const headerWidth = [...prefix].length + label.reduce((sum, part) => sum + [...part.text].length, 0)
           const back = landingFor(ask.id) ? landing : null
           const backWidth = back ? 1 + [...`[ ← back to #${back.n}·${back.k} ]`].length : 0
           return itemInspector(ask.id, item, { width: headerWidth + backWidth, columns })
