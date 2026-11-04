@@ -59,7 +59,7 @@ const projectSnapshot = (value: Snapshot): Snapshot => {
 const snapshot = (gist = 'First', { exchanges: exchangeCount = 2, items: itemCount = 2, turns = true }: SnapshotOptions = {}) => {
   const value: Snapshot = {
     v: 1,
-    api: 3,
+    api: 4,
     session: { id: 's1', harness: 'claude', transcript: TRANSCRIPT },
     exchanges: Array.from({ length: exchangeCount }, (_, index) => {
       const n = index + 1

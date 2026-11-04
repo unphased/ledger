@@ -5,7 +5,7 @@ import type { Snapshot } from '../types'
 
 const snapshot = (): Snapshot => ({
   v: 1,
-  api: 3,
+  api: 4,
   session: { id: 's1', harness: 'claude', transcript: '/tmp/s1.jsonl', title: 'Current title' },
   exchanges: [
     { n: 1, promptId: 'p1', finalId: 'a1', prompt: 'First request', gist: 'First gist', thread: 'Build', pending: false, nodes: ['topic'] },
@@ -86,6 +86,20 @@ test('fromSnapshot projects API 3 tree, colour, links, focus, signals and member
   expect(ledger.closed).toEqual([{
     id: 'task', text: 'Finish task', n: 1, promptId: 'p1', status: 'done', closedN: 2, closedPromptId: 'p2',
   }])
+})
+
+test('fromSnapshot projects the engine-ordered provenance forest', () => {
+  const provenance = [
+    { id: 'root', parent: null, rel: null, depth: 0, children: ['child'], absorbed: ['absorbed'], size: 3,
+      rollup: { open: 1, working: 1, waiting: 1, closed: 2, lastActive: 7 } },
+    { id: 'child', parent: 'root', rel: 'split', depth: 1, children: [], absorbed: [], size: 2,
+      rollup: { open: 0, working: 1, waiting: 0, closed: 0, lastActive: 6 } },
+    { id: 'absorbed', parent: 'root', rel: null, depth: 1, children: [], absorbed: [], size: 1,
+      rollup: { open: 0, working: 0, waiting: 0, closed: 1, lastActive: 7 } },
+  ]
+  const input = { ...fixtureSnapshot(snapshot()), provenance } as unknown as Snapshot
+  const ledger = fromSnapshot(input)
+  expect((ledger as unknown as { provenance: typeof provenance }).provenance).toEqual(provenance)
 })
 
 test('fromSnapshot rejects invalid node colors, parents, and unknown member ids', () => {

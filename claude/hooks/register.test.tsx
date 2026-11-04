@@ -29,7 +29,7 @@ const CONFIG = '/cfg'
 const TRANSCRIPT = `${CONFIG}/projects/-work-demo/s1.jsonl`
 const DEFAULT_SNAPSHOT: Snapshot = {
   v: 1,
-  api: 3,
+  api: 4,
   session: { id: 's1', harness: 'claude', transcript: TRANSCRIPT, title: 'Ledger work' },
   exchanges: [
     { n: 1, promptId: 'p1', finalId: 'f1', prompt: 'Prompt 1', gist: 'Kickoff', thread: 'Old', pending: false, turns: [{ k: 1, trigger: 'you', startId: 'p1', finalId: 'f1', gist: 'Kickoff' }] },
@@ -53,6 +53,35 @@ const DEFAULT_SNAPSHOT: Snapshot = {
   untagged: { items: 2, exchanges: 7 },
   anomalies: [],
 }
+const provenanceSnapshot = (): Snapshot => {
+  const snapshot = snapshotCopy()
+  const items = [
+    { id: 'root', on: 'agent' as const, text: 'Root work', n: 1, changedN: 7, history: [
+      { n: 1, k: 1, on: 'agent' as const, text: 'Root work' }, { n: 7, k: 1, on: 'agent' as const },
+    ] },
+    { id: 'child', on: 'user' as const, text: 'Waiting task', n: 2, changedN: 2, history: [
+      { n: 2, k: 1, on: 'user' as const, text: 'Waiting task' },
+    ] },
+    { id: 'absorbed', on: 'dropped' as const, text: 'Absorbed task', n: 3, changedN: 7, history: [
+      { n: 3, k: 1, on: 'agent' as const, text: 'Absorbed task' }, { n: 7, k: 1, on: 'dropped' as const },
+    ] },
+    { id: 'closed-root', on: 'done' as const, text: 'Closed root', n: 4, changedN: 4, history: [
+      { n: 4, k: 1, on: 'done' as const, text: 'Closed root' },
+    ] },
+  ]
+  const provenance = [
+    { id: 'root', parent: null, rel: null, depth: 0, children: ['child'], absorbed: ['absorbed'], size: 2,
+      rollup: { open: 1, working: 0, waiting: 1, closed: 1, lastActive: 7 } },
+    { id: 'child', parent: 'root', rel: 'split', depth: 1, children: [], absorbed: [], size: 1,
+      rollup: { open: 0, working: 0, waiting: 1, closed: 0, lastActive: 2 } },
+    { id: 'absorbed', parent: 'root', rel: null, depth: 1, children: [], absorbed: [], size: 2,
+      rollup: { open: 0, working: 0, waiting: 0, closed: 1, lastActive: 7 } },
+    { id: 'closed-root', parent: null, rel: null, depth: 0, children: [], absorbed: [], size: 1,
+      rollup: { open: 0, working: 0, waiting: 0, closed: 1, lastActive: 4 } },
+  ]
+  return { ...snapshot, items, provenance } as unknown as Snapshot & { provenance: typeof provenance }
+}
+
 const ontologySnapshot = (): Snapshot => {
   const snapshot = snapshotCopy()
   const color = (bg: string) => ({ fg: '#ffffff', bg })
@@ -147,7 +176,7 @@ const fixtureSnapshot = (source: Snapshot): Snapshot => {
     if (previous?.label === label) previous.exchanges.push(exchange.n)
     else threads.push({ label, exchanges: [exchange.n] })
   }
-  return { ...source, exchanges, items, threads }
+  return { ...source, exchanges, items, threads, provenance: (source as Snapshot & { provenance?: unknown }).provenance ?? [] } as Snapshot
 }
 const snapshotCopy = (snapshot: Snapshot = DEFAULT_SNAPSHOT): Snapshot => {
   const copy = fixtureSnapshot(structuredClone(snapshot))
@@ -284,7 +313,7 @@ type StartOptions = {
   renameError?: string
   promptFilled?: boolean
   modelResponse?: (request: { model: string; prompt: string }, call: number) => { text: string } | { error: string } | Promise<{ text: string } | { error: string }>
-  view?: 'semantic' | 'chrono' | null
+  view?: 'semantic' | 'chrono' | 'provenance' | null
 }
 
 /** Stands for the engine beneath the band: with no other mod there it draws nothing. */
@@ -313,7 +342,7 @@ async function start(
     if (e.plugin !== 'ledger' || e.key !== 'view' || viewChoice === undefined) return result
     const stored = result.value as { value?: unknown; version?: number } | undefined
     if ((stored?.version ?? 0) > 0) {
-      if (stored?.value === 'semantic' || stored?.value === 'chrono') viewChoice = stored.value
+      if (stored?.value === 'semantic' || stored?.value === 'chrono' || stored?.value === 'provenance') viewChoice = stored.value
       return result
     }
     return { value: { value: viewChoice, version: stored?.version ?? 0 } }
@@ -493,6 +522,62 @@ test('semantic focus sets and clears through tree operations and hides suggestio
   expect(await pane.find({ key: 'semantic-member:exchange:6:engine' })).toBeUndefined()
   await pane.press({ key: 'semantic-focus-clear' })
   expect(started.processCalls.some(call => call.argv.slice(1).join(' ').includes('tree ' + TRANSCRIPT + ' op focus --nodes  --by you'))).toBe(true)
+  await pane.unmount()
+})
+
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`provenance renders engine order, tree edges, absorbed leaves, roll-ups, collapse, and open-only filter on ${surface}`, async ($, on) => {
+    await start($, on, {}, { snapshot: provenanceSnapshot(), view: 'provenance' })
+    const pane = await $.ui.mount({ ...PANE, surface })
+    expect(await pane.find({ type: 'Button', key: 'view-provenance' })).not.toBeUndefined()
+    expect(await pane.find({ key: 'provenance:item:root' })).not.toBeUndefined()
+    expect(await pane.find({ key: 'provenance:item:child' })).not.toBeUndefined()
+    expect(await pane.find({ key: 'provenance:item:absorbed' })).not.toBeUndefined()
+    expect(await pane.find({ key: 'provenance:item:closed-root' })).not.toBeUndefined()
+    const rendered = (await pane.findAll({ type: 'Text' })).map(node => node.text ?? '')
+    expect(rendered.some(text => text.includes('○ root #1 ×2'))).toBe(true)
+    expect(rendered.some(text => text.includes('├') && text.includes('child') && text.includes('(split)'))).toBe(true)
+    expect(rendered.some(text => text.includes('← absorbed:') && text.includes('absorbed'))).toBe(true)
+    expect(rendered.some(text => text.includes('○1') && text.includes('↩1') && text.includes('✓1') && text.includes('#7'))).toBe(true)
+    expect(visitTree(await serializedTree(pane)).some(node => node.props?.key === 'provenance:item:absorbed' && node.props?.dimColor === true)).toBe(true)
+    await pane.press({ key: 'provenance-collapse:root' })
+    expect(await pane.find({ key: 'provenance:item:child' })).toBeUndefined()
+    await pane.press({ key: 'provenance-expand:root' })
+    expect(await pane.find({ key: 'provenance:item:child' })).not.toBeUndefined()
+    await pane.press({ key: 'provenance-open-only' })
+    expect(await pane.find({ key: 'provenance:item:closed-root' })).toBeUndefined()
+    expect(await pane.find({ key: 'provenance:item:root' })).not.toBeUndefined()
+    await pane.unmount()
+  })
+}
+
+test('provenance search keeps a matching item and its ancestors; row press opens item detail', async ($, on) => {
+  await start($, on, {}, { snapshot: provenanceSnapshot(), view: 'provenance' })
+  const pane = await $.ui.mount(PANE)
+  await $.ui.input({ plugin: 'ledger', key: 'search', text: 'Waiting task' })
+  expect(await pane.find({ key: 'provenance:item:root' })).not.toBeUndefined()
+  expect(await pane.find({ key: 'provenance:item:child' })).not.toBeUndefined()
+  expect(await pane.find({ key: 'provenance:item:absorbed' })).toBeUndefined()
+  expect(await pane.find({ key: 'provenance:item:closed-root' })).toBeUndefined()
+  await $.ui.input({ plugin: 'ledger', key: 'search', text: '' })
+  await pane.press({ key: 'provenance:item:root' })
+  expect(await pane.find({ type: 'Box', key: 'item-inline:root' })).not.toBeUndefined()
+  await pane.unmount()
+})
+
+test('item rows pivot to provenance and provenance rows pivot to semantic and chrono on the same item', async ($, on) => {
+  const snapshot = provenanceSnapshot()
+  await start($, on, {}, { snapshot, view: 'semantic' })
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'pivot-provenance:item:root' })
+  expect(await pane.find({ key: 'provenance:item:root' })).not.toBeUndefined()
+  await pane.press({ key: 'pivot:provenance:root:chrono' })
+  expect(await pane.find({ key: 'ask:root' })).not.toBeUndefined()
+  await pane.press({ key: 'pivot:item:root' })
+  await pane.press({ key: 'pivot-provenance:item:root' })
+  expect(await pane.find({ key: 'provenance:item:root' })).not.toBeUndefined()
+  await pane.press({ key: 'pivot:provenance:root:semantic' })
+  expect(await pane.find({ key: 'semantic-untagged-member:item:root' })).not.toBeUndefined()
   await pane.unmount()
 })
 
@@ -4127,11 +4212,11 @@ test('an engine older than the pane needs shows one clear make-install line', as
   await pane.unmount()
 })
 
-test('the pane needs engine api 3 for ontology snapshots and images', async ($, on) => {
-  const snapshot = { ...binarySnapshot(), api: 2 }
+test('the pane needs engine api 4 for provenance snapshots', async ($, on) => {
+  const snapshot = { ...binarySnapshot(), api: 3 }
   await start($, on, {}, { binary: command => ({ stdout: command === 'show' ? JSON.stringify(snapshot) : '' }) })
   const pane = await $.ui.mount(PANE)
-  expect((await pane.findAll({ type: 'Text' })).some(node => node.text?.includes('(api 2 < 3)'))).toBe(true)
+  expect((await pane.findAll({ type: 'Text' })).some(node => node.text?.includes('(api 3 < 4)'))).toBe(true)
   await pane.unmount()
 })
 
