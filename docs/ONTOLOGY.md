@@ -3,6 +3,10 @@
 Status: **draft for review**. Thin-out step 2b (moving tags into the engine) builds this,
 not today's flat tags.
 
+**Tags are the nodes.** This is not a replacement for tagging: the existing tag core (and
+what the frontends already do with it) becomes a mind map: tags gain parent edges, the
+person curates it by hand, and the agent auto-tunes it by proposing diffs.
+
 The ledger organises a session along three independent axes. None of them is a
 priority field. What to work on next comes from a **focus** the person picks, aided by
 **signals** the engine derives.
@@ -27,10 +31,24 @@ flowchart TB
 
 ## 1. Topic tree
 
-- **Nodes:** `{id, label, parent}`. `id` is stable (kebab-case, never reused), while `label` may change. The tree is shallow: 2–3 levels below a session root.
-- **Watertight membership:** every item and every exchange has **exactly one primary node**. The tree partitions the session, so roll-up counts per node are exact and nothing falls through. Unclassified content sits in a visible `unsorted` node until it is placed.
-- **Secondary links (optional):** a member may also *mention* other nodes. They are shown as dim cross-links and never counted in roll-ups. Today's overlapping tags become secondary links when migrated.
-- **Granularity:** exchanges are placed as wholes. An item's node is independent of the node of the exchange that raised it.
+- **Nodes are tags:** `{id, label, parent, color}`. `id` is stable (kebab-case, never reused), while `label` may change. The tree is shallow: 2–3 levels below a session root. Optional cross-links between nodes make it a mind map rather than a strict tree.
+- **Membership stays many-to-many**, as tags are today: an item or exchange may carry several nodes, and stripes and hover keep working unchanged.
+- **Watertight** means **every item and every exchange carries at least one node**. Untagged content sits in a visible `unsorted` node until placed. Roll-up counts count a member once per subtree.
+- **Granularity:** exchanges are placed as wholes. An item's nodes are independent of the nodes of the exchange that raised it.
+
+### Continuity with today's tags
+
+| Today | In the ontology |
+| --- | --- |
+| `<sid>.tags.json`, inherited by continued sessions | tree events in the session log, inherited the same way |
+| a fixed palette colour per tag (least-used first) | a colour per node; children take a shade of their parent's hue |
+| band chips: pin keeps members' sections open; `×` removes | chips for focused nodes: pinning a chip sets focus |
+| the tag-axis input ("tag by… build vs plan") | regroup by axis: the model proposes a diff, not a rewrite |
+| auto-tag mode with a reviewed set | incremental placement, same reviewed-set bookkeeping |
+| `ledger` tool `tags` / `set_tags` | agent tree operations: add, rename, move, merge, place |
+| stripes, tag hover scopes, strong background on the pointed tag | unchanged: a stripe per node, same hover spec |
+
+2b first ports the tag core into the engine unchanged, then adds parent edges, tree operations, focus and signals on top.
 
 ## 2. Provenance
 
@@ -96,8 +114,8 @@ sequenceDiagram
   - `tree: [{id, label, parent, signals}]`;
   - `exchanges[].node`, `items[].node`, and optional `links: [nodeId]`;
   - `focus: {nodes, by}`, `suggestedFocus`.
-- **Migration:** each existing tag becomes a top-level node, and each member's first tag becomes its
-  primary node (the rest become links). Untagged content goes to `unsorted`.
+- **Migration:** each existing tag becomes a top-level node with its colour, and memberships carry over as they are.
+  Untagged content goes to `unsorted`.
 
 ## 7. Pane (after the engine work)
 
@@ -109,6 +127,6 @@ sequenceDiagram
 ## Open questions for review
 
 1. Is depth 3 enough, or should it be unbounded?
-2. Should exchanges be placed at all, or only items, with exchanges inheriting from their items?
+2. Should exchanges be tagged directly (as today), or should they inherit nodes from their items?
 3. Should focus persist across sessions (per project), or stay per session?
 4. Should suggested focus be shown always, or only when no focus is set?
