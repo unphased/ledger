@@ -923,7 +923,7 @@ function renderTable($: EngineInterface, source: string, width: number, isCurren
 const clip = (text: string, width: number) =>
   width <= 0 ? '' : text.length <= width ? text : `${text.slice(0, width - 1)}…`
 /** A run of a row label with its own styling; the runs read as one label. */
-type LabelPart = { text: string; bold?: boolean; dim?: boolean; color?: string }
+type LabelPart = { text: string; bold?: boolean; dim?: boolean; color?: string; force?: boolean }
 /** On the terminal, clip the joined label to its columns, then cut the result back along the runs. */
 const labelParts = (label: string | LabelPart[], columns: number, terminal: boolean): LabelPart[] => {
   const parts = typeof label === 'string' ? [{ text: label }] : label
@@ -1790,7 +1790,7 @@ export const register: Register = on => {
     type Follow = { scope: string; inverse?: true; bold?: true }
     const follows = (strong: string[], subtle: string[] = []): Follow[] => {
       const first = [...new Set(strong)].slice(0, FOLLOW_CAP)
-      const second = terminal ? [...new Set(subtle)].filter(scope => !first.includes(scope)).slice(0, Math.max(0, 12 - first.length)) : []
+      const second = [...new Set(subtle)].filter(scope => !first.includes(scope)).slice(0, Math.max(0, 12 - first.length))
       return [...first.map(scope => ({ scope, inverse: true as const })),
         ...second.map(scope => ({ scope, bold: true as const }))]
     }
@@ -1798,7 +1798,7 @@ export const register: Register = on => {
     const exchangeFollow = (n: number) => {
       const ids = exchangeMembers.get(n) ?? []
       const others = relatedTurns(ids).filter(turn => Number(turn.split(':')[0]) !== n)
-      return follows(exchangeNs.includes(n) ? [] : ids.map(id => `item:${id}`),
+      return follows(ids.map(id => `item:${id}`),
         [...others.map(turn => `x:${turn.split(':')[0]}`), ...others.map(turn => `t:${turn}`)])
     }
     const turnFollow = (n: number, k: number) => {
@@ -1806,6 +1806,8 @@ export const register: Register = on => {
       const ids = turnMembers.get(key) ?? []
       return follows(ids.map(id => `item:${id}`), relatedTurns(ids).filter(turn => turn !== key).map(turn => `t:${turn}`))
     }
+    const itemRelated = (id: string) => [...new Set((history.get(id) ?? []).flatMap(turn => turnMembers.get(turn) ?? [])
+      .filter(other => other !== id))]
     const itemFollow = (id: string) => {
       const turns = history.get(id) ?? []
       const peers = new Set<string>()
@@ -1822,8 +1824,8 @@ export const register: Register = on => {
           other.children?.some(relation => relation.id === id) || other.absorbed?.some(relation => relation.id === id)) peers.add(other.id)
       }
       const first = [...peers].map(peer => `item:${peer}`)
-      if (terminal) first.push(...turns.flatMap(turn => [`x:${turn.split(':')[0]}`, `t:${turn}`]))
-      return follows(first, turns.flatMap(turn => turnMembers.get(turn) ?? []).filter(other => other !== id).map(other => `item:${other}`))
+      first.push(...turns.flatMap(turn => [`x:${turn.split(':')[0]}`, `t:${turn}`]))
+      return follows(first, itemRelated(id).map(other => `item:${other}`))
     }
     // Always called inside an outer Text. Only that outer Text/its Button heats a row.
     // The host guarantees nested follow-only Text on terminal, not desktop.
@@ -2046,27 +2048,26 @@ export const register: Register = on => {
           {relations}
           {controls && !inline && controls}
           {lines.map((line, index) => {
-            const label = rowLabel(`#${line.n}${line.k > 1 ? `·${line.k}` : ''} ${line.changes.map(change => change.text).join(', ')}`.replace(/[\r\n\t]+/g, ' '), Math.max(1, innerWidth - 14))
             const key = `item-event:${id}:${line.n}${line.k > 1 ? `:${line.k}` : ''}`
             const preview = previews?.get(eventKey(line.n, line.k))
             const text = preview?.text
             const parts = text != null ? previewParts(text, line.k) : null
             const isCurrent = () => itemPreviews.get(id)?.get(eventKey(line.n, line.k)) === preview && preview?.text === text
+            const eventLabel: LabelPart[] = [{ text: `#${line.n}${line.k > 1 ? `·${line.k}` : ''} ` }]
+            line.changes.forEach((change, changeIndex) => {
+              if (changeIndex) eventLabel.push({ text: ', ' })
+              eventLabel.push(...change.segments.map(segment => ({
+                text: segment.text.replace(/[\r\n\t]+/g, ' '), color: segment.color, bold: segment.bold, force: true,
+              })))
+            })
+            const related = itemRelated(id).map(other => `item:${other}`)
+            const subscriptions = follows([`x:${line.n}`, `t:${line.n}:${line.k}`], related)
             return <Box key={`${key}:block`} flexDirection="column">
               <Box key={`${key}:fields`} flexDirection="row" paddingLeft={2} columnGap={1}>
                 <Text>{index === lines.length - 1 ? '└ ' : '├ '}</Text>
                 {itemJump(id, line.n, line.k)}
-                <Button key={key} plain label={label} hover={rowHover(key)}
-                  onPress={() => inspectItem($, id, line.n, line.k)}>
-                  <Text wrap="truncate-end" weight={preview ? 'bold' : undefined}>
-                    {`#${line.n}${line.k > 1 ? `·${line.k}` : ''} `}
-                    {line.changes.map((change, changeIndex) => <Text key={`${key}:change:${changeIndex}`}>
-                      {changeIndex ? ', ' : ''}{change.segments.map((segment, segmentIndex) => <Text
-                        key={`${key}:change:${changeIndex}:segment:${segmentIndex}`}
-                        color={segment.color} bold={segment.bold}>{segment.text}</Text>)}
-                    </Text>)}
-                  </Text>
-                </Button>
+                {row(key, eventLabel, () => inspectItem($, id, line.n, line.k), false, rowHover(key), subscriptions,
+                  Math.max(1, innerWidth - 14), !!preview, 'truncate-end')}
                 {line.anchors.length > 0 && <Text key={`${key}:anchor-marker`} dimColor>¶</Text>}
               </Box>
               {preview && <Box key={`${key}:preview`} flexDirection="column">
@@ -2125,21 +2126,72 @@ export const register: Register = on => {
     }
     const pendingCount = l.threads.flatMap(thread => thread.exchanges).filter(exchange => exchange.pending).length
     const threadCount = `${l.threads.length} ${l.threads.length === 1 ? 'thread' : 'threads'}`
-    const row = (key: string, label: string | LabelPart[], onPress: () => void, dim = false, hover = rowHover(key), subscriptions: Follow[] = [], columns = width, bold = false): JSX.Element => {
+    const sliceParts = (parts: LabelPart[], start: number, end: number) => {
+      let offset = 0
+      return parts.flatMap(part => {
+        const from = Math.max(start, offset)
+        const to = Math.min(end, offset + part.text.length)
+        const text = from < to ? part.text.slice(from - offset, to - offset) : ''
+        offset += part.text.length
+        return text ? [{ ...part, text }] : []
+      })
+    }
+    const followedParts = (parts: LabelPart[], subscriptions: Follow[], tokenStart: number, tokenEnd: number, offset = 0, dim = false) => {
+      const linked = subscriptions.filter(follow => follow.inverse)
+      const bold = subscriptions.filter(follow => follow.bold)
+      const result: (JSX.Element | string)[] = []
+      let cursor = offset
+      for (const [index, part] of parts.entries()) {
+        const end = cursor + part.text.length
+        const cuts = [...new Set([cursor, end,
+          ...(tokenStart > cursor && tokenStart < end ? [tokenStart] : []),
+          ...(tokenEnd > cursor && tokenEnd < end ? [tokenEnd] : []),
+        ])].sort((a, b) => a - b)
+        for (let slice = 0; slice < cuts.length - 1; slice++) {
+          const from = cuts[slice]!
+          const to = cuts[slice + 1]!
+          const text = part.text.slice(from - cursor, to - cursor)
+          if (!text) continue
+          let child: JSX.Element | string = part.bold || part.dim || part.color || part.force
+            ? <Text key={`${index}:${slice}`} bold={part.bold || undefined} weight={part.bold ? 'bold' : undefined}
+              dimColor={part.dim || dim || undefined} color={part.color}>{text}</Text>
+            : text
+          if (from < tokenEnd && to > tokenStart) child = linked.reduce<JSX.Element | string>((value, follow) => <Text hover={follow}>{value}</Text>, child)
+          result.push(child)
+        }
+        cursor = end
+      }
+      return followLabel(result, bold)
+    }
+    const row = (key: string, label: string | LabelPart[], onPress: () => void, dim = false, hover = rowHover(key), subscriptions: Follow[] = [], columns = width, bold = false, wrap?: 'wrap' | 'end' | 'middle' | 'truncate' | 'truncate-start' | 'truncate-middle' | 'truncate-end'): JSX.Element => {
       const parts = labelParts(label, columns, terminal)
       const text = parts.map(part => part.text).join('')
-      const styledText = (runs: LabelPart[]) => runs.map((part, index) => part.bold || part.dim
-        ? <Text key={`${key}:part:${index}`} bold={part.bold || undefined} weight={part.bold ? 'bold' : undefined} dimColor={part.dim || dim || undefined} color={part.color}>{part.text}</Text>
-        : part.text)
-      // A desktop button draws its text in one plain style, so styled runs before the last go beside it.
-      const lead = !terminal && parts.length > 1 && parts.some(part => part.bold || part.dim) ? parts.slice(0, -1) : []
-      if (lead.length > 0) return <Box key={`${key}:styled`} flexDirection="row" flexShrink={1} minWidth={0}>
-        <Text hover={{ ...hover, underline: true }}>{followLabel(styledText(lead), subscriptions)}</Text>
-        <Box flexShrink={1} minWidth={0}>{row(key, parts.at(-1)!.text, onPress, dim, hover, subscriptions, columns, bold)}</Box>
-      </Box>
+      const first = /\S+/.exec(text)
+      const tokenStart = first?.index ?? text.length
+      const tokenEnd = first ? tokenStart + first[0].length : tokenStart
+      const styled = parts.length > 1 && parts.some(part => part.bold || part.dim || part.color || part.force)
+      // A desktop button draws its own label in one plain style; give styled runs and follower cues a Text beside it.
+      if (!terminal && (styled || subscriptions.length > 0)) {
+        const leadEnd = styled ? parts.slice(0, -1).reduce((sum, part) => sum + part.text.length, 0) : tokenEnd
+        const lead = sliceParts(parts, 0, leadEnd)
+        const tail = sliceParts(parts, leadEnd, text.length)
+        const tailText = tail.map(part => part.text).join('') || ' '
+        const leadText = <Text bold={bold || undefined} weight={bold ? 'bold' : undefined} hover={{ ...hover, underline: true }}>
+          {followedParts(lead, subscriptions, tokenStart, tokenEnd, 0, dim)}
+        </Text>
+        const button = <Button key={key} plain label={tailText} dimColor={dim || undefined} hover={hover} onPress={onPress}>
+          {(!hover.scope?.startsWith('row:') || subscriptions.length > 0) && <Text bold={bold || undefined} weight={bold ? 'bold' : undefined} wrap={wrap} hover={{ ...hover, underline: true }}>
+            {followedParts(tail, subscriptions, tokenStart, tokenEnd, leadEnd, dim)}
+          </Text>}
+        </Button>
+        return <Box key={`${key}:styled`} flexDirection="row" flexShrink={1} minWidth={0}>
+          {leadText}
+          <Box flexShrink={1} minWidth={0}>{button}</Box>
+        </Box>
+      }
       const button = <Button key={key} plain label={text} dimColor={dim || undefined} hover={hover} onPress={onPress}>
-        {!hover.scope?.startsWith('row:') && <Text bold={bold || undefined} weight={bold ? 'bold' : undefined} hover={{ ...hover, underline: true }}>
-          {followLabel(parts.length === 1 && !parts[0]!.bold && !parts[0]!.dim ? text : styledText(parts), subscriptions)}
+        {(!hover.scope?.startsWith('row:') || subscriptions.length > 0) && <Text bold={bold || undefined} weight={bold ? 'bold' : undefined} wrap={wrap} hover={{ ...hover, underline: true }}>
+          {followedParts(parts, subscriptions, tokenStart, tokenEnd, 0, dim)}
         </Text>}
       </Button>
       // Graphical surfaces lay rows out as flex items: let the row shrink so its label wraps.
@@ -2150,14 +2202,16 @@ export const register: Register = on => {
       kind: string,
       id: string,
       member: (tag: SemanticTag) => boolean,
-      label: string,
+      label: string | LabelPart[],
       dim: boolean,
-      actions: { key: string; start: number; end: number; onPress: () => void }[],
+      actions: { key: string; start: number; end: number; onPress: () => void; hover: TextHoverProps }[],
       subscriptions: Follow[] = [],
       columns = width,
     ) => {
       const tags = currentTags.filter(member)
       if (tags.length === 0) return node
+      const parts = labelParts(label, columns, terminal)
+      const sourceText = parts.map(part => part.text).join('')
       // A row in a pinned tag stays lit, showing all its tags, as hover does.
       const pinnedLit = tags.some(tag => pins.includes(tag.name))
       // Graphical surfaces keep one native, flowing row instead of terminal-sized button slices.
@@ -2169,23 +2223,18 @@ export const register: Register = on => {
           {child}
         </Box>
       ), node)
-      const text = clip(label, columns).padEnd(columns)
+      const text = sourceText.padEnd(columns)
       const segmentWidth = Math.floor(columns / tags.length)
+      const first = /\S+/.exec(sourceText)
+      const tokenStart = first?.index ?? sourceText.length
+      const tokenEnd = first ? tokenStart + first[0].length : tokenStart
+      const paddedParts = sourceText.length < columns ? [...parts, { text: ' '.repeat(columns - sourceText.length) }] : parts
       const actionParts = new Map<string, number>()
-      // Lights a slice when the row's other tags are lit. Text nested in Text follows a scope
-      // without heating it, so hovering a segment still lights only that segment's own tag.
-      const follow = (tag: SemanticTag, slice: string, key?: string, hover: TextHoverProps = { scope: `x:${id}` }) => {
-        const bg = tagColor(tag.color ?? 0).bg
-        const combined = new Map<string, TextHoverProps>(subscriptions.map(hover => [hover.scope, hover]))
-        for (const id of followedAsks(tag)) {
-          const scope = `item:${id}`
-          combined.set(scope, { ...combined.get(scope), scope, backgroundColor: bg })
-        }
-        const taggedItems = [...combined.values()].slice(0, FOLLOW_CAP).reduce<JSX.Element | string>((child, hover) => <Text hover={hover}>{child}</Text>, slice)
-        const inner = tags.filter(other => other !== tag)
-          .reduce<JSX.Element | string>((child, other) => <Text hover={{ scope: tagScope(other.name), backgroundColor: bg }}>{child}</Text>, taggedItems)
-        return <Text key={key} dimColor={dim || undefined} hover={hover}>{inner}</Text>
-      }
+      const follow = (sliceStart: number, sliceEnd: number, key: string | undefined, hover: TextHoverProps) => (
+        <Text key={key} hover={hover}>
+          {followedParts(sliceParts(paddedParts, sliceStart, sliceEnd), subscriptions, tokenStart, tokenEnd, sliceStart, dim)}
+        </Text>
+      )
       return (
         <Box flexDirection="row">
           {tags.map((tag, index) => {
@@ -2197,33 +2246,25 @@ export const register: Register = on => {
               const actionStart = Math.max(cursor, start, action.start)
               const actionEnd = Math.min(end, action.end)
               if (actionStart >= actionEnd) continue
-              if (cursor < actionStart) pieces.push(follow(tag, text.slice(cursor, actionStart), `text:${cursor}`))
+              if (cursor < actionStart) pieces.push(follow(cursor, actionStart, `text:${cursor}`, action.hover))
               const part = actionParts.get(action.key) ?? 0
               actionParts.set(action.key, part + 1)
               const key = part === 0 ? action.key : `${action.key}:segment:${part}`
+              const actionHover = action.hover
               pieces.push(
-                <Button
-                  key={key}
-                  plain
-                  label={text.slice(actionStart, actionEnd)}
-                  hover={{ scope: `x:${id}` }}
-                  dimColor={dim || undefined}
-                  onPress={action.onPress}
-                >
-                  {follow(tag, text.slice(actionStart, actionEnd), undefined, { scope: `x:${id}`, underline: true })}
+                <Button key={key} plain label={text.slice(actionStart, actionEnd)} hover={actionHover}
+                  dimColor={dim || undefined} onPress={action.onPress}>
+                  {follow(actionStart, actionEnd, undefined, { ...actionHover, underline: true })}
                 </Button>,
               )
               cursor = actionEnd
             }
-            if (cursor < end) pieces.push(follow(tag, text.slice(cursor, end), `text:${cursor}`))
+            if (cursor < end) pieces.push(follow(cursor, end, `text:${cursor}`, actions[0]!.hover))
             return (
-              <Box
-                key={`tag-member:${encodeURIComponent(tag.name)}:${kind}:${encodeURIComponent(id)}`}
-                width={end - start}
-                flexDirection="row"
+              <Box key={`tag-member:${encodeURIComponent(tag.name)}:${kind}:${encodeURIComponent(id)}`}
+                width={end - start} flexDirection="row"
                 backgroundColor={pinnedLit ? tagColor(tag.color ?? 0).bg : undefined}
-                hover={{ scope: tagScope(tag.name), backgroundColor: tagColor(tag.color ?? 0).bg }}
-              >
+                hover={{ scope: tagScope(tag.name), backgroundColor: tagColor(tag.color ?? 0).bg }}>
                 {pieces}
               </Box>
             )
@@ -2339,7 +2380,7 @@ export const register: Register = on => {
               const subscriptions = exchangeFollow(exchange.n)
               const item = row(key, exchangeLabel, onPress, exchange.pending, { scope: key }, subscriptions, columns)
               const highlighted = tagged(item, 'exchange', `${exchange.n}`, tag => tag.exchanges.includes(exchange.n), exchangeLabel, exchange.pending === true, [
-                { key, start: 0, end: columns, onPress },
+                { key, start: 0, end: columns, onPress, hover: { scope: key } },
               ], subscriptions, columns)
               const gapAnchor = unfoldedExchanges.get(exchange.n)
               const childKeys = turnsOf(exchange).flatMap(turn => [...turnParts(exchange.n, turn).map(part => `turn:${exchange.n}:${turn.k}:${part}`),
@@ -2390,13 +2431,18 @@ export const register: Register = on => {
                       {inlineText && inlineText.rest.length > 0 && <Text color={USER_TURN_FG}>{inlineText.rest.join('\n')}</Text>}
                       {prompt && expanded && text === null && <Text dimColor>exchange text unavailable</Text>}
                       {part === parts.at(-1) && items.length > 0 && <Box key={`turn-items:${exchange.n}:${turn.k}`} flexDirection="column">
-                        {items.map(item => <Box key={`${item.key}:row`} flexDirection="row">
-                          <Text>{`${childKeys.at(-1) === item.key ? '└' : '├'} `}</Text>
-                          <Text color={item.on ? STATE_COLORS[item.on] : undefined} weight={item.on === 'user' ? 'bold' : undefined} dimColor>{`${item.glyph} `}</Text>
-                          <Button key={item.key} plain dimColor label={rowLabel(item.id, Math.max(1, childWidth - 4 - (item.on ? item.on.length + 3 : 0)))}
-                            hover={{ scope: `item:${item.id}` }} onPress={() => revealItem(item.id, item.key, exchange.n, turn.k)} />
-                          {item.on && <Text dimColor>{` [${item.on}]`}</Text>}
-                        </Box>)}
+                        {items.map(item => {
+                          const itemHover = { scope: `item:${item.id}` }
+                          const suffix = item.on ? ` [${item.on}]` : ''
+                          const label: string | LabelPart[] = terminal ? item.id : [{ text: item.id, dim: true }, { text: suffix, dim: true }]
+                          return <Box key={`${item.key}:row`} flexDirection="row">
+                            <Text>{`${childKeys.at(-1) === item.key ? '└' : '├'} `}</Text>
+                            <Text color={item.on ? STATE_COLORS[item.on] : undefined} weight={item.on === 'user' ? 'bold' : undefined} dimColor>{`${item.glyph} `}</Text>
+                            {row(item.key, label, () => revealItem(item.id, item.key, exchange.n, turn.k), true, itemHover,
+                              itemFollow(item.id), Math.max(1, childWidth - 4 - suffix.length))}
+                            {terminal && item.on && <Text dimColor>{` [${item.on}]`}</Text>}
+                          </Box>
+                        })}
                       </Box>}
                       {expanded && !prompt && <Box key={`turn-panel:${key}`} flexDirection="column" paddingX={1}
                         borderStyle="round" borderColor={REPLY_BORDER} borderDimColor={turn.k > 1 || undefined}>
@@ -2449,10 +2495,15 @@ export const register: Register = on => {
           const backWidth = back ? 1 + [...`[ ← back to #${back.n}·${back.k} ]`].length : 0
           const subscriptions = itemFollow(ask.id)
           const itemHover = { scope: `item:${ask.id}` }
+          const rowKey = `closed:${ask.id}:text`
+          const rowColumns = Math.max(1, columns - [...prefix].length)
+          const labelWidth = label.reduce((sum, part) => sum + part.text.length, 0)
           const item = (
             <Box key={`item-header:${ask.id}`} flexDirection="row" flexShrink={terminal ? undefined : 1} minWidth={terminal ? undefined : 0}>
-              <Text hover={{ ...itemHover, underline: true }}><Text bold={marked || undefined} dimColor>{followLabel(prefix, subscriptions)}</Text></Text>
-              {row(`closed:${ask.id}:text`, label, onPress, true, itemHover, subscriptions, Math.max(1, columns - [...prefix].length), marked)}
+              <Text hover={{ ...itemHover, underline: true }}><Text bold={marked || undefined} dimColor>{followLabel(prefix, subscriptions.filter(follow => follow.bold))}</Text></Text>
+              {tagged(row(rowKey, label, onPress, true, itemHover, subscriptions, rowColumns, marked),
+                'ask', ask.id, tag => tag.asks.includes(ask.id), label, true,
+                [{ key: rowKey, start: 0, end: labelWidth, onPress, hover: itemHover }], subscriptions, rowColumns)}
             </Box>
           )
           return <Box key={`closed:${ask.id}`} flexDirection="column">
@@ -2503,12 +2554,17 @@ export const register: Register = on => {
             flexWrap={actions ? 'nowrap' : 'wrap'} columnGap={actions ? 1 : undefined}>
             <Box flexDirection="row" flexShrink={terminal ? undefined : 1} minWidth={terminal ? undefined : 0}>
               <Box flexDirection="row">
-                {marked && <Text hover={itemTextHover}><Text bold>{followLabel('➜ ', subscriptions)}</Text></Text>}
+                {marked && <Text hover={itemTextHover}><Text bold>{followLabel('➜ ', subscriptions.filter(follow => follow.bold))}</Text></Text>}
                 <Text hover={itemTextHover}><Text color={STATE_COLORS[ask.on]} weight={ask.on === 'user' ? 'bold' : undefined}>
-                  {followLabel(`${stateGlyph} `, subscriptions)}
+                  {followLabel(`${stateGlyph} `, subscriptions.filter(follow => follow.bold))}
                 </Text></Text>
               </Box>
-              {row(key, label, onPress, false, itemHover, subscriptions, Math.max(1, columns - [...prefix].length), marked)}
+              {tagged(
+                row(key, label, onPress, false, itemHover, subscriptions, Math.max(1, columns - [...prefix].length), marked),
+                'ask', ask.id, tag => tag.asks.includes(ask.id), label, false,
+                [{ key, start: 0, end: label.reduce((sum, part) => sum + part.text.length, 0), onPress, hover: itemHover }],
+                subscriptions, Math.max(1, columns - [...prefix].length),
+              )}
             </Box>
             {actions}
             {backButton(ask.id)}

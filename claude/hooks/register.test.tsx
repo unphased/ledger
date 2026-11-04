@@ -3945,6 +3945,45 @@ test(`band tag chips use item-background followers only on terminal (${surface})
   await band.unmount()
 })
 
+test(`turn-item labels reserve columns for their state suffix on ${surface}`, async ($, on) => {
+  const id = 'long-turn-item-id-'.repeat(3)
+  const snapshot = linkedGraphSnapshot()
+  snapshot.items = [{ id, n: 8, changedN: 8, on: 'agent', text: 'Long item', history: [
+    { n: 8, k: 1, on: 'working', text: 'Long item' }, { n: 8, k: 1, on: 'agent' },
+  ] }]
+  await start($, on, {}, { binary: () => ({ stdout: JSON.stringify(snapshot) }) })
+  const pane = await $.ui.mount({ ...PANE, surface })
+  await pane.press({ key: 'x:8' })
+  const nodes = visitTree(await serializedTree(pane))
+  if (surface === 'terminal') {
+    const button = nodes.find(node => node.type === 'Button' && node.props?.key === `turn-item:8:1:${id}:event:1`)!
+    expect(String(button.props?.label).length).toBeLessThanOrEqual(PANE.props.bodyColumns - 3 - 4 - ' [agent]'.length)
+  } else {
+    const row = nodes.find(node => node.props?.key === `turn-item:8:1:${id}:event:1:styled`)!
+    expect(textContent(row)).toBe(`${id} [agent]`)
+  }
+  await pane.unmount()
+})
+
+test(`item event links retain second-order followers when history has many turns on ${surface}`, async ($, on) => {
+  const snapshot = linkedGraphSnapshot()
+  snapshot.items = [
+    { id: 'root', n: 1, changedN: 6, on: 'agent', text: 'Root', history: Array.from({ length: 6 }, (_, index) => ({
+      n: index + 1, k: 1, on: 'agent' as const, text: `Root ${index}`,
+    })) },
+    { id: 'peer', n: 6, changedN: 6, on: 'agent', text: 'Peer', history: [{ n: 6, k: 1, on: 'agent', text: 'Peer' }] },
+  ]
+  await start($, on, {}, { binary: () => ({ stdout: JSON.stringify(snapshot) }) })
+  const pane = await $.ui.mount({ ...PANE, surface })
+  await pane.press({ key: 'ask:root' })
+  const nodes = visitTree(await serializedTree(pane))
+  const event = nodes.find(node => node.props?.key === `item-event:root:6${surface === 'terminal' ? '' : ':styled'}`)!
+  const visible = surface === 'terminal' ? event : event.children?.[0] ?? event
+  const peers = visitTree(visible).filter(node => node.hover?.scope === 'item:peer' && node.hover.bold)
+  expect(peers.length).toBeGreaterThan(0)
+  await pane.unmount()
+})
+
 test(`hover caps only deduplicated second-order followers on ${surface}`, async ($, on) => {
   const snapshot = linkedGraphSnapshot()
   snapshot.items = Array.from({ length: 22 }, (_, i) => ({ id: `peer-${i}`, n: 8, changedN: 8, on: 'agent' as const,
