@@ -10,7 +10,7 @@ type SnapshotOptions = { exchanges?: number; items?: number; turns?: boolean }
 const snapshot = (gist = 'First', { exchanges: exchangeCount = 2, items: itemCount = 2, turns = true }: SnapshotOptions = {}) => {
   const value: Snapshot = {
     v: 1,
-    api: 1,
+    api: 2,
     session: { id: 's1', harness: 'claude', transcript: TRANSCRIPT },
     exchanges: Array.from({ length: exchangeCount }, (_, index) => {
       const n = index + 1
