@@ -647,7 +647,7 @@ for (const tagged of [false, true]) {
       binary: () => ({ stdout: JSON.stringify(snapshot) }),
     })
     const pane = await $.ui.mount({ ...PANE, surface: 'desktop', props: { ...PANE.props, bodyColumns: 0 } })
-    expect(await itemRowText(pane, 'x:7')).toBe(`   #7 ${label}`)
+    expect(await itemRowText(pane, 'x:7')).toBe(`#7 ${label}`) // the indent is the row's padding
     // Expanded, the header drops its indent so it aligns with its ├ turn rows inside the frame.
     await pane.press({ key: 'x:7' })
     expect(await itemRowText(pane, 'x:7')).toBe(`#7 ${label}`)
@@ -662,7 +662,7 @@ for (const tagged of [false, true]) {
     if (tagged) {
       expect(await band.find({ type: 'Button', key: 'tag-pin:Desktop' })).not.toBeUndefined()
       await band.press({ key: 'tag-pin:Desktop' })
-      expect(await itemRowText(pane, 'x:7')).toBe(`   #7 ${label}`)
+      expect(await itemRowText(pane, 'x:7')).toBe(`#7 ${label}`) // the indent is the row's padding
     }
     await band.unmount()
     await pane.unmount()
@@ -1053,7 +1053,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     }
     expect(keys.map(key => buttons.find(button => button.key === key)?.props.label)).toEqual(surface === 'terminal'
       ? ['raised', 'waiting', 'waiting', 'done', 'dropped', 'edited']
-      : [' ', ' [user]', ' ', ' ', ' ', ' '])
+      : [' ', '[user]', ' ', ' ', ' ', ' ']) // the separating space ends the lead text, not the button
     const tree = visitTree(await serializedTree(pane))
     const lists = tree.filter(node => String(node.props?.key).startsWith('turn-items:'))
     expect(lists.map(node => node.props?.flexDirection)).toEqual(['column', 'column', 'column'])
@@ -2662,7 +2662,7 @@ test(`exchange and item rows retain striped tag scopes on ${surface}`, async ($,
     expect(exchangeSegments.map(node => visit(node).filter(child => child.type === 'Button').map(child => child.props?.label).join('')).join(''))
       .toBe('   #1 Implement chips'.padEnd(60))
     expect(exchangeSegments.map(node => visit(node).filter(child => child.type === 'Button').map(child => String(child.props?.label ?? '').length).reduce((sum, length) => sum + length, 0))).toEqual([30, 30])
-  } else expect(await itemRowText(pane, 'x:1')).toBe('   #1 Implement chips')
+  } else expect(await itemRowText(pane, 'x:1')).toBe('#1 Implement chips') // indent is padding on desktop
   const exchangeButtons = exchangeSegments.flatMap(node => visit(node).filter(child => child.type === 'Button'))
   expect(exchangeButtons).toHaveLength(2)
   const closedButtons = visit(tree).filter(child => child.type === 'Button' &&
@@ -4245,5 +4245,20 @@ test('desktop tag member boxes can shrink, so tagged rows truncate instead of ov
     expect(member.props?.flexShrink).toBe(1)
     expect(member.props?.minWidth).toBe(0)
   }
+  await pane.unmount()
+})
+
+test('desktop rows indent with padding, never leading spaces that can wrap or be dropped', async ($, on) => {
+  const tags = [{ name: 'Build', axis: 'kind', exchanges: [7], asks: [], color: 0 }]
+  await start($, on, { [TAG_FILE]: JSON.stringify({ tags }) }, { binary: command => ({ stdout: command === 'show' ? JSON.stringify(binarySnapshot()) : 'x' }) })
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const nodes = visitTree(await serializedTree(pane))
+  const indented = nodes.find(node => node.props?.key === 'x:7:indent')
+  expect(indented?.props?.paddingLeft).toBe(3)
+  for (const node of visitTree(indented!)) {
+    if (node.type === 'Button') expect(String(node.props?.label ?? '')).not.toMatch(/^\s/)
+  }
+  // The row's first visible text is the exchange number, not indent spaces.
+  expect(textContent(indented!)).toMatch(/^#7/)
   await pane.unmount()
 })
