@@ -114,6 +114,10 @@ const itemSelections = new Map<string, { n: number; k: number }>()
 const itemArchiveConfirmations = new Map<string, 'done' | 'dropped'>()
 let landing: { target: string; origin: string; n: number; k: number } | null = null
 let pivotTarget: string | null = null
+/** Members whose "move to node" input is open (semantic view). */
+const movingMembers = new Set<string>()
+/** One glyph per view: the view switch spells them out, pivot buttons use them alone. */
+const VIEW_GLYPHS = { semantic: '◇', chrono: '◷', provenance: '↖' } as const
 let panePressVersion = 0
 
 // Older snapshots have just one turn.
@@ -1903,15 +1907,15 @@ export const register: Register = on => {
             }} />))
       const chronoTarget = item.on === 'done' || item.on === 'dropped' ? `closed:${id}:text` : `ask:${id}`
       const pivotButtons = paneView === 'provenance' ? <>
-          <Button key={`pivot:provenance:${id}:semantic`} label="↔ semantic"
+          <Button key={`pivot:provenance:${id}:semantic`} plain dimColor label={VIEW_GLYPHS.semantic}
             onPress={() => pivotTo('semantic', semanticKey('item', id, item.nodes?.[0]), item.n, id)} />
-          <Button key={`pivot:provenance:${id}:chrono`} label="↔ chrono"
+          <Button key={`pivot:provenance:${id}:chrono`} plain dimColor label={VIEW_GLYPHS.chrono}
             onPress={() => pivotTo('chrono', chronoTarget, item.n, id)} />
         </>
         : paneView === 'chrono' ? <>
-          <Button key={`pivot:item:${id}`} label="↔ semantic" hotkey="v"
+          <Button key={`pivot:item:${id}`} plain dimColor label={VIEW_GLYPHS.semantic} hotkey="v"
             onPress={() => pivotTo('semantic', semanticKey('item', id, item.nodes?.[0]), item.n, id)} />
-          <Button key={`pivot:provenance:item:${id}`} label="↔ provenance"
+          <Button key={`pivot:provenance:item:${id}`} plain dimColor label={VIEW_GLYPHS.provenance}
             onPress={() => pivotTo('provenance', `provenance:item:${id}`, undefined, id)} />
         </> : null
       const controls = <Box key={`item-actions:${id}`} flexDirection="row" columnGap={1}>
@@ -2240,11 +2244,11 @@ export const register: Register = on => {
     }
     const focusNames = (ids: string[]) => ids.map(id => l.tree.find(node => node.id === id)?.label ?? id).join(', ')
     const viewSwitch = <Box key="view-switch" flexDirection="row" columnGap={1}>
-      <Button key="view-semantic" label={paneView === 'semantic' ? '● semantic' : 'semantic'}
+      <Button key="view-semantic" label={paneView === 'semantic' ? `● ${VIEW_GLYPHS.semantic} semantic` : `${VIEW_GLYPHS.semantic} semantic`}
         onPress={() => update($, view, () => 'semantic')} />
-      <Button key="view-chrono" label={paneView === 'chrono' ? '● chrono' : 'chrono'}
+      <Button key="view-chrono" label={paneView === 'chrono' ? `● ${VIEW_GLYPHS.chrono} chrono` : `${VIEW_GLYPHS.chrono} chrono`}
         onPress={() => update($, view, () => 'chrono')} />
-      <Button key="view-provenance" label={paneView === 'provenance' ? '● provenance' : 'provenance'}
+      <Button key="view-provenance" label={paneView === 'provenance' ? `● ${VIEW_GLYPHS.provenance} provenance` : `${VIEW_GLYPHS.provenance} provenance`}
         onPress={() => update($, view, () => 'provenance')} />
     </Box>
     const miniMap = <Box key="chrono-minimap" flexDirection="row" flexWrap="wrap" columnGap={1}>
@@ -2267,23 +2271,38 @@ export const register: Register = on => {
         items: (l.items ?? []).filter(item => item.nodes?.some(id => descendants.has(id))).length,
       }
     }
-    const memberControls = (kind: 'exchange' | 'item', id: string, nodes: string[], pivot: () => Promise<void>, memberRef = id) => <Box
-      key={`semantic-actions:${kind}:${id}`} flexDirection="row" columnGap={1}>
-      <Button key={`pivot:${kind}:${id}`} label={paneView === 'semantic' ? '↔ chrono' : '↔ semantic'} hotkey="v" onPress={pivot} />
-      {kind === 'item' && <Button key={`pivot:provenance:item:${id}`} label="↔ provenance"
-        onPress={() => pivotTo('provenance', `provenance:item:${id}`, undefined, id)} />}
-      {Input && <Input key={`tree-move:${kind}:${id}`} placeholder="move to node id…" onSubmit={(value: string) =>
-        moveMember($, kind, memberRef, nodes, value.trim() === '-' ? '' : value.trim())} />}
-    </Box>
+    // Compact member controls: one dim glyph each, at the end of the member's row.
+    const memberControlsWidth = (kind: 'exchange' | 'item') => kind === 'item' ? 6 : 4
+    const memberControls = (kind: 'exchange' | 'item', id: string, pivot: () => Promise<void>) => {
+      const moveKey = `${kind}:${id}`
+      return <Box key={`semantic-actions:${kind}:${id}`} flexDirection="row" columnGap={1} flexShrink={0}>
+        <Button key={`pivot:${kind}:${id}`} plain dimColor label={VIEW_GLYPHS.chrono} hotkey="v" onPress={pivot} />
+        {kind === 'item' && <Button key={`pivot:provenance:item:${id}`} plain dimColor label={VIEW_GLYPHS.provenance}
+          onPress={() => pivotTo('provenance', `provenance:item:${id}`, undefined, id)} />}
+        {Input && <Button key={`tree-move-open:${moveKey}`} plain dimColor label="⇢" onPress={() => {
+          if (movingMembers.has(moveKey)) movingMembers.delete(moveKey)
+          else movingMembers.add(moveKey)
+          $.ui.invalidate('ui.render')
+        }} />}
+      </Box>
+    }
+    const memberMoveInput = (kind: 'exchange' | 'item', id: string, nodes: string[], memberRef = id) =>
+      Input && movingMembers.has(`${kind}:${id}`) && <Input key={`tree-move:${kind}:${id}`} placeholder="move to node id (- to unplace)…"
+        onSubmit={async (value: string) => {
+          movingMembers.delete(`${kind}:${id}`)
+          await moveMember($, kind, memberRef, nodes, value.trim() === '-' ? '' : value.trim())
+        }} />
     const semanticExchange = (exchange: Exchange, nodeId?: string) => {
       const key = semanticKey('exchange', String(exchange.n), nodeId)
       const label = `#${exchange.n} ${exchange.pending ? exchange.promptText ?? '' : exchange.gist}`
       const target = `x:${exchange.n}`
       return <Box key={key} flexDirection="column">
-        {coloredMember('exchange', key, exchange.nodes, label, () => pivotTo('chrono', target, exchange.n), exchange.pending === true,
-          { scope: key }, [], width)}
-        {memberControls('exchange', String(exchange.n), exchange.nodes ?? [],
-          () => pivotTo('chrono', target, exchange.n))}
+        <Box flexDirection="row" columnGap={1}>
+          {coloredMember('exchange', key, exchange.nodes, label, () => pivotTo('chrono', target, exchange.n), exchange.pending === true,
+            { scope: key }, [], Math.max(1, width - memberControlsWidth('exchange')))}
+          {memberControls('exchange', String(exchange.n), () => pivotTo('chrono', target, exchange.n))}
+        </Box>
+        {memberMoveInput('exchange', String(exchange.n), exchange.nodes ?? [])}
       </Box>
     }
     const semanticItem = (item: SnapshotItem, nodeId?: string) => {
@@ -2293,9 +2312,12 @@ export const register: Register = on => {
       const count = item.events?.length ?? 0
       const label = `${STATE_GLYPHS[item.on]} ${item.id} #${item.n} ×${count} ${item.text}`
       return <Box key={key} flexDirection="column">
-        {coloredMember('item', key, item.nodes, label, () => pivotTo('chrono', target, item.n, item.id), archived,
-          { scope: `item:${item.id}` }, itemFollow(item.id), width)}
-        {memberControls('item', item.id, item.nodes ?? [], () => pivotTo('chrono', target, item.n, item.id))}
+        <Box flexDirection="row" columnGap={1}>
+          {coloredMember('item', key, item.nodes, label, () => pivotTo('chrono', target, item.n, item.id), archived,
+            { scope: `item:${item.id}` }, itemFollow(item.id), Math.max(1, width - memberControlsWidth('item')))}
+          {memberControls('item', item.id, () => pivotTo('chrono', target, item.n, item.id))}
+        </Box>
+        {memberMoveInput('item', item.id, item.nodes ?? [])}
       </Box>
     }
     const renderSemantic = () => {
@@ -2541,8 +2563,8 @@ export const register: Register = on => {
               const label = exchange.pending ? exchange.promptText ?? '' : exchange.gist
               const key = `x:${exchange.n}`
               const exchangeOpen = exchangeNs.includes(exchange.n)
-              // The open frame's header shares its row with the [ ↔ semantic ] pivot.
-              const columns = exchangeOpen ? Math.max(1, innerWidth - (terminal ? [...'[ ↔ semantic ]'].length : 0)) : width
+              // The open frame's header shares its row with the one-glyph ◇ pivot and its gap.
+              const columns = exchangeOpen ? Math.max(1, innerWidth - (terminal ? 2 : 0)) : width
               // Collapsed rows indent under their thread; inside the open frame the header aligns with its ├ rows.
               // Collapsed rows indent under their thread title's text ("▼ " on desktop, three columns on the terminal).
               const indent = exchangeOpen ? 0 : terminal ? 3 : 2
@@ -2558,7 +2580,7 @@ export const register: Register = on => {
                 { scope: key }, subscriptions, columns,
                 [{ key, start: 0, end: columns, onPress, hover: { scope: key } }])
               const semanticTarget = semanticKey('exchange', String(exchange.n), exchange.nodes?.[0])
-              const pivotButton = <Button key={`pivot:exchange:${exchange.n}`} label="↔ semantic" hotkey="v"
+              const pivotButton = <Button key={`pivot:exchange:${exchange.n}`} plain dimColor label={VIEW_GLYPHS.semantic} hotkey="v"
                 onPress={() => pivotTo('semantic', semanticTarget, exchange.n)} />
               const gapAnchor = unfoldedExchanges.get(exchange.n)
               const childKeys = turnsOf(exchange).flatMap(turn => [...turnParts(exchange.n, turn).map(part => `turn:${exchange.n}:${turn.k}:${part}`),
@@ -2643,7 +2665,7 @@ export const register: Register = on => {
                   })
                 }) : []
               const block = exchangeOpen ? <Box key={`exchange-block:${exchange.n}`} flexDirection="column" borderStyle="round" borderDimColor hover={{ backgroundColor: ITEM_BLOCK_HOVER }}>
-                <Box flexDirection="row">{highlighted}{pivotButton}</Box>
+                <Box flexDirection="row" columnGap={1}>{highlighted}{pivotButton}</Box>
                 <Box key={`exchange-children:${exchange.n}`} flexDirection="column" paddingLeft={1}>{children}</Box>
               </Box> : highlighted
               return [

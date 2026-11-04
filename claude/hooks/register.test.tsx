@@ -649,6 +649,8 @@ test('chrono item pivots reopen provenance ancestors and the selected view persi
 test('view choice persists through reload and member pivots switch to the other layout', async ($, on) => {
   const started = await start($, on, {}, { snapshot: ontologySnapshot(), view: 'semantic' })
   const pane = await $.ui.mount(PANE)
+  // Member controls are single dim glyphs, not bracketed words.
+  expect((await pane.find({ type: 'Button', key: 'pivot:exchange:7' }))?.props).toMatchObject({ label: '◷', plain: true })
   await pane.press({ key: 'pivot:exchange:7' })
   expect(started.viewChoice()).toBe('chrono')
   expect(await pane.find({ key: 'x:7' })).not.toBeUndefined()
@@ -814,8 +816,12 @@ test('ontology member move calls tree place with user provenance and removes pri
     return { stdout: '' }
   } })
   const pane = await $.ui.mount(PANE)
+  // The move input appears only after its ⇢ button is pressed.
+  expect(await pane.find({ key: 'tree-move:exchange:7' })).toBeUndefined()
+  await pane.press({ key: 'tree-move-open:exchange:7' })
   await $.ui.input({ plugin: 'ledger', key: 'tree-move:exchange:7', text: 'engine' })
   await pane.press({ key: 'semantic-items' })
+  await pane.press({ key: 'tree-move-open:item:b' })
   await $.ui.input({ plugin: 'ledger', key: 'tree-move:item:b', text: 'engine' })
   const treeCalls = started.processCalls.filter(call => call.argv[1] === 'tree').map(call => call.argv.slice(2))
   expect(treeCalls).toContainEqual([TRANSCRIPT, 'op', 'unplace', '--member', 'x:7', '--node', 'pane', '--by', 'you', '--log', FILE])
