@@ -1900,13 +1900,13 @@ for (const surface of ['terminal', 'desktop'] as const) {
     colored(2, 'user', '#fb923c', true)
     colored(3, '○', '#93c5fd')
     colored(3, 'agent', '#93c5fd')
-    for (const [n, glyph, state] of [[4, '✓', 'done'], [5, '✗', 'dropped']] as const) {
-      const tokens = new Set<string>([glyph, state])
-      const segments = visitTree(row(n)).filter(node => node.type === 'Text' && tokens.has(textContent(node).trim()) &&
-        (node.children ?? []).every(child => typeof child === 'string') && node.props?.color === undefined)
-      expect(segments).toHaveLength(2)
-      expect(segments.every(node => node.props?.color === undefined)).toBe(true)
-    }
+    // done is forest green; dropped stays uncoloured (dim grey).
+    colored(4, '✓', '#5f9465')
+    colored(4, 'done', '#5f9465')
+    const tokens = new Set<string>(['✗', 'dropped'])
+    const segments = visitTree(row(5)).filter(node => node.type === 'Text' && tokens.has(textContent(node).trim()) &&
+      (node.children ?? []).every(child => typeof child === 'string') && node.props?.color === undefined)
+    expect(segments).toHaveLength(2)
     await pane.unmount()
   })
 
@@ -2901,7 +2901,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     ])
     expect(await itemRowText(pane, 'closed:closed:text')).toBe('closed #1→#6 Closed task')
     expect(await parts('closed:closed:text')).toEqual([
-      { text: 'closed', bold: true, dim: true, color: undefined }, // archived rows stay dim throughout
+      { text: 'closed', bold: true, dim: true, color: '#5f9465' }, // archived rows stay dim; done ids are forest green
       { text: ' #1→#6 ×2 ', bold: undefined, dim: true, color: undefined },
     ])
     await pane.unmount()

@@ -1017,7 +1017,8 @@ const STATE_GLYPHS: Record<SnapshotItem['on'], string> = {
   agent: '○', working: '◐', user: '↩', done: '✓', dropped: '✗',
 }
 const STATE_COLORS: Partial<Record<SnapshotItem['on'], string>> = {
-  agent: '#93c5fd', working: '#fcd34d', user: '#fb923c',
+  // done is a muted forest green so archived rows keep their dim feel; dropped stays plain dim grey.
+  agent: '#93c5fd', working: '#fcd34d', user: '#fb923c', done: '#5f9465',
 }
 const CLOSED_STATUS_GLYPHS: Record<string, string> = {
   done: STATE_GLYPHS.done,
@@ -2716,7 +2717,7 @@ export const register: Register = on => {
           const glyph = `${closedAskStatusGlyph(ask.status)} `
           const prefix = `${marked ? '➜ ' : ''}${glyph}`
           const columns = inspectedIds.includes(ask.id) ? innerWidth : width
-          const label = itemLabel(ask.id, `#${ask.n}→#${ask.closedN} ×${itemEventCount(ask.id)}`, ask.text)
+          const label = itemLabel(ask.id, `#${ask.n}→#${ask.closedN} ×${itemEventCount(ask.id)}`, ask.text, ask.status === 'done' ? STATE_COLORS.done : undefined)
           const headerWidth = [...prefix].length + label.reduce((sum, part) => sum + [...part.text].length, 0)
           const back = marked ? landing : null
           const backWidth = back ? 1 + [...`[ ← back to #${back.n}·${back.k} ]`].length : 0
@@ -2727,7 +2728,8 @@ export const register: Register = on => {
           const labelWidth = label.reduce((sum, part) => sum + part.text.length, 0)
           const item = (
             <Box key={`item-header:${ask.id}`} flexDirection="row" flexShrink={terminal ? undefined : 1} minWidth={terminal ? undefined : 0}>
-              <Text hover={{ ...itemHover, underline: true }}><Text bold={marked || undefined} dimColor>{followLabel(prefix, subscriptions.filter(follow => follow.bold))}</Text></Text>
+              <Text hover={{ ...itemHover, underline: true }}><Text bold={marked || undefined} dimColor={ask.status === 'done' ? undefined : true}
+                color={ask.status === 'done' ? STATE_COLORS.done : undefined}>{followLabel(prefix, subscriptions.filter(follow => follow.bold))}</Text></Text>
               {coloredMember('item', rowKey, l.items?.find(item => item.id === ask.id)?.nodes, label,
                 onPress, true, itemHover, subscriptions, rowColumns,
                 [{ key: rowKey, start: 0, end: labelWidth, onPress, hover: itemHover }])}
