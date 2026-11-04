@@ -123,7 +123,7 @@ pub fn run() -> Result<(), String> {
     };
     let snapshot = loaded
         .ledger
-        .snapshot(sid, &transcript.path.to_string_lossy());
+        .snapshot_without_view_models(sid, &transcript.path.to_string_lossy());
     let exchanges = snapshot["exchanges"].as_array().unwrap();
     let (n, k) = match at {
         Some(at) => {

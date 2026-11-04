@@ -41,7 +41,7 @@ pub fn deliver(
     dry_run: bool,
     print: impl FnOnce(&str) -> Result<(), String>,
 ) -> Result<(), String> {
-    let snapshot = ledger.snapshot("", transcript);
+    let snapshot = ledger.snapshot_without_view_models("", transcript);
     let items = snapshot["items"].as_array().unwrap();
     let anomalies = snapshot["anomalies"]
         .as_array()

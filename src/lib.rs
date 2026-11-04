@@ -390,48 +390,27 @@ fn effective_item_changes(
     result
 }
 
-fn item_events(item: &Item) -> Vec<Value> {
+fn item_projections(
+    item: &Item,
+    turn_items: &mut HashMap<(usize, usize), Vec<Value>>,
+    item_trailers: &mut HashSet<(usize, usize)>,
+) -> (Vec<Value>, Vec<String>) {
+    let mut touched_turns = BTreeSet::new();
+    for event in &item.history {
+        touched_turns.insert((event.n, event.k.unwrap_or(1)));
+        if let Some(k) = event.k {
+            item_trailers.insert((event.n, k));
+        }
+    }
+    let turns = touched_turns
+        .into_iter()
+        .map(|(n, k)| format!("{n}:{k}"))
+        .collect();
+
     let mut grouped: BTreeMap<(usize, usize), (Vec<Value>, Option<(usize, Option<String>)>)> =
         BTreeMap::new();
     for (n, k, changes, line, line_id) in effective_item_changes(item) {
-        let entry = grouped.entry((n, k)).or_default();
-        entry.0.extend(changes);
-        if let Some(line) = line {
-            entry.1 = Some((line, line_id));
-        }
-    }
-    grouped
-        .into_iter()
-        .map(|((n, k), (changes, anchor))| {
-            let mut event = json!({"n":n,"k":k,"changes":changes});
-            if let Some((line, line_id)) = anchor {
-                event["line"] = json!(line);
-                if let Some(line_id) = line_id {
-                    event["lineId"] = json!(line_id);
-                }
-            }
-            event
-        })
-        .collect()
-}
-
-fn item_turns(item: &Item) -> Vec<String> {
-    item.history
-        .iter()
-        .map(|event| (event.n, event.k.unwrap_or(1)))
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .map(|(n, k)| format!("{n}:{k}"))
-        .collect()
-}
-
-fn turn_items(items: &[Item], n: usize, k: usize) -> Vec<Value> {
-    let mut result = Vec::new();
-    for item in items {
-        for (event_n, event_k, changes, _, _) in effective_item_changes(item) {
-            if event_n != n || event_k != k || changes.is_empty() {
-                continue;
-            }
+        if !changes.is_empty() {
             let kind = changes
                 .iter()
                 .find(|change| change["kind"] == "raised")
@@ -446,10 +425,28 @@ fn turn_items(items: &[Item], n: usize, k: usize) -> Vec<Value> {
             if let Some(on) = kind.and_then(|change| change.get("on")) {
                 entry["on"] = on.clone();
             }
-            result.push(entry);
+            turn_items.entry((n, k)).or_default().push(entry);
+        }
+        let entry = grouped.entry((n, k)).or_default();
+        entry.0.extend(changes);
+        if let Some(line) = line {
+            entry.1 = Some((line, line_id));
         }
     }
-    result
+    let events = grouped
+        .into_iter()
+        .map(|((n, k), (changes, anchor))| {
+            let mut event = json!({"n":n,"k":k,"changes":changes});
+            if let Some((line, line_id)) = anchor {
+                event["line"] = json!(line);
+                if let Some(line_id) = line_id {
+                    event["lineId"] = json!(line_id);
+                }
+            }
+            event
+        })
+        .collect();
+    (events, turns)
 }
 
 fn markdown_fence(line: &str) -> Option<(char, usize)> {
@@ -1891,6 +1888,15 @@ impl Ledger {
     }
 
     pub fn snapshot(&self, session_id: &str, path: &str) -> Value {
+        self.snapshot_inner(session_id, path, true)
+    }
+
+    /// Snapshot base fields for receipts and amendments without pane-only projections.
+    pub fn snapshot_without_view_models(&self, session_id: &str, path: &str) -> Value {
+        self.snapshot_inner(session_id, path, false)
+    }
+
+    fn snapshot_inner(&self, session_id: &str, path: &str, view_models: bool) -> Value {
         let mut session = json!({"id":session_id,"harness":self.harness,"transcript":path});
         if let Some(title) = &self.title {
             session["title"] = json!(title);
@@ -1898,47 +1904,71 @@ impl Ledger {
         if !self.parents.is_empty() {
             session["parents"] = json!(self.parents);
         }
-        let exchanges: Vec<_> = self.exchanges.iter().map(|e| {
-            let first = &e.turns[0];
-            let turns: Vec<_> = e.turns.iter().map(|turn| {
-                let mut value = serde_json::to_value(turn).expect("turn serializes to JSON");
-                let has_item_trailer = self.items.iter().any(|item| item.history.iter().any(|event|
-                    event.n == e.n && event.k == Some(turn.k)));
-                value["hasTrailer"] = json!(turn.gist.is_some() || has_item_trailer);
-                value["items"] = json!(turn_items(&self.items, e.n, turn.k));
-                value
-            }).collect();
-            let mut value = json!({"n":e.n,"promptId":e.prompt_id,"finalId":first.final_id,"prompt":e.label,"gist":e.annotation.gist.as_deref().unwrap_or(""),"thread":e.thread,"pending":e.pending,"turns":turns});
-            if let Some(last) = &first.final_last { value["finalLast"] = json!(last); }
-            value
-        }).collect();
+
+        let mut turn_items = HashMap::new();
+        let mut item_trailers = HashSet::new();
         let items: Vec<_> = self
             .items
             .iter()
             .map(|item| {
                 let mut value = serde_json::to_value(item).expect("item serializes to JSON");
-                value["events"] = json!(item_events(item));
-                value["turns"] = json!(item_turns(item));
+                if view_models {
+                    let (events, turns) =
+                        item_projections(item, &mut turn_items, &mut item_trailers);
+                    value["events"] = json!(events);
+                    value["turns"] = json!(turns);
+                }
                 value
             })
             .collect();
-        let mut threads: Vec<Value> = Vec::new();
-        for exchange in &self.exchanges {
-            let label = if exchange.pending {
-                "(not yet in ledger)"
-            } else {
-                &exchange.thread
-            };
-            if let Some(last) = threads.last_mut().filter(|thread| thread["label"] == label) {
-                last["exchanges"]
-                    .as_array_mut()
-                    .unwrap()
-                    .push(json!(exchange.n));
-            } else {
-                threads.push(json!({"label":label,"exchanges":[exchange.n]}));
+        let exchanges: Vec<_> = self
+            .exchanges
+            .iter()
+            .map(|e| {
+                let first = &e.turns[0];
+                let turns: Vec<_> = e
+                    .turns
+                    .iter()
+                    .map(|turn| {
+                        let mut value = serde_json::to_value(turn)
+                            .expect("turn serializes to JSON");
+                        if view_models {
+                            value["hasTrailer"] =
+                                json!(turn.gist.is_some() || item_trailers.contains(&(e.n, turn.k)));
+                            value["items"] = json!(
+                                turn_items.remove(&(e.n, turn.k)).unwrap_or_default()
+                            );
+                        }
+                        value
+                    })
+                    .collect();
+                let mut value = json!({"n":e.n,"promptId":e.prompt_id,"finalId":first.final_id,"prompt":e.label,"gist":e.annotation.gist.as_deref().unwrap_or(""),"thread":e.thread,"pending":e.pending,"turns":turns});
+                if let Some(last) = &first.final_last {
+                    value["finalLast"] = json!(last);
+                }
+                value
+            })
+            .collect();
+        let mut snapshot = json!({"v":1,"api":API_LEVEL,"session":session,"exchanges":exchanges,"items":items,"compactions":self.compactions,"titles":self.titles});
+        if view_models {
+            let mut threads: Vec<Value> = Vec::new();
+            for exchange in &self.exchanges {
+                let label = if exchange.pending {
+                    "(not yet in ledger)"
+                } else {
+                    &exchange.thread
+                };
+                if let Some(last) = threads.last_mut().filter(|thread| thread["label"] == label) {
+                    last["exchanges"]
+                        .as_array_mut()
+                        .unwrap()
+                        .push(json!(exchange.n));
+                } else {
+                    threads.push(json!({"label":label,"exchanges":[exchange.n]}));
+                }
             }
+            snapshot["threads"] = json!(threads);
         }
-        let mut snapshot = json!({"v":1,"api":API_LEVEL,"session":session,"exchanges":exchanges,"items":items,"threads":threads,"compactions":self.compactions,"titles":self.titles});
         let anomalies: Vec<_> = self.exchanges.iter().flat_map(|e| &e.anomalies).collect();
         if !anomalies.is_empty() {
             snapshot["anomalies"] = json!(anomalies);
@@ -2179,4 +2209,34 @@ pub fn default_log_path(session_id: &str) -> PathBuf {
         home.join(".local").join("state").join("ledger")
     };
     root.join(format!("{session_id}.jsonl"))
+}
+
+#[cfg(test)]
+mod snapshot_projection_tests {
+    use super::*;
+
+    #[test]
+    fn snapshot_without_view_models_keeps_base_fields_and_skips_pane_projections() {
+        let transcript = [
+            json!({"type":"user","uuid":"p1","message":{"role":"user","content":"prompt"}}),
+            json!({"type":"assistant","uuid":"a1","message":{"role":"assistant","content":[{"type":"text","text":"reply\n<!-- ledger {\"items\":[{\"id\":\"task\",\"on\":\"agent\",\"text\":\"Task\"}]} -->"}]}}),
+        ]
+        .iter()
+        .map(Value::to_string)
+        .collect::<Vec<_>>()
+        .join("\n");
+        let ledger = Ledger::replay(&transcript, "");
+        let snapshot = ledger.snapshot_without_view_models("session", "session.jsonl");
+
+        assert_eq!(snapshot["items"][0]["history"][0]["on"], "agent");
+        assert!(snapshot["items"][0].get("events").is_none());
+        assert!(snapshot["items"][0].get("turns").is_none());
+        assert!(snapshot["exchanges"][0]["turns"][0].get("items").is_none());
+        assert!(
+            snapshot["exchanges"][0]["turns"][0]
+                .get("hasTrailer")
+                .is_none()
+        );
+        assert!(snapshot.get("threads").is_none());
+    }
 }
