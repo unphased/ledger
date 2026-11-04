@@ -95,6 +95,7 @@ pub(crate) enum Row {
         full: String,
         ledger: Option<String>,
     },
+    ToolCalls(usize),
     Input(Input),
     Image(ImageRef),
     Compact(Value),
@@ -145,6 +146,15 @@ struct Turn {
     reply: String,
     #[serde(skip)]
     images: Vec<ImageRef>,
+    #[serde(skip)]
+    reply_blocks: Vec<ReplyBlock>,
+}
+
+#[derive(Debug)]
+struct ReplyBlock {
+    id: String,
+    text: String,
+    tools_before: usize,
 }
 
 #[derive(Debug)]
@@ -987,7 +997,28 @@ fn rows(transcript: &str) -> Vec<Row> {
                 trigger,
             });
             result.extend(images.into_iter().map(Row::Image));
-        } else if kind == "assistant" && message["role"] == "assistant" && !texts.is_empty() {
+        } else if kind == "assistant" && message["role"] == "assistant" {
+            let tool_calls = blocks
+                .iter()
+                .filter(|block| block["type"] == "tool_use")
+                .count();
+            if texts.is_empty() {
+                if tool_calls > 0 {
+                    result.push(Row::ToolCalls(tool_calls));
+                }
+                continue;
+            }
+            let first_text = blocks
+                .iter()
+                .position(|block| block["type"] == "text")
+                .unwrap_or(0);
+            let calls_before = blocks[..first_text]
+                .iter()
+                .filter(|block| block["type"] == "tool_use")
+                .count();
+            if calls_before > 0 {
+                result.push(Row::ToolCalls(calls_before));
+            }
             let full = texts.concat();
             let ledger = candidates(&full);
             result.push(Row::Assistant {
@@ -1001,6 +1032,9 @@ fn rows(transcript: &str) -> Vec<Row> {
                     Some(ledger)
                 },
             });
+            if tool_calls > calls_before {
+                result.push(Row::ToolCalls(tool_calls - calls_before));
+            }
         }
     }
     result
@@ -1240,6 +1274,41 @@ fn reply_text(rows: &[Row]) -> String {
         .join("\n")
 }
 
+fn strip_reply_block(text: &str, fenced: &mut bool) -> String {
+    let mut visible = vec![];
+    for line in text.split('\n') {
+        let clean = trim(line);
+        if clean.starts_with("```") {
+            *fenced = !*fenced;
+            visible.push(line);
+        } else if !*fenced && clean.starts_with("<!-- ledger ") && clean.ends_with(" -->") {
+            continue;
+        } else {
+            visible.push(line);
+        }
+    }
+    visible.join("\n")
+}
+
+fn reply_blocks(rows: &[Row]) -> Vec<ReplyBlock> {
+    let (mut blocks, mut tools_before, mut fenced) = (vec![], 0, false);
+    for row in rows {
+        match row {
+            Row::ToolCalls(count) => tools_before += count,
+            Row::Assistant { id, full, .. } => {
+                blocks.push(ReplyBlock {
+                    id: id.clone(),
+                    text: strip_reply_block(full, &mut fenced),
+                    tools_before: if blocks.is_empty() { 0 } else { tools_before },
+                });
+                tools_before = 0;
+            }
+            _ => {}
+        }
+    }
+    blocks
+}
+
 fn filter_ancestor_log(
     log: &str,
     last_ancestor_exchange: usize,
@@ -1470,6 +1539,7 @@ impl Ledger {
                                 .collect(),
                             prompt: full.clone(),
                             reply: reply_text(turn_rows),
+                            reply_blocks: reply_blocks(turn_rows),
                             images: turn_rows
                                 .iter()
                                 .filter_map(|row| match row {
@@ -2356,6 +2426,11 @@ impl Ledger {
             "inputs": turn.inputs.iter().map(|input| json!({"kind":input.kind,"uuid":input.uuid,"text":input.text})).collect::<Vec<_>>(),
             "anchors": anchors,
             "guesses": guesses,
+            "replyBlocks": turn
+                .reply_blocks
+                .iter()
+                .map(|block| json!({"id":block.id,"text":block.text,"toolsBefore":block.tools_before}))
+                .collect::<Vec<_>>(),
         });
         if let Some(k) = selected_k {
             value["k"] = json!(k);

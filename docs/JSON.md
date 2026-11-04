@@ -185,9 +185,14 @@ every ID as a UUID.
 - **`api`** is the engine's frontend compatibility level (`agent_ledger::API_LEVEL`), currently `3`. The Claude pane still requires API 2 for its snapshot projections and structured exchange previews; tree-aware clients use API 3. A frontend declares the minimum it needs and, when the installed binary is older, says `make install` instead of misbehaving.
 - **`exchange --json`** returns a structured turn preview with
   `agent-ledger exchange <s> <n> --turn <k> --json`. `prompt` and `reply` are
-  the plain strings printed by `--part prompt` and `--part reply`; `inputs`
-  preserves queued human/notification inputs and their UUIDs. `anchors` has one
-  entry per zero-based reply line, with inclusive `{start, end}` bounds for its
+  the plain strings printed by `--part prompt` and `--part reply`; `replyBlocks`
+  lists assistant text records in order as `{id, text, toolsBefore}`: `id` is
+  the record UUID, `text` is its trailer-stripped text, and `toolsBefore` counts
+  tool calls since the preceding text record (always zero for the first). Joining
+  block texts with newlines and the reply's final newline reconstructs `reply`.
+  `inputs` preserves queued human/notification inputs and their UUIDs.
+  `anchors` has one entry per zero-based reply line, with inclusive
+  `{start, end}` bounds for its
   whole Markdown block (paragraph, table, or fenced block). `guesses` contains
   `{id, line, start, end, score}` for unanchored item events when a block scores
   at least 1.1: +10 for a verbatim item-ID mention (hyphens may be spaces), +1

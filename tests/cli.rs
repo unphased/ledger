@@ -746,6 +746,47 @@ fn exchange_json_returns_plain_parts_inputs_and_complete_anchor_blocks() {
 }
 
 #[test]
+fn exchange_json_reply_blocks_preserve_text_record_ids_and_tool_call_gaps() {
+    let tool_call = |uuid: &str, tool_id: &str| json!({"type":"assistant","uuid":uuid,"message":{"role":"assistant","content":[{"type":"tool_use","id":tool_id,"name":"Read","input":{}}]}});
+    let tool_result = |uuid: &str, tool_id: &str| json!({"type":"user","uuid":uuid,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":tool_id,"content":"result"}]}});
+    let s = Session::new(vec![
+        prompt("p1", "Question"),
+        reply(
+            "text-1",
+            "First response.\n<!-- ledger {\"gist\":\"progress\"} -->",
+        ),
+        tool_call("call-1", "tool-1"),
+        tool_result("result-1", "tool-1"),
+        tool_call("call-2", "tool-2"),
+        tool_result("result-2", "tool-2"),
+        reply("text-2", "Second response."),
+    ]);
+    let output: Value =
+        serde_json::from_str(&stdout(s.run("exchange", &["1", "--turn", "1", "--json"]))).unwrap();
+    assert_eq!(
+        output["replyBlocks"],
+        json!([
+            {"id":"text-1","text":"First response.","toolsBefore":0},
+            {"id":"text-2","text":"Second response.","toolsBefore":2}
+        ])
+    );
+    let reconstructed = output["replyBlocks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|block| block["text"].as_str().unwrap())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(format!("{reconstructed}\n"), output["reply"]);
+    let snapshot: Value = serde_json::from_str(&stdout(s.run("show", &["--json"]))).unwrap();
+    assert!(
+        snapshot["exchanges"][0]["turns"][0]
+            .get("replyBlocks")
+            .is_none()
+    );
+}
+
+#[test]
 fn exchange_json_guesses_prefer_an_id_mention_over_weaker_word_overlap() {
     let mut id_block = vec!["needle mention".to_owned()];
     id_block.extend((0..34).map(|_| "background".to_owned()));
