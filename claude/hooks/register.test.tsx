@@ -4262,3 +4262,25 @@ test('desktop rows indent with padding, never leading spaces that can wrap or be
   expect(textContent(indented!)).toMatch(/^#7/)
   await pane.unmount()
 })
+
+test('desktop exchange rows put their number in one fixed-width column and pad to a shared tag gutter', async ($, on) => {
+  const snapshot = binarySnapshot()
+  const tags = [
+    { name: 'Build', axis: 'kind', exchanges: [6, 7], asks: [], color: 0 },
+    { name: 'Ship', axis: 'kind', exchanges: [7], asks: [], color: 1 },
+  ]
+  await start($, on, { [TAG_FILE]: JSON.stringify({ tags }) }, { binary: command => ({ stdout: command === 'show' ? JSON.stringify(snapshot) : 'x' }) })
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const nodes = visitTree(await serializedTree(pane))
+  const numbers = nodes.filter(node => /^x:\d+:number$/.test(String(node.props?.key ?? '')))
+  expect(numbers.length).toBeGreaterThan(1)
+  // Every exchange row, linked or not, starts its text after the same number column.
+  expect(new Set(numbers.map(node => node.props?.width)).size).toBe(1)
+  expect(numbers.every(node => node.props?.flexShrink === 0)).toBe(true)
+  // A row in one tag pads one column more than a row in two, so their text lines up.
+  const gutter = (n: number) => Number(nodes.find(node => node.props?.key === `x:${n}:gutter`)?.props?.paddingLeft ?? 0)
+  const stripes = (n: number) => nodes.filter(node => String(node.props?.key ?? '').startsWith('tag-member:') && String(node.props?.key).endsWith(`:exchange:${n}`)).length
+  const exchanges = snapshot.exchanges.map(exchange => exchange.n).filter(n => nodes.some(node => node.props?.key === `x:${n}`))
+  expect(new Set(exchanges.map(n => gutter(n) + stripes(n))).size).toBe(1)
+  await pane.unmount()
+})

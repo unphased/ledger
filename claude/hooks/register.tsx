@@ -2253,8 +2253,10 @@ export const register: Register = on => {
       const tokenStart = first?.index ?? text.length
       const tokenEnd = first ? tokenStart + first[0].length : tokenStart
       const styled = parts.length > 1 && parts.some(part => part.bold || part.dim || part.color || part.force)
+      // Desktop exchange rows draw "#n" in one fixed-width column, so every row's text starts at the same place.
+      const numberColumn = !terminal && /^x:\d+$/.test(key) ? `#${l.count}`.length + 1 : 0
       // A desktop button draws its own label in one plain style; give styled runs and follower cues a Text beside it.
-      if (!terminal && (styled || subscriptions.length > 0)) {
+      if (!terminal && (styled || subscriptions.length > 0 || numberColumn > 0)) {
         const leadEnd = styled ? parts.slice(0, -1).reduce((sum, part) => sum + part.text.length, 0) : tokenEnd
         // The separating space ends the lead; a button whose label starts with one pads it again.
         const tailStart = leadEnd + (text.slice(leadEnd).length - text.slice(leadEnd).trimStart().length)
@@ -2270,7 +2272,7 @@ export const register: Register = on => {
           </Text>}
         </Button>
         return <Box key={`${key}:styled`} flexDirection="row" flexShrink={1} minWidth={0}>
-          {leadText}
+          {numberColumn > 0 ? <Box key={`${key}:number`} width={numberColumn} flexShrink={0}>{leadText}</Box> : leadText}
           <Box flexShrink={1} minWidth={0}>{button}</Box>
         </Box>
       }
@@ -2282,6 +2284,8 @@ export const register: Register = on => {
       // Graphical surfaces lay rows out as flex items: let the row shrink so its label wraps.
       return terminal ? button : <Box key={`${key}:shrink`} flexShrink={1} minWidth={0}>{button}</Box>
     }
+    const exchangeGutter = Math.max(0, ...l.threads.flatMap(thread => thread.exchanges)
+      .map(exchange => currentTags.filter(tag => tag.exchanges.includes(exchange.n)).length))
     const tagged = (
       node: ReturnType<typeof row>,
       kind: string,
@@ -2294,7 +2298,11 @@ export const register: Register = on => {
       columns = width,
     ) => {
       const tags = currentTags.filter(member)
-      if (tags.length === 0) return node
+      // Each tag adds a one-column stripe on desktop; pad exchange rows in fewer tags so all their text lines up.
+      const gutter = !terminal && kind === 'exchange' ? exchangeGutter - tags.length : 0
+      const padded = gutter > 0
+        ? <Box key={`x:${id}:gutter`} flexDirection="row" paddingLeft={gutter} flexShrink={1} minWidth={0}>{node}</Box> : node
+      if (tags.length === 0) return padded
       const parts = labelParts(label, columns, terminal)
       const sourceText = parts.map(part => part.text).join('')
       // A row in a pinned tag stays lit, showing all its tags, as hover does.
@@ -2307,7 +2315,7 @@ export const register: Register = on => {
           hover={{ scope: tagScope(tag.name), backgroundColor: tagColor(tag.color ?? 0).bg }}>
           {child}
         </Box>
-      ), node)
+      ), padded)
       const text = sourceText.padEnd(columns)
       const segmentWidth = Math.floor(columns / tags.length)
       const first = /\S+/.exec(sourceText)
