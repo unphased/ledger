@@ -8,7 +8,7 @@ export { stripLedgerTrailer } from './ledger'
 
 const PANE = 'ledger'
 /** Minimum engine snapshot `api` level this pane relies on (agent_ledger::API_LEVEL). */
-const ENGINE_API = 1
+const ENGINE_API = 2
 const toggled = atom({ plugin: 'ledger', key: 'toggled' } as const, [])
 const threadStates = atom({ plugin: 'ledger', key: 'threadStates' } as const, null, { shape: 'thread-open-map-v1' })
 const activeSession = atom({ plugin: 'ledger', key: 'sessionId' } as const, null)
@@ -39,6 +39,16 @@ let changeSummary = ''
 type Part = 'prompt' | 'reply'
 type TurnPart = Part | `input:${number}`
 const turnText = new Map<string, string | null>()
+/** A picture in a turn, as `agent-ledger images` caches it; `svgSource` is read for graphical surfaces. */
+type TurnImage = {
+  k: number
+  role: 'you' | 'reply'
+  png: { path: string; width: number; height: number }
+  svg: { path: string; width: number; height: number }
+  svgSource?: string
+}
+/** Each turn's pictures by `n:k`, fetched once when one of its panels first opens. */
+const turnImages = new Map<string, TurnImage[]>()
 const turnRequests = new Map<string, symbol>()
 const USER_TURN_FG = '#d8b4fe'
 const REPLY_BORDER = '#67e8f9'
@@ -1184,9 +1194,26 @@ async function restoreOpenPanels($: EngineInterface) {
   ])
 }
 
+async function fetchTurnImages($: EngineInterface, n: number, k: number) {
+  const key = `${n}:${k}`
+  if (turnImages.has(key)) return
+  turnImages.set(key, [])
+  try {
+    const [transcript, path] = await Promise.all([transcriptFile($), pathFor($)])
+    const images = JSON.parse(await runLedger($, ['images', transcript, String(n), '--turn', String(k), '--log', path])) as TurnImage[]
+    for (const image of images) image.svgSource = (await readFile($, image.svg.path)) || undefined
+    turnImages.set(key, images)
+  } catch {
+    // Previews are extras: a failure leaves the turn's text as it was.
+    return
+  }
+  if (turnImages.get(key)?.length) $.ui.invalidate('ui.render')
+}
+
 async function fetchTurnText($: EngineInterface, n: number, k: number, part: TurnPart) {
   const key = `${n}:${k}:${part}`
   if (part !== 'prompt' && part !== 'reply') return
+  void fetchTurnImages($, n, k)
   const request = Symbol()
   turnRequests.set(key, request)
   if (turnText.has(key)) return
@@ -1277,6 +1304,7 @@ export const register: Register = on => {
     unavailableReason = null
     changeSummary = ''
     turnText.clear()
+    turnImages.clear()
     turnRequests.clear()
     stopAgeTimer()
     itemSelections.clear()
@@ -1831,6 +1859,21 @@ export const register: Register = on => {
     }
     // Always called inside an outer Text. Only that outer Text/its Button heats a row.
     // The host guarantees nested follow-only Text on terminal, not desktop.
+    /** A turn's pictures for one side: the cached PNG on the terminal, the SVG thumbnail elsewhere. */
+    const imagePreviews = (n: number, k: number, role: TurnImage['role']) => {
+      const images = (turnImages.get(`${n}:${k}`) ?? []).filter(image => image.role === role)
+      if (images.length === 0) return null
+      const columns = Math.max(1, Math.min(contentWidth - 2, 60))
+      return <Box key={`turn-images:${n}:${k}:${role}`} flexDirection="column" rowGap={1}>
+        {images.map((image, index) => Image
+          // Terminal cells are about twice as tall as they are wide.
+          ? <Image key={`turn-image:${n}:${k}:${role}:${index}`} source={{ file: image.png.path, format: 'png' }} columns={columns}
+            rows={Math.max(1, Math.min(255, Math.round(columns * image.png.height / image.png.width / 2)))} alt="image" />
+          : Svg && image.svgSource
+            ? <Svg key={`turn-image:${n}:${k}:${role}:${index}`} source={image.svgSource} alt="image" width={Math.min(image.svg.width, 480)} />
+            : null)}
+      </Box>
+    }
     const followLabel = (label: JSX.Element | string | (JSX.Element | string)[], subscriptions: Follow[]) => subscriptions.reduce<JSX.Element | string | (JSX.Element | string)[]>(
       (child, hover) => <Text hover={hover}>{child}</Text>, label)
     const ruleFiller = () => <Box flexGrow={1} width={0} minWidth={0} height={1} overflow="hidden">
@@ -2392,6 +2435,7 @@ export const register: Register = on => {
                         </Button>
                       </Box>
                       {inlineText && inlineText.rest.length > 0 && <Text color={USER_TURN_FG}>{inlineText.rest.join('\n')}</Text>}
+                      {part === 'prompt' && expanded && imagePreviews(exchange.n, turn.k, 'you')}
                       {prompt && expanded && text === null && <Text dimColor>exchange text unavailable</Text>}
                       {part === parts.at(-1) && items.length > 0 && <Box key={`turn-items:${exchange.n}:${turn.k}`} flexDirection="column">
                         {items.map(item => <Box key={`${item.key}:row`} flexDirection="row">
@@ -2407,6 +2451,7 @@ export const register: Register = on => {
                         {text != null ? anchoredReply(text, `turn-panel:${key}`, () => turnRequests.get(key) === request && turnText.get(key) === text,
                           turnAnchors(exchange.n, turn.k), Math.max(1, contentWidth - 1))
                           : <Text dimColor>{text === null ? 'exchange text unavailable' : 'loading exchange…'}</Text>}
+                        {imagePreviews(exchange.n, turn.k, 'reply')}
                       </Box>}
                     </Box>
                   })
