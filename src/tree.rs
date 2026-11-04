@@ -1060,6 +1060,57 @@ mod tests {
     }
 
     #[test]
+    fn hue_ring_splits_leaves_evenly_gaps_branches_averages_parents_and_darkens_by_depth() {
+        let add = |id: &str, parent: Option<&str>| {
+            let mut fields = json!({"id":id,"label":id});
+            if let Some(parent) = parent {
+                fields["parent"] = json!(parent);
+            }
+            event("add-node", "you", fields)
+        };
+        let view = replay(&[
+            add("a", None),
+            add("a1", Some("a")),
+            add("a2", Some("a")),
+            add("b", None),
+            add("c", None),
+            add("c1", Some("c")),
+            add("c1a", Some("c1")),
+            add("c1b", Some("c1")),
+        ])
+        .snapshot(&members(), &[]);
+        let node = |id: &str| {
+            view["tree"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|node| node["id"] == id)
+                .unwrap()
+                .clone()
+        };
+        let hue = |id: &str| node(id)["color"]["hue"].as_f64().unwrap();
+        // Leaves in preorder: a1 a2 | b | c1a c1b — evenly spaced inside a branch, wider across.
+        let step = hue("a2") - hue("a1");
+        assert!(step > 0.0);
+        assert!((hue("c1b") - hue("c1a") - step).abs() < 1e-9);
+        assert!(hue("b") - hue("a2") > step * 1.5);
+        assert!(hue("c1a") - hue("b") > step * 1.5);
+        // A parent sits at the mean of its children; a leaf root keeps its own slot.
+        assert!((hue("a") - (hue("a1") + hue("a2")) / 2.0).abs() < 1e-9);
+        assert!((hue("c1") - (hue("c1a") + hue("c1b")) / 2.0).abs() < 1e-9);
+        assert!((hue("c") - hue("c1")).abs() < 1e-9);
+        // Same hue, one level deeper: darker background and darker text.
+        assert!(contrast_luminance(node("c")["color"]["bg"].as_str().unwrap())
+            > contrast_luminance(node("c1")["color"]["bg"].as_str().unwrap()));
+        assert!(contrast_luminance(node("c")["color"]["text"].as_str().unwrap())
+            > contrast_luminance(node("c1")["color"]["text"].as_str().unwrap()));
+        // Every node gets its own background.
+        let all: HashSet<_> = view["tree"].as_array().unwrap().iter()
+            .map(|node| node["color"]["bg"].as_str().unwrap().to_owned()).collect();
+        assert_eq!(all.len(), 8);
+    }
+
+    #[test]
     fn golden_angle_hues_never_repeat_never_shift_and_shade_by_depth() {
         let branches = |count: usize| {
             let mut events = vec![];
