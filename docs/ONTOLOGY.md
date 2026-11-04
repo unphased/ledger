@@ -38,7 +38,7 @@ flowchart TB
 ### Colour encodes position
 
 - **Hue per top-level branch, shade per depth:** each top-level node owns a hue, and descendants are lighter or darker shades of it, so a stripe tells you the branch at a glance and the depth by its shade. Siblings vary slightly within their parent's shade band.
-- **The palette is deliberately small** (about 8 hues). Having more top-level branches than hues is itself a signal: the pane says `9 branches: consider merging` instead of inventing new colours. This nudges toward less sheer breadth, so there is less to thrash between.
+- **Colours never run out:** hues are generated in OKLCH (perceptually even) along the golden angle (k × 137.5°) in branch creation order, so existing branches never change colour and each new one lands in the widest gap. Every 12 branches the lightness band alternates to keep neighbours apart. Past 16 top-level branches the view shows a soft note (`colours get subtle; consider merging`), never a limit.
 - **Untagged content has no colour**, which makes it easy to tell apart from anything placed.
 - **Granularity:** exchanges are placed as wholes. An item's nodes are independent of the nodes of the exchange that raised it.
 
