@@ -1,13 +1,13 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, TextHoverProps } from 'claude-code'
 
-import type { Annotation, ClosedAsk, Exchange, ExchangeJson, Item, ItemChange, Ledger, Snapshot, SnapshotItem, Thread, Turn, TreeNode } from '../types'
+import type { Annotation, ClosedAsk, Exchange, ExchangeJson, Item, ItemChange, Ledger, ProvenanceRow, Snapshot, SnapshotItem, Thread, Turn, TreeNode } from '../types'
 import { buildBackfillPrompt, filterLedger, fromSnapshot, ledgerPath, stripLedgerTrailer, transcriptPath, validateBackfillOutput } from './ledger'
 export { stripLedgerTrailer } from './ledger'
 
 const PANE = 'ledger'
 /** Minimum engine snapshot `api` level this pane relies on (agent_ledger::API_LEVEL). */
-const ENGINE_API = 3
+const ENGINE_API = 4
 const toggled = atom({ plugin: 'ledger', key: 'toggled' } as const, [])
 const threadStates = atom({ plugin: 'ledger', key: 'threadStates' } as const, null, { shape: 'thread-open-map-v1' })
 const activeSession = atom({ plugin: 'ledger', key: 'sessionId' } as const, null)
@@ -17,6 +17,8 @@ const search = atom({ plugin: 'ledger', key: 'search' } as const, '')
 const view = atom({ plugin: 'ledger', key: 'view' } as const, 'semantic')
 const semanticMembers = atom({ plugin: 'ledger', key: 'semanticMembers' } as const, 'exchanges')
 const collapsedNodes = atom({ plugin: 'ledger', key: 'collapsedNodes' } as const, [])
+const provenanceStates = atom({ plugin: 'ledger', key: 'provenanceStates' } as const, {})
+const provenanceOpenOnly = atom({ plugin: 'ledger', key: 'provenanceOpenOnly' } as const, false)
 const openExchanges = atom({ plugin: 'ledger', key: 'openExchanges' } as const, [])
 const openTurns = atom({ plugin: 'ledger', key: 'openTurns' } as const, [])
 const inspected = atom({ plugin: 'ledger', key: 'inspected' } as const, [])
@@ -345,10 +347,12 @@ async function resetViewState($: EngineInterface) {
   await update($, toggled, () => [])
   await update($, threadStates, () => null)
   await update($, collapsedNodes, () => [])
+  await update($, provenanceStates, () => ({}))
+  await update($, provenanceOpenOnly, () => false)
   await update($, search, () => '')
 }
 
-/** Regular loads use only the CLI snapshot; ontology data comes from API 3. */
+/** Regular loads use only the CLI snapshot; ontology and provenance data comes from API 4. */
 async function load($: EngineInterface) {
   const version = ++loadVersion
   const [ledgerFile, transcript] = await Promise.all([pathFor($), transcriptFile($)])
@@ -1393,6 +1397,8 @@ export const register: Register = on => {
     const paneView = await read($, view)
     const memberKind = await read($, semanticMembers)
     const collapsed = await read($, collapsedNodes)
+    const provenanceState = await read($, provenanceStates)
+    const provenanceOnly = await read($, provenanceOpenOnly)
     const exchangeNs = await read($, openExchanges)
     const turnKeys = await read($, openTurns)
     const inspectedIds = await read($, inspected)
@@ -2174,8 +2180,33 @@ export const register: Register = on => {
     const exchanges = l.threads.flatMap(thread => thread.exchanges)
     const semanticKey = (kind: 'item' | 'exchange', id: string, nodeId?: string) =>
       nodeId ? `semantic-member:${kind}:${id}:${nodeId}` : `semantic-untagged-member:${kind}:${id}`
-    const pivotTo = async (targetView: 'semantic' | 'chrono', targetKey: string, n?: number, itemId?: string) => {
+    const pivotTo = async (targetView: 'semantic' | 'chrono' | 'provenance', targetKey: string, n?: number, itemId?: string) => {
       pivotTarget = targetKey
+      if (targetView === 'semantic' && itemId) {
+        await update($, semanticMembers, () => 'items')
+        await update($, search, () => '')
+        const itemNodes = l.items?.find(item => item.id === itemId)?.nodes ?? []
+        const visibleAncestors = new Set(itemNodes)
+        for (const nodeId of itemNodes) {
+          let parent = l.tree.find(node => node.id === nodeId)?.parent ?? null
+          while (parent) {
+            visibleAncestors.add(parent)
+            parent = l.tree.find(node => node.id === parent)?.parent ?? null
+          }
+        }
+        await update($, collapsedNodes, list => list.filter(id => !visibleAncestors.has(id)))
+      }
+      if (targetView === 'provenance' && itemId) {
+        const ancestors: string[] = []
+        let parent = l.provenance.find(row => row.id === itemId)?.parent ?? null
+        while (parent) {
+          ancestors.push(parent)
+          parent = l.provenance.find(row => row.id === parent)?.parent ?? null
+        }
+        await update($, provenanceStates, states => ({ ...states, ...Object.fromEntries(ancestors.map(id => [id, true])) }))
+        await update($, provenanceOpenOnly, () => false)
+        await update($, search, () => '')
+      }
       if (targetView === 'chrono' && n !== undefined) {
         unfoldedExchanges.set(n, targetKey)
         const thread = l.threads.find(thread => thread.exchanges.some(exchange => exchange.n === n))
@@ -2199,6 +2230,8 @@ export const register: Register = on => {
         onPress={() => update($, view, () => 'semantic')} />
       <Button key="view-chrono" label={paneView === 'chrono' ? '● chrono' : 'chrono'}
         onPress={() => update($, view, () => 'chrono')} />
+      <Button key="view-provenance" label={paneView === 'provenance' ? '● provenance' : 'provenance'}
+        onPress={() => update($, view, () => 'provenance')} />
     </Box>
     const miniMap = <Box key="chrono-minimap" flexDirection="row" flexWrap="wrap" columnGap={1}>
       {l.tree.slice(0, FOLLOW_CAP).map(node => <Box key={`chrono-node:${node.id}`} paddingLeft={Math.max(0, node.depth - 1)}
@@ -2223,6 +2256,8 @@ export const register: Register = on => {
     const memberControls = (kind: 'exchange' | 'item', id: string, nodes: string[], pivot: () => Promise<void>, memberRef = id) => <Box
       key={`semantic-actions:${kind}:${id}`} flexDirection="row" columnGap={1}>
       <Button key={`pivot:${kind}:${id}`} label={paneView === 'semantic' ? '↔ chrono' : '↔ semantic'} hotkey="v" onPress={pivot} />
+      {kind === 'item' && <Button key={`pivot:provenance:item:${id}`} label="↔ provenance"
+        onPress={() => pivotTo('provenance', `provenance:item:${id}`, undefined, id)} />}
       {Input && <Input key={`tree-move:${kind}:${id}`} placeholder="move to node id…" onSubmit={(value: string) =>
         moveMember($, kind, memberRef, nodes, value.trim() === '-' ? '' : value.trim())} />}
     </Box>
@@ -2315,7 +2350,94 @@ export const register: Register = on => {
       </Box>
     }
 
+    const renderProvenance = () => {
+      const byId = new Map(l.provenance.map(row => [row.id, row]))
+      const itemsById = new Map((l.items ?? []).map(item => [item.id, item]))
+      const active = (row: ProvenanceRow) => row.rollup.open + row.rollup.working + row.rollup.waiting > 0
+      const terms = query.toLowerCase().split(/\s+/).filter(Boolean)
+      const matches = (row: ProvenanceRow) => {
+        const item = itemsById.get(row.id)
+        const text = `${row.id} ${item?.text ?? ''} ${item?.on ?? ''} #${item?.n ?? ''} ×${row.size}`.toLowerCase()
+        return terms.every(term => text.includes(term))
+      }
+      const visible = new Set<string>()
+      for (const row of l.provenance) {
+        if (query) {
+          if (!matches(row)) continue
+          let parent: string | null = row.id
+          while (parent) {
+            visible.add(parent)
+            parent = byId.get(parent)?.parent ?? null
+          }
+        } else if (!provenanceOnly || active(row)) visible.add(row.id)
+      }
+      const childrenOf = (row: ProvenanceRow) => [...row.children, ...row.absorbed]
+        .filter(id => visible.has(id) && byId.has(id))
+      const expandedByDefault = (row: ProvenanceRow) => row.children.some(id => {
+        const child = byId.get(id)
+        return child !== undefined && active(child)
+      })
+      const rowHasVisibleDescendant = (row: ProvenanceRow): boolean => childrenOf(row).some(id => {
+        const child = byId.get(id)!
+        return visible.has(id) && (matches(child) || rowHasVisibleDescendant(child))
+      })
+      const renderRow = (id: string, ancestorLast: boolean[], isLast: boolean): JSX.Element[] => {
+        const row = byId.get(id)
+        const item = itemsById.get(id)
+        if (!row || !item || !visible.has(id)) return []
+        const children = childrenOf(row)
+        const explicitlyExpanded = provenanceState[id]
+        const expanded = query && rowHasVisibleDescendant(row)
+          ? true : explicitlyExpanded ?? expandedByDefault(row)
+        const prefix = row.depth === 0 ? '' : `${ancestorLast.map(last => last ? '   ' : '│  ').join('')}${isLast ? '└ ' : '├ '}`
+        const absorbed = row.parent !== null && byId.get(row.parent)?.absorbed.includes(row.id) === true
+        const relation = row.rel ? ` (${row.rel})` : ''
+        const label = absorbed
+          ? `${prefix}← absorbed: ${STATE_GLYPHS[item.on]} ${item.id} #${item.n} ×${row.size}`
+          : `${prefix}${STATE_GLYPHS[item.on]} ${item.id} #${item.n} ×${row.size}${relation}`
+        const key = `provenance:item:${row.id}`
+        const archived = item.on === 'done' || item.on === 'dropped'
+        const rowElement = <Box key={`${key}:line`} flexDirection="row" flexWrap="wrap" columnGap={1}>
+          {children.length > 0 && <Button
+            key={`provenance-${expanded ? 'collapse' : 'expand'}:${row.id}`}
+            label={expanded ? '▼' : '▶'}
+            onPress={() => update($, provenanceStates, states => ({ ...states, [row.id]: !expanded }))} />}
+          {coloredMember('item', key, item.nodes, label, () => inspectItem($, row.id), absorbed || archived,
+            { scope: `item:${row.id}` }, itemFollow(row.id), width)}
+          <Button key={`pivot:provenance:${row.id}:semantic`} label="↔ semantic"
+            onPress={() => pivotTo('semantic', semanticKey('item', row.id, item.nodes?.[0]), item.n, row.id)} />
+          <Button key={`pivot:provenance:${row.id}:chrono`} label="↔ chrono"
+            onPress={() => pivotTo('chrono', item.on === 'done' || item.on === 'dropped'
+              ? `closed:${row.id}:text` : `ask:${row.id}`, item.n, row.id)} />
+        </Box>
+        const rollup = row.parent === null ? <Text key={`provenance-rollup:${row.id}`} dimColor>{
+          `${([['open', '○'], ['working', '◐'], ['waiting', '↩'], ['closed', '✓']] as const)
+            .flatMap(([state, glyph]) => row.rollup[state] > 0 ? [`${glyph}${row.rollup[state]}`] : []).join(' ')}` +
+          `${row.rollup.lastActive === null ? '' : ` · last #${row.rollup.lastActive}`}`
+        }</Text> : null
+        return [<Box key={`${key}:block`} flexDirection="column">
+          {rowElement}{rollup}{itemInspector(row.id, <></>)}
+          {expanded && children.flatMap((childId, index) => renderRow(childId,
+            [...ancestorLast, isLast], index === children.length - 1))}
+        </Box>]
+      }
+      const roots = l.provenance.filter(row => row.parent === null && visible.has(row.id))
+      return <Box flexDirection="column">
+        {l.title && <Text weight="bold">{rowLabel(l.title)}</Text>}
+        {viewSwitch}
+        <Text dimColor>{`${l.count} exchanges · ${threadCount} · ${l.provenance.length} items`}</Text>
+        {Input && <Input key="search" placeholder="search…" value={query}
+          onInput={(value: string) => void searchItems($, value)} onSubmit={(value: string) => void searchItems($, value)} />}
+        <Button key="provenance-open-only" label={provenanceOnly ? '● open only' : 'open only'}
+          onPress={() => update($, provenanceOpenOnly, value => !value)} />
+        {roots.flatMap((row, index) => renderRow(row.id, [], index === roots.length - 1))}
+        {roots.length === 0 && <Text dimColor>{query ? 'No matching provenance items.' : 'No provenance items.'}</Text>}
+        {pendingCount > 0 && !backfillRunning && <Button key="backfill" label={`Backfill ${pendingCount} pending`} onPress={() => backfill($)} />}
+      </Box>
+    }
+
     if (paneView === 'semantic') return renderSemantic()
+    if (paneView === 'provenance') return renderProvenance()
 
     return (
       <Box flexDirection="column">
@@ -2562,6 +2684,8 @@ export const register: Register = on => {
                 [{ key: rowKey, start: 0, end: labelWidth, onPress, hover: itemHover }])}
               <Button key={`pivot:item:${ask.id}`} label="↔ semantic" hotkey="v"
                 onPress={() => pivotTo('semantic', semanticKey('item', ask.id, l.items?.find(item => item.id === ask.id)?.nodes?.[0]), ask.n, ask.id)} />
+              <Button key={`pivot:provenance:item:${ask.id}`} label="↔ provenance"
+                onPress={() => pivotTo('provenance', `provenance:item:${ask.id}`, undefined, ask.id)} />
             </Box>
           )
           return <Box key={`closed:${ask.id}`} flexDirection="column">
@@ -2623,6 +2747,8 @@ export const register: Register = on => {
                 [{ key, start: 0, end: label.reduce((sum, part) => sum + part.text.length, 0), onPress, hover: itemHover }])}
               <Button key={`pivot:item:${ask.id}`} label="↔ semantic" hotkey="v"
                 onPress={() => pivotTo('semantic', semanticKey('item', ask.id, l.items?.find(item => item.id === ask.id)?.nodes?.[0]), ask.n, ask.id)} />
+              <Button key={`pivot:provenance:item:${ask.id}`} label="↔ provenance"
+                onPress={() => pivotTo('provenance', `provenance:item:${ask.id}`, undefined, ask.id)} />
             </Box>
             {actions}
             {backButton(ask.id)}

@@ -1,4 +1,4 @@
-import type { Exchange, ItemState, Ledger, Snapshot, SnapshotItem, Thread, TreeAnomaly, TreeFocus, TreeNode } from '../types'
+import type { Exchange, ItemState, Ledger, ProvenanceRow, Snapshot, SnapshotItem, Thread, TreeAnomaly, TreeFocus, TreeNode } from '../types'
 
 export type BackfillInput = { n: number; prompt: string; finalText: string }
 export type BackfillAnnotation = { n: number; gist: string; thread: string }
@@ -134,6 +134,26 @@ function validateTree(value: unknown): TreeNode[] {
   return tree
 }
 
+function validateProvenance(value: unknown): ProvenanceRow[] {
+  if (!Array.isArray(value)) throw new Error('Invalid snapshot provenance')
+  return value.map(row => {
+    if (!row || typeof row !== 'object' || Array.isArray(row)) throw new Error('Invalid snapshot provenance row')
+    const item = row as Record<string, unknown>
+    const rollup = item.rollup as Record<string, unknown> | undefined
+    if (!isText(item.id) || !(item.parent === null || isText(item.parent)) ||
+      !(item.rel === null || item.rel === 'split' || item.rel === 'followup') ||
+      !Number.isInteger(item.depth) || Number(item.depth) < 0 ||
+      !Array.isArray(item.children) || item.children.some(id => !isText(id)) ||
+      !Array.isArray(item.absorbed) || item.absorbed.some(id => !isText(id)) ||
+      !Number.isInteger(item.size) || Number(item.size) < 0 || !rollup ||
+      !['open', 'working', 'waiting', 'closed'].every(key => Number.isInteger(rollup[key]) && Number(rollup[key]) >= 0) ||
+      !(rollup.lastActive === null || isPositive(rollup.lastActive as number))) {
+      throw new Error('Invalid snapshot provenance row')
+    }
+    return row as unknown as ProvenanceRow
+  })
+}
+
 function validateFocus(value: unknown, author: 'you' | 'agent' | null): TreeFocus {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid snapshot focus')
   const focus = value as Record<string, unknown>
@@ -154,6 +174,7 @@ export function fromSnapshot(value: unknown): Ledger {
     throw new Error('Invalid ledger snapshot')
   }
   const tree = validateTree(s.tree ?? [])
+  const provenance = validateProvenance(s.provenance ?? [])
   const nodeIds = new Set(tree.map(node => node.id))
   const focus = validateFocus(s.focus ?? { nodes: [], by: null }, 'you')
   const suggestedFocus = s.suggestedFocus == null ? null : validateFocus(s.suggestedFocus, 'agent')
@@ -250,7 +271,7 @@ export function fromSnapshot(value: unknown): Ledger {
   return { title: s.session.title ?? null, count: exchanges.length, lastN: exchanges.at(-1)?.n ?? 0,
     threads, open, closed: closed.sort((a, b) => b.closedN - a.closedN || b.n - a.n),
     items, compactions: s.compactions, titles: s.titles,
-    tree, links: [...links], focus, suggestedFocus, untagged, anomalies: [...anomalies] as TreeAnomaly[] }
+    tree, links: [...links], provenance, focus, suggestedFocus, untagged, anomalies: [...anomalies] as TreeAnomaly[] }
 }
 
 type LedgerEnv = { ledgerDir?: string; xdgStateHome?: string; home?: string }

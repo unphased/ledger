@@ -138,6 +138,17 @@ export type TreeSignals = { waiting: number; owed: number; oldestOpen: number | 
 export type TreeNode = { id: string; label: string; parent: string | null; depth: number; color: TreeColor; signals: TreeSignals }
 export type TreeFocus = { nodes: string[]; by: 'you' | 'agent' | null }
 export type TreeLink = { node: string; other: string }
+export type ProvenanceRollup = { open: number; working: number; waiting: number; closed: number; lastActive: number | null }
+export type ProvenanceRow = {
+  id: string
+  parent: string | null
+  rel: 'split' | 'followup' | null
+  depth: number
+  children: string[]
+  absorbed: string[]
+  size: number
+  rollup: ProvenanceRollup
+}
 export type TreeAnomaly = { n: number; kind: string; detail: string; id?: string }
 export type Snapshot = {
   v: number
@@ -151,6 +162,8 @@ export type Snapshot = {
   titles: TitleChange[]
   tree?: TreeNode[]
   links?: TreeLink[]
+  /** API 4's engine-ordered provenance forest. */
+  provenance?: ProvenanceRow[]
   focus?: TreeFocus
   suggestedFocus?: TreeFocus | null
   untagged?: { items: number; exchanges: number }
@@ -183,6 +196,7 @@ export type Ledger = {
   items?: SnapshotItem[]
   tree: TreeNode[]
   links: TreeLink[]
+  provenance: ProvenanceRow[]
   focus: TreeFocus
   suggestedFocus: TreeFocus | null
   untagged: { items: number; exchanges: number }
@@ -202,8 +216,12 @@ declare module 'claude-code' {
       interactive: boolean
       /** The pane's search text; empty shows everything. */
       search: string
-      /** Semantic or chronological pane topology, persisted per session. */
-      view: 'semantic' | 'chrono'
+      /** Semantic, chronological, or provenance pane topology, persisted per session. */
+      view: 'semantic' | 'chrono' | 'provenance'
+      /** Explicit per-node expansion overrides for the provenance forest. */
+      provenanceStates: Record<string, boolean>
+      /** Whether to hide provenance subtrees with no open work. */
+      provenanceOpenOnly: boolean
       /** Member kind displayed beneath semantic nodes. */
       semanticMembers: 'exchanges' | 'items'
       /** Collapsed semantic node ids. */
