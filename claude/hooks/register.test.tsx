@@ -538,6 +538,32 @@ test('a topic focus shows in chrono with clear focus, show all lifts it, and foc
   await pane.unmount()
 })
 
+test('semantic tree controls expand, collapse, open one level, and show the structure only; members indent under their node', async ($, on) => {
+  const snapshot = ontologySnapshot()
+  await start($, on, {}, { snapshot, view: 'semantic' })
+  const pane = await $.ui.mount(PANE)
+  const shown = async (key: string) => (await pane.find({ key })) !== undefined
+  // Nested: a depth-2 node header indents two columns; its members four.
+  expect((await pane.find({ key: 'semantic-node-header:pane' }))?.props?.paddingLeft).toBe(2)
+  expect((await pane.find({ key: 'semantic-member:exchange:7:pane' }))?.props?.paddingLeft).toBe(4)
+  await pane.press({ key: 'semantic-collapse-all' })
+  expect(await shown('semantic-node:topic')).toBe(true)
+  expect(await shown('semantic-node:pane')).toBe(false)
+  await pane.press({ key: 'semantic-expand-level' })
+  expect(await shown('semantic-node:pane')).toBe(true)
+  expect(await shown('semantic-member:exchange:7:pane')).toBe(false) // pane itself is still collapsed
+  await pane.press({ key: 'semantic-expand-level' })
+  expect(await shown('semantic-member:exchange:7:pane')).toBe(true)
+  await pane.press({ key: 'semantic-tree-only' })
+  expect(await shown('semantic-node:engine')).toBe(true)
+  expect(await shown('semantic-member:exchange:7:pane')).toBe(false)
+  await pane.press({ key: 'semantic-expand-all' })
+  expect(await shown('semantic-member:exchange:7:pane')).toBe(true)
+  // One-glyph controls carry no hotkey: a plain Button with one draws "v: ◷" and overflows its row.
+  expect((await pane.find({ type: 'Button', key: 'pivot:exchange:7' }))?.props?.hotkey).toBeUndefined()
+  await pane.unmount()
+})
+
 test('semantic focus sets and clears through tree operations and hides suggestions while focused', async ($, on) => {
   const snapshot = ontologySnapshot()
   const started = await start($, on, {}, { snapshot, view: 'semantic', binary: (command, argv) => {

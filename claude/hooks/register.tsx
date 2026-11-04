@@ -17,6 +17,8 @@ const search = atom({ plugin: 'ledger', key: 'search' } as const, '')
 const view = atom({ plugin: 'ledger', key: 'view' } as const, 'semantic')
 const semanticMembers = atom({ plugin: 'ledger', key: 'semanticMembers' } as const, 'exchanges')
 const collapsedNodes = atom({ plugin: 'ledger', key: 'collapsedNodes' } as const, [])
+/** Semantic view shows only the node structure, no member rows. */
+const semanticTreeOnly = atom({ plugin: 'ledger', key: 'semanticTreeOnly' } as const, false)
 const provenanceStates = atom({ plugin: 'ledger', key: 'provenanceStates' } as const, {})
 const provenanceOpenOnly = atom({ plugin: 'ledger', key: 'provenanceOpenOnly' } as const, false)
 const openExchanges = atom({ plugin: 'ledger', key: 'openExchanges' } as const, [])
@@ -353,6 +355,7 @@ async function resetViewState($: EngineInterface) {
   await update($, toggled, () => [])
   await update($, threadStates, () => null)
   await update($, collapsedNodes, () => [])
+  await update($, semanticTreeOnly, () => false)
   await update($, provenanceStates, () => ({}))
   await update($, provenanceOpenOnly, () => false)
   await update($, search, () => '')
@@ -1404,6 +1407,7 @@ export const register: Register = on => {
     const paneView = await read($, view)
     const memberKind = await read($, semanticMembers)
     const collapsed = await read($, collapsedNodes)
+    const treeOnly = await read($, semanticTreeOnly)
     const provenanceState = await read($, provenanceStates)
     const provenanceOnly = await read($, provenanceOpenOnly)
     const exchangeNs = await read($, openExchanges)
@@ -1918,7 +1922,7 @@ export const register: Register = on => {
             onPress={() => pivotTo('chrono', chronoTarget, item.n, id)} />
         </>
         : paneView === 'chrono' ? <>
-          <Button key={`pivot:item:${id}`} plain dimColor label={VIEW_GLYPHS.semantic} hotkey="v"
+          <Button key={`pivot:item:${id}`} plain dimColor label={VIEW_GLYPHS.semantic}
             onPress={() => pivotTo('semantic', semanticKey('item', id, item.nodes?.[0]), item.n, id)} />
           <Button key={`pivot:provenance:item:${id}`} plain dimColor label={VIEW_GLYPHS.provenance}
             onPress={() => pivotTo('provenance', `provenance:item:${id}`, undefined, id)} />
@@ -2281,7 +2285,7 @@ export const register: Register = on => {
     const memberControls = (kind: 'exchange' | 'item', id: string, pivot: () => Promise<void>) => {
       const moveKey = `${kind}:${id}`
       return <Box key={`semantic-actions:${kind}:${id}`} flexDirection="row" columnGap={1} flexShrink={0}>
-        <Button key={`pivot:${kind}:${id}`} plain dimColor label={VIEW_GLYPHS.chrono} hotkey="v" onPress={pivot} />
+        <Button key={`pivot:${kind}:${id}`} plain dimColor label={VIEW_GLYPHS.chrono} onPress={pivot} />
         {kind === 'item' && <Button key={`pivot:provenance:item:${id}`} plain dimColor label={VIEW_GLYPHS.provenance}
           onPress={() => pivotTo('provenance', `provenance:item:${id}`, undefined, id)} />}
         {Input && <Button key={`tree-move-open:${moveKey}`} plain dimColor label="⇢" onPress={() => {
@@ -2297,29 +2301,31 @@ export const register: Register = on => {
           movingMembers.delete(`${kind}:${id}`)
           await moveMember($, kind, memberRef, nodes, value.trim() === '-' ? '' : value.trim())
         }} />
-    const semanticExchange = (exchange: Exchange, nodeId?: string) => {
+    // Semantic indentation: two columns per tree level; members sit one level under their node.
+    const SEMANTIC_INDENT = 2
+    const semanticExchange = (exchange: Exchange, nodeId?: string, indent = SEMANTIC_INDENT) => {
       const key = semanticKey('exchange', String(exchange.n), nodeId)
       const label = `#${exchange.n} ${exchange.pending ? exchange.promptText ?? '' : exchange.gist}`
       const target = `x:${exchange.n}`
-      return <Box key={key} flexDirection="column">
+      return <Box key={key} flexDirection="column" paddingLeft={indent}>
         <Box flexDirection="row" columnGap={1}>
           {coloredMember('exchange', key, exchange.nodes, label, () => pivotTo('chrono', target, exchange.n), exchange.pending === true,
-            { scope: key }, [], Math.max(1, width - memberControlsWidth('exchange')))}
+            { scope: key }, [], Math.max(1, width - indent - memberControlsWidth('exchange')))}
           {memberControls('exchange', String(exchange.n), () => pivotTo('chrono', target, exchange.n))}
         </Box>
         {memberMoveInput('exchange', String(exchange.n), exchange.nodes ?? [])}
       </Box>
     }
-    const semanticItem = (item: SnapshotItem, nodeId?: string) => {
+    const semanticItem = (item: SnapshotItem, nodeId?: string, indent = SEMANTIC_INDENT) => {
       const key = semanticKey('item', item.id, nodeId)
       const archived = item.on === 'done' || item.on === 'dropped'
       const target = archived ? `closed:${item.id}:text` : `ask:${item.id}`
       const count = item.events?.length ?? 0
       const label = `${STATE_GLYPHS[item.on]} ${item.id} #${item.n} ×${count} ${item.text}`
-      return <Box key={key} flexDirection="column">
+      return <Box key={key} flexDirection="column" paddingLeft={indent}>
         <Box flexDirection="row" columnGap={1}>
           {coloredMember('item', key, item.nodes, label, () => pivotTo('chrono', target, item.n, item.id), archived,
-            { scope: `item:${item.id}` }, itemFollow(item.id), Math.max(1, width - memberControlsWidth('item')))}
+            { scope: `item:${item.id}` }, itemFollow(item.id), Math.max(1, width - indent - memberControlsWidth('item')))}
           {memberControls('item', item.id, () => pivotTo('chrono', target, item.n, item.id))}
         </Box>
         {memberMoveInput('item', item.id, item.nodes ?? [])}
@@ -2337,9 +2343,21 @@ export const register: Register = on => {
         }
         return false
       }
+      const memberIndent = (node: TreeNode) => node.depth * SEMANTIC_INDENT
+      const membersOf = (node: TreeNode) => memberKind === 'exchanges'
+        ? exchanges.filter(exchange => exchange.nodes?.includes(node.id)) : (l.items ?? []).filter(item => item.nodes?.includes(node.id))
       const listForNode = (node: TreeNode) => memberKind === 'exchanges'
-        ? exchanges.filter(exchange => exchange.nodes?.includes(node.id)).map(exchange => semanticExchange(exchange, node.id))
-        : (l.items ?? []).filter(item => item.nodes?.includes(node.id)).map(item => semanticItem(item, node.id))
+        ? exchanges.filter(exchange => exchange.nodes?.includes(node.id)).map(exchange => semanticExchange(exchange, node.id, memberIndent(node)))
+        : (l.items ?? []).filter(item => item.nodes?.includes(node.id)).map(item => semanticItem(item, node.id, memberIndent(node)))
+      // Depth-first order: parents before their children, siblings in tree order (l.tree is creation order).
+      const ordered: TreeNode[] = []
+      const placeChildren = (parent: string | null) => {
+        for (const node of visibleNodes) if ((node.parent ?? null) === parent && !ordered.includes(node)) { ordered.push(node); placeChildren(node.id) }
+      }
+      placeChildren(null)
+      for (const node of visibleNodes) if (!ordered.includes(node)) { ordered.push(node); placeChildren(node.id) }
+      const hasChildren = (node: TreeNode) => l.tree.some(candidate => candidate.parent === node.id)
+      const allNodeIds = l.tree.map(node => node.id)
       const untaggedExchanges = exchanges.filter(exchange => !exchange.nodes?.length)
       const untaggedItems = (l.items ?? []).filter(item => !item.nodes?.length)
       const anomalyNotes = notes.map(anomaly => <Text key={`tree-note:${anomaly.kind}`} dimColor>{anomaly.detail}</Text>)
@@ -2362,24 +2380,48 @@ export const register: Register = on => {
           <Button key="semantic-items" label={memberKind === 'items' ? '● items' : 'items'}
             onPress={() => update($, semanticMembers, () => 'items')} />
         </Box>
-        {visibleNodes.filter(node => !hiddenByCollapse(node)).map(node => {
+        <Box key="semantic-tree-controls" flexDirection="row" columnGap={1}>
+          <Button key="semantic-expand-all" label="▼ all" onPress={async () => {
+            await update($, collapsedNodes, () => [])
+            await update($, semanticTreeOnly, () => false)
+          }} />
+          <Button key="semantic-collapse-all" label="▶ all" onPress={() => update($, collapsedNodes, () => allNodeIds)} />
+          <Button key="semantic-expand-level" label="+1 level" onPress={() => update($, collapsedNodes, list =>
+            // Open every collapsed node that is currently visible: the shown depth grows by one.
+            list.filter(id => { const node = l.tree.find(candidate => candidate.id === id); return node ? hiddenByCollapse(node) : false }))} />
+          <Button key="semantic-tree-only" label={treeOnly ? '● tree only' : 'tree only'} onPress={async () => {
+            if (!treeOnly) await update($, collapsedNodes, () => [])
+            await update($, semanticTreeOnly, () => !treeOnly)
+          }} />
+        </Box>
+        {ordered.filter(node => !hiddenByCollapse(node)).map(node => {
           const counts = nodeCounts(node)
           const isCollapsed = collapsed.includes(node.id)
+          const indent = (node.depth - 1) * SEMANTIC_INDENT
+          const expandable = hasChildren(node) || (!treeOnly && membersOf(node).length > 0)
           const related = l.links.filter(link => link.node === node.id || link.other === node.id)
             .map(link => l.tree.find(other => other.id === (link.node === node.id ? link.other : link.node))?.label).filter(Boolean)
+          const countText = `○ ${node.signals.owed} ↩ ${node.signals.waiting} · ${counts.exchanges} exchanges · ${counts.items} items`
+          // One row: disclosure glyph, label, counts. The label gives way first.
+          const labelWidth = Math.max(1, width - indent - 2 - 1 - [...countText].length - (related.length > 0 ? 0 : 0))
+          const label = rowLabel(node.label, labelWidth)
           return <Box key={`semantic-node-block:${node.id}`} flexDirection="column">
-            <Box key={`semantic-node-header:${node.id}`} flexDirection="row" paddingLeft={Math.max(0, node.depth - 1)} columnGap={1}>
-              <Button key={`semantic-node:${node.id}`} plain label={node.label} hover={{ scope: nodeScope(node.id), backgroundColor: node.color.bg }}
+            <Box key={`semantic-node-header:${node.id}`} flexDirection="row" paddingLeft={indent}>
+              {expandable
+                ? <Button key={`semantic-expand:${node.id}`} plain label={isCollapsed ? '▶' : '▼'}
+                    onPress={() => update($, collapsedNodes, list => list.includes(node.id)
+                      ? list.filter(id => id !== node.id) : [...list, node.id])} />
+                : <Text> </Text>}
+              <Text> </Text>
+              <Button key={`semantic-node:${node.id}`} plain label={label} hover={{ scope: nodeScope(node.id), backgroundColor: node.color.bg }}
                 onPress={() => focusNodes($, [node.id])}>
-                <Text color={node.color.fg} weight="bold">{`${node.label} `}</Text>
+                <Text color={node.color.fg} weight="bold">{label}</Text>
               </Button>
-              <Button key={`semantic-expand:${node.id}`} label={isCollapsed ? '▶' : '▼'}
-                onPress={() => update($, collapsedNodes, list => list.includes(node.id)
-                  ? list.filter(id => id !== node.id) : [...list, node.id])} />
-              {related.length > 0 && <Text dimColor>{`↔ ${related.join(', ')}`}</Text>}
+              <Text> </Text>
+              <Text key={`semantic-count:${node.id}`} dimColor wrap="truncate-end">{countText}</Text>
             </Box>
-            <Text key={`semantic-count:${node.id}`} dimColor>{`○ ${node.signals.owed} ↩ ${node.signals.waiting} · ${counts.exchanges} exchanges · ${counts.items} items`}</Text>
-            {!isCollapsed && (focusedNodes.size === 0 || focusedSubtree.has(node.id)) && listForNode(node)}
+            {related.length > 0 && !isCollapsed && <Text dimColor wrap="truncate-end">{`${' '.repeat(indent + 2)}↔ ${related.join(', ')}`}</Text>}
+            {!isCollapsed && !treeOnly && (focusedNodes.size === 0 || focusedSubtree.has(node.id)) && listForNode(node)}
           </Box>
         })}
         {focusedNodes.size === 0 && <Box key="semantic-untagged" flexDirection="column">
@@ -2597,7 +2639,7 @@ export const register: Register = on => {
                 { scope: key }, subscriptions, columns,
                 [{ key, start: 0, end: columns, onPress, hover: { scope: key } }])
               const semanticTarget = semanticKey('exchange', String(exchange.n), exchange.nodes?.[0])
-              const pivotButton = <Button key={`pivot:exchange:${exchange.n}`} plain dimColor label={VIEW_GLYPHS.semantic} hotkey="v"
+              const pivotButton = <Button key={`pivot:exchange:${exchange.n}`} plain dimColor label={VIEW_GLYPHS.semantic}
                 onPress={() => pivotTo('semantic', semanticTarget, exchange.n)} />
               const gapAnchor = unfoldedExchanges.get(exchange.n)
               const childKeys = turnsOf(exchange).flatMap(turn => [...turnParts(exchange.n, turn).map(part => `turn:${exchange.n}:${turn.k}:${part}`),
