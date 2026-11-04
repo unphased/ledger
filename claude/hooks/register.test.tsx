@@ -3773,6 +3773,8 @@ test(`section rules and expanded frames account for borders on ${surface}`, asyn
     expect(block?.props?.borderStyle).toBe('round')
     expect(block?.props?.borderDimColor).toBe(true)
     expect(block?.props?.borderColor).toBeUndefined()
+    // An open exchange lifts under the pointer as an inspected item's block does.
+    expect(block?.hover).toEqual({ backgroundColor: '#262626' })
     if (surface === 'terminal') expect(started.processCalls.find(call => call.argv[1] === 'table')?.argv).toEqual(['agent-ledger', 'table', '--width', '37'])
     const turns = expanded.filter(node => node.type === 'Button' && /^turn:7:1:/.test(String(node.props?.key)))
     expect(turns.map(node => node.props?.label)).toEqual(['├ you', '├ reply'])
