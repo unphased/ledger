@@ -102,6 +102,12 @@ test('fromSnapshot projects the engine-ordered provenance forest', () => {
   expect((ledger as unknown as { provenance: typeof provenance }).provenance).toEqual(provenance)
 })
 
+test('fromSnapshot requires the provenance projection from API 4', () => {
+  const input = fixtureSnapshot(snapshot()) as unknown as { api: number; provenance?: unknown }
+  delete input.provenance
+  expect(() => fromSnapshot(input)).toThrow('Invalid snapshot provenance')
+})
+
 test('fromSnapshot rejects invalid node colors, parents, and unknown member ids', () => {
   const invalidColor = fixtureSnapshot(snapshot())
   invalidColor.tree![0]!.color.bg = '' as never

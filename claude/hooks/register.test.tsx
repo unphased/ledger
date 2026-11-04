@@ -68,6 +68,9 @@ const provenanceSnapshot = (): Snapshot => {
     { id: 'closed-root', on: 'done' as const, text: 'Closed root', n: 4, changedN: 4, history: [
       { n: 4, k: 1, on: 'done' as const, text: 'Closed root' },
     ] },
+    { id: 'closed-child', on: 'dropped' as const, text: 'Closed descendant', n: 5, changedN: 5, history: [
+      { n: 5, k: 1, on: 'dropped' as const, text: 'Closed descendant' },
+    ] },
   ]
   const provenance = [
     { id: 'root', parent: null, rel: null, depth: 0, children: ['child'], absorbed: ['absorbed'], size: 2,
@@ -76,8 +79,10 @@ const provenanceSnapshot = (): Snapshot => {
       rollup: { open: 0, working: 0, waiting: 1, closed: 0, lastActive: 2 } },
     { id: 'absorbed', parent: 'root', rel: null, depth: 1, children: [], absorbed: [], size: 2,
       rollup: { open: 0, working: 0, waiting: 0, closed: 1, lastActive: 7 } },
-    { id: 'closed-root', parent: null, rel: null, depth: 0, children: [], absorbed: [], size: 1,
-      rollup: { open: 0, working: 0, waiting: 0, closed: 1, lastActive: 4 } },
+    { id: 'closed-root', parent: null, rel: null, depth: 0, children: ['closed-child'], absorbed: [], size: 1,
+      rollup: { open: 0, working: 0, waiting: 0, closed: 2, lastActive: 5 } },
+    { id: 'closed-child', parent: 'closed-root', rel: 'followup', depth: 1, children: [], absorbed: [], size: 1,
+      rollup: { open: 0, working: 0, waiting: 0, closed: 1, lastActive: 5 } },
   ]
   return { ...snapshot, items, provenance } as unknown as Snapshot & { provenance: typeof provenance }
 }
@@ -534,6 +539,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await pane.find({ key: 'provenance:item:child' })).not.toBeUndefined()
     expect(await pane.find({ key: 'provenance:item:absorbed' })).not.toBeUndefined()
     expect(await pane.find({ key: 'provenance:item:closed-root' })).not.toBeUndefined()
+    expect(await pane.find({ key: 'provenance:item:closed-child' })).toBeUndefined()
     const rootText = textContent(await pane.find({ key: 'provenance:item:root' }) as RenderNode)
     const childText = textContent(await pane.find({ key: 'provenance:item:child' }) as RenderNode)
     const absorbedText = textContent(await pane.find({ key: 'provenance:item:absorbed' }) as RenderNode)
@@ -543,6 +549,10 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(absorbedText).toContain('← absorbed: ✗ absorbed #3 ×2')
     expect(rendered.some(text => text.includes('○1 ↩1 ✓1') && text.includes('#7'))).toBe(true)
     expect(visitTree(await serializedTree(pane)).some(node => node.props?.key === 'provenance:item:absorbed' && node.props?.dimColor === true)).toBe(true)
+    await pane.press({ key: 'provenance-expand:closed-root' })
+    expect(await pane.find({ key: 'provenance:item:closed-child' })).not.toBeUndefined()
+    await pane.press({ key: 'provenance-collapse:closed-root' })
+    expect(await pane.find({ key: 'provenance:item:closed-child' })).toBeUndefined()
     await pane.press({ key: 'provenance-collapse:root' })
     expect(await pane.find({ key: 'provenance:item:child' })).toBeUndefined()
     await pane.press({ key: 'provenance-expand:root' })
@@ -561,6 +571,13 @@ test('provenance search keeps a matching item and its ancestors; row press opens
   expect(await pane.find({ key: 'provenance:item:root' })).not.toBeUndefined()
   expect(await pane.find({ key: 'provenance:item:child' })).not.toBeUndefined()
   expect(await pane.find({ key: 'provenance:item:absorbed' })).toBeUndefined()
+  expect(await pane.find({ key: 'provenance:item:closed-root' })).toBeUndefined()
+  await $.ui.input({ plugin: 'ledger', key: 'search', text: 'user' })
+  expect(await pane.find({ key: 'provenance:item:root' })).toBeUndefined()
+  expect(await pane.find({ key: 'provenance:item:child' })).toBeUndefined()
+  await $.ui.input({ plugin: 'ledger', key: 'search', text: '' })
+  await pane.press({ key: 'provenance-open-only' })
+  await $.ui.input({ plugin: 'ledger', key: 'search', text: 'Closed root' })
   expect(await pane.find({ key: 'provenance:item:closed-root' })).toBeUndefined()
   await $.ui.input({ plugin: 'ledger', key: 'search', text: '' })
   await pane.press({ key: 'provenance:item:root' })
@@ -583,6 +600,22 @@ test('item rows pivot to provenance and provenance rows pivot to semantic and ch
   expect(await pane.find({ key: 'provenance:item:root' })).not.toBeUndefined()
   await pane.press({ key: 'pivot:provenance:root:semantic' })
   expect(await pane.find({ key: 'semantic-untagged-member:item:root' })).not.toBeUndefined()
+  await pane.unmount()
+})
+
+test('chrono item pivots reopen provenance ancestors and the selected view persists across reload', async ($, on) => {
+  const started = await start($, on, {}, { snapshot: provenanceSnapshot(), view: 'chrono' })
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'view-provenance' })
+  await pane.press({ key: 'provenance-collapse:root' })
+  expect(await pane.find({ key: 'provenance:item:child' })).toBeUndefined()
+  await pane.press({ key: 'view-chrono' })
+  await pane.press({ key: 'pivot:provenance:item:child' })
+  expect(await pane.find({ key: 'provenance:item:child' })).not.toBeUndefined()
+  expect(started.viewChoice()).toBe('provenance')
+  await $.command.run({ command: 'ledger', args: 'reload' } as never)
+  expect(started.viewChoice()).toBe('provenance')
+  expect(await pane.find({ key: 'provenance:item:child' })).not.toBeUndefined()
   await pane.unmount()
 })
 
