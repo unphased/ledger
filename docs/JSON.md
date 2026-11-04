@@ -188,8 +188,12 @@ every ID as a UUID.
   the plain strings printed by `--part prompt` and `--part reply`; `inputs`
   preserves queued human/notification inputs and their UUIDs. `anchors` has one
   entry per zero-based reply line, with inclusive `{start, end}` bounds for its
-  whole Markdown block (paragraph, table, or fenced block). The optional `k`
-  field is present when `--turn` was specified.
+  whole Markdown block (paragraph, table, or fenced block). `guesses` contains
+  `{id, line, start, end, score}` for unanchored item events when a block scores
+  at least 1.1: +10 for a verbatim item-ID mention (hyphens may be spaces), +1
+  per distinctive item-text word, divided by the square root of the block word
+  count. Guesses are heuristic, not authored placements; real anchors always
+  take precedence. The optional `k` field is present when `--turn` was specified.
 - **Compatibility:** consumers must tolerate added fields. The turn-1 meaning of
   exchange `finalId`/`finalLast` is an intentional behavior change within v1;
   other removals or semantic changes bump `v`.
