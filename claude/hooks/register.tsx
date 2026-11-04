@@ -1970,7 +1970,9 @@ export const register: Register = on => {
       }
       const relations = [
         ...(item.parents ?? []).map((parent, index) => relationLine(`parent-${index}`, `↖ ${parent.rel === 'followup' ? 'followup of ' : 'split from '}`, [parent.id])),
-        relationLine('child', '↘ ', (item.children ?? []).map(child => child.id)),
+        // Children are labelled by relation, like parent lines: one line per relation present.
+        relationLine('child-split', '↘ split into ', (item.children ?? []).filter(child => child.rel !== 'followup').map(child => child.id)),
+        relationLine('child-followup', '↘ followed by ', (item.children ?? []).filter(child => child.rel === 'followup').map(child => child.id)),
         ...(item.on === 'done' || item.on === 'dropped' ? [relationLine('into', '→ absorbed into ', item.into ? [item.into] : [])] : []),
         relationLine('absorbed', '← absorbed ', (item.absorbed ?? []).map(child => child.id)),
       ].filter((line): line is JSX.Element => line !== null)

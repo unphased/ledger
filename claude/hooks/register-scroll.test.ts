@@ -396,11 +396,11 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await h.invoke('turn.complete', turn('answer'))
     await h.press('ask:parent')
     h.scrolls.length = 0
-    await h.press('relation-link:parent:child:child')
+    await h.press('relation-link:parent:child-split:child')
     expect(await h.hasKey('link-back')).toBe(true)
     h.scrolls.length = 0
     await h.press('link-back')
-    expect(h.scrolls).toEqual([{ to: { key: 'relation-link:parent:child:child' }, in: 'ledger', block: 'center' }])
+    expect(h.scrolls).toEqual([{ to: { key: 'relation-link:parent:child-split:child' }, in: 'ledger', block: 'center' }])
   })
 
   test(`item expand-all presses stay anchored on ${surface}`, async () => {
