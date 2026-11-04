@@ -3024,6 +3024,8 @@ for (const layout of [
       expect(String(label?.props.label).length).toBeLessThanOrEqual(layout.width - 2)
     }
     if (layout.surface === 'desktop') expect((await pane.find({ key: 'ask:layout' }))?.props.label).toContain(layout.text)
+    // The desktop knows no width: its header row may wrap, so actions drop below a long title instead of crushing it.
+    expect((header.props as { flexWrap?: string } | undefined)?.flexWrap).toBe(layout.surface === 'desktop' || !layout.inline ? 'wrap' : 'nowrap')
     await pane.unmount()
   })
 }

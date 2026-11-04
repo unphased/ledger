@@ -2631,7 +2631,8 @@ export const register: Register = on => {
           const subscriptions = itemFollow(ask.id)
           const columns = inspectedIds.includes(ask.id) ? innerWidth : width
           const item = (actions: JSX.Element | null) => <Box key={`item-header:${ask.id}`} flexDirection="row"
-            flexWrap={actions ? 'nowrap' : 'wrap'} columnGap={actions ? 1 : undefined}>
+            // The terminal measured that the actions fit; the desktop cannot, so its row wraps them below a long title.
+            flexWrap={actions && terminal ? 'nowrap' : 'wrap'} columnGap={actions ? 1 : undefined}>
             <Box flexDirection="row" flexShrink={terminal ? undefined : 1} minWidth={terminal ? undefined : 0}>
               <Box flexDirection="row">
                 {marked && <Text hover={itemTextHover}><Text bold>{followLabel('➜ ', subscriptions.filter(follow => follow.bold))}</Text></Text>}
