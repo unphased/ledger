@@ -147,6 +147,28 @@ flowchart LR
 - **Stripes and hover** carry over: a stripe per node in its tree colour, strong background for
   the pointed node, inverse for direct links, bold for second-order.
 
+## 8. Provenance view (2d)
+
+A third view, beside the semantic and chronological views, of **where work came from**.
+
+```
+○ thin-out-milestone #186 ×9            ← root, roll-up ○2 ↩1 ✓5
+├ ✓ view-model-2a  #309 ×4   (split)
+├ ○ ontology-pane  #297 ×6   (split)
+└ ○ time-travel    #305 ×2   (split)
+    └ ○ time-travel-engine #309 ×1 (split)
+    ← absorbed: tags-to-engine ✗
+```
+
+- **Forest:** `from` gives each item at most one parent, so roots are the items raised on their own.
+  Children are listed by relation (`split`, `followup`) in raising order. Absorbed items (`into`) hang
+  under their absorber as closed leaves. An `into` edge that would form a loop is shown once and flagged.
+- **Rows:** state glyph, id, `#raised`, size `×n` (the turns that changed it), and the relation kind.
+- **Roll-ups per subtree:** open/working/waiting/closed counts and the last-active exchange,
+  computed by the engine (`provenance` in the full snapshot).
+- **Interaction:** expand/collapse per subtree; an "open subtrees only" filter; pivots from and to
+  the semantic and chronological views anchored on the item; hover follows as everywhere.
+
 ## Decisions (review, 2026-11-04)
 
 - **No migration** of old flat tags; the tree starts fresh and the old tag code paths are removed.
