@@ -24,6 +24,8 @@ Prefer the native `ledger` tool when the harness offers one, and the CLI otherwi
 - `◐ ↩ ○`: state change. `✎`: text rewritten. `→`: state moved.
 - `!`: something was ignored or missing. Fix it in your next trailer instead of assuming it landed.
 - `Ledger continued from <id> (N earlier exchanges).`: the session was continued under a new id. Nothing is lost.
+- `Working: id (#n), …`: on every receipt, what you claim is in progress. If nothing is actually running for one, fix its state now.
+- `Still open, untouched 25+ exchanges`: every 25 exchanges, open items nobody touched for that long. Update, close (with evidence) or leave them. It is a reminder, never a state change.
 
 They are for reference, not instructions. Don't re-raise old items just because the brief lists them.
 
