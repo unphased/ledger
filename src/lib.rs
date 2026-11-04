@@ -232,6 +232,10 @@ struct Item {
     closed_n: usize,
 }
 
+/// Frontend compatibility level. Bump when a frontend starts relying on new snapshot fields or
+/// CLI behaviour; frontends declare the minimum they need and show `make install` when behind.
+pub const API_LEVEL: u64 = 1;
+
 #[derive(Clone, Debug, Serialize)]
 pub struct Parent {
     pub id: String,
@@ -1597,7 +1601,7 @@ impl Ledger {
             if let Some(last) = &first.final_last { value["finalLast"] = json!(last); }
             value
         }).collect();
-        let mut snapshot = json!({"v":1,"session":session,"exchanges":exchanges,"items":self.items,"compactions":self.compactions,"titles":self.titles});
+        let mut snapshot = json!({"v":1,"api":API_LEVEL,"session":session,"exchanges":exchanges,"items":self.items,"compactions":self.compactions,"titles":self.titles});
         let anomalies: Vec<_> = self.exchanges.iter().flat_map(|e| &e.anomalies).collect();
         if !anomalies.is_empty() {
             snapshot["anomalies"] = json!(anomalies);

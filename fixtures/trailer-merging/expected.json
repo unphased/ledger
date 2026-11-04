@@ -13,6 +13,7 @@
             "n": 1
         }
     ],
+    "api": 1,
     "compactions": [],
     "exchanges": [
         {

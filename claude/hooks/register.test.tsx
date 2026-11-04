@@ -31,6 +31,7 @@ const CONFIG = '/cfg'
 const TRANSCRIPT = `${CONFIG}/projects/-work-demo/s1.jsonl`
 const DEFAULT_SNAPSHOT: Snapshot = {
   v: 1,
+  api: 1,
   session: { id: 's1', harness: 'claude', transcript: TRANSCRIPT, title: 'Ledger work' },
   exchanges: [
     { n: 1, promptId: 'p1', finalId: 'f1', prompt: 'Prompt 1', gist: 'Kickoff', thread: 'Old', pending: false, turns: [{ k: 1, trigger: 'you', startId: 'p1', finalId: 'f1', gist: 'Kickoff' }] },

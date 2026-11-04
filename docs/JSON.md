@@ -11,6 +11,7 @@ every ID as a UUID.
 ```json
 {
   "v": 1,
+  "api": 1,
   "session": { "id": "a183…", "harness": "claude", "transcript": "/…/a183….jsonl", "title": "Ledger as a task engine",
     "parents": [{ "id": "older-session", "transcript": "/…/older-session.jsonl" }] },
   "exchanges": [
@@ -125,6 +126,7 @@ every ID as a UUID.
   - `auto`: the harness named the session;
   - `agent`: a trailer set the title;
   - `you`: the user renamed it.
+- **`api`** is the engine's frontend compatibility level (`agent_ledger::API_LEVEL`). It is bumped when a frontend starts relying on new snapshot fields or CLI behaviour; a frontend declares the minimum it needs and, when the installed binary is older, says `make install` instead of misbehaving.
 - **Compatibility:** consumers must tolerate added fields. The turn-1 meaning of
   exchange `finalId`/`finalLast` is an intentional behavior change within v1;
   other removals or semantic changes bump `v`.

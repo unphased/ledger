@@ -7,6 +7,8 @@ import type { ReviewedItems, SemanticTag, TagInput } from './ledger'
 export { stripLedgerTrailer } from './ledger'
 
 const PANE = 'ledger'
+/** Minimum engine snapshot `api` level this pane relies on (agent_ledger::API_LEVEL). */
+const ENGINE_API = 1
 const toggled = atom({ plugin: 'ledger', key: 'toggled' } as const, [])
 const threadStates = atom({ plugin: 'ledger', key: 'threadStates' } as const, null, { shape: 'thread-open-map-v1' })
 const activeSession = atom({ plugin: 'ledger', key: 'sessionId' } as const, null)
@@ -389,6 +391,8 @@ async function load($: EngineInterface) {
   let reason: string | null = null
   try {
     snapshot = JSON.parse(await runLedger($, ['show', '--json', transcript, '--log', ledgerFile])) as Snapshot
+    // The binary updates on `make install`, the mod on file change: say so when they disagree.
+    if (!((snapshot.api ?? 0) >= ENGINE_API)) throw new Error(`agent-ledger is older than this pane needs (api ${snapshot.api ?? 0} < ${ENGINE_API})`)
     parsed = fromSnapshot(snapshot)
   } catch (error) {
     reason = error instanceof Error ? error.message : String(error)
