@@ -3,10 +3,9 @@ import type { EngineInterface, On, SessionStartInput, TextHoverProps } from 'cla
 import type { Engine } from 'claude-code/testing'
 
 import type { Snapshot, SnapshotItem } from '../types'
-import { closedAskRevealTargets, closedAskStatusGlyph, exchangeRevealId, formatAgo, HOVER_TINT_STRENGTH, hoverTint, scrollTo } from './register'
+import { closedAskRevealTargets, closedAskStatusGlyph, exchangeRevealId, formatAgo, scrollTo } from './register'
 import { tagColor } from './ledger'
 
-const ITEM_HOVER_COLOR = '#c4b5fd'
 
 test('formatAgo floors all units and switches at every prescribed boundary', () => {
   const now = Date.parse('2025-01-01T00:00:00Z')
@@ -371,7 +370,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect((await pane.find({ key: 'turn-text:7:1:input:0' }))?.props.label).toBe(surface === 'terminal' ? `${body.slice(0, 11)}…` : body)
     const buttons = await hoverButtons(pane)
     expect(buttons.find(node => node.key === 'turn:7:1:input:0')?.children?.[0]?.hover)
-      .toEqual({ scope: 't:7:1', color: hoverTint('#d8b4fe') })
+      .toEqual({ scope: 't:7:1', underline: true })
     expect(started.processCalls.filter(call => call.argv[1] === 'exchange')).toHaveLength(0)
     await pane.unmount()
   })
@@ -435,7 +434,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
         expect(toggle?.type).toBe('Button')
         expect(toggle?.props?.plain).toBe(true)
         expect(toggle?.children?.[0]?.type).toBe('Text')
-        expect(toggle?.children?.[0]?.hover).toEqual({ scope: `t:${key!.split(':')[0]}:${key!.split(':')[1]}`, color: hoverTint(color!) })
+        expect(toggle?.children?.[0]?.hover).toEqual({ scope: `t:${key!.split(':')[0]}:${key!.split(':')[1]}`, underline: true })
       }
       expect(jump?.type).toBe('Button')
       expect(jump?.props?.plain).not.toBe(true)
@@ -2424,16 +2423,8 @@ test('reviewed items survive auto-toggle and tag removal writes', async ($, on) 
   await pane.unmount()
 })
 
-test('hoverTint blends every RGB channel toward the dark background with one tuning constant', () => {
-  for (const rgb of [[216, 180, 254], [103, 232, 249], [153, 201, 212], [196, 181, 253], [192, 198, 220], [0, 0, 0], [255, 255, 255]]) {
-    const hex = (channels: number[]) => `#${channels.map(channel => channel.toString(16).padStart(2, '0')).join('')}`
-    expect(hoverTint(hex(rgb))).toBe(hex(rgb.map(channel =>
-      Math.round(channel * HOVER_TINT_STRENGTH + 20 * (1 - HOVER_TINT_STRENGTH)))))
-  }
-})
-
 for (const surface of ['terminal', 'desktop'] as const) {
-  test(`pane row pointer tints cover each row kind on ${surface}`, async ($, on) => {
+  test(`pane row pointer underline covers each row kind on ${surface}`, async ($, on) => {
     const snapshot = itemSnapshot()
     snapshot.exchanges.at(-1)!.turns!.push({
       k: 2, trigger: 'notification', startId: 'p7-tool', finalId: 'f7-tool', gist: 'Notification',
@@ -2459,7 +2450,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
       expect(button).not.toBeUndefined()
       const group = button?.hover?.scope?.startsWith('item:') || button?.hover?.scope?.startsWith('x:')
       const tint = group || key.startsWith('turn:') ? button?.children?.[0]?.hover : button?.hover
-      expect(tint?.color).toBe(hoverTint(color))
+      expect(tint?.underline).toBe(true) // the pointed row is underlined; tints are gone
       if (group) {
         expect(button?.hover?.color).toBeUndefined()
         expect(button?.children?.[0]?.type).toBe('Text')
@@ -2473,7 +2464,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await pane.unmount()
   })
 
-  test(`tag groups keep backgrounds, item groups use only inverse, and pointer tint stays row-local on ${surface}`, async ($, on) => {
+  test(`tag groups keep backgrounds, item groups use only inverse, and the pointer underline stays row-local on ${surface}`, async ($, on) => {
     const tags = [0, 1, 2].map(color => ({ name: `Tag${color}`, axis: `axis${color}`, exchanges: [6, 7], asks: [], color }))
     await start($, on, { [TAG_FILE]: JSON.stringify({ tags }) }, { binary: () => ({ stdout: JSON.stringify(itemSnapshot()) }) })
     const pane = await $.ui.mount({ ...PANE, surface, props: { ...PANE.props, bodyColumns: 61 } })
@@ -2487,7 +2478,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
       expect(node.props?.color).toBeUndefined()
       if (node.hover?.scope?.startsWith('item:')) {
         if (node.hover.inverse || node.hover.bold) expect(node.hover.color).toBeUndefined()
-        else if (node.type === 'Text') expect(node.hover.color).toBe(hoverTint(ITEM_HOVER_COLOR))
+        else if (node.type === 'Text') expect(node.hover.underline).toBe(true)
         expect(node.hover.backgroundColor).toBeUndefined()
       } else expect(Object.keys(node.hover ?? {}).every(key => key === 'scope' || key === 'backgroundColor')).toBe(true)
     }
@@ -2502,7 +2493,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
         expect(button.hover).toEqual({ scope: `x:${n}` })
         // Text directly in Button can heat its scope; Text nested in Text only follows.
         expect(button.children?.[0]?.type).toBe('Text')
-        expect(button.children?.[0]?.hover).toEqual({ scope: `x:${n}`, color: hoverTint(surface === 'terminal' ? tagColor(tagIndex).fg : '#c0c6dc') })
+        expect(button.children?.[0]?.hover).toEqual({ scope: `x:${n}`, underline: true })
         for (const child of visit(button.children![0]!)) {
           if (child.hover?.color) expect(child.hover.scope).toBe(`x:${n}`)
         }
@@ -2512,7 +2503,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
       const button = (await hoverButtons(pane)).find(node => node.key === key)!
       expect(button.hover).toEqual({ scope: key === 'ask:open' ? 'item:open' : 'item:closed' })
       expect(button.children?.[0]?.type).toBe('Text')
-      expect(button.children?.[0]?.hover).toEqual({ scope: button.hover?.scope, color: hoverTint('#c4b5fd') })
+      expect(button.children?.[0]?.hover).toEqual({ scope: button.hover?.scope, underline: true })
     }
     await pane.unmount()
   })
@@ -2537,7 +2528,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     if (await pane.find({ key: 'focus-show-all' })) await pane.press({ key: 'focus-show-all' })
     for (const button of (await hoverButtons(pane)).filter(button => before.has(button.key)))
       expect(button.hover?.scope).toBe(before.get(button.key))
-    for (const button of rows) expect(Object.keys(button.hover ?? {}).sort()).toEqual(['color', 'scope'])
+    for (const button of rows) expect(Object.keys(button.hover ?? {}).sort()).toEqual(['scope', 'underline'])
     await pane.unmount()
   })
 

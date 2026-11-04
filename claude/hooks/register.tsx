@@ -81,21 +81,15 @@ let closedLimit = ARCHIVED_PAGE
 let focusSignature = ''
 let focusShowAll = false
 const unfoldedExchanges = new Map<number, string>()
-const ROW_HOVER = '#c0c6dc'
-const ITEM_HOVER = '#c4b5fd'
-export const HOVER_TINT_STRENGTH = 0.8
-export const hoverTint = (hex: string) => `#${[1, 3, 5].map(offset =>
-  Math.round(0x14 + (parseInt(hex.slice(offset, offset + 2), 16) - 0x14) * HOVER_TINT_STRENGTH)
-    .toString(16).padStart(2, '0'),
-).join('')}`
-// Reverse video swaps the current colours: bright hover text becomes the pointer tint.
-const rowHover = (key: string, color = ROW_HOVER): TextHoverProps => {
+// The pointed row is underlined: inverse marks direct links and bold marks same-turn items,
+// and colour tints were confused with tag colours.
+const rowHover = (key: string): TextHoverProps => {
   const scope = `row:${encodeURI(key)}`
-  if (scope.length <= 64) return { scope, color: hoverTint(color) }
+  if (scope.length <= 64) return { scope, underline: true }
   // Keep long item-event keys distinct without exceeding the host's scope limit.
   let hash = 0xcbf29ce484222325n
   for (const character of key) hash = BigInt.asUintN(64, (hash ^ BigInt(character.codePointAt(0)!)) * 0x100000001b3n)
-  return { scope: `row:${hash.toString(16)}`, color: hoverTint(color) }
+  return { scope: `row:${hash.toString(16)}`, underline: true }
 }
 type ItemPreview = { n: number; k: number; text?: string | null; line?: number; lineId?: string; state?: SnapshotItem['on'] }
 const itemPreviews = new Map<string, Map<string, ItemPreview>>()
@@ -2049,7 +2043,7 @@ export const register: Register = on => {
               <Box key={`${key}:fields`} flexDirection="row" paddingLeft={2} columnGap={1}>
                 <Text>{index === lines.length - 1 ? '└ ' : '├ '}</Text>
                 {itemJump(id, line.n, line.k)}
-                <Button key={key} plain label={label} hover={rowHover(key, ITEM_HOVER)}
+                <Button key={key} plain label={label} hover={rowHover(key)}
                   onPress={() => inspectItem($, id, line.n, line.k)}>
                   <Text wrap="truncate-end" weight={preview ? 'bold' : undefined}>
                     {`#${line.n}${line.k > 1 ? `·${line.k}` : ''} `}
@@ -2118,9 +2112,9 @@ export const register: Register = on => {
     }
     const pendingCount = l.threads.flatMap(thread => thread.exchanges).filter(exchange => exchange.pending).length
     const threadCount = `${l.threads.length} ${l.threads.length === 1 ? 'thread' : 'threads'}`
-    const row = (key: string, label: string, onPress: () => void, dim = false, hover = rowHover(key), color = ROW_HOVER, subscriptions: Follow[] = [], columns = width, bold = false) => (
+    const row = (key: string, label: string, onPress: () => void, dim = false, hover = rowHover(key), subscriptions: Follow[] = [], columns = width, bold = false) => (
       <Button key={key} plain label={rowLabel(label, columns)} dimColor={dim || undefined} hover={hover} onPress={onPress}>
-        {!hover.scope?.startsWith('row:') && <Text bold={bold || undefined} weight={bold ? 'bold' : undefined} hover={{ ...hover, color: hoverTint(color) }}>{followLabel(rowLabel(label, columns), subscriptions)}</Text>}
+        {!hover.scope?.startsWith('row:') && <Text bold={bold || undefined} weight={bold ? 'bold' : undefined} hover={{ ...hover, underline: true }}>{followLabel(rowLabel(label, columns), subscriptions)}</Text>}
       </Button>
     )
     const tagged = (
@@ -2188,7 +2182,7 @@ export const register: Register = on => {
                   dimColor={dim || undefined}
                   onPress={action.onPress}
                 >
-                  {follow(tag, text.slice(actionStart, actionEnd), undefined, { scope: `x:${id}`, color: hoverTint(tagColor(tag.color ?? 0).fg) })}
+                  {follow(tag, text.slice(actionStart, actionEnd), undefined, { scope: `x:${id}`, underline: true })}
                 </Button>,
               )
               cursor = actionEnd
@@ -2308,7 +2302,7 @@ export const register: Register = on => {
                 await refreshAgeTimer($)
               }
               const subscriptions = exchangeFollow(exchange.n)
-              const item = row(key, exchangeLabel, onPress, exchange.pending, { scope: key }, ROW_HOVER, subscriptions, columns)
+              const item = row(key, exchangeLabel, onPress, exchange.pending, { scope: key }, subscriptions, columns)
               const highlighted = tagged(item, 'exchange', `${exchange.n}`, tag => tag.exchanges.includes(exchange.n), exchangeLabel, exchange.pending === true, [
                 { key, start: 0, end: columns, onPress },
               ], subscriptions, columns)
@@ -2335,7 +2329,7 @@ export const register: Register = on => {
                     const labelWidth = Math.max(1, childWidth - 10 - (terminal ? ageLabel.length : 0))
                     const label = rowLabel(`${last ? '└' : '├'} ${field}`, labelWidth)
                     const bodyWidth = Math.max(0, childWidth - label.length - ageLabel.length - 10)
-                    const hover = { scope: `t:${exchange.n}:${turn.k}`, color: hoverTint(prompt ? '#d8b4fe' : turn.k === 1 ? '#67e8f9' : '#99c9d4') }
+                    const hover = { scope: `t:${exchange.n}:${turn.k}`, underline: true as const }
                     const subscriptions = turnFollow(exchange.n, turn.k)
                     const toggle = () => toggleTurn($, exchange.n, turn.k, part)
                     const text = input ? input.text : turnText.get(key)
@@ -2419,7 +2413,7 @@ export const register: Register = on => {
           const back = landingFor(ask.id) ? landing : null
           const backWidth = back ? 1 + [...`[ ← back to #${back.n}·${back.k} ]`].length : 0
           const subscriptions = itemFollow(ask.id)
-          const itemText = (label: string) => <Text bold={landingFor(ask.id) || undefined} hover={{ scope: `item:${ask.id}`, color: hoverTint(ITEM_HOVER) }}>{followLabel(label, subscriptions)}</Text>
+          const itemText = (label: string) => <Text bold={landingFor(ask.id) || undefined} hover={{ scope: `item:${ask.id}`, underline: true }}>{followLabel(label, subscriptions)}</Text>
           const item = (
             <Box key={`item-header:${ask.id}`} flexDirection="row">
               {landingFor(ask.id) && <Text bold>➜ </Text>}
@@ -2497,7 +2491,7 @@ export const register: Register = on => {
           const label = `${ask.id} #${ask.n} ${ask.text}`
           const onPress = () => inspectItem($, ask.id)
           const itemHover = { scope: `item:${ask.id}` }
-          const itemTextHover = { ...itemHover, color: hoverTint(ITEM_HOVER) }
+          const itemTextHover = { ...itemHover, underline: true as const }
           const subscriptions = itemFollow(ask.id)
           const columns = inspectedIds.includes(ask.id) ? innerWidth : width
           const item = (actions: JSX.Element | null) => <Box key={`item-header:${ask.id}`} flexDirection="row"
@@ -2509,7 +2503,7 @@ export const register: Register = on => {
                   {followLabel(`${stateGlyph} `, subscriptions)}
                 </Text></Text>
               </Box>
-              {row(key, label, onPress, false, itemHover, ITEM_HOVER, subscriptions, Math.max(1, columns - [...prefix].length), marked)}
+              {row(key, label, onPress, false, itemHover, subscriptions, Math.max(1, columns - [...prefix].length), marked)}
             </Box>
             {actions}
             {backButton(ask.id)}
