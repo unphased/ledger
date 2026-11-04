@@ -1,4 +1,4 @@
-# Ledger JSON, v1
+# Ledger JSON, v1 (API 3)
 
 `agent-ledger show <s> --json` prints one snapshot. `watch` prints one snapshot
 per change as NDJSON. Sessions are small, so full snapshots are cheap and
@@ -11,12 +11,12 @@ every ID as a UUID.
 ```json
 {
   "v": 1,
-  "api": 1,
+  "api": 3,
   "session": { "id": "a183…", "harness": "claude", "transcript": "/…/a183….jsonl", "title": "Ledger as a task engine",
     "parents": [{ "id": "older-session", "transcript": "/…/older-session.jsonl" }] },
   "exchanges": [
     { "n": 1, "promptId": "…", "finalId": "…", "prompt": "first line of the prompt…",
-      "gist": "…", "thread": "…", "pending": false, "finalLast": "Last visible reply line",
+      "gist": "…", "thread": "…", "pending": false, "nodes": ["engine"], "finalLast": "Last visible reply line",
       "turns": [
         { "k": 1, "trigger": "you", "startId": "…", "finalId": "…",
           "startTs": "2025-01-01T12:00:00Z", "finalTs": "2025-01-01T12:02:34Z",
@@ -27,13 +27,25 @@ every ID as a UUID.
   ],
   "items": [
     { "id": "oss-name", "on": "user", "text": "Confirm agent-ledger as name",
-      "n": 120, "changedN": 122,
+      "nodes": ["engine"], "n": 120, "changedN": 122,
       "parents": [{"id":"thin-out-milestone","rel":"followup","n":120}],
       "children": [{"id":"ui-md","rel":"split","n":121}],
       "absorbed": [{"id":"topics-view","n":122}], "into": "ontology-next",
       "history": [ { "n": 120, "k": 1, "on": "user", "from": "thin-out-milestone", "rel": "followup" },
         { "n": 122, "k": 2, "on": "user", "text": "…" } ] }
   ],
+  "tree": [
+    { "id": "ledger", "label": "Ledger", "parent": null, "depth": 1,
+      "color": { "fg": "#ffffff", "bg": "#8e3b46" },
+      "signals": { "waiting": 1, "owed": 2, "oldestOpen": 120, "lastActive": 122, "blocking": 0 } },
+    { "id": "engine", "label": "Engine", "parent": "ledger", "depth": 2,
+      "color": { "fg": "#ffffff", "bg": "#9b525c" },
+      "signals": { "waiting": 0, "owed": 1, "oldestOpen": 121, "lastActive": 122, "blocking": 0 } }
+  ],
+  "links": [{ "node": "engine", "other": "pane" }],
+  "focus": { "nodes": ["ledger"], "by": "you" },
+  "suggestedFocus": null,
+  "untagged": { "items": 0, "exchanges": 2 },
   "anomalies": [ { "n": 122, "kind": "invalid-on", "id": "oss-name",
     "detail": "Item oss-name has invalid on value waiting; expected agent, working, user, done, or dropped." } ],
   "compactions": [ { "n": 40, "trigger": "auto", "preTokens": 167000, "postTokens": 12000 } ],
@@ -45,6 +57,32 @@ every ID as a UUID.
   sessions. It lists ancestor sessions nearest first as `{id, transcript}`;
   their records and ledger logs are already included in the snapshot replay.
   Pi sessions are never Claude continuations.
+- **Topic tree (API 3).** `tree` is a preorder list of active nodes with stable kebab-case
+  ids, labels, nullable parent ids, one-based depth, engine-computed `color.fg`/`color.bg`,
+  and subtree `signals`. Top-level branches use a fixed eight-color palette; descendants
+  shade that hue by depth. More than eight top-level nodes adds a `breadth` anomaly with a
+  consider-merging note. A depth beyond the soft limit 3 is accepted and adds `tree-depth`.
+  `links` contains undirected `{node, other}` cross-links. `exchanges[].nodes` and
+  `items[].nodes` are arrays and may be empty or contain multiple ids. Exchange member refs
+  in tree events are `x:<promptId>`; item refs are the item id. `untagged` counts items and
+  exchanges without a live placement at the conceptual root.
+- **Focus.** `focus` is `{nodes, by}` for an active user focus, otherwise `{nodes:[],by:null}`.
+  An agent's nonempty suggestion appears as `suggestedFocus` only when there is no user focus;
+  clearing user focus makes the latest suggestion visible again. Focus events are authored by
+  `you` or `agent`; an empty `nodes` array clears that author's focus.
+- **Tree event storage.** Each operation is one append-only `{v:2,kind:"tree",op,by,at,…}`
+  record in the session log. `at` includes `{n,k,promptId}`. The engine accepts
+  `add-node`, `rename`, `move-node`, `merge`, `remove-node`, `place`, `unplace`, `link`,
+  and `focus`. An omitted/null parent makes a top-level node; `root` is an ordinary valid id.
+  `tree <s> op …` appends one validated event; `tree <s> auto` sends current tree context
+  and eligible members to a configured command (default `claude -p --model haiku`), validates
+  its JSON diff, then appends accepted operations as `by:"model"`. `--command` parses quoted
+  arguments without invoking a shell. `--dry-run` prints the accepted/rejected diff without
+  appending.
+- **Derived tree signals** count unique open items in a node's subtree: `waiting` is user,
+  `owed` is agent or working, `oldestOpen` is the raising exchange number of the oldest open
+  item (null if none), `lastActive` is the latest exchange number touching a member, and
+  `blocking` counts open items with an open split child waiting on the user.
 - **`exchanges`** are in order. `prompt` is clipped; `exchange <s> <n>` returns
   the full exchange, and `--turn k` selects one turn. Add `--part prompt|reply`
   with `--turn k` to print only that turn's full triggering prompt followed by
@@ -117,11 +155,13 @@ every ID as a UUID.
   nearest existing id that is open (`agent`/`working`/`user`) at that event.
   Without a near open match, a one-shot closure with text is normal, not an
   anomaly. A new id without text gets only `new-id-without-text` instead.
-  Anomalies explain ignored or missing input
-  without changing replay results. Delta receipts keep their existing item-diff
-  lines and mark anomaly lines with `!`. Diagnostics follow effective
-  log/trailer precedence; malformed trailers are
-  reported even when a log entry overrides them.
+  Tree diagnostics also include `tree-depth` (accepted nesting beyond 3), `pinned-member`
+  (an ignored model edit), `user-rename` (an ignored model/agent rename), `breadth` (more
+  than eight top-level branches), and validation anomalies such as `unknown-tree-id` and
+  `tree-cycle`. Anomalies explain ignored or missing input without changing replay results.
+  Delta receipts keep their existing item-diff lines and mark anomaly lines with `!`.
+  Diagnostics follow effective log/trailer precedence; malformed trailers are reported even
+  when a log entry overrides them.
 - **`titles[].by`:**
   - `auto`: the harness named the session;
   - `agent`: a trailer set the title;

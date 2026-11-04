@@ -1,5 +1,4 @@
 {
-    "api": 2,
     "anomalies": [
         {
             "detail": "Answer in #1\u00b71 has no ledger trailer.",
@@ -17,6 +16,7 @@
             "n": 3
         }
     ],
+    "api": 3,
     "compactions": [],
     "exchanges": [
         {
@@ -24,6 +24,7 @@
             "finalLast": "a<!-- ledger {} --><!-- ledger {} -->b",
             "gist": "",
             "n": 1,
+            "nodes": [],
             "pending": true,
             "prompt": "Adjacent inline examples",
             "promptId": "p1",
@@ -43,6 +44,7 @@
             "finalLast": "x<!-- ledger a\r -->y<!-- ledger {} -->z",
             "gist": "",
             "n": 2,
+            "nodes": [],
             "pending": true,
             "prompt": "Malformed example before valid inline comment",
             "promptId": "p2",
@@ -62,6 +64,7 @@
             "finalLast": "```",
             "gist": "",
             "n": 3,
+            "nodes": [],
             "pending": true,
             "prompt": "Quoted and fenced examples alone",
             "promptId": "p3",
@@ -80,6 +83,7 @@
             "finalId": "a4",
             "gist": "",
             "n": 4,
+            "nodes": [],
             "pending": false,
             "prompt": "An empty annotation still counts",
             "promptId": "p4",
@@ -98,6 +102,7 @@
             "finalLast": "Visible final line",
             "gist": "",
             "n": 5,
+            "nodes": [],
             "pending": false,
             "prompt": "First present empty fields win",
             "promptId": "p5",
@@ -114,13 +119,24 @@
             ]
         }
     ],
+    "focus": {
+        "by": null,
+        "nodes": []
+    },
     "items": [],
+    "links": [],
     "session": {
         "harness": "claude",
         "id": "transcript",
         "title": "Last title",
         "transcript": "fixtures/visible-text/transcript.jsonl"
     },
+    "suggestedFocus": null,
     "titles": [],
+    "tree": [],
+    "untagged": {
+        "exchanges": 5,
+        "items": 0
+    },
     "v": 1
 }

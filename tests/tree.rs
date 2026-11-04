@@ -1,5 +1,6 @@
 use serde_json::{Value, json};
 use std::{
+    collections::HashSet,
     fs,
     os::unix::fs::PermissionsExt,
     path::PathBuf,
@@ -62,9 +63,33 @@ impl Session {
         self.run(&full)
     }
 
+    fn show_json(&self) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_agent-ledger"))
+            .args([
+                "show",
+                self.transcript.to_str().unwrap(),
+                "--json",
+                "--log",
+                self.log.to_str().unwrap(),
+            ])
+            .env_remove("LEDGER_DIR")
+            .env("HOME", &self.dir)
+            .env_remove("XDG_STATE_HOME")
+            .env("XDG_CACHE_HOME", self.dir.join("cache"))
+            .output()
+            .unwrap()
+    }
+
     fn model(&self, output: &str) -> PathBuf {
-        let path = self.dir.join("model-stub.sh");
-        fs::write(&path, format!("#!/bin/sh\nprintf '%s' '{}'\n", output.replace('\'', "'\\''"))).unwrap();
+        let path = self.dir.join("model stub.sh");
+        fs::write(
+            &path,
+            format!(
+                "#!/bin/sh\nprintf '%s' '{}'\n",
+                output.replace('\'', "'\\''")
+            ),
+        )
+        .unwrap();
         let mut permissions = fs::metadata(&path).unwrap().permissions();
         permissions.set_mode(0o700);
         fs::set_permissions(&path, permissions).unwrap();
@@ -88,7 +113,59 @@ fn success(output: Output) -> String {
 }
 
 fn snapshot(session: &Session) -> Value {
-    serde_json::from_str(&success(session.run_log(&["--json"]))).unwrap()
+    serde_json::from_str(&success(session.show_json())).unwrap()
+}
+
+#[test]
+fn continuation_inherits_only_tree_events_before_the_fork() {
+    let rows = [
+        json!({"type":"user","uuid":"p1","message":{"role":"user","content":"First"}}),
+        json!({"type":"assistant","uuid":"a1","message":{"role":"assistant","content":[{"type":"text","text":"A1"}]}}),
+        json!({"type":"user","uuid":"p2","message":{"role":"user","content":"Second"}}),
+        json!({"type":"assistant","uuid":"a2","message":{"role":"assistant","content":[{"type":"text","text":"A2"}]}}),
+        json!({"type":"user","uuid":"p3","message":{"role":"user","content":"Third"}}),
+        json!({"type":"assistant","uuid":"a3","message":{"role":"assistant","content":[{"type":"text","text":"A3"}]}}),
+    ];
+    let transcript = rows
+        .iter()
+        .map(Value::to_string)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let parent_events = [
+        json!({"v":2,"kind":"tree","op":"add-node","by":"you","at":{"n":1,"promptId":"p1"},"id":"topic","label":"Original"}),
+        json!({"v":2,"kind":"tree","op":"remove-node","by":"you","at":{"n":3,"promptId":"p3"},"id":"topic"}),
+    ];
+    let child_events = [
+        json!({"v":2,"kind":"tree","op":"rename","by":"you","at":{"n":3,"promptId":"p3"},"id":"topic","label":"Continued"}),
+        json!({"v":2,"kind":"tree","op":"place","by":"you","at":{"n":3,"promptId":"p3"},"member":"x:p1","node":"topic"}),
+    ];
+    let ancestor_log = parent_events
+        .iter()
+        .map(Value::to_string)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let child_log = child_events
+        .iter()
+        .map(Value::to_string)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let inherited = HashSet::from(["p1".into(), "a1".into(), "p2".into(), "a2".into()]);
+    let ledger = agent_ledger::Ledger::replay_with_ancestor_logs(
+        &transcript,
+        &[ancestor_log],
+        &child_log,
+        &[inherited],
+    );
+    let snapshot = ledger.snapshot("child", "child.jsonl");
+    assert_eq!(snapshot["tree"][0]["label"], "Continued");
+    assert_eq!(snapshot["exchanges"][0]["nodes"], json!(["topic"]));
+    assert!(
+        snapshot["tree"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|node| node["id"] == "topic")
+    );
 }
 
 #[test]
@@ -97,13 +174,18 @@ fn cli_appends_one_prompt_anchored_record_per_operation_and_exposes_snapshot_tre
     fs::write(&s.log, "{\"kept\":true}\n").unwrap();
 
     success(s.run_log(&["op", "add", "--id", "engine", "--label", "Engine"]));
-    success(s.run_log(&[
-        "op", "place", "--member", "x:p1", "--node", "engine",
-    ]));
+    success(s.run_log(&["op", "place", "--member", "x:p1", "--node", "engine"]));
 
-    let lines: Vec<_> = fs::read_to_string(&s.log).unwrap().lines().map(str::to_owned).collect();
+    let lines: Vec<_> = fs::read_to_string(&s.log)
+        .unwrap()
+        .lines()
+        .map(str::to_owned)
+        .collect();
     assert_eq!(lines.len(), 3);
-    assert_eq!(serde_json::from_str::<Value>(&lines[0]).unwrap()["kept"], true);
+    assert_eq!(
+        serde_json::from_str::<Value>(&lines[0]).unwrap()["kept"],
+        true
+    );
     let add: Value = serde_json::from_str(&lines[1]).unwrap();
     let place: Value = serde_json::from_str(&lines[2]).unwrap();
     assert_eq!(add["v"], 2);
@@ -121,6 +203,15 @@ fn cli_appends_one_prompt_anchored_record_per_operation_and_exposes_snapshot_tre
     assert!(tree["tree"][0]["color"]["fg"].as_str().is_some());
     assert!(tree["tree"][0]["color"]["bg"].as_str().is_some());
     assert_eq!(tree["exchanges"][0]["nodes"], json!(["engine"]));
+    let outline = success(s.run_log(&[]));
+    assert!(
+        outline.contains("- Engine [engine] ↩ 0 ◐ 0 blocking 0"),
+        "{outline}"
+    );
+    assert!(
+        outline.contains("Untagged at root: 1 exchanges, 0 items"),
+        "{outline}"
+    );
 }
 
 #[test]
@@ -137,9 +228,13 @@ fn pinned_user_placement_ignores_model_move_and_reports_anomaly() {
 
     let tree = snapshot(&s);
     assert_eq!(tree["exchanges"][0]["nodes"], json!(["one"]));
-    assert!(tree["anomalies"].as_array().unwrap().iter().any(|a| {
-        a["kind"] == "pinned-member" && a["id"] == "x:p1"
-    }));
+    assert!(
+        tree["anomalies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| { a["kind"] == "pinned-member" && a["id"] == "x:p1" })
+    );
 }
 
 #[test]
@@ -149,17 +244,13 @@ fn model_auto_dry_run_writes_nothing_and_real_run_rejects_unknown_targets() {
         "[{\"op\":\"add\",\"id\":\"misc\",\"label\":\"Misc\"},",
         "{\"op\":\"place\",\"member\":\"x:p1\",\"node\":\"miscc\"}]"
     ));
+    let model_command = format!("'{}'", model.display());
 
-    let dry = success(s.run_log(&[
-        "auto",
-        "--command",
-        model.to_str().unwrap(),
-        "--dry-run",
-    ]));
+    let dry = success(s.run_log(&["auto", "--command", &model_command, "--dry-run"]));
     assert!(dry.contains("add-node"), "{dry}");
     assert!(!s.log.exists(), "dry-run wrote the log");
 
-    let actual = success(s.run_log(&["auto", "--command", model.to_str().unwrap()]));
+    let actual = success(s.run_log(&["auto", "--command", &model_command]));
     assert!(actual.contains("unknown"), "{actual}");
     let log = fs::read_to_string(&s.log).unwrap();
     let lines: Vec<_> = log.lines().collect();
@@ -179,17 +270,25 @@ fn cycle_and_unknown_node_operations_are_rejected_without_appending() {
     ]));
     let before = fs::read(&s.log).unwrap();
 
-    let cycle = s.run_log(&[
-        "op", "move", "--id", "parent", "--parent", "child",
-    ]);
+    let cycle = s.run_log(&["op", "move", "--id", "parent", "--parent", "child"]);
     assert!(!cycle.status.success());
     assert!(String::from_utf8_lossy(&cycle.stderr).contains("cycle"));
-    let unknown = s.run_log(&[
-        "op", "rename", "--id", "chil", "--label", "Renamed",
-    ]);
+    let unknown = s.run_log(&["op", "rename", "--id", "chil", "--label", "Renamed"]);
     assert!(!unknown.status.success());
     assert!(String::from_utf8_lossy(&unknown.stderr).contains("child"));
     assert_eq!(fs::read(&s.log).unwrap(), before);
+}
+
+#[test]
+fn root_is_a_valid_stable_node_id_and_parent_values_are_not_sentinels() {
+    let s = Session::new();
+    success(s.run_log(&["op", "add", "--id", "root", "--label", "Root"]));
+    success(s.run_log(&[
+        "op", "add", "--id", "branch", "--label", "Branch", "--parent", "root",
+    ]));
+    let tree = snapshot(&s);
+    assert_eq!(tree["tree"][0]["id"], "root");
+    assert_eq!(tree["tree"][1]["parent"], "root");
 }
 
 #[test]
@@ -201,9 +300,7 @@ fn item_ids_are_members_and_unplaced_counts_include_items_and_exchanges() {
     )
     .unwrap();
     success(s.run_log(&["op", "add", "--id", "work", "--label", "Work"]));
-    success(s.run_log(&[
-        "op", "place", "--member", "follow-up", "--node", "work",
-    ]));
+    success(s.run_log(&["op", "place", "--member", "follow-up", "--node", "work"]));
 
     let tree = snapshot(&s);
     assert_eq!(tree["items"][0]["nodes"], json!(["work"]));

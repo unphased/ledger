@@ -13,13 +13,14 @@
             "n": 2
         }
     ],
-    "api": 2,
+    "api": 3,
     "compactions": [],
     "exchanges": [
         {
             "finalId": "a1",
             "gist": "",
             "n": 1,
+            "nodes": [],
             "pending": false,
             "prompt": "Begin work",
             "promptId": "p1",
@@ -37,6 +38,7 @@
             "finalId": "a2",
             "gist": "",
             "n": 2,
+            "nodes": [],
             "pending": false,
             "prompt": "Wait and clarify",
             "promptId": "p2",
@@ -54,6 +56,7 @@
             "finalId": "a3",
             "gist": "",
             "n": 3,
+            "nodes": [],
             "pending": false,
             "prompt": "Complete and reopen",
             "promptId": "p3",
@@ -71,6 +74,7 @@
             "finalId": "a4",
             "gist": "",
             "n": 4,
+            "nodes": [],
             "pending": false,
             "prompt": "Reopen alpha",
             "promptId": "p4",
@@ -88,6 +92,7 @@
             "finalId": "a5",
             "gist": "",
             "n": 5,
+            "nodes": [],
             "pending": false,
             "prompt": "Close alpha again",
             "promptId": "p5",
@@ -105,6 +110,7 @@
             "finalId": "a6",
             "gist": "",
             "n": 6,
+            "nodes": [],
             "pending": false,
             "prompt": "Reopen for another try",
             "promptId": "p6",
@@ -122,6 +128,7 @@
             "finalId": "a7",
             "gist": "",
             "n": 7,
+            "nodes": [],
             "pending": false,
             "prompt": "Finish alpha",
             "promptId": "p7",
@@ -136,6 +143,10 @@
             ]
         }
     ],
+    "focus": {
+        "by": null,
+        "nodes": []
+    },
     "items": [
         {
             "changedN": 7,
@@ -184,6 +195,7 @@
             ],
             "id": "alpha",
             "n": 1,
+            "nodes": [],
             "on": "done",
             "text": "Waiting on final choice"
         },
@@ -205,6 +217,7 @@
             ],
             "id": "beta",
             "n": 1,
+            "nodes": [],
             "on": "done",
             "text": "Beta confirmed"
         },
@@ -232,15 +245,23 @@
             ],
             "id": "gamma",
             "n": 1,
+            "nodes": [],
             "on": "dropped",
             "text": "Gamma declined"
         }
     ],
+    "links": [],
     "session": {
         "harness": "claude",
         "id": "transcript",
         "transcript": "fixtures/state-transitions/transcript.jsonl"
     },
+    "suggestedFocus": null,
     "titles": [],
+    "tree": [],
+    "untagged": {
+        "exchanges": 7,
+        "items": 3
+    },
     "v": 1
 }

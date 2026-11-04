@@ -1,4 +1,5 @@
 pub mod pi;
+pub mod tree;
 
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -246,7 +247,7 @@ struct Item {
 
 /// Frontend compatibility level. Bump when a frontend starts relying on new snapshot fields or
 /// CLI behaviour; frontends declare the minimum they need and show `make install` when behind.
-pub const API_LEVEL: u64 = 2;
+pub const API_LEVEL: u64 = 3;
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Parent {
@@ -271,6 +272,7 @@ pub struct Ledger {
     compactions: Vec<Value>,
     titles: Vec<Value>,
     amends: Vec<Value>,
+    tree_events: Vec<Value>,
     parents: Vec<Parent>,
     lineage_ids: Vec<String>,
     earlier_exchanges: usize,
@@ -954,7 +956,7 @@ fn filter_ancestor_log(
             let Ok(record) = serde_json::from_str::<Value>(line) else {
                 return true;
             };
-            if record["v"] == 2 && record["kind"] == "amend" {
+            if record["v"] == 2 && matches!(record["kind"].as_str(), Some("amend" | "tree")) {
                 if let Some(prompt_id) = record["at"]["promptId"].as_str() {
                     return exchange_numbers
                         .get(prompt_id)
@@ -1039,6 +1041,7 @@ impl Ledger {
             .collect();
         let mut by_prompt = HashMap::new();
         let mut amends = vec![];
+        let mut tree_events = vec![];
         for raw in log.lines() {
             let Ok(value) = serde_json::from_str::<Value>(raw) else {
                 continue;
@@ -1047,6 +1050,8 @@ impl Ledger {
                 if matches!(value["by"].as_str(), Some("you" | "agent")) {
                     amends.push(value);
                 }
+            } else if value["v"] == 2 && value["kind"] == "tree" {
+                tree_events.push(value);
             } else if let Some(id) = string(&value, "prompt_id") {
                 by_prompt.insert(id, value);
             }
@@ -1061,6 +1066,7 @@ impl Ledger {
             compactions: vec![],
             titles: vec![],
             amends,
+            tree_events,
             parents: vec![],
             lineage_ids: vec![],
             earlier_exchanges: 0,
@@ -1645,7 +1651,66 @@ impl Ledger {
         &self.amends
     }
 
+    pub fn tree_state(&self) -> tree::TreeState {
+        tree::TreeState::replay(&self.tree_events, &self.prompt_ids(), &self.tree_members())
+    }
+
+    pub fn tree_anchor(&self) -> Option<(usize, usize, String)> {
+        self.exchanges
+            .last()
+            .map(|exchange| (exchange.n, exchange.turns.len(), exchange.prompt_id.clone()))
+    }
+
+    fn prompt_ids(&self) -> Vec<String> {
+        self.exchanges
+            .iter()
+            .map(|exchange| exchange.prompt_id.clone())
+            .collect()
+    }
+
+    fn tree_members(&self) -> Vec<tree::TreeMember> {
+        let mut members: Vec<_> = self
+            .exchanges
+            .iter()
+            .map(|exchange| tree::TreeMember {
+                id: format!("x:{}", exchange.prompt_id),
+                kind: "exchange",
+                n: exchange.n,
+                changed_n: exchange.n,
+                state: None,
+            })
+            .collect();
+        members.extend(self.items.iter().map(|item| tree::TreeMember {
+            id: item.id.clone(),
+            kind: "item",
+            n: item.n,
+            changed_n: item.changed_n,
+            state: Some(item.on.clone()),
+        }));
+        members
+    }
+
+    fn tree_relations(&self) -> Vec<tree::TreeRelation> {
+        self.items
+            .iter()
+            .flat_map(|item| {
+                item.parents.iter().map(|parent| tree::TreeRelation {
+                    parent: parent.id.clone(),
+                    child: item.id.clone(),
+                    rel: parent.rel.clone(),
+                    child_state: item.on.clone(),
+                })
+            })
+            .collect()
+    }
+
+    pub fn tree_snapshot(&self, state: &tree::TreeState) -> Value {
+        state.snapshot(&self.tree_members(), &self.tree_relations())
+    }
+
     pub fn snapshot(&self, session_id: &str, path: &str) -> Value {
+        let tree_state = self.tree_state();
+        let tree_view = self.tree_snapshot(&tree_state);
         let mut session = json!({"id":session_id,"harness":self.harness,"transcript":path});
         if let Some(title) = &self.title {
             session["title"] = json!(title);
@@ -1660,7 +1725,26 @@ impl Ledger {
             value
         }).collect();
         let mut snapshot = json!({"v":1,"api":API_LEVEL,"session":session,"exchanges":exchanges,"items":self.items,"compactions":self.compactions,"titles":self.titles});
-        let anomalies: Vec<_> = self.exchanges.iter().flat_map(|e| &e.anomalies).collect();
+        for exchange in snapshot["exchanges"].as_array_mut().unwrap() {
+            let member = format!("x:{}", exchange["promptId"].as_str().unwrap_or(""));
+            exchange["nodes"] = json!(tree_state.nodes_for_member(&member));
+        }
+        for item in snapshot["items"].as_array_mut().unwrap() {
+            let member = item["id"].as_str().unwrap_or("");
+            item["nodes"] = json!(tree_state.nodes_for_member(member));
+        }
+        snapshot["tree"] = tree_view["tree"].clone();
+        snapshot["links"] = tree_view["links"].clone();
+        snapshot["focus"] = tree_view["focus"].clone();
+        snapshot["suggestedFocus"] = tree_view["suggestedFocus"].clone();
+        snapshot["untagged"] = tree_view["untagged"].clone();
+        let mut anomalies: Vec<Value> = self
+            .exchanges
+            .iter()
+            .flat_map(|e| &e.anomalies)
+            .map(|anomaly| json!(anomaly))
+            .collect();
+        anomalies.extend(tree_view["anomalies"].as_array().unwrap().iter().cloned());
         if !anomalies.is_empty() {
             snapshot["anomalies"] = json!(anomalies);
         }

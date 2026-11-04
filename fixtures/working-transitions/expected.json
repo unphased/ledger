@@ -1,5 +1,5 @@
 {
-    "api": 2,
+    "api": 3,
     "compactions": [],
     "exchanges": [
         {
@@ -7,6 +7,7 @@
             "finalLast": "Started",
             "gist": "",
             "n": 1,
+            "nodes": [],
             "pending": false,
             "prompt": "Start work",
             "promptId": "p1",
@@ -26,6 +27,7 @@
             "finalLast": "Updated",
             "gist": "",
             "n": 2,
+            "nodes": [],
             "pending": false,
             "prompt": "Update",
             "promptId": "p2",
@@ -45,6 +47,7 @@
             "finalLast": "Resumed",
             "gist": "",
             "n": 3,
+            "nodes": [],
             "pending": false,
             "prompt": "Resume",
             "promptId": "p3",
@@ -60,6 +63,10 @@
             ]
         }
     ],
+    "focus": {
+        "by": null,
+        "nodes": []
+    },
     "items": [
         {
             "changedN": 3,
@@ -88,6 +95,7 @@
             ],
             "id": "task",
             "n": 1,
+            "nodes": [],
             "on": "working",
             "text": "Do the work"
         },
@@ -133,15 +141,23 @@
             ],
             "id": "job",
             "n": 1,
+            "nodes": [],
             "on": "working",
             "text": "Background job"
         }
     ],
+    "links": [],
     "session": {
         "harness": "claude",
         "id": "transcript",
         "transcript": "fixtures/working-transitions/transcript.jsonl"
     },
+    "suggestedFocus": null,
     "titles": [],
+    "tree": [],
+    "untagged": {
+        "exchanges": 3,
+        "items": 2
+    },
     "v": 1
 }

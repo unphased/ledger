@@ -104,7 +104,8 @@ sequenceDiagram
 - **Incremental placement:** each new exchange or item is classified as it appears.
   Whole-tree regrouping happens only when asked, through an axis prompt, as the tag-axis input works today.
 - **Diffs, not rewrites:** the model returns operations (`place`, `add-node`, `rename`,
-  `merge`, `move`), and the engine validates them. Unknown ids are rejected, and a cycle or a depth over 3 is rejected.
+  `merge`, `move`), and the engine validates them. Unknown ids and cycles are rejected;
+  depth beyond 3 is accepted with a `tree-depth` anomaly, because 3 is a soft limit.
 - **Pinning:** a member placed `by: you` is never moved by the model. Merges and
   renames by the person are final.
 - **Model calls** go through a configured command (default `claude -p --model haiku`), so the
@@ -113,13 +114,15 @@ sequenceDiagram
 ## 6. Storage and JSON
 
 - **Events** (`v:2`, `kind: tree`) are appended to the session log alongside amends:
-  `add-node`, `rename`, `move-node`, `merge`, `place {member, node}`, `link {member, node}`,
-  `focus {nodes}`, each with `by` and `at` (with prompt uuid).
+  `add-node`, `rename`, `move-node`, `merge`, `remove-node`, `place`, `unplace`, `link`,
+  and `focus`. Each has `by: you|agent|model` and an `at` anchor including the prompt UUID.
+  Exchange members are addressed as `x:<promptId>`; item members use their item id. A link
+  joins two node ids.
 - **Lineage:** continuation sessions inherit the parent's tree events, like amends.
 - **Snapshot** (additive, bumps `api`):
-  - `tree: [{id, label, parent, signals}]`;
-  - `exchanges[].node`, `items[].node`, and optional `links: [nodeId]`;
-  - `focus: {nodes, by}`, `suggestedFocus`.
+  - `tree: [{id, label, parent, color, depth, signals}]`;
+  - `exchanges[].nodes`, `items[].nodes`, `links: [{node, other}]`;
+  - `focus: {nodes, by}`, `suggestedFocus`, and root `untagged` item/exchange counts.
 - **No migration:** old flat tags are dropped; the tree starts fresh.
 
 ## 7. Views: semantic first, other topologies as pivots
@@ -153,5 +156,10 @@ flowchart LR
   so the semantic colouring is always felt while browsing.
 - **Depth:** a soft limit of 3 (beyond it the pane suggests merging). **Focus:** per session. **Suggested focus:**
   shown only when no focus is set.
+- **Editing semantics:** merging moves the source node's children and memberships to the target,
+  rewrites cross-links, and retires the source id. Removing a node removes its subtree and
+  memberships and retires every removed id. A user's rename cannot be overwritten by an
+  agent/model rename. An empty focus clears that author's focus; a nonempty user focus hides
+  agent suggestions until the user clears it.
 - **Build split:** 2b = engine (tree data, operations, focus, signals, model diffs, CLI, JSON);
   2c = pane (semantic view, toggle, minimap, pivots, old tag UI removed), after 2a lands.
