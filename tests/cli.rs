@@ -746,6 +746,190 @@ fn exchange_json_returns_plain_parts_inputs_and_complete_anchor_blocks() {
 }
 
 #[test]
+fn exchange_json_reply_blocks_preserve_text_record_ids_and_tool_call_gaps() {
+    let tool_call = |uuid: &str, tool_id: &str| json!({"type":"assistant","uuid":uuid,"message":{"role":"assistant","content":[{"type":"tool_use","id":tool_id,"name":"Read","input":{}}]}});
+    let tool_result = |uuid: &str, tool_id: &str| json!({"type":"user","uuid":uuid,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":tool_id,"content":"result"}]}});
+    let s = Session::new(vec![
+        prompt("p1", "Question"),
+        reply(
+            "text-1",
+            "First response.\n<!-- ledger {\"gist\":\"progress\"} -->",
+        ),
+        tool_call("call-1", "tool-1"),
+        tool_result("result-1", "tool-1"),
+        tool_call("call-2", "tool-2"),
+        tool_result("result-2", "tool-2"),
+        reply("text-2", "Second response."),
+    ]);
+    let output: Value =
+        serde_json::from_str(&stdout(s.run("exchange", &["1", "--turn", "1", "--json"]))).unwrap();
+    assert_eq!(
+        output["replyBlocks"],
+        json!([
+            {"id":"text-1","text":"First response.","toolsBefore":0},
+            {"id":"text-2","text":"Second response.","toolsBefore":2}
+        ])
+    );
+    let reconstructed = output["replyBlocks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|block| block["text"].as_str().unwrap())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(format!("{reconstructed}\n"), output["reply"]);
+    let snapshot: Value = serde_json::from_str(&stdout(s.run("show", &["--json"]))).unwrap();
+    assert!(
+        snapshot["exchanges"][0]["turns"][0]
+            .get("replyBlocks")
+            .is_none()
+    );
+}
+
+#[test]
+fn exchange_json_guesses_prefer_an_id_mention_over_weaker_word_overlap() {
+    let mut id_block = vec!["needle mention".to_owned()];
+    id_block.extend((0..34).map(|_| "background".to_owned()));
+    let s = Session::new(vec![
+        prompt("p1", "Question"),
+        reply(
+            "a1",
+            &format!(
+                "{}\n\nAmber quasar orchid fluvial {}.\n<!-- ledger {{\"items\":[{{\"id\":\"needle-mention\",\"on\":\"agent\",\"text\":\"Amber quasar orchid fluvial\"}}]}} -->",
+                id_block.join(" "),
+                (0..20).map(|_| "background").collect::<Vec<_>>().join(" ")
+            ),
+        ),
+    ]);
+    let output: Value =
+        serde_json::from_str(&stdout(s.run("exchange", &["1", "--turn", "1", "--json"]))).unwrap();
+    assert_eq!(output["guesses"].as_array().unwrap().len(), 1);
+    assert_eq!(output["guesses"][0]["id"], "needle-mention");
+    assert_eq!(output["guesses"][0]["start"], 0);
+    let snapshot: Value = serde_json::from_str(&stdout(s.run("show", &["--json"]))).unwrap();
+    assert!(snapshot.get("guesses").is_none());
+}
+
+#[test]
+fn exchange_json_guesses_from_distinctive_item_text_words() {
+    let s = Session::new(vec![
+        prompt("p1", "Question"),
+        reply(
+            "a1",
+            "Violet geode marigold tapestry.\n\nUnrelated response.\n<!-- ledger {\"items\":[{\"id\":\"no-id-match\",\"on\":\"agent\",\"text\":\"Violet geode marigold tapestry\"}]} -->",
+        ),
+    ]);
+    let output: Value =
+        serde_json::from_str(&stdout(s.run("exchange", &["1", "--turn", "1", "--json"]))).unwrap();
+    assert_eq!(output["guesses"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        output["guesses"][0],
+        json!({"id":"no-id-match","line":0,"start":0,"end":0,"score":2.0})
+    );
+}
+
+#[test]
+fn exchange_json_omits_guesses_below_the_score_threshold() {
+    let s = Session::new(vec![
+        prompt("p1", "Question"),
+        reply(
+            "a1",
+            "Quartz sits near several words in this paragraph.\n<!-- ledger {\"items\":[{\"id\":\"quiet-item\",\"on\":\"agent\",\"text\":\"Quartz\"}]} -->",
+        ),
+    ]);
+    let output: Value =
+        serde_json::from_str(&stdout(s.run("exchange", &["1", "--turn", "1", "--json"]))).unwrap();
+    assert_eq!(output["guesses"], json!([]));
+}
+
+#[test]
+fn exchange_json_never_guesses_an_id_with_a_real_anchor_in_the_turn() {
+    let s = Session::new(vec![
+        prompt("p1", "Question"),
+        reply(
+            "a1",
+            concat!(
+                "Semantic incremental merge provides precise parsing and stable output.\n",
+                "<!-- ledger {\"items\":[{\"id\":\"semantic-incremental-merge\",\"on\":\"agent\",\"text\":\"Semantic incremental merge\"}]} -->\n",
+                "The response continues here.\n",
+                "<!-- ledger {\"items\":[{\"id\":\"semantic-incremental-merge\",\"on\":\"working\",\"text\":\"Semantic incremental merge\"}]} -->"
+            ),
+        ),
+    ]);
+    let output: Value =
+        serde_json::from_str(&stdout(s.run("exchange", &["1", "--turn", "1", "--json"]))).unwrap();
+    assert_eq!(output["guesses"], json!([]));
+}
+
+#[test]
+fn exchange_json_guesses_keep_fences_and_tables_as_whole_blocks() {
+    let s = Session::new(vec![
+        prompt("p1", "Question"),
+        reply(
+            "a1",
+            concat!(
+                "Opening.\n\n",
+                "| Item | Details |\n| --- | --- |\n| semantic-incremental-merge | Triage row |\n\n",
+                "```text\nsemantic-watch-wip\nMore fence text\n```\n\n",
+                "<!-- ledger {\"items\":[",
+                "{\"id\":\"semantic-incremental-merge\",\"on\":\"agent\",\"text\":\"Triage semantic incremental merge\"},",
+                "{\"id\":\"semantic-watch-wip\",\"on\":\"agent\",\"text\":\"Semantic watch wip fence text\"}",
+                "]} -->"
+            ),
+        ),
+    ]);
+    let output: Value =
+        serde_json::from_str(&stdout(s.run("exchange", &["1", "--turn", "1", "--json"]))).unwrap();
+    let guesses = output["guesses"].as_array().unwrap();
+    assert_eq!(guesses.len(), 2);
+    let table = guesses
+        .iter()
+        .find(|guess| guess["id"] == "semantic-incremental-merge")
+        .unwrap();
+    assert_eq!(table["line"], 4);
+    assert_eq!(
+        (table["start"].as_u64(), table["end"].as_u64()),
+        (Some(2), Some(4))
+    );
+    let fence = guesses
+        .iter()
+        .find(|guess| guess["id"] == "semantic-watch-wip")
+        .unwrap();
+    assert_eq!(fence["line"], 9);
+    assert_eq!(
+        (fence["start"].as_u64(), fence["end"].as_u64()),
+        (Some(6), Some(9))
+    );
+}
+
+#[test]
+fn exchange_json_guesses_each_unanchored_item_in_the_turn() {
+    let s = Session::new(vec![
+        prompt("p1", "Question"),
+        reply(
+            "a1",
+            concat!(
+                "Violet geode marigold tapestry.\n\n",
+                "Copper lantern meadow.\n",
+                "<!-- ledger {\"items\":[",
+                "{\"id\":\"violet-task\",\"on\":\"agent\",\"text\":\"Violet geode marigold tapestry\"},",
+                "{\"id\":\"copper-task\",\"on\":\"agent\",\"text\":\"Copper lantern meadow\"}",
+                "]} -->"
+            ),
+        ),
+    ]);
+    let output: Value =
+        serde_json::from_str(&stdout(s.run("exchange", &["1", "--turn", "1", "--json"]))).unwrap();
+    let ids: Vec<_> = output["guesses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|guess| guess["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["violet-task", "copper-task"]);
+}
+
+#[test]
 fn receipts_list_working_items_whenever_they_are_emitted() {
     let s = Session::new(vec![]);
     s.event(

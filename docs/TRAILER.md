@@ -78,7 +78,8 @@ and `--into id` for its single `--item`.
   leave gist, thread and items without a specific paragraph to the final trailer.
   A mid-reply trailer anchors its items to the last non-blank reply line before
   it when non-trailer text follows later. End-of-reply trailers have no placement
-  anchor. Anchors use zero-based lines after trailers are stripped, as printed by
+  anchor; placement beats any preview guess. Anchors use zero-based lines after
+  trailers are stripped, as printed by
   `agent-ledger exchange <s> <n> --turn k --part reply`.
 
   ```text

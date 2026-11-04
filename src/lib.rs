@@ -95,6 +95,7 @@ pub(crate) enum Row {
         full: String,
         ledger: Option<String>,
     },
+    ToolCalls(usize),
     Input(Input),
     Image(ImageRef),
     Compact(Value),
@@ -145,6 +146,15 @@ struct Turn {
     reply: String,
     #[serde(skip)]
     images: Vec<ImageRef>,
+    #[serde(skip)]
+    reply_blocks: Vec<ReplyBlock>,
+}
+
+#[derive(Debug)]
+struct ReplyBlock {
+    id: String,
+    text: String,
+    tools_before: usize,
 }
 
 #[derive(Debug)]
@@ -538,6 +548,58 @@ fn anchor_block(lines: &[&str], line: usize) -> (usize, usize) {
         last += 1;
     }
     (first, last)
+}
+
+const GUESS_THRESHOLD: f64 = 1.1;
+const GUESS_STOP_WORDS: &[&str] = &[
+    "about", "after", "again", "against", "also", "although", "always", "among", "and", "any",
+    "because", "been", "before", "being", "between", "both", "but", "can", "could", "did", "does",
+    "doing", "down", "during", "each", "few", "for", "from", "further", "had", "has", "have",
+    "having", "here", "how", "into", "its", "just", "less", "like", "many", "may", "might", "more",
+    "most", "much", "must", "near", "need", "not", "off", "often", "once", "only", "other", "our",
+    "out", "over", "own", "same", "should", "since", "some", "such", "than", "that", "the",
+    "their", "them", "then", "there", "these", "they", "this", "those", "through", "too", "under",
+    "until", "upon", "very", "was", "were", "what", "when", "where", "which", "while", "who",
+    "whose", "why", "will", "with", "would", "you", "your",
+];
+
+fn words(text: &str) -> Vec<String> {
+    text.split(|character: char| !character.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
+fn item_distinctive_words(texts: impl Iterator<Item = String>) -> HashSet<String> {
+    texts
+        .flat_map(|text| words(&text))
+        .filter(|word| word.chars().count() >= 4 && !GUESS_STOP_WORDS.contains(&word.as_str()))
+        .collect()
+}
+
+fn contains_item_id(block: &str, id: &str) -> bool {
+    let block_lower = block.to_lowercase();
+    let id_lower = id.to_lowercase();
+    if block_lower.contains(&id_lower) {
+        return true;
+    }
+    let id_words = words(&id_lower.replace('-', " "));
+    let block_words = words(&block_lower);
+    !id_words.is_empty()
+        && block_words
+            .windows(id_words.len())
+            .any(|candidate| candidate == id_words)
+}
+
+fn guess_score(block: &str, id: &str, distinctive: &HashSet<String>) -> f64 {
+    let block_words = words(block);
+    let block_word_set: HashSet<_> = block_words.iter().map(String::as_str).collect();
+    let matched = distinctive
+        .iter()
+        .filter(|word| block_word_set.contains(word.as_str()))
+        .count();
+    let id_bonus = if contains_item_id(block, id) { 10 } else { 0 };
+    (id_bonus + matched) as f64 / (block.split_whitespace().count().max(1) as f64).sqrt()
 }
 
 fn amendment_exchange_index(value: &Value, prompt_ids: &[String]) -> Option<usize> {
@@ -935,7 +997,28 @@ fn rows(transcript: &str) -> Vec<Row> {
                 trigger,
             });
             result.extend(images.into_iter().map(Row::Image));
-        } else if kind == "assistant" && message["role"] == "assistant" && !texts.is_empty() {
+        } else if kind == "assistant" && message["role"] == "assistant" {
+            let tool_calls = blocks
+                .iter()
+                .filter(|block| block["type"] == "tool_use")
+                .count();
+            if texts.is_empty() {
+                if tool_calls > 0 {
+                    result.push(Row::ToolCalls(tool_calls));
+                }
+                continue;
+            }
+            let first_text = blocks
+                .iter()
+                .position(|block| block["type"] == "text")
+                .unwrap_or(0);
+            let calls_before = blocks[..first_text]
+                .iter()
+                .filter(|block| block["type"] == "tool_use")
+                .count();
+            if calls_before > 0 {
+                result.push(Row::ToolCalls(calls_before));
+            }
             let full = texts.concat();
             let ledger = candidates(&full);
             result.push(Row::Assistant {
@@ -949,6 +1032,9 @@ fn rows(transcript: &str) -> Vec<Row> {
                     Some(ledger)
                 },
             });
+            if tool_calls > calls_before {
+                result.push(Row::ToolCalls(tool_calls - calls_before));
+            }
         }
     }
     result
@@ -1188,6 +1274,41 @@ fn reply_text(rows: &[Row]) -> String {
         .join("\n")
 }
 
+fn strip_reply_block(text: &str, fenced: &mut bool) -> String {
+    let mut visible = vec![];
+    for line in text.split('\n') {
+        let clean = trim(line);
+        if clean.starts_with("```") {
+            *fenced = !*fenced;
+            visible.push(line);
+        } else if !*fenced && clean.starts_with("<!-- ledger ") && clean.ends_with(" -->") {
+            continue;
+        } else {
+            visible.push(line);
+        }
+    }
+    visible.join("\n")
+}
+
+fn reply_blocks(rows: &[Row]) -> Vec<ReplyBlock> {
+    let (mut blocks, mut tools_before, mut fenced) = (vec![], 0, false);
+    for row in rows {
+        match row {
+            Row::ToolCalls(count) => tools_before += count,
+            Row::Assistant { id, full, .. } => {
+                blocks.push(ReplyBlock {
+                    id: id.clone(),
+                    text: strip_reply_block(full, &mut fenced),
+                    tools_before: if blocks.is_empty() { 0 } else { tools_before },
+                });
+                tools_before = 0;
+            }
+            _ => {}
+        }
+    }
+    blocks
+}
+
 fn filter_ancestor_log(
     log: &str,
     last_ancestor_exchange: usize,
@@ -1418,6 +1539,7 @@ impl Ledger {
                                 .collect(),
                             prompt: full.clone(),
                             reply: reply_text(turn_rows),
+                            reply_blocks: reply_blocks(turn_rows),
                             images: turn_rows
                                 .iter()
                                 .filter_map(|row| match row {
@@ -2236,11 +2358,8 @@ impl Ledger {
     /// Plain, unclipped turn content and reply anchor blocks for machine consumers.
     pub fn exchange_json(&self, n: usize, selected_k: Option<usize>) -> Option<Value> {
         let k = selected_k.unwrap_or(1);
-        let turn = self
-            .exchanges
-            .get(n.checked_sub(1)?)?
-            .turns
-            .get(k.checked_sub(1)?)?;
+        let exchange = self.exchanges.get(n.checked_sub(1)?)?;
+        let turn = exchange.turns.get(k.checked_sub(1)?)?;
         let prompt = self.exchange_turn_part(n, k, ExchangePart::Prompt)?;
         let reply = self.exchange_turn_part(n, k, ExchangePart::Reply)?;
         let lines: Vec<_> = reply.split('\n').collect();
@@ -2252,12 +2371,66 @@ impl Ledger {
                 json!({"line":line,"start":start,"end":end})
             })
             .collect();
+        let turn_events: Vec<_> = exchange
+            .annotation
+            .items
+            .iter()
+            .filter(|event| event.k.unwrap_or(1) == k)
+            .collect();
+        let mut guesses = Vec::new();
+        let mut guessed_ids = HashSet::new();
+        for event in &turn_events {
+            if event.line.is_some()
+                || turn_events
+                    .iter()
+                    .any(|candidate| candidate.id == event.id && candidate.line.is_some())
+                || !guessed_ids.insert(event.id.as_str())
+            {
+                continue;
+            }
+            let distinctive = item_distinctive_words(
+                self.exchanges
+                    .iter()
+                    .flat_map(|exchange| exchange.annotation.items.iter())
+                    .filter(|candidate| candidate.id == event.id)
+                    .filter_map(|candidate| candidate.text.clone()),
+            );
+            let best = lines
+                .iter()
+                .enumerate()
+                .filter_map(|(line, _)| {
+                    let (start, end) = anchor_block(&lines, line);
+                    (start == line).then(|| {
+                        let block = lines[start..=end].join("\\n");
+                        let score = guess_score(&block, &event.id, &distinctive);
+                        (start, end, score)
+                    })
+                })
+                .max_by(|left, right| left.2.total_cmp(&right.2));
+            if let Some((start, end, score)) =
+                best.filter(|(_, _, score)| *score >= GUESS_THRESHOLD)
+            {
+                guesses.push(json!({
+                    "id":event.id,
+                    "line":end,
+                    "start":start,
+                    "end":end,
+                    "score":score,
+                }));
+            }
+        }
         let mut value = json!({
             "n": n,
             "prompt": format!("{prompt}\n"),
             "reply": format!("{reply}\n"),
             "inputs": turn.inputs.iter().map(|input| json!({"kind":input.kind,"uuid":input.uuid,"text":input.text})).collect::<Vec<_>>(),
             "anchors": anchors,
+            "guesses": guesses,
+            "replyBlocks": turn
+                .reply_blocks
+                .iter()
+                .map(|block| json!({"id":block.id,"text":block.text,"toolsBefore":block.tools_before}))
+                .collect::<Vec<_>>(),
         });
         if let Some(k) = selected_k {
             value["k"] = json!(k);

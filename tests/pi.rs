@@ -49,6 +49,35 @@ fn pi_replays_only_the_active_tree_branch_and_maps_rows_to_ledger_events() {
 }
 
 #[test]
+fn pi_exchange_reply_blocks_count_tool_calls_between_text_records() {
+    let entries = [
+        serde_json::json!({"type":"session","id":"pi-tools"}),
+        serde_json::json!({"type":"message","id":"p1","message":{"role":"user","content":"Question"}}),
+        serde_json::json!({"type":"message","id":"a1","parentId":"p1","message":{"role":"assistant","content":[{"type":"text","text":"First response."}]}}),
+        serde_json::json!({"type":"message","id":"call1","parentId":"a1","message":{"role":"assistant","content":[{"type":"toolCall","id":"t1","name":"read","arguments":{}}]}}),
+        serde_json::json!({"type":"message","id":"result1","parentId":"call1","message":{"role":"toolResult","toolCallId":"t1","content":[{"type":"text","text":"one"}]}}),
+        serde_json::json!({"type":"message","id":"call2","parentId":"result1","message":{"role":"assistant","content":[{"type":"toolCall","id":"t2","name":"read","arguments":{}}]}}),
+        serde_json::json!({"type":"message","id":"result2","parentId":"call2","message":{"role":"toolResult","toolCallId":"t2","content":[{"type":"text","text":"two"}]}}),
+        serde_json::json!({"type":"message","id":"a2","parentId":"result2","message":{"role":"assistant","content":[{"type":"text","text":"Second response."}]}}),
+    ];
+    let transcript = entries
+        .iter()
+        .map(serde_json::Value::to_string)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let preview = agent_ledger::Ledger::replay(&transcript, "")
+        .exchange_json(1, Some(1))
+        .unwrap();
+    assert_eq!(
+        preview["replyBlocks"],
+        serde_json::json!([
+            {"id":"a1","text":"First response.","toolsBefore":0},
+            {"id":"a2","text":"Second response.","toolsBefore":2}
+        ])
+    );
+}
+
+#[test]
 fn pi_paths_and_session_ids_resolve_to_header_id_and_session_files() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("target")
