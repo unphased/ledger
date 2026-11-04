@@ -748,13 +748,19 @@ fn exchange_json_returns_plain_parts_inputs_and_complete_anchor_blocks() {
 #[test]
 fn receipts_list_working_items_whenever_they_are_emitted() {
     let s = Session::new(vec![]);
-    s.event(1, json!({"items":[{"id":"task","on":"agent","text":"Work"}]}));
+    s.event(
+        1,
+        json!({"items":[{"id":"task","on":"agent","text":"Work"}]}),
+    );
     let state = s.dir.join("delivered.json");
     let args = ["--state", state.to_str().unwrap()];
     assert_eq!(stdout(s.run("delta", &args)), "");
     s.event(2, json!({"items":[{"id":"task","on":"working"}]}));
     assert!(stdout(s.run("delta", &args)).contains("Working: task (#2)"));
-    s.event(3, json!({"items":[{"id":"other","on":"agent","text":"Other"}]}));
+    s.event(
+        3,
+        json!({"items":[{"id":"other","on":"agent","text":"Other"}]}),
+    );
     // Still listed on a later receipt that is about something else.
     assert!(stdout(s.run("delta", &args)).contains("Working: task (#2)"));
 }
@@ -767,15 +773,33 @@ fn every_25_exchanges_a_receipt_lists_open_items_untouched_that_long() {
     let args = ["--state", state.to_str().unwrap()];
     assert_eq!(stdout(s.run("delta", &args)), "");
     for n in 2..=25 {
-        s.event(n, json!({"items":[{"id":"fresh","on":"agent","text":format!("Active {n}")}]}));
+        s.event(
+            n,
+            json!({"items":[{"id":"fresh","on":"agent","text":format!("Active {n}")}]}),
+        );
         let receipt = stdout(s.run("delta", &args));
-        assert!(!receipt.contains("Still open"), "too early at #{n}: {receipt}");
+        assert!(
+            !receipt.contains("Still open"),
+            "too early at #{n}: {receipt}"
+        );
     }
-    s.event(26, json!({"items":[{"id":"fresh","on":"agent","text":"Active 26"}]}));
+    s.event(
+        26,
+        json!({"items":[{"id":"fresh","on":"agent","text":"Active 26"}]}),
+    );
     let digest = stdout(s.run("delta", &args));
-    assert!(digest.contains("Still open, untouched 25+ exchanges"), "{digest}");
+    assert!(
+        digest.contains("Still open, untouched 25+ exchanges"),
+        "{digest}"
+    );
     assert!(digest.contains("old [agent] Forgotten (#1)"), "{digest}");
     assert!(!digest.contains("fresh [agent]"), "{digest}");
-    s.event(27, json!({"items":[{"id":"fresh","on":"agent","text":"Active 27"}]}));
-    assert!(!stdout(s.run("delta", &args)).contains("Still open"), "digest repeats only every 25");
+    s.event(
+        27,
+        json!({"items":[{"id":"fresh","on":"agent","text":"Active 27"}]}),
+    );
+    assert!(
+        !stdout(s.run("delta", &args)).contains("Still open"),
+        "digest repeats only every 25"
+    );
 }
