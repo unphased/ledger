@@ -1026,29 +1026,52 @@ mod tests {
     }
 
     #[test]
-    fn palette_depth_shades_and_breadth_signal_are_deterministic() {
-        let mut events = vec![];
-        for index in 0..9 {
+    fn golden_angle_hues_never_repeat_never_shift_and_shade_by_depth() {
+        let branches = |count: usize| {
+            let mut events = vec![];
+            for index in 0..count {
+                let id = format!("branch-{index}");
+                events.push(event("add-node", "you", json!({"id":id,"label":id})));
+            }
+            events.push(event(
+                "add-node",
+                "you",
+                json!({"id":"child","label":"Child","parent":"branch-0"}),
+            ));
+            replay(&events).snapshot(&members(), &[])
+        };
+        let bg = |view: &Value, id: &str| {
+            view["tree"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|node| node["id"] == id)
+                .unwrap()["color"]["bg"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        let twenty = branches(20);
+        let colours: HashSet<_> = (0..20).map(|index| bg(&twenty, &format!("branch-{index}"))).collect();
+        assert_eq!(colours.len(), 20, "every branch gets its own colour");
+        // Adding branches never shifts existing ones (golden angle in creation order).
+        let five = branches(5);
+        for index in 0..5 {
             let id = format!("branch-{index}");
-            events.push(event("add-node", "you", json!({"id":id,"label":id})));
+            assert_eq!(bg(&five, &id), bg(&twenty, &id));
         }
-        events.push(event(
-            "add-node",
-            "you",
-            json!({"id":"child","label":"Child","parent":"branch-0"}),
-        ));
-        let view = replay(&events).snapshot(&members(), &[]);
-        let nodes = view["tree"].as_array().unwrap();
-        assert_eq!(nodes[0]["color"]["bg"], nodes[9]["color"]["bg"]);
-        assert_ne!(nodes[0]["color"]["bg"], nodes[1]["color"]["bg"]);
-        assert_ne!(nodes[0]["color"]["bg"], nodes[2]["color"]["bg"]);
-        assert_eq!(
-            nodes[0]["color"]["bg"],
-            replay(&events).snapshot(&members(), &[])["tree"][0]["color"]["bg"]
-        );
-        assert!(view["anomalies"].as_array().unwrap().iter().any(|a| {
-            a["kind"] == "breadth" && a["detail"].as_str().unwrap().contains("consider merging")
-        }));
+        // A child is a lighter shade of its branch.
+        let luminance = |hex: &str| contrast_luminance(hex);
+        assert!(luminance(&bg(&twenty, "child")) > luminance(&bg(&twenty, "branch-0")));
+        // Breadth is only a soft readability note, and only past 16 branches.
+        let breadth = |view: &Value| {
+            view["anomalies"]
+                .as_array()
+                .is_some_and(|all| all.iter().any(|a| a["kind"] == "breadth"))
+        };
+        assert!(!breadth(&branches(16)));
+        assert!(breadth(&branches(17)));
+        assert_eq!(bg(&twenty, "branch-3"), bg(&branches(20), "branch-3"), "deterministic");
     }
 
     #[test]
