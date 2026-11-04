@@ -1,159 +1,93 @@
-# Claude Code session ledger
+# ledger
 
-Design for the standalone engine and frontends: [docs/DESIGN.md](docs/DESIGN.md)
-([trailer](docs/TRAILER.md), [JSON](docs/JSON.md)).
+Ledger is a local, per-session work tracker for coding-agent conversations. It records exchanges and threads, plus items such as tasks and questions, each with one current state. The agent updates it in hidden reply trailers; `agent-ledger` reads the transcript and supplies change receipts back to the agent. The Claude Code plugin shows the ledger in a pane beside the chat.
 
-The `claude/` plugin keeps a compact, per-session ledger beside the transcript.
-Each session has a `<session-id>.jsonl` file under `$LEDGER_DIR`, else
-`$XDG_STATE_HOME/ledger/`, else `$HOME/.local/state/ledger/`. It contains legacy
-per-exchange annotations (gist, thread, items, or title) and attributed v2 amend
-events, one JSON object per line. Rust `amend` only appends; legacy per-prompt
-annotations still take
-precedence over that exchange's transcript trailers. V2 amendments are layered
-at their exchange/turn after its trailers. The trailer
-instruction is [`claude/INSTRUCTION.md`](claude/INSTRUCTION.md).
+```mermaid
+flowchart LR
+  A[Agent] -->|hidden trailer| T[Session transcript]
+  T --> L[agent-ledger]
+  L -->|receipt on change| A
+  L --> P[Ledger pane beside chat]
+```
 
-Claude profiles load the plugin by linking its `claude/` directory into
-`<profile>/skills/ledger` and enabling `ledger@skills-dir`. The shared Claude
-profile reconciler in `~/util/pi/claude/ensure-profile.sh` manages those links.
+The agent writes state into the transcript; the CLI replays it for receipts and the plugin pane.
 
-## Standalone CLI
+## Install
 
-Install the Rust replay engine and keep Cargo's bin directory (usually
-`~/.cargo/bin`) on `PATH`; the Claude plugin discovers `agent-ledger` there.
-Set `AGENT_LEDGER_BIN` to override the command when it is installed elsewhere.
+Install the CLI from crates.io, or from a checkout:
 
 ```sh
+cargo install agent-ledger
+# Or, from this repository:
 make install
-agent-ledger show path/to/session.jsonl --json
-agent-ledger show path/to/session.jsonl
-agent-ledger exchange path/to/session.jsonl 1
-agent-ledger brief path/to/session.jsonl
-agent-ledger amend path/to/session.jsonl --item rust-amend=dropped
 ```
 
-Transcript commands accept `--log PATH`; otherwise they use the session-log directory
-above and the transcript's file stem. `exchange` returns full, unclipped text.
-`brief` always prints restored context: title/thread, all open items (user first),
-and the last 10 exchanges. It is for compaction/resume, not per-turn injection.
+In Claude Code, add the marketplace and install its `ledger` plugin:
 
-### Append-only corrections
-
-```sh
-agent-ledger amend <transcript> [--log PATH] [--by you|agent] [--at N[·K]] \
-  [--item id=on[:text]]… [--gist TEXT] [--thread TEXT] [--title TEXT]
+```text
+/plugin marketplace add unphased/ledger
+/plugin install ledger@ledger
 ```
 
-One attributed v2 JSON line is appended in one write; earlier log bytes are
-unchanged. `--by` defaults to `you`, and `--at` to the latest exchange's last
-turn (`--at N` uses exchange N's last turn). Repeat `--item` to change several
-items together. States are `agent`, `user`, `done`, and `dropped`; the pane calls
-`done`/`dropped` **archived**. New ids require text. Gist/thread replace the
-selected exchange's fields; title sets the session title at that point. Supply
-at least one item or metadata field. Invalid amendments exit 2 without writing.
-The next `delta` receipt attributes user changes with `(by you)` or
-`(archived by you)`.
+The marketplace name is `ledger`. The plugin needs `agent-ledger` on `PATH`; it stays fail-open if the executable is unavailable.
 
-### Desktop instruction (Claude Code)
+## Claude Code settings
 
-Add this SessionStart command hook to `settings.json` (merge with existing hooks):
+Merge these two command hooks into your Claude Code `settings.json`:
 
 ```json
-{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"agent-ledger hook claude-session"}]}]}}
+{
+  "hooks": {
+    "UserPromptSubmit": [{
+      "hooks": [{
+        "type": "command",
+        "command": "command -v agent-ledger >/dev/null 2>&1 && agent-ledger hook claude-prompt || true"
+      }]
+    }],
+    "SessionStart": [{
+      "hooks": [{
+        "type": "command",
+        "command": "command -v agent-ledger >/dev/null 2>&1 && agent-ledger hook claude-session || true"
+      }]
+    }]
+  }
+}
 ```
 
-It supplies the bundled [`claude/INSTRUCTION.md`](claude/INSTRUCTION.md) on every
-startup, resume, clear, and compact, even when org policy skips mod prompt hooks.
-It runs only when `CLAUDE_CODE_ENTRYPOINT=claude-desktop` and
-`LEDGER_INSTRUCTION` is not `shim`. Other entrypoints (`cli`, `sdk-*`, etc.) are
-excluded on purpose: the terminal gets the instruction from the launch shim or
-the mod, and SDK/`-p` runs must never print raw trailers. Errors fail open with
-empty stdout; only `AGENT_LEDGER_DEBUG` enables stderr diagnostics.
+`UserPromptSubmit` delivers receipts only when recorded items or trailer problems change. `SessionStart` supplies the instruction on Claude Desktop; errors and a missing binary do not block a prompt.
 
-### Change receipts (Claude Code)
-
-Add this to Claude Code's `settings.json` (keep `agent-ledger` on PATH):
-
-```json
-{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"agent-ledger hook claude-prompt"}]}]}}
-```
-
-At the next prompt, the agent receives a terse receipt only when items or trailer
-problems changed; after a new compaction it receives the full brief instead.
-The first call silently establishes a baseline. This plain settings command hook
-works independently of mod context hooks and never blocks a prompt on errors.
-There are no timers. Set `AGENT_LEDGER_DEBUG` to log errors to stderr.
-
-For manual inspection:
+The plugin normally delivers [`claude/INSTRUCTION.md`](claude/INSTRUCTION.md) through its `prompt.compose` mod hook. If your organization's policy blocks mod prompt hooks, start Claude Code with:
 
 ```sh
-agent-ledger delta path/to/session.jsonl --state path/to/delivered.json --dry-run
+claude --append-system-prompt-file claude/INSTRUCTION.md
 ```
 
-Without `--state`, delivered state is cached at
-`<cache>/agent-ledger/<sid>.delivered.json` (same cache root as diagrams below).
-A missing or corrupt file establishes a fresh silent baseline. `--dry-run` never
-writes state; `--log PATH` overrides the session log as with other transcript
-commands. State is written atomically only after stdout is flushed; concurrent
-writers take a nonblocking session lock (a busy hook quietly skips this prompt).
-Ordinary errors produce no hook stdout. If output succeeds but the final rename
-fails, delivery is at-least-once: the receipt can repeat on the next prompt.
-Filesystem acknowledgment and stdout cannot be one atomic transaction.
-Receipts describe recorded state, not instructions; fix mismatches in the next
-trailer. `show --json` includes rejected-event `anomalies` when present.
+## CLI
 
-## Claude plugin
+| Command | Purpose |
+| --- | --- |
+| `agent-ledger show <transcript> [--json]` | Show the session ledger |
+| `agent-ledger exchange <transcript> <n>` | Read an exchange's full text |
+| `agent-ledger brief <transcript>` | Restore compact ledger context |
+| `agent-ledger delta <transcript>` | Print changes since the last receipt |
+| `agent-ledger amend <transcript> ...` | Append a correction or state change |
+| `agent-ledger hook claude-prompt` | Deliver a prompt receipt |
+| `agent-ledger hook claude-session` | Supply the Desktop session instruction |
+| `agent-ledger tree <transcript> ...` | Inspect or edit the topic tree |
+| `agent-ledger images <transcript> <n>` | List exchange image previews |
+| `agent-ledger diagram` / `table` | Render Mermaid or lay out a Markdown table |
 
-The Claude mod loads the pane and band with `show --json`. `/ledger` opens the pane;
-`/ledger reload` is the relief valve for a stuck or blank pane: it drops the pane's
-held state and open panels, refetches the snapshot and reopens it. A pane that fails
-to draw shows one line naming the error and `/ledger reload` instead of going blank.
-`/ledger title` renames the session to the ledger's title.
+Run `agent-ledger --help` for command options. Transcript commands accept `--log PATH` to select the session log.
 
-It loads the pane and band with `show --json`. Clicking an exchange
-toggles its full Markdown inline; `jump` scrolls to its transcript response when
-available. If that message is no longer scrollable, Ledger locates `agent-history`
-and tries the installed Herdr opener first, then a new window in frontmost Ghostty;
-both paths select the exact turn UUID. Item rows open an inline inspector with
-full-width prompt/reply panels; open and archived items offer `↙ prompt` to
-insert their summary. The timeline has one line per exchange, including
-single-exchange histories; the bold line is selected, and `jump` targets that
-exchange. The `ledger`
-tool also accepts `action: "exchange", n: 1`. Mermaid fences render inline when
-`mmdc` is available; set `AGENT_LEDGER_MMDC` to override its path. Rendered
-diagrams cache in `<cache>/agent-ledger/diagrams/`, where `<cache>` is
-`$XDG_CACHE_HOME`, otherwise `~/.cache` (`%LOCALAPPDATA%` on Windows).
-With the settings hook installed, `brief` restores ledger context after compaction. The band quietly
-counts working, completed, or dropped item transitions this turn. Open rows use
-`○` agent, `◐` working, and `↩` waiting on you. Expand an open item to archive
-it with `✓ done` or `✗ drop`; these append user-attributed Rust amendments.
-The `ledger` tool's `show` and `amend` actions also use the CLI (amends are
-attributed to the agent).
-On terminal, GFM tables in inline exchanges are laid out to the pane width and
-Mermaid uses PNG images. Desktop and other non-terminal surfaces keep tables in
-native Markdown, use SVG diagrams, and leave row labels unclipped. SVG markup
-above the surface's 131,072-character limit falls back to its code fence, as do
-render/read failures. `agent-ledger diagram --format svg|png` reads Mermaid from
-stdin and prints JSON with `path`, `width`, and `height`; PNG remains the default.
+## Optional integrations
 
-If the binary is missing, fails, or returns an invalid snapshot, the pane shows
-`agent-ledger unavailable: <reason> (make install)`; there is no fallback engine.
+When a transcript reply is no longer scrollable, the pane's `jump` action can open the exact turn through `agent-history`. If installed, it tries the Herdr agent-history opener first, then opens a new Ghostty window when Ghostty is frontmost. These are optional; the pane still works without them.
 
-Run all Rust and plugin checks from this directory with:
+## Documentation
 
-```sh
-make test
-```
-
-Fixture snapshots are Rust goldens. When an intentional Rust replay change
-updates them, regenerate and review the complete diff before accepting it:
-
-```sh
-set -e
-for dir in fixtures/*; do
-  [ -f "$dir/transcript.jsonl" ] || continue
-  cargo run --quiet -- show "$dir/transcript.jsonl" --json --log "$dir/log.jsonl" \
-    | python3 -m json.tool > "$dir/expected.json"
-done
-git diff -- fixtures
-```
+- [Design](docs/DESIGN.md)
+- [Trailer format](docs/TRAILER.md)
+- [JSON format](docs/JSON.md)
+- [Ontology](docs/ONTOLOGY.md)
+- [Roadmap](docs/ROADMAP.md)
+- [Development notes](docs/DEVELOPMENT.md)

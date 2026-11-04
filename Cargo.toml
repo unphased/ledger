@@ -2,6 +2,14 @@
 name = "agent-ledger"
 version = "0.1.0"
 edition = "2024"
+authors = ["Steven Lu"]
+description = "A per-session work ledger for coding agents"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/unphased/ledger"
+homepage = "https://github.com/unphased/ledger"
+readme = "README.md"
+keywords = ["claude-code", "agents", "ledger", "tasks", "transcript"]
+categories = ["command-line-utilities", "development-tools"]
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

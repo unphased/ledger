@@ -1,6 +1,14 @@
 {
   "name": "ledger",
   "version": "0.1.0",
-  "description": "Session ledger beside the chat: one line per exchange, open asks, click to scroll the transcript",
+  "description": "A per-session work ledger beside the chat",
+  "author": {
+    "name": "Steven Lu",
+    "url": "https://github.com/unphased"
+  },
+  "homepage": "https://github.com/unphased/ledger",
+  "repository": "https://github.com/unphased/ledger",
+  "license": "MIT OR Apache-2.0",
+  "keywords": ["claude-code", "agents", "ledger", "tasks", "transcript"],
   "types": "./types/index.d.ts"
 }

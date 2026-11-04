@@ -568,10 +568,8 @@ const USAGE: &str = "usage: agent-ledger tree <session> [--json] [--log PATH]\n 
 
 /// Models often fence their JSON or add a sentence around it: take the outermost array.
 fn parse_operation_array(text: &str) -> Result<Value, serde_json::Error> {
-    serde_json::from_str(text.trim()).or_else(|error| {
-        match (text.find('['), text.rfind(']')) {
-            (Some(start), Some(end)) if start < end => serde_json::from_str(&text[start..=end]),
-            _ => Err(error),
-        }
+    serde_json::from_str(text.trim()).or_else(|error| match (text.find('['), text.rfind(']')) {
+        (Some(start), Some(end)) if start < end => serde_json::from_str(&text[start..=end]),
+        _ => Err(error),
     })
 }
