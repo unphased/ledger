@@ -580,6 +580,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const row = nodes.find(node => node.type === 'Button' && node.props?.key === 'provenance:item:root')
     expect(row?.hover?.scope).toBe('item:root')
     expect(row?.hover?.backgroundColor).toBe('#31506a')
+    await pane.press({ key: 'provenance:item:root' })
+    expect(await pane.find({ type: 'Box', key: 'item-inline:root' })).not.toBeUndefined()
     await pane.unmount()
   })
 }
