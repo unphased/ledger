@@ -4046,3 +4046,14 @@ test('children relation lines group by relation: split into, followed by', async
   }
   await pane.unmount()
 })
+
+test('an engine older than the pane needs shows one clear make-install line', async ($, on) => {
+  const snapshot = { ...binarySnapshot(), api: 0 }
+  await start($, on, {}, { binary: command => ({ stdout: command === 'show' ? JSON.stringify(snapshot) : '' }) })
+  const pane = await $.ui.mount(PANE)
+  const rows = (await pane.findAll({ type: 'Text' })).filter(node => node.text?.includes('agent-ledger unavailable'))
+  expect(rows).toHaveLength(1)
+  expect(rows[0]?.text).toContain('older than this pane needs')
+  expect(rows[0]?.text).toContain('(make install)')
+  await pane.unmount()
+})

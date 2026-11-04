@@ -690,3 +690,11 @@ fn hook_delivers_valid_json_only_on_change_and_fails_open() {
     drop(lock);
     assert!(stdout(s.hook(&input, false)).contains("+ busy"));
 }
+
+#[test]
+fn snapshot_carries_the_engine_api_level_frontends_check() {
+    let s = Session::new(vec![prompt("p1", "Question"), reply("a1", "Answer")]);
+    let snapshot: Value = serde_json::from_str(&stdout(s.run("show", &["--json"]))).unwrap();
+    assert_eq!(snapshot["api"], agent_ledger::API_LEVEL);
+    assert!(snapshot["api"].as_u64().unwrap() >= 1);
+}
