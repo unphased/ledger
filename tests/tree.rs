@@ -307,3 +307,17 @@ fn item_ids_are_members_and_unplaced_counts_include_items_and_exchanges() {
     assert_eq!(tree["untagged"]["exchanges"], 2);
     assert_eq!(tree["untagged"]["items"], 0);
 }
+
+#[test]
+fn model_auto_accepts_a_fenced_or_chatty_json_array() {
+    for wrapped in [
+        "```json\n[{\"op\":\"add\",\"id\":\"misc\",\"label\":\"Misc\"}]\n```",
+        "Here are the operations:\n[{\"op\":\"add\",\"id\":\"misc\",\"label\":\"Misc\"}]\nDone.",
+    ] {
+        let s = Session::new();
+        let model = s.model(wrapped);
+        let model_command = format!("'{}'", model.display());
+        let dry = success(s.run_log(&["auto", "--command", &model_command, "--dry-run"]));
+        assert!(dry.contains("add-node"), "{dry}");
+    }
+}
