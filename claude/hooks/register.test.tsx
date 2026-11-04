@@ -653,7 +653,7 @@ for (const tagged of [false, true]) {
     // State glyphs now render beside, rather than inside, the row button label.
     expect((await pane.find({ type: 'Button', key: 'ask:open' }))?.props.label).toBe(`open #1 ${label}`) // id leads the row
     await pane.press({ key: 'archived-section-toggle' })
-    expect((await pane.find({ type: 'Button', key: 'closed:done:text' }))?.props.label).toBe(` ${label}`)
+    expect((await pane.find({ type: 'Button', key: 'closed:done:text' }))?.props.label).toBe(` done ${label}`) // id heads the text, as on open rows
     const band = await $.ui.mount({ ...BAND, surface: 'desktop' })
     if (tagged) {
       expect(await band.find({ type: 'Button', key: 'tag-pin:Desktop' })).not.toBeUndefined()
@@ -2727,10 +2727,10 @@ test('the pane lists closed asks dimmed oldest first under a collapsed header', 
   expect(closedButtons.map(button => button.text)).toEqual([
     '1',
     '3',
-    ` ${longText.slice(0, 52)}…`,
+    ` ${`older ${longText}`.slice(0, 52)}…`,
     '2',
     '3',
-    ' Newer ask',
+    ' newer Newer ask',
   ])
   expect(closedButtons.every(button => button.props.dimColor === true)).toBe(true)
   const statusLabels = (await ui.findAll({ type: 'Text' })).map(text => text.text)

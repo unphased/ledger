@@ -2112,11 +2112,13 @@ export const register: Register = on => {
     }
     const pendingCount = l.threads.flatMap(thread => thread.exchanges).filter(exchange => exchange.pending).length
     const threadCount = `${l.threads.length} ${l.threads.length === 1 ? 'thread' : 'threads'}`
-    const row = (key: string, label: string, onPress: () => void, dim = false, hover = rowHover(key), subscriptions: Follow[] = [], columns = width, bold = false) => (
-      <Button key={key} plain label={rowLabel(label, columns)} dimColor={dim || undefined} hover={hover} onPress={onPress}>
+    const row = (key: string, label: string, onPress: () => void, dim = false, hover = rowHover(key), subscriptions: Follow[] = [], columns = width, bold = false) => {
+      const button = <Button key={key} plain label={rowLabel(label, columns)} dimColor={dim || undefined} hover={hover} onPress={onPress}>
         {!hover.scope?.startsWith('row:') && <Text bold={bold || undefined} weight={bold ? 'bold' : undefined} hover={{ ...hover, underline: true }}>{followLabel(rowLabel(label, columns), subscriptions)}</Text>}
       </Button>
-    )
+      // Graphical surfaces lay rows out as flex items: let the row shrink so its label wraps.
+      return terminal ? button : <Box key={`${key}:shrink`} flexShrink={1} minWidth={0}>{button}</Box>
+    }
     const tagged = (
       node: ReturnType<typeof row>,
       kind: string,
@@ -2415,7 +2417,7 @@ export const register: Register = on => {
           const raisedLabel = `${ask.n}`.padStart(closedCols.raised)
           const closedLabel = `${ask.closedN}`.padStart(closedCols.closed)
           const columns = inspectedIds.includes(ask.id) ? innerWidth : width
-          const textLabel = rowLabel(` ${ask.text}`, Math.max(1, columns - prefix - (landingFor(ask.id) ? 2 : 0)))
+          const textLabel = rowLabel(` ${ask.id} ${ask.text}`,Math.max(1, columns - prefix - (landingFor(ask.id) ? 2 : 0)))
           const headerWidth = (landingFor(ask.id) ? 2 : 0) + prefix + [...textLabel].length
           const back = landingFor(ask.id) ? landing : null
           const backWidth = back ? 1 + [...`[ ← back to #${back.n}·${back.k} ]`].length : 0
@@ -2503,7 +2505,7 @@ export const register: Register = on => {
           const columns = inspectedIds.includes(ask.id) ? innerWidth : width
           const item = (actions: JSX.Element | null) => <Box key={`item-header:${ask.id}`} flexDirection="row"
             flexWrap={actions ? 'nowrap' : 'wrap'} columnGap={actions ? 1 : undefined}>
-            <Box flexDirection="row">
+            <Box flexDirection="row" flexShrink={terminal ? undefined : 1} minWidth={terminal ? undefined : 0}>
               <Box flexDirection="row">
                 {marked && <Text hover={itemTextHover}><Text bold>{followLabel('➜ ', subscriptions)}</Text></Text>}
                 <Text hover={itemTextHover}><Text color={STATE_COLORS[ask.on]} weight={ask.on === 'user' ? 'bold' : undefined}>
