@@ -506,6 +506,38 @@ test('semantic view is home, renders tree counts and suggested focus, and toggle
   await pane.unmount()
 })
 
+test('a topic focus shows in chrono with clear focus, show all lifts it, and focused threads still collapse', async ($, on) => {
+  const snapshot = ontologySnapshot()
+  snapshot.focus = { nodes: ['pane'], by: 'you' }
+  const started = await start($, on, {}, { snapshot, view: 'chrono', binary: (command, argv) => {
+    if (command === 'show') return { stdout: JSON.stringify(snapshot) }
+    if (command === 'tree' && argv.includes('focus')) {
+      snapshot.focus = { nodes: argv[argv.indexOf('--nodes') + 1]!.split(',').filter(Boolean), by: 'you' }
+      return { stdout: '{}' }
+    }
+    return { stdout: '' }
+  } })
+  const pane = await $.ui.mount(PANE)
+  const banner = async () => (await pane.findAll({ type: 'Text' })).find(text =>
+    text.text?.startsWith('filtered to') || text.text?.startsWith('focus:'))?.text
+  expect(await banner()).toContain('in Pane')
+  expect(await pane.find({ type: 'Button', key: 'chrono-focus-clear' })).not.toBeUndefined()
+  // The thread holding the focused exchange collapses and reopens from its header.
+  const thread = snapshot.exchanges.find(exchange => exchange.n === 7)!.thread
+  const first = Math.min(...snapshot.exchanges.filter(exchange => exchange.thread === thread).map(exchange => exchange.n))
+  expect(await pane.find({ key: 'x:7' })).not.toBeUndefined()
+  await pane.press({ key: `thread:${first}` })
+  expect(await pane.find({ key: 'x:7' })).toBeUndefined()
+  await pane.press({ key: `thread:${first}` })
+  expect(await pane.find({ key: 'x:7' })).not.toBeUndefined()
+  await pane.press({ key: 'focus-show-all' })
+  expect(await banner()).toBe('focus: Pane (showing all) ·')
+  await pane.press({ key: 'chrono-focus-clear' })
+  expect(started.processCalls.some(call => call.argv.slice(1).join(' ').includes('op focus --nodes  --by you'))).toBe(true)
+  expect(await banner()).toBeUndefined()
+  await pane.unmount()
+})
+
 test('semantic focus sets and clears through tree operations and hides suggestions while focused', async ($, on) => {
   const snapshot = ontologySnapshot()
   const started = await start($, on, {}, { snapshot, view: 'semantic', binary: (command, argv) => {

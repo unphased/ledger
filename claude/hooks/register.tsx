@@ -94,6 +94,8 @@ const FOLLOW_CAP = 20
 let closedLimit = ARCHIVED_PAGE
 let focusSignature = ''
 let focusShowAll = false
+/** Threads the person collapsed while a focus forced them open; cleared when the focus changes. */
+const collapsedUnderFocus = new Set<string>()
 const unfoldedExchanges = new Map<number, string>()
 // Unassociated rows use inverse/underline; semantic rows use node colours when pointed.
 const rowHover = (key: string): TextHoverProps => {
@@ -1412,7 +1414,7 @@ export const register: Register = on => {
     const focusedSubtree = new Set(l.tree.filter(node => [...focusedNodes].some(id =>
       node.id === id || isDescendant(l.tree, node, id))).map(node => node.id))
     const itemInFocus = (id: string) => (l.items ?? []).find(item => item.id === id)?.nodes?.some(node => focusedSubtree.has(node)) ?? false
-    const v = focusedNodes.size > 0 ? { ...searched,
+    const v = focusedNodes.size > 0 && !focusShowAll ? { ...searched,
       open: searched.open.filter(item => itemInFocus(item.id)),
       closed: searched.closed.filter(item => itemInFocus(item.id)),
     } : searched
@@ -1427,10 +1429,12 @@ export const register: Register = on => {
       focusSignature = signature
       focusShowAll = false
       unfoldedExchanges.clear()
+      collapsedUnderFocus.clear()
     }
     const closedOpen = !!query || v.closed.some(ask => inspectedIds.includes(ask.id)) || flipped.includes(0)
     const baseThreadOpen = (thread: Thread) => isOpen(l, thread, threadOpenValue)
-    const threadOpen = (thread: Thread) => query || thread.exchanges.some(exchange => focus.has(exchange.n) || unfoldedExchanges.has(exchange.n) || exchangeNs.includes(exchange.n)) ? true : baseThreadOpen(thread)
+    const threadForced = (thread: Thread) => !!query || thread.exchanges.some(exchange => focus.has(exchange.n) || unfoldedExchanges.has(exchange.n) || exchangeNs.includes(exchange.n))
+    const threadOpen = (thread: Thread) => !query && collapsedUnderFocus.has(String(thread.exchanges[0]!.n)) ? false : query || thread.exchanges.some(exchange => focus.has(exchange.n) || unfoldedExchanges.has(exchange.n) || exchangeNs.includes(exchange.n)) ? true : baseThreadOpen(thread)
     const itemEventCount = (id: string) => l.items?.find(item => item.id === id)?.events?.length ?? 0
     const sortedClosed = [...v.closed].sort((a, b) => a.closedN - b.closedN || a.n - b.n)
     // Keep inspected archives in view even when new closures push them off a page.
@@ -1586,8 +1590,8 @@ export const register: Register = on => {
     paneLayout = {
       offset: e.props.scroll.offset,
       bodyRows: e.props.scroll.bodyRows,
-      totalRows: estimatedRows + (filtering ? 1 : 0),
-      headers: filtering ? rowHeaders.map(header => ({ ...header, row: header.row + 1 })) : rowHeaders,
+      totalRows: estimatedRows + (filtering || focusedNodes.size > 0 ? 1 : 0),
+      headers: filtering || focusedNodes.size > 0 ? rowHeaders.map(header => ({ ...header, row: header.row + 1 })) : rowHeaders,
     }
     // Inspecting collapses every thread to the item's exchanges, but exchanges the person expanded stay.
     const kept = (n: number) => focus.has(n) || unfoldedExchanges.has(n) || exchangeNs.includes(n)
@@ -2499,9 +2503,12 @@ export const register: Register = on => {
         )}
         {pendingCount > 0 && !backfillRunning && <Button key="backfill" label={`Backfill ${pendingCount} pending`} onPress={() => backfill($)} />}
         <Text> </Text>
-        {filtering && <Box flexDirection="row" columnGap={1}>
-          <Text dimColor wrap="truncate-end">{`filtered to ${focus.size} ${focus.size === 1 ? 'exchange' : 'exchanges'} of ${inspectedIds.join(', ')} ·`}</Text>
-          <Button key="focus-show-all" label="show all" onPress={() => { focusShowAll = true; $.ui.invalidate('ui.render') }} />
+        {(filtering || focusedNodes.size > 0) && <Box flexDirection="row" columnGap={1}>
+          <Text dimColor wrap="truncate-end">{filtering
+            ? `filtered to ${focus.size} ${focus.size === 1 ? 'exchange' : 'exchanges'}${focusedNodes.size > 0 ? ` in ${focusNames(l.focus.nodes)}` : ''}${inspectedIds.length > 0 ? ` of ${inspectedIds.join(', ')}` : ''} ·`
+            : `focus: ${focusNames(l.focus.nodes)} (showing all) ·`}</Text>
+          {filtering && <Button key="focus-show-all" label="show all" onPress={() => { focusShowAll = true; $.ui.invalidate('ui.render') }} />}
+          {focusedNodes.size > 0 && <Button key="chrono-focus-clear" label="clear focus" onPress={() => focusNodes($, [])} />}
         </Box>}
         <Box key="threads-header" flexDirection="row" flexWrap="nowrap" columnGap={1}>
           <Text weight="bold" wrap="truncate-end">── Threads </Text>
@@ -2540,13 +2547,22 @@ export const register: Register = on => {
           const header = row(
             `thread:${first}`,
             `${threadOpen(thread) ? '▼' : '▶'} ${thread.label} ${span(thread)}`,
-            () => void update($, threadStates, states => {
-              const current = states ?? {}
+            () => {
               const key = String(first)
-              return { ...current, [key]: !(current[key] ?? thread === l.threads.at(-1)) }
-            }),
+              // A focus holds this thread open: toggle what is shown, not the stored default underneath.
+              if (!query && (collapsedUnderFocus.has(key) || threadForced(thread))) {
+                if (collapsedUnderFocus.has(key)) collapsedUnderFocus.delete(key)
+                else collapsedUnderFocus.add(key)
+                $.ui.invalidate('ui.render')
+                return
+              }
+              return update($, threadStates, states => {
+                const current = states ?? {}
+                return { ...current, [key]: !(current[key] ?? thread === l.threads.at(-1)) }
+              })
+            },
           )
-          if (!filtering && !threadOpen(thread)) return [header]
+          if (!threadOpen(thread) && (!filtering || collapsedUnderFocus.has(String(first)))) return [header]
           return [
             ...(!filtering || thread.exchanges.some(exchange => kept(exchange.n)) ? [header] : []),
             ...thread.exchanges.flatMap(exchange => {
