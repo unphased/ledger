@@ -892,8 +892,8 @@ test('band minimap shows counted top-level colour chips, focused paths, and fits
   const paneTree = visitTree(await serializedTree(pane))
   const descendantMember = paneTree.find(item => item.props?.key === 'semantic-member:exchange:7:receipts')!
   expect(descendantMember).not.toBeUndefined()
-  expect(paneTree.some(item => item.type === 'Box' && item.hover?.scope === 'node:topic' &&
-    visitTree(item).includes(descendantMember))).toBe(true)
+  expect(paneTree.some(item => item.type === 'Box' && item.props?.key ===
+    'node-branch-member:topic:exchange:semantic-member%3Aexchange%3A7%3Areceipts' && item.hover?.scope === 'node:topic')).toBe(true)
   await pane.unmount()
   const rendered = visitTree(await serializedTree(band))
   const chips = rendered.filter(item => item.type === 'Button' && String(item.props?.key).startsWith('minimap-node:'))

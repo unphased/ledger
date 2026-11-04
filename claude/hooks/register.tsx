@@ -16,9 +16,9 @@ const interactive = atom({ plugin: 'ledger', key: 'interactive' } as const, fals
 const search = atom({ plugin: 'ledger', key: 'search' } as const, '')
 const view = atom({ plugin: 'ledger', key: 'view' } as const, 'semantic')
 const semanticMembers = atom({ plugin: 'ledger', key: 'semanticMembers' } as const, 'exchanges')
+const itemStateFilter = atom({ plugin: 'ledger', key: 'itemStateFilter' } as const, 'all')
 const collapsedNodes = atom({ plugin: 'ledger', key: 'collapsedNodes' } as const, [])
 const provenanceStates = atom({ plugin: 'ledger', key: 'provenanceStates' } as const, {})
-const provenanceOpenOnly = atom({ plugin: 'ledger', key: 'provenanceOpenOnly' } as const, false)
 const openExchanges = atom({ plugin: 'ledger', key: 'openExchanges' } as const, [])
 const openTurns = atom({ plugin: 'ledger', key: 'openTurns' } as const, [])
 const inspected = atom({ plugin: 'ledger', key: 'inspected' } as const, [])
@@ -344,7 +344,7 @@ function resetModuleState() {
 }
 
 /** The view state a pane keeps across reloads; cleared for a new session or `/ledger reload`. */
-async function resetViewState($: EngineInterface) {
+async function resetViewState($: EngineInterface, resetFilter = false) {
   await update($, inspected, () => [])
   await update($, openExchanges, () => [])
   await update($, openTurns, () => [])
@@ -352,7 +352,7 @@ async function resetViewState($: EngineInterface) {
   await update($, threadStates, () => null)
   await update($, collapsedNodes, () => [])
   await update($, provenanceStates, () => ({}))
-  await update($, provenanceOpenOnly, () => false)
+  if (resetFilter) await update($, itemStateFilter, () => 'all')
   await update($, search, () => '')
 }
 
@@ -1103,7 +1103,7 @@ export const register: Register = on => {
     await update($, activeSession, () => sessionId)
     resetModuleState()
     if (!sameSession) {
-      await resetViewState($)
+      await resetViewState($, true)
       await update($, appliedTitle, () => null)
     }
     await update($, interactive, () => isTopInteractive)
@@ -1354,20 +1354,54 @@ export const register: Register = on => {
         />
       </Box>
     )
+    const branches = l.tree.filter(node => node.parent === null)
+    const minimapChips = branches.map(node => {
+      const focusedId = l.focus.nodes.find(id => {
+        const target = l.tree.find(candidate => candidate.id === id)
+        return target !== undefined && (target.id === node.id || isDescendant(l.tree, target, node.id))
+      })
+      const path = focusedId ? (() => {
+        const ids = [focusedId]
+        let parent = l.tree.find(candidate => candidate.id === focusedId)?.parent ?? null
+        while (parent) {
+          ids.unshift(parent)
+          parent = l.tree.find(candidate => candidate.id === parent)?.parent ?? null
+        }
+        return ids.map(id => l.tree.find(candidate => candidate.id === id)?.label ?? id).join(' › ')
+      })() : node.label
+      const descendants = new Set(l.tree.filter(candidate => candidate.id === node.id || isDescendant(l.tree, candidate, node.id))
+        .map(candidate => candidate.id))
+      const members = new Set([
+        ...(l.items ?? []).flatMap(item => item.nodes?.some(id => descendants.has(id)) ? [`item:${item.id}`] : []),
+        ...l.threads.flatMap(thread => thread.exchanges.flatMap(exchange =>
+          exchange.nodes?.some(id => descendants.has(id)) ? [`exchange:${exchange.n}`] : [])),
+      ])
+      const label = `${path} ${members.size}`
+      return { node, label, width: [...label].length }
+    })
+    const bandWidth = e.props.bodyColumns > 0 ? e.props.bodyColumns : 80
+    let chipCount = minimapChips.length
+    while (chipCount > 0) {
+      const omitted = minimapChips.length - chipCount
+      const width = minimapChips.slice(0, chipCount).reduce((sum, chip) => sum + chip.width, 0) +
+        Math.max(0, chipCount - 1) + (omitted > 0 ? 1 + `+${omitted}`.length : 0)
+      if (width <= bandWidth) break
+      chipCount--
+    }
+    const overflow = minimapChips.length - chipCount
     return (
       <Box flexDirection="column">
         {row}
-        {l.tree.length > 0 && <Box key="minimap" flexDirection="row" flexWrap="wrap" columnGap={1}>
-          {l.tree.slice(0, FOLLOW_CAP).map(node => <Box key={`minimap-segment:${node.id}`}
-            paddingLeft={Math.max(0, node.depth - 1)} hover={{ scope: nodeScope(node.id), backgroundColor: node.color.bg }}>
-            <Button key={`minimap-node:${node.id}`} plain label={`${node.depth > 1 ? '· ' : ''}${node.label}`}
+        {branches.length > 0 && <Box key="minimap" flexDirection="row" flexWrap="nowrap" columnGap={1}>
+          {minimapChips.slice(0, chipCount).map(({ node, label }) => <Box key={`minimap-segment:${node.id}`}
+            backgroundColor={node.color.bg} hover={{ scope: nodeScope(node.id), backgroundColor: node.color.bg }}>
+            <Button key={`minimap-node:${node.id}`} plain label={label}
               hover={{ scope: nodeScope(node.id), backgroundColor: node.color.bg }}
               onPress={() => focusNodes($, [node.id])}>
-              <Text color={node.color.fg}>{`${node.depth > 1 ? '· ' : ''}${node.label}`}</Text>
+              <Text color={node.color.fg}>{label}</Text>
             </Button>
           </Box>)}
-          {l.tree.length > FOLLOW_CAP && <Text dimColor>{`+${l.tree.length - FOLLOW_CAP}`}</Text>}
-          {(l.untagged.items > 0 || l.untagged.exchanges > 0) && <Text dimColor>untagged</Text>}
+          {overflow > 0 && <Text key="minimap-overflow" dimColor>{`+${overflow}`}</Text>}
         </Box>}
         {below}
       </Box>
@@ -1400,9 +1434,9 @@ export const register: Register = on => {
     const query = (await read($, search)).trim()
     const paneView = await read($, view)
     const memberKind = await read($, semanticMembers)
+    const stateFilter = await read($, itemStateFilter)
     const collapsed = await read($, collapsedNodes)
     const provenanceState = await read($, provenanceStates)
-    const provenanceOnly = await read($, provenanceOpenOnly)
     const exchangeNs = await read($, openExchanges)
     const turnKeys = await read($, openTurns)
     const inspectedIds = await read($, inspected)
@@ -1411,6 +1445,25 @@ export const register: Register = on => {
     const focusedNodes = new Set(l.focus.nodes)
     const focusedSubtree = new Set(l.tree.filter(node => [...focusedNodes].some(id =>
       node.id === id || isDescendant(l.tree, node, id))).map(node => node.id))
+    const allExchanges = l.threads.flatMap(thread => thread.exchanges)
+    const itemMatchesFilter = (item: SnapshotItem) => stateFilter === 'all' ||
+      (stateFilter === 'open' ? item.on === 'agent' || item.on === 'working' || item.on === 'user'
+        : item.on === 'done' || item.on === 'dropped')
+    const exchangeItems = (exchange: Exchange) => {
+      const touched = new Set<string>()
+      for (const turn of turnsOf(exchange)) for (const item of turn.items ?? []) touched.add(item.id)
+      for (const item of l.items ?? []) if (item.turns?.some(key => {
+        const [n, k] = key.split(':')
+        return Number(n) === exchange.n && turnsOf(exchange).some(turn => turn.k === Number(k))
+      })) touched.add(item.id)
+      return (l.items ?? []).filter(item => touched.has(item.id))
+    }
+    const exchangeMatchesFilter = (exchange: Exchange) => {
+      if (stateFilter === 'all') return true
+      const touched = exchangeItems(exchange)
+      return stateFilter === 'open' ? touched.some(item => item.on === 'agent' || item.on === 'working' || item.on === 'user')
+        : touched.length > 0 && touched.every(item => item.on === 'done' || item.on === 'dropped')
+    }
     const itemInFocus = (id: string) => (l.items ?? []).find(item => item.id === id)?.nodes?.some(node => focusedSubtree.has(node)) ?? false
     const v = focusedNodes.size > 0 ? { ...searched,
       open: searched.open.filter(item => itemInFocus(item.id)),
@@ -1906,18 +1959,17 @@ export const register: Register = on => {
               $.ui.invalidate('ui.render')
             }} />))
       const chronoTarget = item.on === 'done' || item.on === 'dropped' ? `closed:${id}:text` : `ask:${id}`
-      const pivotButtons = paneView === 'provenance' ? <>
-          <Button key={`pivot:provenance:${id}:semantic`} plain dimColor label={VIEW_GLYPHS.semantic}
-            onPress={() => pivotTo('semantic', semanticKey('item', id, item.nodes?.[0]), item.n, id)} />
-          <Button key={`pivot:provenance:${id}:chrono`} plain dimColor label={VIEW_GLYPHS.chrono}
-            onPress={() => pivotTo('chrono', chronoTarget, item.n, id)} />
-        </>
-        : paneView === 'chrono' ? <>
-          <Button key={`pivot:item:${id}`} plain dimColor label={VIEW_GLYPHS.semantic} hotkey="v"
-            onPress={() => pivotTo('semantic', semanticKey('item', id, item.nodes?.[0]), item.n, id)} />
-          <Button key={`pivot:provenance:item:${id}`} plain dimColor label={VIEW_GLYPHS.provenance}
-            onPress={() => pivotTo('provenance', `provenance:item:${id}`, undefined, id)} />
-        </> : null
+      const pivotButtons: JSX.Element[] = paneView === 'provenance' ? [
+        <Button key={`pivot:provenance:${id}:semantic`} plain dimColor label={VIEW_GLYPHS.semantic}
+          onPress={() => pivotTo('semantic', semanticKey('item', id, item.nodes?.[0]), item.n, id)} />,
+        <Button key={`pivot:provenance:${id}:chrono`} plain dimColor label={VIEW_GLYPHS.chrono}
+          onPress={() => pivotTo('chrono', chronoTarget, item.n, id)} />,
+      ] : paneView === 'chrono' ? [
+        <Button key={`pivot:item:${id}`} plain dimColor label={VIEW_GLYPHS.semantic} hotkey="v"
+          onPress={() => pivotTo('semantic', semanticKey('item', id, item.nodes?.[0]), item.n, id)} />,
+        <Button key={`pivot:provenance:item:${id}`} plain dimColor label={VIEW_GLYPHS.provenance}
+          onPress={() => pivotTo('provenance', `provenance:item:${id}`, undefined, id)} />,
+      ] : []
       const controls = <Box key={`item-actions:${id}`} flexDirection="row" columnGap={1}>
         {/* Least to most dangerous: view, draft, archive. */}
         {expandAllButton}
@@ -1938,7 +1990,7 @@ export const register: Register = on => {
         <Box key={`item-inline:${id}`} flexDirection="column" borderStyle="double" borderDimColor hover={{ backgroundColor: ITEM_BLOCK_HOVER }}>
           {headerNode}
           {relations}
-          {pivotButtons && <Box key={`item-pivots:${id}`} flexDirection="row" columnGap={1}>{pivotButtons}</Box>}
+          {pivotButtons.length > 0 && <Box key={`item-pivots:${id}`} flexDirection="row" columnGap={1}>{pivotButtons}</Box>}
           {controls && !inline && controls}
           {lines.map((line, index) => {
             const key = `item-event:${id}:${line.n}${line.k > 1 ? `:${line.k}` : ''}`
@@ -1950,6 +2002,9 @@ export const register: Register = on => {
             const guessedSpan = guess ? { line: guess.line, start: guess.start, end: guess.end } : undefined
             const previewAnchors = [...(guessedSpan ? [guessedSpan] : []), ...(data?.anchors ?? [])]
             const parts = data ? { prompt: itemPreviewPrompt(data, line.n, line.k), reply: data.reply, anchors: previewAnchors } : null
+            const hasReplyText = !!parts && (parts.reply.trim().length > 0 ||
+              !!data?.replyBlocks?.some(block => block.text.trim().length > 0))
+            const previewBodyWidth = Math.max(1, contentWidth - 2)
             const previewAnchorEvents: AnchoredEvent[] = [
               ...line.anchors.map(anchor => {
                 const span = data?.anchors.find(candidate => candidate.line === anchor.line)
@@ -1987,13 +2042,13 @@ export const register: Register = on => {
                       const ago = finalTs ? formatAgo(finalTs, now) : ''
                       return <Text key={`${key}:reply-heading`}><Text bold>reply</Text>{ago && <Text dimColor>{` · ${ago}`}</Text>}</Text>
                     })()}
-                    {data?.replyBlocks?.length
-                      ? renderReplyBlocks(data, `${key}:reply`, isCurrent, previewAnchorEvents)
-                      : previewLine === undefined ? exchangeBody(parts.reply, `${key}:reply`, isCurrent) : (() => {
+                    {!hasReplyText ? <Text dimColor>exchange text unavailable</Text> : data?.replyBlocks?.length
+                      ? renderReplyBlocks(data, `${key}:reply`, isCurrent, previewAnchorEvents, previewBodyWidth)
+                      : previewLine === undefined ? exchangeBody(parts.reply, `${key}:reply`, isCurrent, previewBodyWidth) : (() => {
                       const replyLines = parts.reply.split('\n')
-                      if (previewLine < 0 || previewLine >= replyLines.length) return exchangeBody(parts.reply, `${key}:reply`, isCurrent)
+                      if (previewLine < 0 || previewLine >= replyLines.length) return exchangeBody(parts.reply, `${key}:reply`, isCurrent, previewBodyWidth)
                       const anchor = guessedSpan ?? parts.anchors.find(anchor => anchor.line === previewLine)
-                      if (!anchor) return exchangeBody(parts.reply, `${key}:reply`, isCurrent)
+                      if (!anchor) return exchangeBody(parts.reply, `${key}:reply`, isCurrent, previewBodyWidth)
                       const { start, end } = anchor
                       const blockAt = (line: number) => parts.anchors.find(anchor => anchor.line === line)
                       const aboveFirst = Math.max(0, start - 3)
@@ -2019,11 +2074,11 @@ export const register: Register = on => {
                       return <Box flexDirection="column">
                         {aboveHidden > 0 && !aboveExpanded && <Button key={`anchor-above:${id}:${line.n}:${aboveHidden}:${line.k}`} plain dimColor
                           label={`≡ ${aboveHidden} lines above`} onPress={() => toggleContext(aboveKey)} />}
-                        {above.length > 0 && exchangeBody(`${above.join('\n')}\n`, `${key}:above`, isCurrent)}
-                        {anchorRail(replyLines.slice(start, end + 1).join('\n'), `${key}:reply:${start}`, [event], isCurrent)}
+                        {above.length > 0 && exchangeBody(`${above.join('\n')}\n`, `${key}:above`, isCurrent, previewBodyWidth)}
+                        {anchorRail(replyLines.slice(start, end + 1).join('\n'), `${key}:reply:${start}`, [event], isCurrent, previewBodyWidth)}
                         {belowHidden > 0 && !belowExpanded && <Button key={`anchor-below:${id}:${line.n}:${belowHidden}:${line.k}`} plain dimColor
                           label={`≡ ${belowHidden} lines below`} onPress={() => toggleContext(belowKey)} />}
-                        {below.length > 0 && exchangeBody(`\n${below.join('\n')}`, `${key}:below`, isCurrent)}
+                        {below.length > 0 && exchangeBody(`\n${below.join('\n')}`, `${key}:below`, isCurrent, previewBodyWidth)}
                       </Box>
                     })()}
                   </Box>
@@ -2137,6 +2192,15 @@ export const register: Register = on => {
         : kind === 'item' ? id.replace(/^ask:/, '').replace(/^closed:/, '').replace(/:text$/, '')
           : id.replace(/^turn-item:\d+:\d+:/, '').replace(/:event:\d+$/, '')
       const stripeKey = (nodeId: string) => `node-member:${nodeId}:${kind}:${encodeURIComponent(memberId)}`
+      const branchNodes = [...new Map(nodes.map(node => {
+        let branch = node
+        while (branch.parent) branch = l.tree.find(candidate => candidate.id === branch.parent) ?? branch
+        return [branch.id, branch] as const
+      })).values()]
+      const branchHover = (content: JSX.Element) => branchNodes.reduceRight<JSX.Element>((child, branch) => <Box
+        key={`node-branch-member:${branch.id}:${kind}:${encodeURIComponent(memberId)}`}
+        flexDirection="row" flexShrink={1} minWidth={0}
+        hover={{ scope: nodeScope(branch.id), backgroundColor: branch.color.bg }}>{child}</Box>, content)
       const fallback = row(id, label, onPress, dim, hover, subscriptions, columns)
       if (nodes.length === 0) return fallback
       const rowScope: TextHoverProps = { scope: hover.scope ?? `row:${encodeURI(id)}` }
@@ -2149,7 +2213,7 @@ export const register: Register = on => {
           <Box flexDirection="row" flexShrink={1} minWidth={0}
             hover={{ scope: rowScope.scope, backgroundColor: node.color.bg }}>{child}</Box>
         </Box>, content)
-        return striped
+        return branchHover(striped)
       }
       const parts = labelParts(label, columns, true)
       const sourceText = parts.map(part => part.text).join('')
@@ -2164,7 +2228,7 @@ export const register: Register = on => {
         hover={{ scope: rowScope.scope, backgroundColor: node.color.bg }}>
         {followedParts(sliceParts(paddedParts, from, to), subscriptions, tokenStart, tokenEnd, from, dim)}
       </Text>
-      return <Box key={`${id}:stripes`} flexDirection="row">
+      const striped = <Box key={`${id}:stripes`} flexDirection="row">
         {nodes.map((node, index) => {
           const start = index * segmentWidth
           const end = index === nodes.length - 1 ? columns : start + segmentWidth
@@ -2193,9 +2257,10 @@ export const register: Register = on => {
           </Box>
         })}
       </Box>
+      return branchHover(striped)
     }
 
-    const exchanges = l.threads.flatMap(thread => thread.exchanges)
+    const exchanges = allExchanges
     const semanticKey = (kind: 'item' | 'exchange', id: string, nodeId?: string) =>
       nodeId ? `semantic-member:${kind}:${id}:${nodeId}` : `semantic-untagged-member:${kind}:${id}`
     const pivotTo = async (targetView: 'semantic' | 'chrono' | 'provenance', targetKey: string, n?: number, itemId?: string) => {
@@ -2222,7 +2287,6 @@ export const register: Register = on => {
           parent = l.provenance.find(row => row.id === parent)?.parent ?? null
         }
         await update($, provenanceStates, states => ({ ...states, ...Object.fromEntries(ancestors.map(id => [id, true])) }))
-        await update($, provenanceOpenOnly, () => false)
         await update($, search, () => '')
       }
       if (targetView === 'chrono' && n !== undefined) {
@@ -2251,15 +2315,29 @@ export const register: Register = on => {
       <Button key="view-provenance" label={paneView === 'provenance' ? `● ${VIEW_GLYPHS.provenance} provenance` : `${VIEW_GLYPHS.provenance} provenance`}
         onPress={() => update($, view, () => 'provenance')} />
     </Box>
-    const miniMap = <Box key="chrono-minimap" flexDirection="row" flexWrap="wrap" columnGap={1}>
-      {l.tree.slice(0, FOLLOW_CAP).map(node => <Box key={`chrono-node:${node.id}`} paddingLeft={Math.max(0, node.depth - 1)}
-        hover={{ scope: nodeScope(node.id), backgroundColor: node.color.bg }}>
-        <Button key={`chrono-minimap-node:${node.id}`} plain label={node.label}
-          hover={{ scope: nodeScope(node.id), backgroundColor: node.color.bg }} onPress={() => focusNodes($, [node.id])}>
-          <Text color={node.color.fg}>{node.label}</Text>
-        </Button>
-      </Box>)}
-      {l.tree.length > FOLLOW_CAP && <Text dimColor>{`+${l.tree.length - FOLLOW_CAP}`}</Text>}
+    const miniMap = <Box key="chrono-minimap" flexDirection="column">
+      {l.tree.filter(node => node.parent === null).map(branch => {
+        const children = l.tree.filter(node => node.parent === branch.id)
+        return <Box key={`chrono-minimap-branch:${branch.id}`} flexDirection="row" flexWrap="wrap">
+          <Button key={`chrono-minimap-node:${branch.id}`} plain label={branch.label}
+            hover={{ scope: nodeScope(branch.id), backgroundColor: branch.color.bg }} onPress={() => focusNodes($, [branch.id])}>
+            <Text color={branch.color.fg}>{branch.label}</Text>
+          </Button>
+          {children.flatMap((child, index) => [
+            <Text key={`chrono-minimap-separator:${child.id}`} dimColor>{`${index === 0 ? ' ' : ' · '}`}</Text>,
+            <Button key={`chrono-minimap-node:${child.id}`} plain label={child.label}
+              hover={{ scope: nodeScope(child.id), backgroundColor: child.color.bg }} onPress={() => focusNodes($, [child.id])}>
+              <Text color={child.color.fg}>{child.label}</Text>
+            </Button>,
+            ...l.tree.filter(node => node.parent === child.id).map(grandchild => <Button key={`chrono-minimap-node:${grandchild.id}`}
+              plain label={` (${grandchild.label})`}
+              hover={{ scope: nodeScope(grandchild.id), backgroundColor: grandchild.color.bg }}
+              onPress={() => focusNodes($, [grandchild.id])}>
+              <Text color={grandchild.color.fg}>{` (${grandchild.label})`}</Text>
+            </Button>),
+          ])}
+        </Box>
+      })}
     </Box>
     const notes = l.anomalies.filter(anomaly => anomaly.kind === 'breadth' || anomaly.kind === 'tree-depth')
     const descendantIds = (node: TreeNode) => new Set(l.tree.filter(candidate =>
@@ -2267,11 +2345,31 @@ export const register: Register = on => {
     const nodeCounts = (node: TreeNode) => {
       const descendants = descendantIds(node)
       return {
-        exchanges: exchanges.filter(exchange => exchange.nodes?.some(id => descendants.has(id))).length,
-        items: (l.items ?? []).filter(item => item.nodes?.some(id => descendants.has(id))).length,
+        exchanges: exchanges.filter(exchange => exchangeMatchesFilter(exchange) &&
+          exchange.nodes?.some(id => descendants.has(id))).length,
+        items: (l.items ?? []).filter(item => itemMatchesFilter(item) &&
+          item.nodes?.some(id => descendants.has(id))).length,
       }
     }
+    const nodeRollup = (node: TreeNode) => {
+      const descendants = descendantIds(node)
+      const items = (l.items ?? []).filter(item => itemMatchesFilter(item) &&
+        item.nodes?.some(id => descendants.has(id)))
+      const open = stateFilter === 'closed' ? '○ 0 ↩ 0' : `○ ${node.signals.owed} ↩ ${node.signals.waiting}`
+      const closed = stateFilter === 'open' ? '' : [
+        ...([['done', '✓'], ['dropped', '✗']] as const).flatMap(([state, glyph]) => {
+          const count = items.filter(item => item.on === state).length
+          return count > 0 ? [`${glyph}${count}`] : []
+        }),
+      ].join(' ')
+      return `${open}${closed ? ` ${closed}` : ''}`
+    }
     // Compact member controls: one dim glyph each, at the end of the member's row.
+    const stateFilterControl = <Box key="state-filter-control" flexDirection="row" columnGap={1}>
+      {(['all', 'open', 'closed'] as const).map(state => <Button key={`state-filter:${state}`}
+        label={stateFilter === state ? `● ${state}` : state}
+        onPress={() => update($, itemStateFilter, () => state)} />)}
+    </Box>
     const memberControlsWidth = (kind: 'exchange' | 'item') => kind === 'item' ? 6 : 4
     const memberControls = (kind: 'exchange' | 'item', id: string, pivot: () => Promise<void>) => {
       const moveKey = `${kind}:${id}`
@@ -2310,7 +2408,10 @@ export const register: Register = on => {
       const archived = item.on === 'done' || item.on === 'dropped'
       const target = archived ? `closed:${item.id}:text` : `ask:${item.id}`
       const count = item.events?.length ?? 0
-      const label = `${STATE_GLYPHS[item.on]} ${item.id} #${item.n} ×${count} ${item.text}`
+      const label: LabelPart[] = [
+        { text: `${STATE_GLYPHS[item.on]} `, color: STATE_COLORS[item.on], bold: item.on === 'user' },
+        { text: `${item.id} #${item.n} ×${count} ${item.text}` },
+      ]
       return <Box key={key} flexDirection="column">
         <Box flexDirection="row" columnGap={1}>
           {coloredMember('item', key, item.nodes, label, () => pivotTo('chrono', target, item.n, item.id), archived,
@@ -2333,10 +2434,12 @@ export const register: Register = on => {
         return false
       }
       const listForNode = (node: TreeNode) => memberKind === 'exchanges'
-        ? exchanges.filter(exchange => exchange.nodes?.includes(node.id)).map(exchange => semanticExchange(exchange, node.id))
-        : (l.items ?? []).filter(item => item.nodes?.includes(node.id)).map(item => semanticItem(item, node.id))
-      const untaggedExchanges = exchanges.filter(exchange => !exchange.nodes?.length)
-      const untaggedItems = (l.items ?? []).filter(item => !item.nodes?.length)
+        ? exchanges.filter(exchange => exchangeMatchesFilter(exchange) && exchange.nodes?.includes(node.id))
+          .map(exchange => semanticExchange(exchange, node.id))
+        : (l.items ?? []).filter(item => itemMatchesFilter(item) && item.nodes?.includes(node.id))
+          .map(item => semanticItem(item, node.id))
+      const untaggedExchanges = exchanges.filter(exchange => exchangeMatchesFilter(exchange) && !exchange.nodes?.length)
+      const untaggedItems = (l.items ?? []).filter(item => itemMatchesFilter(item) && !item.nodes?.length)
       const anomalyNotes = notes.map(anomaly => <Text key={`tree-note:${anomaly.kind}`} dimColor>{anomaly.detail}</Text>)
       return <Box flexDirection="column">
         {l.title && <Text weight="bold">{rowLabel(l.title)}</Text>}
@@ -2357,6 +2460,7 @@ export const register: Register = on => {
           <Button key="semantic-items" label={memberKind === 'items' ? '● items' : 'items'}
             onPress={() => update($, semanticMembers, () => 'items')} />
         </Box>
+        {stateFilterControl}
         {visibleNodes.filter(node => !hiddenByCollapse(node)).map(node => {
           const counts = nodeCounts(node)
           const isCollapsed = collapsed.includes(node.id)
@@ -2373,7 +2477,7 @@ export const register: Register = on => {
                   ? list.filter(id => id !== node.id) : [...list, node.id])} />
               {related.length > 0 && <Text dimColor>{`↔ ${related.join(', ')}`}</Text>}
             </Box>
-            <Text key={`semantic-count:${node.id}`} dimColor>{`○ ${node.signals.owed} ↩ ${node.signals.waiting} · ${counts.exchanges} exchanges · ${counts.items} items`}</Text>
+            <Text key={`semantic-count:${node.id}`} dimColor>{`${nodeRollup(node)} · ${counts.exchanges} exchanges · ${counts.items} items`}</Text>
             {!isCollapsed && (focusedNodes.size === 0 || focusedSubtree.has(node.id)) && listForNode(node)}
           </Box>
         })}
@@ -2390,20 +2494,22 @@ export const register: Register = on => {
       const byId = new Map(l.provenance.map(row => [row.id, row]))
       const itemsById = new Map((l.items ?? []).map(item => [item.id, item]))
       const active = (row: ProvenanceRow) => row.rollup.open + row.rollup.working + row.rollup.waiting > 0
+      const matchesFilter = (row: ProvenanceRow) => stateFilter === 'all' ||
+        (stateFilter === 'open' ? active(row) : row.rollup.closed > 0)
       const matchedItems = query ? filterLedger(l, query) : null
       const matchedIds = matchedItems ? new Set([...matchedItems.open, ...matchedItems.closed].map(item => item.id)) : null
       const visible = new Set<string>()
       for (const row of l.provenance) {
         if (query) {
-          if (!matchedIds!.has(row.id) || (provenanceOnly && !active(row))) continue
+          if (!matchedIds!.has(row.id) || !matchesFilter(row)) continue
           let parent: string | null = row.id
           while (parent) {
             const ancestor = byId.get(parent)
-            if (!ancestor || (provenanceOnly && !active(ancestor))) break
+            if (!ancestor || !matchesFilter(ancestor)) break
             visible.add(parent)
             parent = ancestor.parent
           }
-        } else if (!provenanceOnly || active(row)) visible.add(row.id)
+        } else if (matchesFilter(row)) visible.add(row.id)
       }
       const childrenOf = (row: ProvenanceRow) => [...row.children, ...row.absorbed]
         .filter(id => visible.has(id) && byId.has(id))
@@ -2426,29 +2532,38 @@ export const register: Register = on => {
         const prefix = row.depth === 0 ? '' : `${ancestorLast.map(last => last ? '   ' : '│  ').join('')}${isLast ? '└ ' : '├ '}`
         const absorbed = row.parent !== null && byId.get(row.parent)?.absorbed.includes(row.id) === true
         const relation = row.rel ? ` (${row.rel})` : ''
-        const label = absorbed
-          ? `${prefix}← absorbed: ${STATE_GLYPHS[item.on]} ${item.id} #${item.n} ×${row.size}`
-          : `${prefix}${STATE_GLYPHS[item.on]} ${item.id} #${item.n} ×${row.size}${relation}`
+        const label: LabelPart[] = absorbed
+          ? [{ text: `${prefix}← absorbed: ` },
+            { text: `${STATE_GLYPHS[item.on]} `, color: STATE_COLORS[item.on], bold: item.on === 'user' },
+            { text: `${item.id} #${item.n} ×${row.size}` }]
+          : [{ text: prefix }, { text: `${STATE_GLYPHS[item.on]} `, color: STATE_COLORS[item.on], bold: item.on === 'user' },
+            { text: `${item.id} #${item.n} ×${row.size}${relation}` }]
         const key = `provenance:item:${row.id}`
         const archived = item.on === 'done' || item.on === 'dropped'
-        // The disclosure button and its gap take terminal columns from the row.
-        const rowWidth = Math.max(1, width - (children.length > 0 && terminal ? 6 : 0))
-        const rowElement = <Box key={`${key}:line`} flexDirection="row" flexWrap="wrap" columnGap={1}>
-          {children.length > 0 && <Button
-            key={`provenance-${expanded ? 'collapse' : 'expand'}:${row.id}`}
-            label={expanded ? '▼' : '▶'}
-            onPress={() => update($, provenanceStates, states => ({ ...states, [row.id]: !expanded }))} />}
+        const hasChildren = row.children.length + row.absorbed.length > 0
+        const rollupText = hasChildren
+          ? `${([['open', '○'], ['working', '◐'], ['waiting', '↩'], ['closed', '✓']] as const)
+            .flatMap(([state, glyph]) => row.rollup[state] > 0 ? [`${glyph}${row.rollup[state]}`] : []).join(' ')}` +
+            `${row.rollup.lastActive === null ? '' : ` · last #${row.rollup.lastActive}`}`
+          : ''
+        const shownRollup = rollupText && terminal ? clip(rollupText, Math.max(1, width - 4)) : rollupText
+        const rollupWidth = shownRollup ? [...shownRollup].length : 0
+        const rowWidth = Math.max(1, width - 2 - (rollupWidth ? rollupWidth + 1 : 0))
+        const rowElement = <Box key={`${key}:line`} flexDirection="row" flexWrap="wrap" columnGap={rollupWidth ? 1 : 0}>
+          <Box key={`provenance-gutter:${row.id}`} width={2} flexShrink={0}>
+            {children.length > 0
+              ? <Button key={`provenance-${expanded ? 'collapse' : 'expand'}:${row.id}`} plain
+                  label={expanded ? '▼' : '▶'}
+                  onPress={() => update($, provenanceStates, states => ({ ...states, [row.id]: !expanded }))} />
+              : <Text>{'  '}</Text>}
+          </Box>
           {coloredMember('item', key, item.nodes, label, () => inspectItem($, row.id), absorbed || archived,
             { scope: `item:${row.id}` }, itemFollow(row.id), rowWidth,
             [{ key, start: 0, end: rowWidth, onPress: () => inspectItem($, row.id), hover: { scope: `item:${row.id}` } }])}
+          {shownRollup && <Text key={`provenance-rollup:${row.id}`} dimColor>{shownRollup}</Text>}
         </Box>
-        const rollup = row.parent === null ? <Text key={`provenance-rollup:${row.id}`} dimColor>{
-          `${([['open', '○'], ['working', '◐'], ['waiting', '↩'], ['closed', '✓']] as const)
-            .flatMap(([state, glyph]) => row.rollup[state] > 0 ? [`${glyph}${row.rollup[state]}`] : []).join(' ')}` +
-          `${row.rollup.lastActive === null ? '' : ` · last #${row.rollup.lastActive}`}`
-        }</Text> : null
         return [<Box key={`${key}:block`} flexDirection="column">
-          {rowElement}{rollup}{itemInspector(row.id, <></>)}
+          {rowElement}{itemInspector(row.id, <></>)}
           {expanded && children.flatMap((childId, index) => renderRow(childId,
             [...ancestorLast, isLast], index === children.length - 1))}
         </Box>]
@@ -2460,8 +2575,7 @@ export const register: Register = on => {
         <Text dimColor>{`${l.count} exchanges · ${threadCount} · ${l.provenance.length} items`}</Text>
         {Input && <Input key="search" placeholder="search…" value={query}
           onInput={(value: string) => void searchItems($, value)} onSubmit={(value: string) => void searchItems($, value)} />}
-        <Button key="provenance-open-only" label={provenanceOnly ? '● open only' : 'open only'}
-          onPress={() => update($, provenanceOpenOnly, value => !value)} />
+        {stateFilterControl}
         {roots.flatMap((row, index) => renderRow(row.id, [], index === roots.length - 1))}
         {roots.length === 0 && <Text dimColor>{query ? 'No matching provenance items.' : 'No provenance items.'}</Text>}
         {pendingCount > 0 && !backfillRunning && <Button key="backfill" label={`Backfill ${pendingCount} pending`} onPress={() => backfill($)} />}

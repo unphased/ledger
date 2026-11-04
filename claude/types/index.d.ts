@@ -220,8 +220,8 @@ declare module 'claude-code' {
       view: 'semantic' | 'chrono' | 'provenance'
       /** Explicit per-node expansion overrides for the provenance forest. */
       provenanceStates: Record<string, boolean>
-      /** Whether to hide provenance subtrees with no open work. */
-      provenanceOpenOnly: boolean
+      /** Shared all/open/closed item-state filter for semantic and provenance views. */
+      itemStateFilter: 'all' | 'open' | 'closed'
       /** Member kind displayed beneath semantic nodes. */
       semanticMembers: 'exchanges' | 'items'
       /** Collapsed semantic node ids. */
