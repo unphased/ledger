@@ -2401,7 +2401,8 @@ export const register: Register = on => {
             label={expanded ? '▼' : '▶'}
             onPress={() => update($, provenanceStates, states => ({ ...states, [row.id]: !expanded }))} />}
           {coloredMember('item', key, item.nodes, label, () => inspectItem($, row.id), absorbed || archived,
-            { scope: `item:${row.id}` }, itemFollow(row.id), width)}
+            { scope: `item:${row.id}` }, itemFollow(row.id), width,
+            [{ key, start: 0, end: width, onPress: () => inspectItem($, row.id), hover: { scope: `item:${row.id}` } }])}
           <Button key={`pivot:provenance:${row.id}:semantic`} label="↔ semantic"
             onPress={() => pivotTo('semantic', semanticKey('item', row.id, item.nodes?.[0]), item.n, row.id)} />
           <Button key={`pivot:provenance:${row.id}:chrono`} label="↔ chrono"
