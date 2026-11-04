@@ -123,16 +123,31 @@ sequenceDiagram
 - **Migration:** each existing tag becomes a top-level node with its colour, and memberships carry over as they are.
   Untagged content stays untagged (no colour).
 
-## 7. Pane (after the engine work)
+## 7. Views: semantic first, other topologies as pivots
 
-- **A Topics view beside the Threads list:** a tree with roll-up counts (`○ 3 ◐ 1 ↩ 4`) per
-  node. Pressing a node sets focus, and members list under it.
-- **Tag stripes become node colours:** primary node colour plus secondary links. The hover spec
-  (strong background for the pointed node, inverse for direct links, bold for second-order) carries over.
+The topic map is meant to become the **first port of call**: you navigate by meaning, and
+items and exchanges both hang off the nodes they belong to. The other two topologies remain
+as alternative views over the same members:
+
+```mermaid
+flowchart LR
+  S["Semantic view (default)<br/>nodes → items + exchanges"] <-->|pivot on a member| T["Time view<br/>threads → exchanges → turns"]
+  S <-->|pivot on a member| P["Provenance view<br/>parent → children / absorbed"]
+  T <--> P
+```
+
+- **Semantic view:** the tree with roll-up counts (`○ 3 ◐ 1 ↩ 4`) and member lists under each node.
+  Pressing a node sets focus. Items and exchanges sit side by side under their nodes.
+- **Time view:** today's Threads list. **Provenance view:** an item's ancestry and descendants.
+- **Pivoting:** from any member in one view, switch to another view **anchored on that same
+  member**, so you never lose your place. The first version is an instant switch that keeps the
+  member in view; animated transitions between topologies are a later exploration.
+- **Stripes and hover** carry over: a stripe per node in its tree colour, strong background for
+  the pointed node, inverse for direct links, bold for second-order.
 
 ## Open questions for review
 
 1. Is depth 3 enough, or should it be unbounded?
-2. Should exchanges be tagged directly (as today), or should they inherit nodes from their items?
+2. ~~Should exchanges be tagged directly?~~ Yes: both items and exchanges hang off nodes (semantic-first view).
 3. Should focus persist across sessions (per project), or stay per session?
 4. Should suggested focus be shown always, or only when no focus is set?
