@@ -2093,8 +2093,6 @@ export const register: Register = on => {
       // Graphical surfaces lay rows out as flex items: let the row shrink so its label wraps.
       return terminal ? button : <Box key={`${key}:shrink`} flexShrink={1} minWidth={0}>{button}</Box>
     }
-    const exchangeGutter = Math.max(0, ...l.threads.flatMap(thread => thread.exchanges)
-      .map(exchange => exchange.nodes?.length ?? 0))
     const coloredMember = (
       kind: 'exchange' | 'item' | 'turn-item',
       id: string,
@@ -2115,21 +2113,19 @@ export const register: Register = on => {
         : kind === 'item' ? id.replace(/^ask:/, '').replace(/^closed:/, '').replace(/:text$/, '')
           : id.replace(/^turn-item:\d+:\d+:/, '').replace(/:event:\d+$/, '')
       const stripeKey = (nodeId: string) => `node-member:${nodeId}:${kind}:${encodeURIComponent(memberId)}`
-      const gutter = !terminal && kind === 'exchange' ? Math.max(0, exchangeGutter - nodes.length) : 0
       const fallback = row(id, label, onPress, dim, hover, subscriptions, columns)
-      if (nodes.length === 0) return gutter > 0
-        ? <Box key={`${id}:gutter`} flexDirection="row" paddingLeft={gutter} flexShrink={1} minWidth={0}>{fallback}</Box>
-        : fallback
+      if (nodes.length === 0) return fallback
       const rowScope: TextHoverProps = { scope: hover.scope ?? `row:${encodeURI(id)}` }
       if (!terminal) {
         const content = row(id, label, onPress, dim, { ...rowScope, backgroundColor: nodes[0]!.color.bg }, subscriptions, columns)
+        // No per-node stripe padding on desktop: every node's hover box spans the row from the same edge.
         const striped = nodes.reduceRight<JSX.Element>((child, node) => <Box
-          key={stripeKey(node.id)} flexDirection="row" paddingLeft={1}
+          key={stripeKey(node.id)} flexDirection="row"
           flexShrink={1} minWidth={0} hover={{ scope: nodeScope(node.id), backgroundColor: node.color.bg }}>
           <Box flexDirection="row" flexShrink={1} minWidth={0}
             hover={{ scope: rowScope.scope, backgroundColor: node.color.bg }}>{child}</Box>
         </Box>, content)
-        return gutter > 0 ? <Box key={`${id}:gutter`} flexDirection="row" paddingLeft={gutter} flexShrink={1} minWidth={0}>{striped}</Box> : striped
+        return striped
       }
       const parts = labelParts(label, columns, true)
       const sourceText = parts.map(part => part.text).join('')
@@ -2415,8 +2411,8 @@ export const register: Register = on => {
               const exchangeOpen = exchangeNs.includes(exchange.n)
               const columns = exchangeOpen ? innerWidth : width
               // Collapsed rows indent under their thread; inside the open frame the header aligns with its ├ rows.
-              // Collapsed rows indent under their thread title; node stripes share the desktop gutter.
-              const indent = exchangeOpen ? 0 : terminal ? 3 : Math.max(0, 2 - exchangeGutter)
+              // Collapsed rows indent under their thread title's text ("▼ " on desktop, three columns on the terminal).
+              const indent = exchangeOpen ? 0 : terminal ? 3 : 2
               const exchangeLabel = `${' '.repeat(indent)}#${exchange.n} ${label}`
               const onPress = async () => {
                 await update($, openExchanges, list => list.includes(exchange.n)

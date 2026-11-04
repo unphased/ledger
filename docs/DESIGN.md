@@ -129,7 +129,7 @@ sequenceDiagram
   A->>L: manual brief / show / exchange n, when needed
 ```
 
-The same prompt hook delivers both terse receipts and the full brief after a
+Every emitted receipt also lists the items marked `working`, and every 25 exchanges one lists open items untouched for that long (a reminder, never a state change). The same prompt hook delivers both terse receipts and the full brief after a
 new compaction; **no timers, schedules, or background injection**. Its delivered
 state lives in `<cache>/agent-ledger/<sid>.delivered.json`. Errors fail open:
 the prompt proceeds without context (set `AGENT_LEDGER_DEBUG` for diagnostics).

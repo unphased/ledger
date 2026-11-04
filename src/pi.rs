@@ -59,8 +59,50 @@ pub(crate) fn rows(source: &str) -> Vec<Row> {
     path.reverse();
 
     path.into_iter()
-        .filter_map(|index| row(&entries[index]))
+        .flat_map(|index| rows_for_entry(&entries[index]))
         .collect()
+}
+
+fn rows_for_entry(entry: &Value) -> Vec<Row> {
+    let is_assistant = entry["type"] == "message" && entry["message"]["role"] == "assistant";
+    let blocks = entry["message"]["content"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let tool_calls = if is_assistant {
+        blocks
+            .iter()
+            .filter(|block| matches!(block["type"].as_str(), Some("toolCall" | "tool_use")))
+            .count()
+    } else {
+        0
+    };
+    let calls_before = blocks
+        .iter()
+        .position(|block| block["type"] == "text")
+        .map(|first_text| {
+            blocks[..first_text]
+                .iter()
+                .filter(|block| matches!(block["type"].as_str(), Some("toolCall" | "tool_use")))
+                .count()
+        })
+        .unwrap_or(tool_calls);
+    match row(entry) {
+        Some(row @ Row::Assistant { .. }) => {
+            let mut rows = Vec::with_capacity(3);
+            if calls_before > 0 {
+                rows.push(Row::ToolCalls(calls_before));
+            }
+            rows.push(row);
+            if tool_calls > calls_before {
+                rows.push(Row::ToolCalls(tool_calls - calls_before));
+            }
+            rows
+        }
+        Some(row) => vec![row],
+        None if tool_calls > 0 => vec![Row::ToolCalls(tool_calls)],
+        None => vec![],
+    }
 }
 
 fn row(entry: &Value) -> Option<Row> {

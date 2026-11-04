@@ -4229,8 +4229,8 @@ test('desktop rows indent with padding, never leading spaces that can wrap or be
   const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
   const nodes = visitTree(await serializedTree(pane))
   const indented = nodes.find(node => node.props?.key === 'x:7:indent')
-  // Under the thread title's text, aligned with the coloured semantic gutter.
-  expect(indented?.props?.paddingLeft).toBe(1)
+  // Under the thread title's text, past its "▼ ".
+  expect(indented?.props?.paddingLeft).toBe(2)
   for (const node of visitTree(indented!)) {
     if (node.type === 'Button') expect(String(node.props?.label ?? '')).not.toMatch(/^\s/)
   }
@@ -4239,7 +4239,7 @@ test('desktop rows indent with padding, never leading spaces that can wrap or be
   await pane.unmount()
 })
 
-test('desktop exchange rows share one split structure, a plain space after the number, and a shared node gutter', async ($, on) => {
+test('desktop exchange rows share one split structure, a plain space after the number, and unpadded node boxes', async ($, on) => {
   const snapshot = ontologySnapshot()
   snapshot.exchanges = snapshot.exchanges.map(exchange => ({ ...exchange,
     nodes: exchange.n === 7 ? ['pane', 'engine'] : exchange.n === 6 ? ['engine'] : [],
@@ -4256,10 +4256,9 @@ test('desktop exchange rows share one split structure, a plain space after the n
     expect(textContent(styled!)).toMatch(/^#\d+ \S/)
     expect(visitTree(styled!).some(node => node.props?.width !== undefined)).toBe(false)
   }
-  // A row with one node pads one column more than a row with two, so their text lines up.
-  const gutter = (n: number) => Number(nodes.find(node => node.props?.key === `x:${n}:gutter`)?.props?.paddingLeft ?? 0)
-  const stripes = (n: number) => nodes.filter(node => String(node.props?.key ?? '').startsWith('node-member:') && String(node.props?.key).endsWith(`:exchange:${n}`)).length
-  const exchanges = snapshot.exchanges.map(exchange => exchange.n).filter(n => nodes.some(node => node.props?.key === `x:${n}`))
-  expect(new Set(exchanges.map(n => gutter(n) + stripes(n))).size).toBe(1)
+  // Node hover boxes carry no stripe padding on desktop, so every node's highlight starts at the row's edge.
+  const members = nodes.filter(node => String(node.props?.key ?? '').startsWith('node-member:'))
+  expect(members.length).toBeGreaterThan(0)
+  expect(members.every(node => !node.props?.paddingLeft)).toBe(true)
   await pane.unmount()
 })

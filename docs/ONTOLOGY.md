@@ -38,7 +38,7 @@ flowchart TB
 ### Colour encodes position
 
 - **Hue per top-level branch, shade per depth:** each top-level node owns a hue, and descendants are lighter or darker shades of it, so a stripe tells you the branch at a glance and the depth by its shade. Siblings vary slightly within their parent's shade band.
-- **The palette is deliberately small** (about 8 hues). Having more top-level branches than hues is itself a signal: the pane says `9 branches: consider merging` instead of inventing new colours. This nudges toward less sheer breadth, so there is less to thrash between.
+- **Colours never run out:** hues are generated in OKLCH (perceptually even) along the golden angle (k × 137.5°) in branch creation order, so existing branches never change colour and each new one lands in the widest gap. Every 12 branches the lightness band alternates to keep neighbours apart. Past 16 top-level branches the view shows a soft note (`colours get subtle; consider merging`), never a limit.
 - **Untagged content has no colour**, which makes it easy to tell apart from anything placed.
 - **Granularity:** exchanges are placed as wholes. An item's nodes are independent of the nodes of the exchange that raised it.
 
@@ -146,6 +146,28 @@ flowchart LR
   member in view; animated transitions between topologies are a later exploration.
 - **Stripes and hover** carry over: a stripe per node in its tree colour, strong background for
   the pointed node, inverse for direct links, bold for second-order.
+
+## 8. Provenance view (2d)
+
+A third view, beside the semantic and chronological views, of **where work came from**.
+
+```
+○ thin-out-milestone #186 ×9            ← root, roll-up ○2 ↩1 ✓5
+├ ✓ view-model-2a  #309 ×4   (split)
+├ ○ ontology-pane  #297 ×6   (split)
+└ ○ time-travel    #305 ×2   (split)
+    └ ○ time-travel-engine #309 ×1 (split)
+    ← absorbed: tags-to-engine ✗
+```
+
+- **Forest:** `from` gives each item at most one parent, so roots are the items raised on their own.
+  Children are listed by relation (`split`, `followup`) in raising order. Absorbed items (`into`) hang
+  under their absorber as closed leaves. An `into` edge that would form a loop is shown once and flagged.
+- **Rows:** state glyph, id, `#raised`, size `×n` (the turns that changed it), and the relation kind.
+- **Roll-ups per subtree:** open/working/waiting/closed counts and the last-active exchange,
+  computed by the engine (`provenance` in the full snapshot).
+- **Interaction:** expand/collapse per subtree; an "open subtrees only" filter; pivots from and to
+  the semantic and chronological views anchored on the item; hover follows as everywhere.
 
 ## Decisions (review, 2026-11-04)
 

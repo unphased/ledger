@@ -2,9 +2,8 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
 const DEPTH_LIMIT: usize = 3;
-const PALETTE: [&str; 8] = [
-    "#8e3b46", "#386fa4", "#347d59", "#80612b", "#7651a0", "#287b7d", "#9a5734", "#4f658d",
-];
+/// Top-level branches past this count still get distinct colours, but neighbours grow subtle.
+const BREADTH_HINT: usize = 16;
 
 #[derive(Clone, Debug)]
 pub struct TreeMember {
@@ -429,7 +428,7 @@ impl TreeState {
             let depth = depths[&id];
             let root = self.root_id(&id);
             let slot = self.branch_slots.get(&root).copied().unwrap_or(0);
-            let bg = shade(PALETTE[slot % PALETTE.len()], depth.saturating_sub(1));
+            let bg = branch_colour(slot, depth.saturating_sub(1));
             let fg = if contrast_luminance(&bg) > 0.48 {
                 "#202020"
             } else {
@@ -505,11 +504,11 @@ impl TreeState {
             .iter()
             .filter(|node| node.parent.is_none())
             .count();
-        if roots > PALETTE.len() {
+        if roots > BREADTH_HINT {
             anomalies.push(json!({
                 "n":self.last_n,
                 "kind":"breadth",
-                "detail":format!("{roots} top-level branches exceed the {}-color palette; consider merging.", PALETTE.len())
+                "detail":format!("{roots} top-level branches: colours get subtle past {BREADTH_HINT}; consider merging.")
             }));
         }
         json!({
@@ -778,14 +777,49 @@ fn edit_distance(a: &str, b: &str) -> usize {
     row[b.len()]
 }
 
-fn shade(color: &str, depth: usize) -> String {
-    let value = u32::from_str_radix(&color[1..], 16).unwrap();
-    let factor = (depth.min(4) as u32) * 12;
-    let channel = |shift: u32| {
-        let c = (value >> shift) & 0xffu32;
-        c + ((255 - c) * factor / 100)
-    };
-    format!("#{:02x}{:02x}{:02x}", channel(16), channel(8), channel(0))
+/// Branch colour in OKLCH: hue k·137.5° (golden angle) in branch creation order, so existing
+/// branches never shift and new ones land in the widest gap; every 12 branches alternate the
+/// lightness band to stretch distinguishability. Depth lightens the branch's hue (a shade).
+fn branch_colour(slot: usize, depth: usize) -> String {
+    let hue = (25.0 + slot as f64 * 137.507_764) % 360.0;
+    let band = if (slot / 12) % 2 == 0 { 0.0 } else { 0.07 };
+    let lightness = 0.42 + band + depth.min(4) as f64 * 0.07;
+    oklch_hex(lightness, 0.11, hue)
+}
+
+/// OKLCH → sRGB hex, reducing chroma until the colour fits the sRGB gamut.
+fn oklch_hex(l: f64, c: f64, hue_degrees: f64) -> String {
+    let h = hue_degrees.to_radians();
+    let mut chroma = c;
+    loop {
+        let (a, b) = (chroma * h.cos(), chroma * h.sin());
+        let l_ = (l + 0.396_337_777_4 * a + 0.215_803_757_3 * b).powi(3);
+        let m_ = (l - 0.105_561_345_8 * a - 0.063_854_172_8 * b).powi(3);
+        let s_ = (l - 0.089_484_177_5 * a - 1.291_485_548 * b).powi(3);
+        let linear = [
+            4.076_741_662_1 * l_ - 3.307_711_591_3 * m_ + 0.230_969_929_2 * s_,
+            -1.268_438_004_6 * l_ + 2.609_757_401_1 * m_ - 0.341_319_396_5 * s_,
+            -0.004_196_086_3 * l_ - 0.703_418_614_7 * m_ + 1.707_614_701 * s_,
+        ];
+        if linear.iter().all(|v| (-0.000_1..=1.000_1).contains(v)) || chroma <= 0.0 {
+            let gamma = |v: f64| {
+                let v = v.clamp(0.0, 1.0);
+                let srgb = if v <= 0.003_130_8 {
+                    12.92 * v
+                } else {
+                    1.055 * v.powf(1.0 / 2.4) - 0.055
+                };
+                (srgb * 255.0).round() as u8
+            };
+            return format!(
+                "#{:02x}{:02x}{:02x}",
+                gamma(linear[0]),
+                gamma(linear[1]),
+                gamma(linear[2])
+            );
+        }
+        chroma -= 0.005;
+    }
 }
 
 fn contrast_luminance(hex: &str) -> f64 {
@@ -1026,29 +1060,58 @@ mod tests {
     }
 
     #[test]
-    fn palette_depth_shades_and_breadth_signal_are_deterministic() {
-        let mut events = vec![];
-        for index in 0..9 {
+    fn golden_angle_hues_never_repeat_never_shift_and_shade_by_depth() {
+        let branches = |count: usize| {
+            let mut events = vec![];
+            for index in 0..count {
+                let id = format!("branch-{index}");
+                events.push(event("add-node", "you", json!({"id":id,"label":id})));
+            }
+            events.push(event(
+                "add-node",
+                "you",
+                json!({"id":"child","label":"Child","parent":"branch-0"}),
+            ));
+            replay(&events).snapshot(&members(), &[])
+        };
+        let bg = |view: &Value, id: &str| {
+            view["tree"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|node| node["id"] == id)
+                .unwrap()["color"]["bg"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        let twenty = branches(20);
+        let colours: HashSet<_> = (0..20)
+            .map(|index| bg(&twenty, &format!("branch-{index}")))
+            .collect();
+        assert_eq!(colours.len(), 20, "every branch gets its own colour");
+        // Adding branches never shifts existing ones (golden angle in creation order).
+        let five = branches(5);
+        for index in 0..5 {
             let id = format!("branch-{index}");
-            events.push(event("add-node", "you", json!({"id":id,"label":id})));
+            assert_eq!(bg(&five, &id), bg(&twenty, &id));
         }
-        events.push(event(
-            "add-node",
-            "you",
-            json!({"id":"child","label":"Child","parent":"branch-0"}),
-        ));
-        let view = replay(&events).snapshot(&members(), &[]);
-        let nodes = view["tree"].as_array().unwrap();
-        assert_eq!(nodes[0]["color"]["bg"], nodes[9]["color"]["bg"]);
-        assert_ne!(nodes[0]["color"]["bg"], nodes[1]["color"]["bg"]);
-        assert_ne!(nodes[0]["color"]["bg"], nodes[2]["color"]["bg"]);
+        // A child is a lighter shade of its branch.
+        let luminance = |hex: &str| contrast_luminance(hex);
+        assert!(luminance(&bg(&twenty, "child")) > luminance(&bg(&twenty, "branch-0")));
+        // Breadth is only a soft readability note, and only past 16 branches.
+        let breadth = |view: &Value| {
+            view["anomalies"]
+                .as_array()
+                .is_some_and(|all| all.iter().any(|a| a["kind"] == "breadth"))
+        };
+        assert!(!breadth(&branches(16)));
+        assert!(breadth(&branches(17)));
         assert_eq!(
-            nodes[0]["color"]["bg"],
-            replay(&events).snapshot(&members(), &[])["tree"][0]["color"]["bg"]
+            bg(&twenty, "branch-3"),
+            bg(&branches(20), "branch-3"),
+            "deterministic"
         );
-        assert!(view["anomalies"].as_array().unwrap().iter().any(|a| {
-            a["kind"] == "breadth" && a["detail"].as_str().unwrap().contains("consider merging")
-        }));
     }
 
     #[test]

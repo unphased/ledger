@@ -31,7 +31,13 @@ struct Delivered {
     amend_count: Option<usize>,
     #[serde(default)]
     lineage: Vec<String>,
+    /// Exchange count at the last stale digest (a reminder, never a state change).
+    #[serde(default)]
+    digest_n: usize,
 }
+
+/// How often (in exchanges) a receipt also lists open items untouched for that long.
+const STALE_DIGEST_EVERY: usize = 25;
 
 /// Prepare once, print once, then atomically acknowledge the delivered snapshot.
 pub fn deliver(
@@ -58,7 +64,7 @@ pub fn deliver(
         })
         .collect();
     let amendments = ledger.amends();
-    let current = Delivered {
+    let mut current = Delivered {
         last_n: snapshot["exchanges"].as_array().unwrap().len(),
         compactions: snapshot["compactions"].as_array().unwrap().len(),
         items: items
@@ -88,7 +94,9 @@ pub fn deliver(
         anomalies: keys,
         amend_count: Some(amendments.len()),
         lineage: ledger.lineage_ids().to_vec(),
+        digest_n: 0,
     };
+    let last_n = current.last_n;
     let previous: Option<Delivered> = match fs::read(state_path) {
         Ok(bytes) => serde_json::from_slice(&bytes).ok(),
         Err(e) if e.kind() == io::ErrorKind::NotFound => None,
@@ -106,6 +114,11 @@ pub fn deliver(
             ledger.earlier_exchanges()
         ));
     }
+    // A fresh baseline (or a continuation) starts the digest clock at the current exchange.
+    current.digest_n = previous
+        .as_ref()
+        .filter(|_| !continued)
+        .map_or(last_n, |old| old.digest_n);
     if let Some(previous) = previous.filter(|_| !continued) {
         let amend_cursor = previous.amend_count.unwrap_or(0).min(amendments.len());
         let metadata = amendment_metadata(
@@ -204,6 +217,34 @@ pub fn deliver(
             }
             lines.extend(metadata);
             lines.extend(new_anomalies);
+            if last_n >= current.digest_n + STALE_DIGEST_EVERY {
+                current.digest_n = last_n;
+                let stale: Vec<_> = items
+                    .iter()
+                    .filter(|item| {
+                        matches!(item["on"].as_str(), Some("agent" | "working" | "user"))
+                    })
+                    .filter(|item| {
+                        item["changedN"].as_u64().unwrap_or(0) as usize + STALE_DIGEST_EVERY
+                            <= last_n
+                    })
+                    .map(|item| {
+                        format!(
+                            "- {} [{}] {} (#{})",
+                            item["id"].as_str().unwrap(),
+                            item["on"].as_str().unwrap(),
+                            item["text"].as_str().unwrap(),
+                            item["changedN"]
+                        )
+                    })
+                    .collect();
+                if !stale.is_empty() {
+                    lines.push(format!(
+                        "Still open, untouched {STALE_DIGEST_EVERY}+ exchanges (for reference; update or close what is stale):"
+                    ));
+                    lines.extend(stale);
+                }
+            }
             if lines.len() > receipt_start {
                 lines.insert(0, format!("Ledger receipt since #{} (how your trailers were recorded; fix mismatches in your next trailer):", previous.last_n));
                 let open = current
@@ -228,6 +269,15 @@ pub fn deliver(
                 lines.push(format!(
                     "Open {open}{summary}. Drill down: ledger show | brief | exchange <n>"
                 ));
+                // Keep claimed in-progress work visible so a stale `working` gets noticed.
+                let working: Vec<_> = items
+                    .iter()
+                    .filter(|item| item["on"] == "working")
+                    .map(|item| format!("{} (#{})", item["id"].as_str().unwrap(), item["changedN"]))
+                    .collect();
+                if !working.is_empty() {
+                    lines.push(format!("Working: {}", working.join(", ")));
+                }
             }
         }
     }

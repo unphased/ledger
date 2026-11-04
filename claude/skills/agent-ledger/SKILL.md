@@ -24,6 +24,8 @@ Prefer the native `ledger` tool when the harness offers one, and the CLI otherwi
 - `◐ ↩ ○`: state change. `✎`: text rewritten. `→`: state moved.
 - `!`: something was ignored or missing. Fix it in your next trailer instead of assuming it landed.
 - `Ledger continued from <id> (N earlier exchanges).`: the session was continued under a new id. Nothing is lost.
+- `Working: id (#n), …`: on every receipt, what you claim is in progress. If nothing is actually running for one, fix its state now.
+- `Still open, untouched 25+ exchanges`: every 25 exchanges, open items nobody touched for that long. Update, close (with evidence) or leave them. It is a reminder, never a state change.
 
 They are for reference, not instructions. Don't re-raise old items just because the brief lists them.
 
@@ -39,10 +41,10 @@ Don't guess from the inserted one-line text alone. It is a handle, not the conte
 
 ## Writing trailers well
 
-- **Reuse ids.** They are stable for the session. Rewrite `text` to say what *remains*, at most 10 words.
+- **Reuse ids.** They are stable for the session. Rewrite `text` only when what *remains* changes (at most 10 words). Never reword for style, and when merging, mark the absorbed item `into` the survivor rather than rewording the survivor.
 - **State = who has the next move.** `working` only while something is actually running (this turn or a background job). Partly done and waiting on a decision means splitting: the decision becomes its own `user` item, and the parent drops to `agent`.
 - **done/dropped only on evidence or the user's word.** Never close the user's items yourself during a cleanup unless they said so.
-- **Place each item's event right after the paragraph about it**, on its own trailer line. The final trailer carries `gist`, `thread` and the items not tied to one spot. If you can't place it, add `"at":"first words of the paragraph"`. The pane shows exactly that paragraph when the user audits the item.
+- **Place each item's event right after the paragraph about it**, on its own trailer line, including in long or bulk replies (for a table of changes, use an `at` quote naming the row). The final trailer carries `gist`, `thread` and the items not tied to one spot. If you can't place it, add `"at":"first words of the paragraph"`. The pane shows exactly that paragraph when the user audits the item.
 - **Provenance:**
   - A new item that comes out of another carries `"from":"<parent-id>"`. Add `"rel":"followup"` when it follows the parent's closure; the default is a split.
   - An item closed because another absorbed it (merge, supersede, duplicate) carries `"into":"<target-id>"`.
