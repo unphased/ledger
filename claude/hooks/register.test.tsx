@@ -614,6 +614,9 @@ test('item rows pivot to provenance and provenance rows pivot to semantic and ch
   await pane.press({ key: 'semantic-items' })
   await pane.press({ key: 'pivot:provenance:item:root' })
   expect(await pane.find({ key: 'provenance:item:root' })).not.toBeUndefined()
+  // Rows carry no pivots; they live in the opened item.
+  expect(await pane.find({ type: 'Button', key: 'pivot:provenance:root:chrono' })).toBeUndefined()
+  await pane.press({ key: 'provenance:item:root' })
   await pane.press({ key: 'pivot:provenance:root:chrono' })
   expect(await pane.find({ key: 'ask:root' })).not.toBeUndefined()
   await pane.press({ key: 'pivot:item:root' })
@@ -632,6 +635,8 @@ test('chrono item pivots reopen provenance ancestors and the selected view persi
   await pane.press({ key: 'provenance-collapse:root' })
   expect(await pane.find({ key: 'provenance:item:child' })).toBeUndefined()
   await pane.press({ key: 'view-chrono' })
+  expect(await pane.find({ type: 'Button', key: 'pivot:provenance:item:child' })).toBeUndefined()
+  await pane.press({ key: 'ask:child' })
   await pane.press({ key: 'pivot:provenance:item:child' })
   expect(await pane.find({ key: 'provenance:item:child' })).not.toBeUndefined()
   expect(started.viewChoice()).toBe('provenance')

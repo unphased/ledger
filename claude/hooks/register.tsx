@@ -1901,6 +1901,19 @@ export const register: Register = on => {
               itemArchiveConfirmations.set(id, state)
               $.ui.invalidate('ui.render')
             }} />))
+      const chronoTarget = item.on === 'done' || item.on === 'dropped' ? `closed:${id}:text` : `ask:${id}`
+      const pivotButtons = paneView === 'provenance' ? <>
+          <Button key={`pivot:provenance:${id}:semantic`} label="↔ semantic"
+            onPress={() => pivotTo('semantic', semanticKey('item', id, item.nodes?.[0]), item.n, id)} />
+          <Button key={`pivot:provenance:${id}:chrono`} label="↔ chrono"
+            onPress={() => pivotTo('chrono', chronoTarget, item.n, id)} />
+        </>
+        : paneView === 'chrono' ? <>
+          <Button key={`pivot:item:${id}`} label="↔ semantic" hotkey="v"
+            onPress={() => pivotTo('semantic', semanticKey('item', id, item.nodes?.[0]), item.n, id)} />
+          <Button key={`pivot:provenance:item:${id}`} label="↔ provenance"
+            onPress={() => pivotTo('provenance', `provenance:item:${id}`, undefined, id)} />
+        </> : null
       const controls = <Box key={`item-actions:${id}`} flexDirection="row" columnGap={1}>
         {/* Least to most dangerous: view, draft, archive. */}
         {expandAllButton}
@@ -1921,6 +1934,7 @@ export const register: Register = on => {
         <Box key={`item-inline:${id}`} flexDirection="column" borderStyle="double" borderDimColor hover={{ backgroundColor: ITEM_BLOCK_HOVER }}>
           {headerNode}
           {relations}
+          {pivotButtons && <Box key={`item-pivots:${id}`} flexDirection="row" columnGap={1}>{pivotButtons}</Box>}
           {controls && !inline && controls}
           {lines.map((line, index) => {
             const key = `item-event:${id}:${line.n}${line.k > 1 ? `:${line.k}` : ''}`
@@ -2395,19 +2409,16 @@ export const register: Register = on => {
           : `${prefix}${STATE_GLYPHS[item.on]} ${item.id} #${item.n} ×${row.size}${relation}`
         const key = `provenance:item:${row.id}`
         const archived = item.on === 'done' || item.on === 'dropped'
+        // The disclosure button and its gap take terminal columns from the row.
+        const rowWidth = Math.max(1, width - (children.length > 0 && terminal ? 6 : 0))
         const rowElement = <Box key={`${key}:line`} flexDirection="row" flexWrap="wrap" columnGap={1}>
           {children.length > 0 && <Button
             key={`provenance-${expanded ? 'collapse' : 'expand'}:${row.id}`}
             label={expanded ? '▼' : '▶'}
             onPress={() => update($, provenanceStates, states => ({ ...states, [row.id]: !expanded }))} />}
           {coloredMember('item', key, item.nodes, label, () => inspectItem($, row.id), absorbed || archived,
-            { scope: `item:${row.id}` }, itemFollow(row.id), width,
-            [{ key, start: 0, end: width, onPress: () => inspectItem($, row.id), hover: { scope: `item:${row.id}` } }])}
-          <Button key={`pivot:provenance:${row.id}:semantic`} label="↔ semantic"
-            onPress={() => pivotTo('semantic', semanticKey('item', row.id, item.nodes?.[0]), item.n, row.id)} />
-          <Button key={`pivot:provenance:${row.id}:chrono`} label="↔ chrono"
-            onPress={() => pivotTo('chrono', item.on === 'done' || item.on === 'dropped'
-              ? `closed:${row.id}:text` : `ask:${row.id}`, item.n, row.id)} />
+            { scope: `item:${row.id}` }, itemFollow(row.id), rowWidth,
+            [{ key, start: 0, end: rowWidth, onPress: () => inspectItem($, row.id), hover: { scope: `item:${row.id}` } }])}
         </Box>
         const rollup = row.parent === null ? <Text key={`provenance-rollup:${row.id}`} dimColor>{
           `${([['open', '○'], ['working', '◐'], ['waiting', '↩'], ['closed', '✓']] as const)
@@ -2530,7 +2541,8 @@ export const register: Register = on => {
               const label = exchange.pending ? exchange.promptText ?? '' : exchange.gist
               const key = `x:${exchange.n}`
               const exchangeOpen = exchangeNs.includes(exchange.n)
-              const columns = exchangeOpen ? innerWidth : width
+              // The open frame's header shares its row with the [ ↔ semantic ] pivot.
+              const columns = exchangeOpen ? Math.max(1, innerWidth - (terminal ? [...'[ ↔ semantic ]'].length : 0)) : width
               // Collapsed rows indent under their thread; inside the open frame the header aligns with its ├ rows.
               // Collapsed rows indent under their thread title's text ("▼ " on desktop, three columns on the terminal).
               const indent = exchangeOpen ? 0 : terminal ? 3 : 2
@@ -2636,7 +2648,7 @@ export const register: Register = on => {
               </Box> : highlighted
               return [
                 gapAnchor?.startsWith(`focus-gap:${exchange.n}:`)
-                  ? <Box key={gapAnchor} flexDirection="column">{block}</Box> : <Box key={`exchange-row:${exchange.n}`} flexDirection="row">{block}{!exchangeOpen && pivotButton}</Box>,
+                  ? <Box key={gapAnchor} flexDirection="column">{block}</Box> : <Box key={`exchange-row:${exchange.n}`} flexDirection="row">{block}</Box>,
                 ...l.compactions.flatMap((compact, index) => compact.n === exchange.n ? [<Text key={`compact:${index}`} dimColor>{compactLabel(compact)}</Text>] : []),
                 ...l.titles.flatMap((change, index) => change.n === exchange.n ? [<Text key={`title:${index}`} dimColor wrap="truncate-end">{titleLabel(change).replace(/[\r\n\t]+/g, ' ')}</Text>] : []),
               ]
@@ -2681,10 +2693,6 @@ export const register: Register = on => {
               {coloredMember('item', rowKey, l.items?.find(item => item.id === ask.id)?.nodes, label,
                 onPress, true, itemHover, subscriptions, rowColumns,
                 [{ key: rowKey, start: 0, end: labelWidth, onPress, hover: itemHover }])}
-              <Button key={`pivot:item:${ask.id}`} label="↔ semantic" hotkey="v"
-                onPress={() => pivotTo('semantic', semanticKey('item', ask.id, l.items?.find(item => item.id === ask.id)?.nodes?.[0]), ask.n, ask.id)} />
-              <Button key={`pivot:provenance:item:${ask.id}`} label="↔ provenance"
-                onPress={() => pivotTo('provenance', `provenance:item:${ask.id}`, undefined, ask.id)} />
             </Box>
           )
           return <Box key={`closed:${ask.id}`} flexDirection="column">
@@ -2744,10 +2752,6 @@ export const register: Register = on => {
               {coloredMember('item', key, l.items?.find(item => item.id === ask.id)?.nodes, label,
                 onPress, false, itemHover, subscriptions, Math.max(1, columns - [...prefix].length),
                 [{ key, start: 0, end: label.reduce((sum, part) => sum + part.text.length, 0), onPress, hover: itemHover }])}
-              <Button key={`pivot:item:${ask.id}`} label="↔ semantic" hotkey="v"
-                onPress={() => pivotTo('semantic', semanticKey('item', ask.id, l.items?.find(item => item.id === ask.id)?.nodes?.[0]), ask.n, ask.id)} />
-              <Button key={`pivot:provenance:item:${ask.id}`} label="↔ provenance"
-                onPress={() => pivotTo('provenance', `provenance:item:${ask.id}`, undefined, ask.id)} />
             </Box>
             {actions}
             {backButton(ask.id)}
