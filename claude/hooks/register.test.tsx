@@ -1002,11 +1002,11 @@ test(`${surface} provenance inspector links, event rows, hover follows, and arch
 
   await pane.press({ key: 'ask:parent' })
   const parentTree = visitTree(await serializedTree(pane))
-  expect(parentTree.some(node => node.type === 'Text' && node.props?.dimColor === true && textContent(node).includes('↘ '))).toBe(true)
-  expect(parentTree.some(node => node.type === 'Button' && node.props?.key === 'relation-link:parent:child:child' && node.props?.dimColor === true)).toBe(true)
+  expect(parentTree.some(node => node.type === 'Text' && node.props?.dimColor === true && textContent(node).includes('↘ split into '))).toBe(true) // children are labelled by relation, like parents
+  expect(parentTree.some(node => node.type === 'Button' && node.props?.key === 'relation-link:parent:child-split:child' && node.props?.dimColor === true)).toBe(true)
   expect(parentTree.some(node => node.type === 'Text' && node.props?.dimColor === true && textContent(node).includes('← absorbed '))).toBe(true)
   expect(parentTree.some(node => node.hover?.scope === 'item:child' && node.hover.inverse)).toBe(true)
-  await pane.press({ key: 'relation-link:parent:child:child' })
+  await pane.press({ key: 'relation-link:parent:child-split:child' })
 
   const childTree = visitTree(await serializedTree(pane))
   expect(childTree.some(node => node.type === 'Text' && node.props?.dimColor === true && textContent(node).includes('↖ split from '))).toBe(true)
@@ -4024,6 +4024,25 @@ test('Threads collapse-all also collapses expanded exchanges and turn panels', a
   for (const key of ['thread:1', 'thread:6']) {
     const header = await pane.find({ type: 'Button', key })
     if (header) expect(String(header.props.label).startsWith('▶')).toBe(true)
+  }
+  await pane.unmount()
+})
+
+test('children relation lines group by relation: split into, followed by', async ($, on) => {
+  const snapshot = binarySnapshot()
+  snapshot.items = [
+    { id: 'root', on: 'agent', text: 'Root', n: 1, changedN: 7, history: [{ n: 1, k: 1, on: 'agent', text: 'Root' }],
+      children: [{ id: 'a', rel: 'split', n: 6 }, { id: 'b', rel: 'split', n: 7 }, { id: 'c', rel: 'followup', n: 7 }] },
+    ...['a', 'b', 'c'].map(id => ({ id, on: 'agent' as const, text: id, n: 7, changedN: 7, history: [{ n: 7, k: 1, on: 'agent' as const, text: id }] })),
+  ] as never
+  await start($, on, {}, { binary: command => ({ stdout: command === 'show' ? JSON.stringify(snapshot) : '## #7 prompt\nQ\n\n## reply\nA' }) })
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'ask:root' })
+  const texts = (await pane.findAll({ type: 'Text' })).map(node => node.text ?? '')
+  expect(texts).toContain('↘ split into ')
+  expect(texts).toContain('↘ followed by ')
+  for (const [role, id] of [['child-split', 'a'], ['child-split', 'b'], ['child-followup', 'c']] as const) {
+    expect(await pane.find({ type: 'Button', key: `relation-link:root:${role}:${id}` })).not.toBeUndefined()
   }
   await pane.unmount()
 })
