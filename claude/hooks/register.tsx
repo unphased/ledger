@@ -2256,10 +2256,17 @@ export const register: Register = on => {
             key="collapse-all"
             label="▶"
             hotkey="c"
-            onPress={() => void update($, threadStates, states => ({
-              ...states,
-              ...Object.fromEntries(l.threads.map(thread => [String(thread.exchanges[0]!.n), false])),
-            }))}
+            onPress={async () => {
+              // A full collapse: expanded exchanges and turn panels would otherwise hold their threads open.
+              unfoldedExchanges.clear()
+              await update($, openExchanges, () => [])
+              await update($, openTurns, () => [])
+              await refreshAgeTimer($)
+              await update($, threadStates, states => ({
+                ...states,
+                ...Object.fromEntries(l.threads.map(thread => [String(thread.exchanges[0]!.n), false])),
+              }))
+            }}
           />
         </Box>
         {l.compactions.flatMap((compact, index) => compact.n === 0 ? [<Text key={`compact:${index}`} dimColor>{compactLabel(compact)}</Text>] : [])}
