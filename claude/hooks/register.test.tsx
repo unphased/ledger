@@ -564,6 +564,26 @@ for (const surface of ['terminal', 'desktop'] as const) {
   })
 }
 
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`provenance rows retain node-colour stripes and item hover scope on ${surface}`, async ($, on) => {
+    const snapshot = provenanceSnapshot()
+    snapshot.tree = [{ id: 'topic', label: 'Topic', parent: null, depth: 1,
+      color: { fg: '#ffffff', bg: '#31506a' },
+      signals: { waiting: 1, owed: 1, oldestOpen: 1, lastActive: 7, blocking: 0 } }]
+    snapshot.items.find(item => item.id === 'root')!.nodes = ['topic']
+    await start($, on, {}, { snapshot, view: 'provenance' })
+    const pane = await $.ui.mount({ ...PANE, surface })
+    const nodes = visitTree(await serializedTree(pane))
+    const stripe = nodes.find(node => String(node.props?.key).startsWith('node-member:topic:item:'))
+    expect(stripe?.hover?.scope).toBe('node:topic')
+    expect(stripe?.hover?.backgroundColor).toBe('#31506a')
+    const row = nodes.find(node => node.type === 'Button' && node.props?.key === 'provenance:item:root')
+    expect(row?.hover?.scope).toBe('item:root')
+    expect(row?.hover?.backgroundColor).toBe('#31506a')
+    await pane.unmount()
+  })
+}
+
 test('provenance search keeps a matching item and its ancestors; row press opens item detail', async ($, on) => {
   await start($, on, {}, { snapshot: provenanceSnapshot(), view: 'provenance' })
   const pane = await $.ui.mount(PANE)
