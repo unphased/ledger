@@ -16,6 +16,36 @@ fn transcript(rows: Vec<Value>) -> String {
         .join("\n")
 }
 
+fn item_event(
+    id: &str,
+    on: &str,
+    text: &str,
+    from: Option<&str>,
+    rel: Option<&str>,
+    into: Option<&str>,
+) -> Value {
+    let mut item = json!({"id":id,"on":on,"text":text});
+    if let Some(from) = from {
+        item["from"] = json!(from);
+    }
+    if let Some(rel) = rel {
+        item["rel"] = json!(rel);
+    }
+    if let Some(into) = into {
+        item["into"] = json!(into);
+    }
+    item
+}
+
+fn add_item_exchange(rows: &mut Vec<Value>, n: usize, items: Value) {
+    rows.push(prompt(&format!("p{n}"), "Work update"));
+    let annotation = json!({"items":items});
+    rows.push(reply(
+        &format!("a{n}"),
+        &format!("<!-- ledger {annotation} -->"),
+    ));
+}
+
 #[test]
 fn snapshot_exposes_deduped_item_events_and_turn_projections() {
     let snapshot = snapshot(
@@ -94,6 +124,118 @@ fn snapshot_exposes_deduped_item_events_and_turn_projections() {
         ])
     );
     assert_eq!(snapshot["exchanges"][3]["turns"][0]["hasTrailer"], false);
+}
+
+#[test]
+fn provenance_projection_orders_forest_and_rolls_up_subtrees() {
+    let mut rows = Vec::new();
+    add_item_exchange(
+        &mut rows,
+        1,
+        json!([
+            item_event("root-a", "agent", "Root A", None, None, None),
+            item_event("root-b", "user", "Root B", None, None, None),
+            item_event("split-first", "agent", "Split first", Some("root-a"), None, None),
+            item_event("followup-first", "working", "Follow-up first", Some("root-a"), Some("followup"), None),
+            item_event("split-second", "user", "Split second", Some("root-a"), None, None),
+            item_event("followup-second", "agent", "Follow-up second", Some("root-a"), Some("followup"), None),
+            item_event("deep", "user", "Deep", Some("split-first"), Some("followup"), None),
+            item_event("absorbed-root", "dropped", "Merged", None, None, Some("root-a")),
+            item_event("absorbed-child", "dropped", "Merged", None, None, Some("followup-first")),
+        ]),
+    );
+    add_item_exchange(
+        &mut rows,
+        2,
+        json!([
+            item_event("root-a", "working", "Root A", None, None, None),
+            item_event("split-first", "working", "Split first", None, None, None),
+            item_event("followup-first", "done", "Follow-up first", None, None, None),
+        ]),
+    );
+    add_item_exchange(
+        &mut rows,
+        3,
+        json!([item_event("deep", "done", "Deep", None, None, None)]),
+    );
+
+    let snapshot = snapshot(&transcript(rows), "", "session", "session.jsonl");
+    let provenance = snapshot["provenance"].as_array().unwrap();
+    assert_eq!(
+        provenance
+            .iter()
+            .map(|row| row["id"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        [
+            "root-a",
+            "split-first",
+            "deep",
+            "split-second",
+            "followup-first",
+            "absorbed-child",
+            "followup-second",
+            "absorbed-root",
+            "root-b",
+        ]
+    );
+    assert_eq!(snapshot["api"], 4);
+    assert_eq!(provenance[0]["parent"], Value::Null);
+    assert_eq!(provenance[0]["rel"], Value::Null);
+    assert_eq!(provenance[0]["depth"], 0);
+    assert_eq!(provenance[0]["children"], json!(["split-first", "split-second", "followup-first", "followup-second"]));
+    assert_eq!(provenance[0]["absorbed"], json!(["absorbed-root"]));
+    assert_eq!(provenance[1]["parent"], "root-a");
+    assert_eq!(provenance[1]["rel"], "split");
+    assert_eq!(provenance[1]["depth"], 1);
+    assert_eq!(provenance[2]["parent"], "split-first");
+    assert_eq!(provenance[2]["rel"], "followup");
+    assert_eq!(provenance[2]["depth"], 2);
+    assert_eq!(provenance[5]["parent"], "followup-first");
+    assert_eq!(provenance[5]["absorbed"], json!([]));
+    assert_eq!(provenance[0]["size"], 2);
+    assert_eq!(provenance[1]["size"], 2);
+    assert_eq!(
+        provenance[0]["rollup"],
+        json!({"open":1,"working":2,"waiting":1,"closed":4,"lastActive":3})
+    );
+    assert_eq!(
+        provenance[8]["rollup"],
+        json!({"open":0,"working":0,"waiting":1,"closed":0,"lastActive":1})
+    );
+    assert!(snapshot.get("anomalies").is_none());
+}
+
+#[test]
+fn provenance_into_cycles_emit_each_item_once_and_report_anomaly() {
+    let mut rows = Vec::new();
+    add_item_exchange(
+        &mut rows,
+        1,
+        json!([
+            item_event("a", "dropped", "Absorbed", None, None, Some("b")),
+            item_event("b", "dropped", "Absorbed", None, None, Some("a")),
+        ]),
+    );
+    let snapshot = snapshot(&transcript(rows), "", "session", "session.jsonl");
+
+    assert_eq!(
+        snapshot["provenance"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["id"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["a", "b"]
+    );
+    assert_eq!(snapshot["provenance"][0]["absorbed"], json!(["b"]));
+    assert_eq!(snapshot["provenance"][1]["absorbed"], json!([]));
+    let cycles: Vec<_> = snapshot["anomalies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|anomaly| anomaly["kind"] == "provenance-cycle")
+        .collect();
+    assert_eq!(cycles.len(), 1, "{}", snapshot["anomalies"]);
 }
 
 #[test]

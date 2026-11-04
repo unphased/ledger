@@ -2489,6 +2489,7 @@ mod snapshot_projection_tests {
                 .is_none()
         );
         assert!(snapshot.get("threads").is_none());
+        assert!(snapshot.get("provenance").is_none());
         assert_eq!(snapshot["api"], API_LEVEL);
         assert_eq!(snapshot["items"][0]["nodes"], json!([]));
         assert_eq!(snapshot["exchanges"][0]["nodes"], json!([]));
