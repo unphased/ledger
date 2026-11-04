@@ -53,7 +53,7 @@ const projectSnapshot = (value: Snapshot): Snapshot => {
     if (previous?.label === label) previous.exchanges.push(exchange.n)
     else threads.push({ label, exchanges: [exchange.n] })
   }
-  return { ...value, items, exchanges, threads }
+  return { ...value, items, exchanges, threads, provenance: value.provenance ?? [] }
 }
 
 const snapshot = (gist = 'First', { exchanges: exchangeCount = 2, items: itemCount = 2, turns = true }: SnapshotOptions = {}) => {
@@ -80,7 +80,7 @@ const snapshot = (gist = 'First', { exchanges: exchangeCount = 2, items: itemCou
     threads: [],
     compactions: [],
     titles: [],
-    tree: [], links: [], focus: { nodes: [], by: null }, suggestedFocus: null,
+    tree: [], links: [], provenance: [], focus: { nodes: [], by: null }, suggestedFocus: null,
     untagged: { items: 0, exchanges: exchangeCount }, anomalies: [],
   }
   value.threads = value.exchanges.reduce<NonNullable<Snapshot['threads']>>((threads, exchange) => {

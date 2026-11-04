@@ -173,6 +173,7 @@ export function fromSnapshot(value: unknown): Ledger {
       !Array.isArray(s.compactions) || !Array.isArray(s.titles)) {
     throw new Error('Invalid ledger snapshot')
   }
+  if ((s.api ?? 0) >= 4 && s.provenance === undefined) throw new Error('Invalid snapshot provenance')
   const tree = validateTree(s.tree ?? [])
   const provenance = validateProvenance(s.provenance ?? [])
   const nodeIds = new Set(tree.map(node => node.id))

@@ -2354,20 +2354,18 @@ export const register: Register = on => {
       const byId = new Map(l.provenance.map(row => [row.id, row]))
       const itemsById = new Map((l.items ?? []).map(item => [item.id, item]))
       const active = (row: ProvenanceRow) => row.rollup.open + row.rollup.working + row.rollup.waiting > 0
-      const terms = query.toLowerCase().split(/\s+/).filter(Boolean)
-      const matches = (row: ProvenanceRow) => {
-        const item = itemsById.get(row.id)
-        const text = `${row.id} ${item?.text ?? ''} ${item?.on ?? ''} #${item?.n ?? ''} ×${row.size}`.toLowerCase()
-        return terms.every(term => text.includes(term))
-      }
+      const matchedItems = query ? filterLedger(l, query) : null
+      const matchedIds = matchedItems ? new Set([...matchedItems.open, ...matchedItems.closed].map(item => item.id)) : null
       const visible = new Set<string>()
       for (const row of l.provenance) {
         if (query) {
-          if (!matches(row)) continue
+          if (!matchedIds!.has(row.id) || (provenanceOnly && !active(row))) continue
           let parent: string | null = row.id
           while (parent) {
+            const ancestor = byId.get(parent)
+            if (!ancestor || (provenanceOnly && !active(ancestor))) break
             visible.add(parent)
-            parent = byId.get(parent)?.parent ?? null
+            parent = ancestor.parent
           }
         } else if (!provenanceOnly || active(row)) visible.add(row.id)
       }
@@ -2379,7 +2377,7 @@ export const register: Register = on => {
       })
       const rowHasVisibleDescendant = (row: ProvenanceRow): boolean => childrenOf(row).some(id => {
         const child = byId.get(id)!
-        return visible.has(id) && (matches(child) || rowHasVisibleDescendant(child))
+        return visible.has(id) && (matchedIds?.has(child.id) === true || rowHasVisibleDescendant(child))
       })
       const renderRow = (id: string, ancestorLast: boolean[], isLast: boolean): JSX.Element[] => {
         const row = byId.get(id)

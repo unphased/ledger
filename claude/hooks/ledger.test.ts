@@ -37,6 +37,7 @@ const fixtureSnapshot = (source: Snapshot): Snapshot => ({
     hasTrailer: exchange.gist !== undefined, items: [],
   }] })),
   threads: source.threads ?? [],
+  provenance: (source as Snapshot & { provenance?: unknown }).provenance ?? [],
   items: source.items.map(item => ({ ...item,
     events: item.events ?? [],
     turns: item.turns ?? [...new Set(item.history.map(event => `${event.n}:${event.k ?? 1}`))],
