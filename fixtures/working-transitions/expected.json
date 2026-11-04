@@ -1,5 +1,5 @@
 {
-    "api": 3,
+    "api": 4,
     "compactions": [],
     "exchanges": [
         {
@@ -307,6 +307,40 @@
         }
     ],
     "links": [],
+    "provenance": [
+        {
+            "absorbed": [],
+            "children": [],
+            "depth": 0,
+            "id": "task",
+            "parent": null,
+            "rel": null,
+            "rollup": {
+                "closed": 0,
+                "lastActive": 3,
+                "open": 0,
+                "waiting": 0,
+                "working": 1
+            },
+            "size": 3
+        },
+        {
+            "absorbed": [],
+            "children": [],
+            "depth": 0,
+            "id": "job",
+            "parent": null,
+            "rel": null,
+            "rollup": {
+                "closed": 0,
+                "lastActive": 3,
+                "open": 0,
+                "waiting": 0,
+                "working": 1
+            },
+            "size": 3
+        }
+    ],
     "session": {
         "harness": "claude",
         "id": "transcript",

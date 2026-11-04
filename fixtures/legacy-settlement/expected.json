@@ -1,5 +1,5 @@
 {
-    "api": 3,
+    "api": 4,
     "compactions": [],
     "exchanges": [
         {
@@ -2647,6 +2647,184 @@
         }
     ],
     "links": [],
+    "provenance": [
+        {
+            "absorbed": [],
+            "children": [],
+            "depth": 0,
+            "id": "open-old",
+            "parent": null,
+            "rel": null,
+            "rollup": {
+                "closed": 0,
+                "lastActive": 1,
+                "open": 1,
+                "waiting": 0,
+                "working": 0
+            },
+            "size": 1
+        },
+        {
+            "absorbed": [],
+            "children": [],
+            "depth": 0,
+            "id": "aged-closed",
+            "parent": null,
+            "rel": null,
+            "rollup": {
+                "closed": 1,
+                "lastActive": 2,
+                "open": 0,
+                "waiting": 0,
+                "working": 0
+            },
+            "size": 2
+        },
+        {
+            "absorbed": [],
+            "children": [],
+            "depth": 0,
+            "id": "tie-old",
+            "parent": null,
+            "rel": null,
+            "rollup": {
+                "closed": 1,
+                "lastActive": 3,
+                "open": 0,
+                "waiting": 0,
+                "working": 0
+            },
+            "size": 2
+        },
+        {
+            "absorbed": [],
+            "children": [],
+            "depth": 0,
+            "id": "done",
+            "parent": null,
+            "rel": null,
+            "rollup": {
+                "closed": 1,
+                "lastActive": 2,
+                "open": 0,
+                "waiting": 0,
+                "working": 0
+            },
+            "size": 2
+        },
+        {
+            "absorbed": [],
+            "children": [],
+            "depth": 0,
+            "id": "answered",
+            "parent": null,
+            "rel": null,
+            "rollup": {
+                "closed": 1,
+                "lastActive": 2,
+                "open": 0,
+                "waiting": 0,
+                "working": 0
+            },
+            "size": 2
+        },
+        {
+            "absorbed": [],
+            "children": [],
+            "depth": 0,
+            "id": "declined",
+            "parent": null,
+            "rel": null,
+            "rollup": {
+                "closed": 1,
+                "lastActive": 2,
+                "open": 0,
+                "waiting": 0,
+                "working": 0
+            },
+            "size": 2
+        },
+        {
+            "absorbed": [],
+            "children": [],
+            "depth": 0,
+            "id": "superseded",
+            "parent": null,
+            "rel": null,
+            "rollup": {
+                "closed": 1,
+                "lastActive": 2,
+                "open": 0,
+                "waiting": 0,
+                "working": 0
+            },
+            "size": 2
+        },
+        {
+            "absorbed": [],
+            "children": [],
+            "depth": 0,
+            "id": "parked",
+            "parent": null,
+            "rel": null,
+            "rollup": {
+                "closed": 0,
+                "lastActive": 2,
+                "open": 1,
+                "waiting": 0,
+                "working": 0
+            },
+            "size": 2
+        },
+        {
+            "absorbed": [],
+            "children": [],
+            "depth": 0,
+            "id": "text-only",
+            "parent": null,
+            "rel": null,
+            "rollup": {
+                "closed": 0,
+                "lastActive": 2,
+                "open": 1,
+                "waiting": 0,
+                "working": 0
+            },
+            "size": 2
+        },
+        {
+            "absorbed": [],
+            "children": [],
+            "depth": 0,
+            "id": "recent",
+            "parent": null,
+            "rel": null,
+            "rollup": {
+                "closed": 1,
+                "lastActive": 3,
+                "open": 0,
+                "waiting": 0,
+                "working": 0
+            },
+            "size": 2
+        },
+        {
+            "absorbed": [],
+            "children": [],
+            "depth": 0,
+            "id": "tie-new",
+            "parent": null,
+            "rel": null,
+            "rollup": {
+                "closed": 1,
+                "lastActive": 3,
+                "open": 0,
+                "waiting": 0,
+                "working": 0
+            },
+            "size": 2
+        }
+    ],
     "session": {
         "harness": "claude",
         "id": "transcript",

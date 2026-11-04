@@ -197,7 +197,7 @@ fn cli_appends_one_prompt_anchored_record_per_operation_and_exposes_snapshot_tre
     assert_eq!(place["member"], "x:p1");
 
     let tree = snapshot(&s);
-    assert_eq!(tree["api"], 3);
+    assert_eq!(tree["api"], 4);
     assert_eq!(tree["tree"][0]["id"], "engine");
     assert_eq!(tree["tree"][0]["depth"], 1);
     assert!(tree["tree"][0]["color"]["fg"].as_str().is_some());

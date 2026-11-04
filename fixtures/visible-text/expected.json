@@ -16,7 +16,7 @@
             "n": 3
         }
     ],
-    "api": 3,
+    "api": 4,
     "compactions": [],
     "exchanges": [
         {
@@ -135,6 +135,7 @@
     },
     "items": [],
     "links": [],
+    "provenance": [],
     "session": {
         "harness": "claude",
         "id": "transcript",

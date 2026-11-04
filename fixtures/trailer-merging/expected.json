@@ -13,7 +13,7 @@
             "n": 1
         }
     ],
-    "api": 3,
+    "api": 4,
     "compactions": [],
     "exchanges": [
         {
@@ -149,6 +149,40 @@
         }
     ],
     "links": [],
+    "provenance": [
+        {
+            "absorbed": [],
+            "children": [],
+            "depth": 0,
+            "id": "first",
+            "parent": null,
+            "rel": null,
+            "rollup": {
+                "closed": 1,
+                "lastActive": 1,
+                "open": 0,
+                "waiting": 0,
+                "working": 0
+            },
+            "size": 1
+        },
+        {
+            "absorbed": [],
+            "children": [],
+            "depth": 0,
+            "id": "second",
+            "parent": null,
+            "rel": null,
+            "rollup": {
+                "closed": 0,
+                "lastActive": 1,
+                "open": 1,
+                "waiting": 0,
+                "working": 0
+            },
+            "size": 1
+        }
+    ],
     "session": {
         "harness": "claude",
         "id": "transcript",

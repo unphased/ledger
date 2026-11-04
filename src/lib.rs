@@ -257,7 +257,7 @@ struct Item {
 
 /// Frontend compatibility level. Bump when a frontend starts relying on new snapshot fields or
 /// CLI behaviour; frontends declare the minimum they need and show `make install` when behind.
-pub const API_LEVEL: u64 = 3;
+pub const API_LEVEL: u64 = 4;
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Parent {
@@ -459,6 +459,302 @@ fn item_projections(
         })
         .collect();
     (events, turns)
+}
+
+fn provenance_projection(items: &[Value]) -> (Value, Vec<Anomaly>) {
+    let indices: HashMap<String, usize> = items
+        .iter()
+        .enumerate()
+        .filter_map(|(index, item)| item["id"].as_str().map(|id| (id.to_owned(), index)))
+        .collect();
+    let mut parents: Vec<Option<(usize, Option<String>, usize, bool)>> = vec![None; items.len()];
+    for (child, item) in items.iter().enumerate() {
+        let id = item["id"].as_str().unwrap_or_default();
+        if let Some(target) = item["into"].as_str()
+            && let Some(&parent) = indices.get(target)
+        {
+            let n = array(&items[parent], "absorbed")
+                .iter()
+                .find(|relation| relation["id"] == id)
+                .and_then(|relation| relation["n"].as_u64())
+                .unwrap_or_else(|| item["changedN"].as_u64().unwrap_or(0))
+                as usize;
+            parents[child] = Some((parent, None, n, true));
+            continue;
+        }
+        if let Some(relation) = array(item, "parents").first()
+            && let Some(parent_id) = relation["id"].as_str()
+            && let Some(&parent) = indices.get(parent_id)
+        {
+            parents[child] = Some((
+                parent,
+                Some(relation["rel"].as_str().unwrap_or("split").to_owned()),
+                relation["n"].as_u64().unwrap_or(0) as usize,
+                false,
+            ));
+        }
+    }
+
+    // Break cycles before choosing roots so cycle components keep raising order.
+    let mut state = vec![0; items.len()];
+    let mut positions = vec![usize::MAX; items.len()];
+    let mut order: Vec<_> = (0..items.len()).collect();
+    order.sort_by_key(|&index| (items[index]["n"].as_u64(), index));
+    let mut anomalies = Vec::new();
+    for start in order {
+        if state[start] != 0 {
+            continue;
+        }
+        let mut path = Vec::new();
+        let mut current = Some(start);
+        while let Some(index) = current {
+            match state[index] {
+                0 => {
+                    state[index] = 1;
+                    positions[index] = path.len();
+                    path.push(index);
+                    current = parents[index].as_ref().map(|edge| edge.0);
+                }
+                1 => {
+                    let cut = path[positions[index]..]
+                        .iter()
+                        .copied()
+                        .min_by_key(|&member| (items[member]["n"].as_u64(), member))
+                        .unwrap();
+                    let (parent, _, n, _) = parents[cut].take().unwrap();
+                    let id = items[cut]["id"].as_str().unwrap_or_default();
+                    let parent_id = items[parent]["id"].as_str().unwrap_or_default();
+                    anomalies.push(Anomaly {
+                        n,
+                        kind: "provenance-cycle".into(),
+                        id: Some(id.to_owned()),
+                        detail: format!(
+                            "Skipping cyclic provenance edge from {parent_id:?} to {id:?}."
+                        ),
+                    });
+                    break;
+                }
+                _ => break,
+            }
+        }
+        for index in path {
+            state[index] = 2;
+            positions[index] = usize::MAX;
+        }
+    }
+
+    // Absorbed items are closed leaves; detach relations that would add children to one.
+    let mut absorbed_items: Vec<_> = parents
+        .iter()
+        .map(|edge| edge.as_ref().is_some_and(|edge| edge.3))
+        .collect();
+    for child in 0..parents.len() {
+        if let Some(parent) = parents[child].as_ref().map(|edge| edge.0)
+            && absorbed_items[parent]
+        {
+            parents[child] = None;
+        }
+    }
+    absorbed_items = parents
+        .iter()
+        .map(|edge| edge.as_ref().is_some_and(|edge| edge.3))
+        .collect();
+    let mut children: Vec<Vec<(usize, String, usize)>> = vec![Vec::new(); items.len()];
+    let mut absorbed: Vec<Vec<(usize, usize)>> = vec![Vec::new(); items.len()];
+    let mut has_parent = vec![false; items.len()];
+    for (child, edge) in parents.iter().enumerate() {
+        if let Some((parent, rel, n, is_absorbed)) = edge {
+            has_parent[child] = true;
+            if *is_absorbed {
+                absorbed[*parent].push((child, *n));
+            } else {
+                children[*parent].push((
+                    child,
+                    rel.clone().unwrap_or_else(|| "split".to_owned()),
+                    *n,
+                ));
+            }
+        }
+    }
+    for edges in &mut children {
+        edges.sort_by(|(left, left_rel, _), (right, right_rel, _)| {
+            let relation_rank = |rel: &str| match rel {
+                "split" => 0,
+                "followup" => 1,
+                _ => 2,
+            };
+            relation_rank(left_rel)
+                .cmp(&relation_rank(right_rel))
+                .then_with(|| items[*left]["n"].as_u64().cmp(&items[*right]["n"].as_u64()))
+                .then_with(|| left.cmp(right))
+        });
+    }
+    for edges in &mut absorbed {
+        edges.sort_by_key(|(child, _)| (items[*child]["n"].as_u64(), *child));
+    }
+
+    fn visit(
+        index: usize,
+        parent: Option<&str>,
+        rel: Option<&str>,
+        depth: usize,
+        items: &[Value],
+        children: &[Vec<(usize, String, usize)>],
+        absorbed: &[Vec<(usize, usize)>],
+        absorbed_items: &[bool],
+        visited: &mut [bool],
+        active: &mut [bool],
+        rows: &mut Vec<Value>,
+        anomalies: &mut Vec<Anomaly>,
+    ) -> (usize, usize, usize, usize, usize) {
+        visited[index] = true;
+        active[index] = true;
+        let item = &items[index];
+        let id = item["id"].as_str().unwrap_or_default().to_owned();
+        let on = item["on"].as_str().unwrap_or_default();
+        let raised = item["n"].as_u64().unwrap_or(0) as usize;
+        let last_active = item["changedN"].as_u64().unwrap_or(raised as u64) as usize;
+        let (mut open, mut working, mut waiting, mut closed) =
+            if absorbed_items[index] || matches!(on, "done" | "dropped") {
+                (0, 0, 0, 1)
+            } else {
+                match on {
+                    "agent" => (1, 0, 0, 0),
+                    "working" => (0, 1, 0, 0),
+                    "user" => (0, 0, 1, 0),
+                    _ => (0, 0, 0, 0),
+                }
+            };
+        let mut subtree_last_active = last_active;
+        let row_index = rows.len();
+        rows.push(json!({
+            "id":id,
+            "parent":parent,
+            "rel":rel,
+            "depth":depth,
+            "children":[],
+            "absorbed":[],
+            "size":array(item, "events").len(),
+            "rollup":{"open":open,"working":working,"waiting":waiting,"closed":closed,"lastActive":last_active}
+        }));
+        let mut child_ids = Vec::new();
+        let mut absorbed_ids = Vec::new();
+
+        if !absorbed_items[index] {
+            for (child, child_rel, n) in &children[index] {
+                if active[*child] {
+                    let child_id = items[*child]["id"].as_str().unwrap_or_default();
+                    anomalies.push(Anomaly {
+                        n: *n,
+                        kind: "provenance-cycle".into(),
+                        id: Some(child_id.to_owned()),
+                        detail: format!(
+                            "Skipping cyclic provenance edge from {id:?} to {child_id:?}."
+                        ),
+                    });
+                    continue;
+                }
+                if visited[*child] {
+                    continue;
+                }
+                child_ids.push(items[*child]["id"].clone());
+                let counts = visit(
+                    *child,
+                    Some(&id),
+                    Some(child_rel),
+                    depth + 1,
+                    items,
+                    children,
+                    absorbed,
+                    absorbed_items,
+                    visited,
+                    active,
+                    rows,
+                    anomalies,
+                );
+                open += counts.0;
+                working += counts.1;
+                waiting += counts.2;
+                closed += counts.3;
+                subtree_last_active = subtree_last_active.max(counts.4);
+            }
+            for (child, n) in &absorbed[index] {
+                if active[*child] {
+                    let child_id = items[*child]["id"].as_str().unwrap_or_default();
+                    anomalies.push(Anomaly {
+                        n: *n,
+                        kind: "provenance-cycle".into(),
+                        id: Some(child_id.to_owned()),
+                        detail: format!(
+                            "Skipping cyclic provenance edge from {id:?} to {child_id:?}."
+                        ),
+                    });
+                    continue;
+                }
+                if visited[*child] {
+                    continue;
+                }
+                absorbed_ids.push(items[*child]["id"].clone());
+                let counts = visit(
+                    *child,
+                    Some(&id),
+                    None,
+                    depth + 1,
+                    items,
+                    children,
+                    absorbed,
+                    absorbed_items,
+                    visited,
+                    active,
+                    rows,
+                    anomalies,
+                );
+                open += counts.0;
+                working += counts.1;
+                waiting += counts.2;
+                closed += counts.3;
+                subtree_last_active = subtree_last_active.max(counts.4);
+            }
+        }
+        active[index] = false;
+        rows[row_index]["children"] = json!(child_ids);
+        rows[row_index]["absorbed"] = json!(absorbed_ids);
+        rows[row_index]["rollup"] = json!({
+            "open":open,
+            "working":working,
+            "waiting":waiting,
+            "closed":closed,
+            "lastActive":subtree_last_active
+        });
+        (open, working, waiting, closed, subtree_last_active)
+    }
+
+    let mut roots: Vec<_> = (0..items.len())
+        .filter(|&index| !has_parent[index])
+        .collect();
+    roots.sort_by_key(|&index| (items[index]["n"].as_u64(), index));
+    let mut visited = vec![false; items.len()];
+    let mut active = vec![false; items.len()];
+    let mut rows = Vec::with_capacity(items.len());
+    for index in roots.into_iter().chain(0..items.len()) {
+        if !visited[index] {
+            visit(
+                index,
+                None,
+                None,
+                0,
+                items,
+                &children,
+                &absorbed,
+                &absorbed_items,
+                &mut visited,
+                &mut active,
+                &mut rows,
+                &mut anomalies,
+            );
+        }
+    }
+    (json!(rows), anomalies)
 }
 
 fn markdown_fence(line: &str) -> Option<(char, usize)> {
@@ -2108,6 +2404,12 @@ impl Ledger {
                 value
             })
             .collect();
+        let (provenance, provenance_anomalies) = if view_models {
+            let (projection, anomalies) = provenance_projection(&items);
+            (Some(projection), anomalies)
+        } else {
+            (None, Vec::new())
+        };
         let exchanges: Vec<_> = self
             .exchanges
             .iter()
@@ -2144,6 +2446,9 @@ impl Ledger {
         snapshot["focus"] = tree_view["focus"].clone();
         snapshot["suggestedFocus"] = tree_view["suggestedFocus"].clone();
         snapshot["untagged"] = tree_view["untagged"].clone();
+        if let Some(provenance) = provenance {
+            snapshot["provenance"] = provenance;
+        }
         let mut anomalies: Vec<Value> = self
             .exchanges
             .iter()
@@ -2151,6 +2456,11 @@ impl Ledger {
             .map(|anomaly| json!(anomaly))
             .collect();
         anomalies.extend(tree_view["anomalies"].as_array().unwrap().iter().cloned());
+        anomalies.extend(
+            provenance_anomalies
+                .into_iter()
+                .map(|anomaly| json!(anomaly)),
+        );
         if view_models {
             let mut threads: Vec<Value> = Vec::new();
             for exchange in &self.exchanges {

@@ -1,5 +1,5 @@
 {
-    "api": 3,
+    "api": 4,
     "compactions": [],
     "exchanges": [
         {
@@ -80,6 +80,24 @@
         {
             "node": "engine",
             "other": "pane"
+        }
+    ],
+    "provenance": [
+        {
+            "absorbed": [],
+            "children": [],
+            "depth": 0,
+            "id": "engine-plan",
+            "parent": null,
+            "rel": null,
+            "rollup": {
+                "closed": 0,
+                "lastActive": 1,
+                "open": 0,
+                "waiting": 0,
+                "working": 1
+            },
+            "size": 1
         }
     ],
     "session": {

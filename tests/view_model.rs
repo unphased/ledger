@@ -135,13 +135,62 @@ fn provenance_projection_orders_forest_and_rolls_up_subtrees() {
         json!([
             item_event("root-a", "agent", "Root A", None, None, None),
             item_event("root-b", "user", "Root B", None, None, None),
-            item_event("split-first", "agent", "Split first", Some("root-a"), None, None),
-            item_event("followup-first", "working", "Follow-up first", Some("root-a"), Some("followup"), None),
-            item_event("split-second", "user", "Split second", Some("root-a"), None, None),
-            item_event("followup-second", "agent", "Follow-up second", Some("root-a"), Some("followup"), None),
-            item_event("deep", "user", "Deep", Some("split-first"), Some("followup"), None),
-            item_event("absorbed-root", "dropped", "Merged", None, None, Some("root-a")),
-            item_event("absorbed-child", "dropped", "Merged", None, None, Some("followup-first")),
+            item_event(
+                "split-first",
+                "agent",
+                "Split first",
+                Some("root-a"),
+                None,
+                None
+            ),
+            item_event(
+                "followup-first",
+                "working",
+                "Follow-up first",
+                Some("root-a"),
+                Some("followup"),
+                None
+            ),
+            item_event(
+                "split-second",
+                "user",
+                "Split second",
+                Some("root-a"),
+                None,
+                None
+            ),
+            item_event(
+                "followup-second",
+                "agent",
+                "Follow-up second",
+                Some("root-a"),
+                Some("followup"),
+                None
+            ),
+            item_event(
+                "deep",
+                "user",
+                "Deep",
+                Some("split-first"),
+                Some("followup"),
+                None
+            ),
+            item_event(
+                "absorbed-root",
+                "dropped",
+                "Merged",
+                None,
+                None,
+                Some("root-a")
+            ),
+            item_event(
+                "absorbed-child",
+                "dropped",
+                "Merged",
+                None,
+                None,
+                Some("followup-first")
+            ),
         ]),
     );
     add_item_exchange(
@@ -150,7 +199,14 @@ fn provenance_projection_orders_forest_and_rolls_up_subtrees() {
         json!([
             item_event("root-a", "working", "Root A", None, None, None),
             item_event("split-first", "working", "Split first", None, None, None),
-            item_event("followup-first", "done", "Follow-up first", None, None, None),
+            item_event(
+                "followup-first",
+                "done",
+                "Follow-up first",
+                None,
+                None,
+                None
+            ),
         ]),
     );
     add_item_exchange(
@@ -182,7 +238,15 @@ fn provenance_projection_orders_forest_and_rolls_up_subtrees() {
     assert_eq!(provenance[0]["parent"], Value::Null);
     assert_eq!(provenance[0]["rel"], Value::Null);
     assert_eq!(provenance[0]["depth"], 0);
-    assert_eq!(provenance[0]["children"], json!(["split-first", "split-second", "followup-first", "followup-second"]));
+    assert_eq!(
+        provenance[0]["children"],
+        json!([
+            "split-first",
+            "split-second",
+            "followup-first",
+            "followup-second"
+        ])
+    );
     assert_eq!(provenance[0]["absorbed"], json!(["absorbed-root"]));
     assert_eq!(provenance[1]["parent"], "root-a");
     assert_eq!(provenance[1]["rel"], "split");
@@ -216,6 +280,18 @@ fn provenance_into_cycles_emit_each_item_once_and_report_anomaly() {
             item_event("b", "dropped", "Absorbed", None, None, Some("a")),
         ]),
     );
+    add_item_exchange(
+        &mut rows,
+        2,
+        json!([item_event(
+            "ordinary-root",
+            "agent",
+            "Independent",
+            None,
+            None,
+            None
+        )]),
+    );
     let snapshot = snapshot(&transcript(rows), "", "session", "session.jsonl");
 
     assert_eq!(
@@ -225,7 +301,7 @@ fn provenance_into_cycles_emit_each_item_once_and_report_anomaly() {
             .iter()
             .map(|row| row["id"].as_str().unwrap())
             .collect::<Vec<_>>(),
-        ["a", "b"]
+        ["a", "b", "ordinary-root"]
     );
     assert_eq!(snapshot["provenance"][0]["absorbed"], json!(["b"]));
     assert_eq!(snapshot["provenance"][1]["absorbed"], json!([]));
@@ -236,6 +312,40 @@ fn provenance_into_cycles_emit_each_item_once_and_report_anomaly() {
         .filter(|anomaly| anomaly["kind"] == "provenance-cycle")
         .collect();
     assert_eq!(cycles.len(), 1, "{}", snapshot["anomalies"]);
+}
+
+#[test]
+fn absorbed_items_are_closed_leaves_in_the_projection() {
+    let mut rows = Vec::new();
+    add_item_exchange(
+        &mut rows,
+        1,
+        json!([
+            item_event("absorber", "agent", "Absorber", None, None, None),
+            item_event(
+                "absorbed",
+                "dropped",
+                "Merged",
+                None,
+                None,
+                Some("absorber")
+            ),
+            item_event("child", "agent", "Child", Some("absorbed"), None, None),
+        ]),
+    );
+    let snapshot = snapshot(&transcript(rows), "", "session", "session.jsonl");
+    let provenance = snapshot["provenance"].as_array().unwrap();
+
+    assert_eq!(
+        provenance
+            .iter()
+            .map(|row| row["id"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["absorber", "absorbed", "child"]
+    );
+    assert_eq!(provenance[0]["absorbed"], json!(["absorbed"]));
+    assert_eq!(provenance[1]["children"], json!([]));
+    assert_eq!(provenance[2]["parent"], Value::Null);
 }
 
 #[test]

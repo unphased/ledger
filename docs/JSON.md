@@ -1,4 +1,4 @@
-# Ledger JSON, v1 (API 3)
+# Ledger JSON, v1 (API 4)
 
 `agent-ledger show <s> --json` prints one snapshot. `watch` prints one snapshot
 per change as NDJSON. Sessions are small, so full snapshots are cheap and
@@ -149,6 +149,7 @@ every ID as a UUID.
   `{id, rel, n}`, `absorbed` contains `{id, n}`, and `into` is the target id
   for an item absorbed by another. They refer to item ids across continued
   sessions without session qualification.
+- **Provenance projection (API 4).** Full snapshots include `provenance`; lean snapshots used for receipts do not. It is a preorder forest of `{id, parent, rel, depth, children, absorbed, size, rollup}` rows. Roots are ordered by raising exchange, then children by relation (`split` before `followup`) and raising exchange; absorbed items follow normal children as closed leaves. `parent` and `rel` are null for roots, and `rel` is null for absorbed edges. `depth` is zero-based. `children` and `absorbed` list accepted direct child ids in display order. `size` is the number of grouped entries in that item's `events` array. `rollup` counts the item and its descendants: `open` is `agent`, `working` is `working`, `waiting` is `user`, and `closed` is `done`/`dropped` (absorbed items count as closed); `lastActive` is the greatest `changedN` in the subtree. An `into` cycle is broken at the back edge, each item is emitted once, and a `provenance-cycle` anomaly identifies the skipped edge.
 - **`threads`** groups consecutive exchanges that share a thread label. Each
   `{label, exchanges}` entry lists one-based exchange numbers in order; pending
   exchanges use `"(not yet in ledger)"`.
@@ -182,7 +183,7 @@ every ID as a UUID.
   - `auto`: the harness named the session;
   - `agent`: a trailer set the title;
   - `you`: the user renamed it.
-- **`api`** is the engine's frontend compatibility level (`agent_ledger::API_LEVEL`), currently `3`. The Claude pane still requires API 2 for its snapshot projections and structured exchange previews; tree-aware clients use API 3. A frontend declares the minimum it needs and, when the installed binary is older, says `make install` instead of misbehaving.
+- **`api`** is the engine's frontend compatibility level (`agent_ledger::API_LEVEL`), currently `4`. API 3 introduced the topic-tree projection; API 4 adds `provenance`. Frontends declare the minimum they need and, when the installed binary is older, say `make install` instead of misbehaving. The pane's declared minimum is maintained separately and should be raised when it starts consuming this field.
 - **`exchange --json`** returns a structured turn preview with
   `agent-ledger exchange <s> <n> --turn <k> --json`. `prompt` and `reply` are
   the plain strings printed by `--part prompt` and `--part reply`; `replyBlocks`
