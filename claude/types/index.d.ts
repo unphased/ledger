@@ -24,6 +24,7 @@ export type Annotation = {
   title?: string
 }
 
+export type TurnItem = { id: string; on?: ItemState; kind: 'raised' | 'state' | 'text' | 'from' | 'into' }
 export type Turn = {
   k: number
   trigger: 'you' | 'notification' | 'interrupt' | 'other'
@@ -34,6 +35,10 @@ export type Turn = {
   gist?: string
   finalLast?: string
   inputs?: { uuid: string; kind: 'you' | 'notification'; text: string; ts?: string }[]
+  /** Whether the pane should offer this turn's reply panel. */
+  hasTrailer?: boolean
+  /** Effective item changes in this turn, in item/event order. */
+  items?: TurnItem[]
 }
 
 export type Exchange = {
@@ -93,6 +98,21 @@ export type ClosedAsk = Omit<OpenAsk, 'on'> & {
 export type ItemRelation = { id: string; rel: 'split' | 'followup'; n: number }
 export type AbsorbedItem = { id: string; n: number }
 
+export type ItemChange = {
+  kind: 'raised' | 'state' | 'text' | 'from' | 'into'
+  on?: ItemState
+  text?: string
+  from?: string
+  into?: string
+  rel?: 'split' | 'followup'
+}
+export type ItemTimelineEvent = {
+  n: number
+  k: number
+  changes: ItemChange[]
+  line?: number
+  lineId?: string
+}
 export type SnapshotItem = {
   id: string
   on: ItemState
@@ -104,8 +124,13 @@ export type SnapshotItem = {
   absorbed?: AbsorbedItem[]
   into?: string
   history: ({ n: number; k?: number } & Omit<ItemEvent, 'id'>)[]
+  /** Deduped timeline rows; history remains raw replay data. */
+  events?: ItemTimelineEvent[]
+  /** Every turn touching this item, as `n:k`. */
+  turns?: string[]
 }
 
+export type SnapshotThread = { label: string; exchanges: number[] }
 export type Snapshot = {
   v: number
   /** Engine compatibility level; frontends require a minimum. */
@@ -113,8 +138,18 @@ export type Snapshot = {
   session: { id: string; harness: string; transcript: string; title?: string; parents?: { id: string; transcript: string }[] }
   exchanges: { n: number; promptId: string; finalId: string | null; prompt: string; gist: string; thread?: string; pending: boolean; finalLast?: string; turns?: Turn[] }[]
   items: SnapshotItem[]
+  threads?: SnapshotThread[]
   compactions: Compaction[]
   titles: TitleChange[]
+}
+
+export type ExchangeJson = {
+  n: number
+  k?: number
+  prompt: string
+  inputs: { kind: 'you' | 'notification'; uuid: string; text: string }[]
+  reply: string
+  anchors: { line: number; start: number; end: number }[]
 }
 
 export type Ledger = {

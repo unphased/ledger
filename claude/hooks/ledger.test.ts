@@ -321,7 +321,24 @@ test('replaceTags swaps the whole set, keeping colors by name or rename and clea
   expect(fresh.tags).toEqual([{ name: 'New', axis: 'mine', exchanges: [1], asks: [], color: 0 }])
 })
 
-const snapshot: Snapshot = {
+const fixtureSnapshot = (source: Snapshot): Snapshot => {
+  const exchanges = source.exchanges.map(exchange => ({
+    ...exchange,
+    turns: (exchange.turns ?? [{ k: 1, trigger: 'you' as const, startId: exchange.promptId, finalId: exchange.finalId }])
+      .map(turn => ({ ...turn, hasTrailer: turn.gist !== undefined, items: [] })),
+  }))
+  const threads: NonNullable<Snapshot['threads']> = []
+  for (const exchange of exchanges) {
+    const label = exchange.pending ? '(not yet in ledger)' : exchange.thread ?? ''
+    const previous = threads.at(-1)
+    if (previous?.label === label) previous.exchanges.push(exchange.n)
+    else threads.push({ label, exchanges: [exchange.n] })
+  }
+  return { ...source, exchanges, items: source.items.map(item => ({ ...item, events: [],
+    turns: [...new Set(item.history.map(event => `${event.n}:${event.k ?? 1}`))] })), threads }
+}
+
+const snapshot: Snapshot = fixtureSnapshot({
   v: 1,
   session: { id: 's1', harness: 'claude', transcript: '/tmp/s1.jsonl', title: 'Current title' },
   exchanges: [
@@ -340,7 +357,7 @@ const snapshot: Snapshot = {
   }],
   compactions: [],
   titles: [{ n: 0, title: 'Auto title', by: 'auto' }],
-}
+})
 
 test('fromSnapshot ignores anomaly metadata', async () => {
   const withAnomalies = { ...snapshot, anomalies: [{ kind: 'malformed-trailer', detail: 'ignored metadata' }] }
@@ -377,7 +394,7 @@ test('fromSnapshot projects Rust turn and item history details into pane state',
 })
 
 test('fromSnapshot preserves open, reopened and closed item provenance with metadata', async () => {
-  const input: Snapshot = {
+  const input: Snapshot = fixtureSnapshot({
     v: 1,
     session: { id: 's2', harness: 'claude', transcript: '/tmp/s2.jsonl', title: 'Snapshot title' },
     exchanges: [
@@ -405,7 +422,7 @@ test('fromSnapshot preserves open, reopened and closed item provenance with meta
     ],
     compactions: [{ n: 2, trigger: 'manual', preTokens: 300000, postTokens: 12000 }],
     titles: [{ n: 3, title: 'Renamed', by: 'you' }],
-  }
+  })
 
   const ledger = fromSnapshot(input)
   expect(ledger.open).toEqual([

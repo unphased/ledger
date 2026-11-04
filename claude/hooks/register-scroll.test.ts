@@ -7,6 +7,55 @@ const TRANSCRIPT = '/cfg/projects/-work-demo/s1.jsonl'
 // One immediate anchor plus the re-anchor schedule (50, 150, 400 ms) for each content-toggle press.
 const ANCHORS_PER_PRESS = 4
 type SnapshotOptions = { exchanges?: number; items?: number; turns?: boolean }
+const projectSnapshot = (value: Snapshot): Snapshot => {
+  type TimelineEvent = NonNullable<Snapshot['items'][number]['events']>[number]
+  type TimelineChange = TimelineEvent['changes'][number]
+  const items = value.items.map(item => {
+    let on: Snapshot['items'][number]['on'] | undefined
+    let text: string | undefined
+    const events: NonNullable<Snapshot['items'][number]['events']> = []
+    item.history.forEach((event, index) => {
+      const changedOn = event.on !== undefined && event.on !== on ? event.on : undefined
+      const changedText = event.text !== undefined && event.text !== text ? event.text : undefined
+      on = event.on ?? on
+      text = event.text ?? text
+      const changes: TimelineChange[] = []
+      if (index === 0) changes.push({ kind: 'raised', ...(changedOn ? { on: changedOn } : {}),
+        ...(changedText !== undefined ? { text: changedText } : {}),
+        ...(event.from ? { from: event.from, ...(event.rel ? { rel: event.rel } : {}) } : {}), ...(event.into ? { into: event.into } : {}) })
+      else {
+        if (changedOn) changes.push({ kind: 'state', on: changedOn, ...(event.into ? { into: event.into } : {}) })
+        if (changedText !== undefined) changes.push({ kind: 'text', text: changedText })
+        if (changedOn === undefined && event.from) changes.push({ kind: 'from', from: event.from, ...(event.rel ? { rel: event.rel } : {}) })
+        if (changedOn === undefined && event.into) changes.push({ kind: 'into', into: event.into })
+      }
+      if (index !== 0 && changes.length === 0 && event.line === undefined) return
+      const projected: TimelineEvent = { n: event.n, k: event.k ?? 1, changes,
+        ...(event.line !== undefined ? { line: event.line, lineId: event.lineId } : {}) }
+      const previous = events.at(-1)
+      if (previous?.n === projected.n && previous.k === projected.k) {
+        previous.changes.push(...projected.changes)
+        if (projected.line !== undefined) { previous.line = projected.line; previous.lineId = projected.lineId }
+      } else events.push(projected)
+    })
+    return { ...item, events, turns: [...new Set(item.history.map(event => `${event.n}:${event.k ?? 1}`))] }
+  })
+  const exchanges = value.exchanges.map(exchange => ({ ...exchange, turns: (exchange.turns ?? []).map(turn => ({
+    ...turn,
+    hasTrailer: turn.gist !== undefined || items.some(item => item.history.some(event => event.n === exchange.n && (event.k ?? 1) === turn.k)),
+    items: items.flatMap(item => item.events?.filter(event => event.n === exchange.n && event.k === turn.k)
+      .flatMap(event => event.changes.map(change => ({ id: item.id, kind: change.kind, ...(change.on ? { on: change.on } : {}) }))) ?? []),
+  })) }))
+  const threads: NonNullable<Snapshot['threads']> = []
+  for (const exchange of exchanges) {
+    const label = exchange.pending ? '(not yet in ledger)' : exchange.thread ?? ''
+    const previous = threads.at(-1)
+    if (previous?.label === label) previous.exchanges.push(exchange.n)
+    else threads.push({ label, exchanges: [exchange.n] })
+  }
+  return { ...value, items, exchanges, threads }
+}
+
 const snapshot = (gist = 'First', { exchanges: exchangeCount = 2, items: itemCount = 2, turns = true }: SnapshotOptions = {}) => {
   const value: Snapshot = {
     v: 1,
@@ -17,17 +66,33 @@ const snapshot = (gist = 'First', { exchanges: exchangeCount = 2, items: itemCou
       return {
         n, promptId: `p${n}`, finalId: `f${n}`, prompt: `Question ${n}`,
         gist: turns ? `${gist} reply ${n}` : '', thread: 'Test', pending: false,
-        ...(turns ? { turns: [{ k: 1, trigger: 'you' as const, startId: `p${n}`, finalId: `f${n}`, gist: `${gist} reply ${n}` }] } : {}),
+        turns: [{ k: 1, trigger: 'you' as const, startId: `p${n}`, finalId: `f${n}`,
+          ...(turns ? { gist: `${gist} reply ${n}` } : {}), hasTrailer: turns, items: [] }],
       }
     }),
     items: Array.from({ length: Math.min(itemCount, exchangeCount) }, (_, index) => {
       const n = index + 1
       return { id: `item-${n}`, on: 'agent' as const, text: `Task ${n}`, n, changedN: n,
-        history: [{ n, k: 1, on: 'agent' as const, text: `Task ${n}` }] }
+        history: [{ n, k: 1, on: 'agent' as const, text: `Task ${n}` }],
+        events: [{ n, k: 1, changes: [{ kind: 'raised', on: 'agent' as const, text: `Task ${n}` }] }],
+        turns: [`${n}:1`] }
     }),
+    threads: [],
     compactions: [],
     titles: [],
   }
+  value.threads = value.exchanges.reduce<NonNullable<Snapshot['threads']>>((threads, exchange) => {
+    const label = exchange.pending ? '(not yet in ledger)' : exchange.thread ?? ''
+    const previous = threads.at(-1)
+    if (previous?.label === label) previous.exchanges.push(exchange.n)
+    else threads.push({ label, exchanges: [exchange.n] })
+    for (const turn of exchange.turns ?? []) {
+      turn.hasTrailer = turn.gist !== undefined || value.items.some(item => item.history.some(event => event.n === exchange.n && event.k === turn.k))
+      turn.items = value.items.flatMap(item => item.events?.filter(event => event.n === exchange.n && event.k === turn.k)
+        .flatMap(event => event.changes.map(change => ({ id: item.id, kind: change.kind, ...(change.on ? { on: change.on } : {}) }))) ?? [])
+    }
+    return threads
+  }, [])
   return JSON.stringify(value)
 }
 
@@ -77,7 +142,18 @@ async function harness(surface: 'terminal' | 'desktop', bodyRows = 30, bodyColum
     fs: { read: async () => '', exists: async () => true, list: async () => [] },
     process: { run: async (argv: readonly string[]) => {
       processCalls.push([...argv])
-      return { exitCode: 0, stdout: argv[1] === 'show' ? currentSnapshot : await exchangeText, stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
+      let stdout: string
+      if (argv[1] === 'show') stdout = currentSnapshot
+      else if (argv[1] === 'exchange' && argv.includes('--json')) {
+        const n = Number(argv[3])
+        const k = Number(argv[argv.indexOf('--turn') + 1])
+        const snapshot = JSON.parse(currentSnapshot) as Snapshot
+        const reply = await exchangeText
+        stdout = JSON.stringify({ n, k, prompt: reply ? snapshot.exchanges[n - 1]?.prompt ?? '' : '',
+          inputs: snapshot.exchanges[n - 1]?.turns?.[k - 1]?.inputs ?? [], reply,
+          anchors: reply.split('\n').map((_, line) => ({ line, start: line, end: line })) })
+      } else stdout = await exchangeText
+      return { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
     } },
     command: { register: async () => ({ command: 'ledger' }) },
     tool: { register: async () => ({ tool: 'mcp__ledger__ledger' }) },
@@ -167,7 +243,10 @@ async function harness(surface: 'terminal' | 'desktop', bodyRows = 30, bodyColum
         return { element: key }
       })
     },
-    setSnapshot: (value: string) => { currentSnapshot = value },
+    setSnapshot: (value: string) => {
+      try { currentSnapshot = JSON.stringify(projectSnapshot(JSON.parse(value) as Snapshot)) }
+      catch { currentSnapshot = value }
+    },
     viewport: (offset: number, rows = bodyRows) => { scrollOffset = offset; paneBodyRows = rows },
     restart: async (id: string) => {
       sessionId = id
@@ -247,8 +326,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
     for (let i = 0; i < 200; i++) await Promise.resolve()
     const exchanges = h.processCalls.filter(argv => argv[1] === 'exchange').map(argv => argv.slice(3).join(' '))
     // Restored panels must not sit at "loading exchange…": their text is fetched again.
-    expect(exchanges.some(args => args.includes('--turn 1') && args.includes('--part reply'))).toBe(true)
-    expect(exchanges.some(args => !args.includes('--part'))).toBe(true)
+    expect(exchanges.some(args => args.includes('--turn 1') && args.includes('--json'))).toBe(true)
+    expect(exchanges.every(args => args.includes('--json'))).toBe(true)
   })
 
   test(`legacy thread toggles migrate to absolute state and do not invert when a thread is added on ${surface}`, async () => {

@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, TextHoverProps } from 'claude-code'
 
-import type { Annotation, ClosedAsk, Exchange, Item, Ledger, Snapshot, SnapshotItem, Thread, Turn } from '../types'
+import type { Annotation, ClosedAsk, Exchange, ExchangeJson, Item, ItemChange, Ledger, Snapshot, SnapshotItem, Thread, Turn } from '../types'
 import { buildAutoTagPrompt, buildBackfillPrompt, buildTagPrompt, filterLedger, fromSnapshot, replaceTags, ledgerPath, mergeAutoTags, mergeTags, parseTagDocument, selectUntaggedItems, stripLedgerTrailer, tagColor, tagScope, tagsPath, transcriptPath, validateAutoTagOutput, validateBackfillOutput, validateTagOutput } from './ledger'
 import type { ReviewedItems, SemanticTag, TagInput } from './ledger'
 export { stripLedgerTrailer } from './ledger'
@@ -39,6 +39,7 @@ let changeSummary = ''
 type Part = 'prompt' | 'reply'
 type TurnPart = Part | `input:${number}`
 const turnText = new Map<string, string | null>()
+const turnData = new Map<string, ExchangeJson | null>()
 /** A picture in a turn, as `agent-ledger images` caches it; `svgSource` is read for graphical surfaces. */
 type TurnImage = {
   k: number
@@ -103,48 +104,11 @@ const rowHover = (key: string): TextHoverProps => {
   for (const character of key) hash = BigInt.asUintN(64, (hash ^ BigInt(character.codePointAt(0)!)) * 0x100000001b3n)
   return { scope: `row:${hash.toString(16)}`, underline: true }
 }
-type ItemPreview = { n: number; k: number; text?: string | null; line?: number; lineId?: string; state?: SnapshotItem['on'] }
+type ItemPreview = { n: number; k: number; data?: ExchangeJson | null; line?: number; lineId?: string; state?: SnapshotItem['on'] }
 const itemPreviews = new Map<string, Map<string, ItemPreview>>()
 const anchorContexts = new Set<string>()
-type AnchoredEvent = { id: string; on: SnapshotItem['on']; line: number; lineId?: string }
+type AnchoredEvent = { id: string; on: SnapshotItem['on']; line: number; lineId?: string; start?: number; end?: number }
 const anchorContextKey = (id: string, n: number, k: number, side: 'above' | 'below') => `${side}:${encodeURIComponent(id)}:${n}:${k}`
-const anchorBlock = (lines: string[], line: number): [number, number] => {
-  if (!Number.isInteger(line) || line < 0 || line >= lines.length) return [0, Math.max(0, lines.length - 1)]
-  let start = -1
-  let marker = ''
-  let length = 0
-  for (let index = 0; index <= line; index++) {
-    const fence = /^ {0,3}(`{3,}|~{3,})/.exec(lines[index] ?? '')
-    if (!fence) continue
-    if (!marker) { start = index; marker = fence[1]![0]!; length = fence[1]!.length }
-    else if (fence[1]![0] === marker && fence[1]!.length >= length) {
-      if (index === line) return [start, index]
-      marker = ''; start = -1
-    }
-  }
-  if (marker && start >= 0) {
-    let end = lines.length - 1
-    for (let index = start + 1; index < lines.length; index++) {
-      const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(lines[index] ?? '')
-      if (close && close[1]![0] === marker && close[1]!.length >= length) { end = index; break }
-    }
-    return [start, end]
-  }
-  const isPipe = (value: string) => value.includes('|') && value.trim() !== ''
-  if (isPipe(lines[line] ?? '')) {
-    let first = line
-    let last = line
-    while (first > 0 && isPipe(lines[first - 1]!)) first--
-    while (last + 1 < lines.length && isPipe(lines[last + 1]!)) last++
-    const table = lines.slice(first, last + 1)
-    if (table.length > 1 && table.some(value => /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(value))) return [first, last]
-  }
-  let first = line
-  let last = line
-  while (first > 0 && lines[first - 1]!.trim() !== '') first--
-  while (last + 1 < lines.length && lines[last + 1]!.trim() !== '') last++
-  return [first, last]
-}
 const eventKey = (n: number, k = 1) => `${n}:${k}`
 const itemSelections = new Map<string, { n: number; k: number }>()
 const itemArchiveConfirmations = new Map<string, 'done' | 'dropped'>()
@@ -154,16 +118,14 @@ let panePressVersion = 0
 // Older snapshots have just one turn.
 const turnsOf = (exchange: Exchange): Turn[] => exchange.turns ?? [{
   k: 1, trigger: 'you' as const, startId: exchange.promptId, finalId: exchange.finalId,
-  ...(exchange.gist ? { gist: exchange.gist } : {}),
+  ...(exchange.gist ? { gist: exchange.gist } : {}), hasTrailer: false, items: [],
 }]
-const hasTrailer = (ledger: Ledger, n: number, turn: { k: number; gist?: string }) =>
-  turn.gist !== undefined || !!ledger.items?.some(item => item.history.some(event => event.n === n && event.k === turn.k))
 const turnExists = (key: string) => {
   const [n, k, part, i] = key.split(':')
   const exchange = currentLedger?.threads.flatMap(thread => thread.exchanges).find(exchange => exchange.n === Number(n))
   const turn = exchange && turnsOf(exchange).find(turn => turn.k === Number(k))
   return !!(turn && (part === 'input' ? turn.inputs?.[Number(i)]?.kind === 'you'
-    : part === 'prompt' ? turn.k === 1 : part === 'reply' && hasTrailer(currentLedger!, Number(n), turn)))
+    : part === 'prompt' ? turn.k === 1 : part === 'reply' && turn.hasTrailer === true))
 }
 const timestampForPart = (turn: Turn, part: TurnPart) => part === 'prompt' ? turn.startTs
   : part === 'reply' ? turn.finalTs
@@ -175,7 +137,7 @@ const openPreviewTimestamps = (exchangeNs: readonly number[], turnKeys: readonly
     for (const turn of turnsOf(exchange)) {
       const parts: TurnPart[] = [...(turn.k === 1 ? ['prompt' as const] : []),
         ...(turn.inputs ?? []).flatMap((input, i) => input.kind === 'you' ? [`input:${i}` as const] : []),
-        ...(hasTrailer(currentLedger!, exchange.n, turn) ? ['reply' as const] : [])]
+        ...(turn.hasTrailer === true ? ['reply' as const] : [])]
       for (const part of parts) {
         if (!turnKeys.includes(`${exchange.n}:${turn.k}:${part}`)) continue
         const timestamp = timestampForPart(turn, part)
@@ -207,73 +169,37 @@ const refreshAgeTimer = async ($: EngineInterface) => {
   if (timestamps.length === 0) { stopAgeTimer(); return }
   syncAgeTimer($, timestamps, await $.clock.now())
 }
-// Keep raw history for links; only the inspector's effective changes become timeline rows.
-const visibleItemEvents = (history: SnapshotItem['history']) => {
-  let on: SnapshotItem['on'] | undefined
-  let text: string | undefined
-  return history.flatMap((event, index) => {
-    const state = event.on ?? on
-    const changed = { ...event, state,
-      on: event.on !== on ? event.on : undefined,
-      text: event.text !== text ? event.text : undefined,
-    }
-    on = state
-    text = event.text ?? text
-    return index === 0 || changed.on !== undefined || changed.text !== undefined || event.from !== undefined || event.into !== undefined || event.line !== undefined ? [changed] : []
-  })
-}
 type ItemChangeSegment = { text: string; color?: string; bold?: boolean }
 type ItemTimelineChange = { text: string; segments: ItemChangeSegment[] }
-const itemTimeline = (item: SnapshotItem) => {
-  const lines: { n: number; k: number; changes: ItemTimelineChange[]; anchors: AnchoredEvent[] }[] = []
-  visibleItemEvents(item.history).forEach((event, index) => {
-    const stateColor = event.on ? STATE_COLORS[event.on] : undefined
-    const makeChange = (segments: ItemChangeSegment[]): ItemTimelineChange => ({
-      text: segments.map(segment => segment.text).join(''), segments,
-    })
-    const relation = (kind: 'from' | 'into') => event[kind] ? ` ${kind === 'from' ? '←' : '→'} ${event[kind]}` : ''
-    const changes: ItemTimelineChange[] = []
-    if (index === 0) {
-      const segments: ItemChangeSegment[] = [
-        { text: `${event.on ? STATE_GLYPHS[event.on] : '○'} `, color: stateColor, bold: event.on === 'user' },
-        { text: 'raised' },
-        ...(event.on ? [{ text: ` [${event.on}]`, color: stateColor, bold: event.on === 'user' }] : []),
-        ...(event.text ? [{ text: ` ${event.text}` }] : []),
-        ...(event.from ? [{ text: ` ← ${event.from}` }] : []),
-        ...(event.into ? [{ text: ` → ${event.into}` }] : []),
-      ]
-      changes.push(makeChange(segments))
-    } else {
-      if (event.on) {
-        changes.push(makeChange([
-          { text: STATE_GLYPHS[event.on], color: stateColor, bold: event.on === 'user' },
-          { text: ` ${event.on}${relation('into')}`, color: stateColor, bold: event.on === 'user' },
-        ]))
-      }
-      if (event.text !== undefined) changes.push(makeChange([{ text: `✎ ${event.text}` }]))
-      if (event.from && !event.on) changes.push(makeChange([{ text: `← ${event.from}` }]))
-      if (event.into && !event.on) changes.push(makeChange([{ text: `→ ${event.into}` }]))
-    }
-    const previous = lines.at(-1)
-    const k = event.k ?? 1
-    const anchors = event.line === undefined ? [] : [{ id: item.id, on: event.state ?? item.on, line: event.line, lineId: event.lineId }]
-    if (previous?.n === event.n && previous.k === k) {
-      previous.changes.push(...changes)
-      previous.anchors.push(...anchors)
-    } else lines.push({ n: event.n, k, changes, anchors })
+const itemEventRows = (item: SnapshotItem) => (item.events ?? []).map(event => {
+  const makeChange = (segments: ItemChangeSegment[]): ItemTimelineChange => ({
+    text: segments.map(segment => segment.text).join(''), segments,
   })
-  return lines
-}
-const previewParts = (text: string, k: number) => {
-  const split = /^## reply[ \t]*$/m.exec(text)
-  return { prompt: k === 1 && split ? text.slice(0, split.index).replace(/^## #\d+ prompt\r?\n/, '').trimEnd() : null,
-    reply: split ? text.slice(split.index) : text }
-}
-// Only generated exchange headings delimit inputs: ordinary Markdown headings stay in their body.
-const withoutNotificationInputs = (text: string) => text
-  .split(/(?=^## (?:#\d+(?:·\d+)? (?:prompt|you|notification|interrupt|other)(?: \(mid-turn\))?|reply)\r?$)/m)
-  .filter(section => !/^## #\d+·\d+ notification \(mid-turn\)(?:\r?\n|$)/.test(section))
-  .join('')
+  const changes = event.changes.flatMap((change: ItemChange) => {
+    const on = change.on
+    const color = on ? STATE_COLORS[on] : undefined
+    switch (change.kind) {
+      case 'raised': return [makeChange([
+        { text: `${on ? STATE_GLYPHS[on] : '○'} `, color, bold: on === 'user' },
+        { text: 'raised' },
+        ...(on ? [{ text: ` [${on}]`, color, bold: on === 'user' }] : []),
+        ...(change.text ? [{ text: ` ${change.text}` }] : []),
+        ...(change.from ? [{ text: ` ← ${change.from}` }] : []),
+        ...(change.into ? [{ text: ` → ${change.into}` }] : []),
+      ])]
+      case 'state': return on ? [makeChange([
+        { text: STATE_GLYPHS[on], color, bold: on === 'user' },
+        { text: ` ${on}${change.into ? ` → ${change.into}` : ''}`, color, bold: on === 'user' },
+      ])] : []
+      case 'text': return change.text !== undefined ? [makeChange([{ text: `✎ ${change.text}` }])] : []
+      case 'from': return change.from ? [makeChange([{ text: `← ${change.from}` }])] : []
+      case 'into': return change.into ? [makeChange([{ text: `→ ${change.into}` }])] : []
+    }
+  })
+  const state = [...event.changes].reverse().find(change => change.on)?.on ?? item.on
+  const anchors = event.line === undefined ? [] : [{ id: item.id, on: state, line: event.line, lineId: event.lineId }]
+  return { n: event.n, k: event.k, changes, anchors }
+})
 const mermaidCache = new Map<string, { path: string; width: number; height: number; source?: string } | null>()
 const mermaidRunning = new Set<string>()
 type TableCell = { text: string; bold?: boolean; italic?: boolean; code?: boolean }
@@ -392,6 +318,26 @@ async function exchangeText($: EngineInterface, n: number, k?: number, part?: Pa
     ...(k === undefined ? [] : ['--turn', String(k)]), ...(part ? ['--part', part] : [])])
 }
 
+async function exchangeJson($: EngineInterface, n: number, k: number): Promise<ExchangeJson> {
+  const [transcript, path] = await Promise.all([transcriptFile($), pathFor($)])
+  return JSON.parse(await runLedger($, ['exchange', transcript, String(n), '--turn', String(k), '--json', '--log', path])) as ExchangeJson
+}
+
+const promptWithoutInputs = (data: ExchangeJson) => {
+  let prompt = data.prompt.replace(/\n$/, '')
+  for (const input of data.inputs.filter(input => input.kind === 'you').reverse()) {
+    const suffix = `\n---\n${input.text}`
+    if (prompt.endsWith(suffix)) prompt = prompt.slice(0, -suffix.length)
+  }
+  return prompt
+}
+const itemPreviewPrompt = (data: ExchangeJson, n: number, k: number) => {
+  if (k !== 1) return null
+  const prompt = [promptWithoutInputs(data), ...data.inputs.filter(input => input.kind === 'you')
+    .map(input => `## #${n}·${k} you (mid-turn)\n${input.text}`)].join('\n\n').trimEnd()
+  return prompt || null
+}
+
 /** Forget everything the module holds about the drawn ledger: on a new session, or `/ledger reload`. */
 function resetModuleState() {
   titleFailuresNotified.clear()
@@ -407,6 +353,7 @@ function resetModuleState() {
   unavailableReason = null
   changeSummary = ''
   turnText.clear()
+  turnData.clear()
   turnImages.clear()
   turnRequests.clear()
   stopAgeTimer()
@@ -484,10 +431,15 @@ async function load($: EngineInterface) {
   for (const key of new Set([...turnText.keys(), ...turnRequests.keys()])) {
     if (!turnExists(key)) { turnText.delete(key); turnRequests.delete(key) }
   }
+  for (const key of turnData.keys()) {
+    const [n, k] = key.split(':').map(Number)
+    const exchange = currentLedger?.threads.flatMap(thread => thread.exchanges).find(exchange => exchange.n === n)
+    if (!exchange?.turns?.some(turn => turn.k === k)) turnData.delete(key)
+  }
   await update($, inspected, list => list.filter(id => currentLedger?.items?.some(item => item.id === id)))
   for (const [id, previews] of itemPreviews) {
     const item = currentLedger?.items?.find(item => item.id === id)
-    const keys = new Set(item ? visibleItemEvents(item.history).map(event => eventKey(event.n, event.k)) : [])
+    const keys = new Set(item ? (item.events ?? []).map(event => eventKey(event.n, event.k)) : [])
     for (const key of previews.keys()) if (!keys.has(key)) previews.delete(key)
     if (!item) itemPreviews.delete(id)
     const selected = itemSelections.get(id)
@@ -1161,14 +1113,13 @@ async function inspectItem($: EngineInterface, id: string, selectedN?: number, s
   const item = currentLedger?.items?.find(item => item.id === id)
   if (!item?.history.length) return
   const requested = selectedN === undefined ? itemSelections.get(id) : { n: selectedN, k: selectedK }
-  const events = visibleItemEvents(item.history)
+  const events = item.events ?? []
   const event = requested
-    ? events.findLast(event => event.n === requested.n && (event.k ?? 1) === requested.k && event.line !== undefined)
-      ?? events.find(event => event.n === requested.n && (event.k ?? 1) === requested.k)
+    ? events.findLast(event => event.n === requested.n && event.k === requested.k && event.line !== undefined)
+      ?? events.find(event => event.n === requested.n && event.k === requested.k)
       ?? events.at(-1)!
     : events.at(-1)!
-  const { n } = event
-  const k = event.k ?? 1
+  const { n, k } = event
   itemSelections.set(id, { n, k })
   let previews = itemPreviews.get(id)
   if (!previews) { previews = new Map(); itemPreviews.set(id, previews) }
@@ -1178,23 +1129,22 @@ async function inspectItem($: EngineInterface, id: string, selectedN?: number, s
     $.ui.invalidate('ui.render')
     return
   }
+  const state = [...event.changes].reverse().find(change => change.on)?.on ?? item.on
   const preview: ItemPreview = { n, k,
-    ...(event.line !== undefined ? { line: event.line, lineId: event.lineId, state: event.state ?? item.on } : {}),
+    ...(event.line !== undefined ? { line: event.line, lineId: event.lineId, state } : {}),
   }
   previews.set(key, preview)
   $.ui.invalidate('ui.render')
   if (!openIds.includes(id)) await update($, inspected, list => currentLedger?.items?.some(item => item.id === id)
     ? [...new Set([...list, id])] : list)
-  let text: string | null = null
+  let data: ExchangeJson | null = null
   try {
-    text = await exchangeText($, n, k)
-    const reply = /^## reply[ \t]*$/m.exec(text)
-    if (reply) text = withoutNotificationInputs(text.slice(0, reply.index)) + text.slice(reply.index)
+    data = await exchangeJson($, n, k)
   } catch {
     // History remains useful without the binary.
   }
   if (itemPreviews.get(id)?.get(key) !== preview) return
-  preview.text = text
+  preview.data = data
   $.ui.invalidate('ui.render')
 }
 
@@ -1229,8 +1179,8 @@ async function restoreOpenPanels($: EngineInterface) {
     }),
     ...inspectedIds.map(id => {
       const item = currentLedger?.items?.find(item => item.id === id)
-      const event = item && visibleItemEvents(item.history).at(-1)
-      return event && !itemPreviews.get(id)?.size ? inspectItem($, id, event.n, event.k ?? 1) : undefined
+      const event = item?.events?.at(-1)
+      return event && !itemPreviews.get(id)?.size ? inspectItem($, id, event.n, event.k) : undefined
     }),
   ])
 }
@@ -1259,13 +1209,18 @@ async function fetchTurnText($: EngineInterface, n: number, k: number, part: Tur
   turnRequests.set(key, request)
   if (turnText.has(key)) return
   try {
-    const fetched = await exchangeText($, n, k, part)
-    const text = part === 'prompt' ? withoutNotificationInputs(fetched) : fetched
+    const dataKey = `${n}:${k}`
+    let data = turnData.get(dataKey)
+    if (data === undefined) {
+      data = await exchangeJson($, n, k)
+      turnData.set(dataKey, data)
+    }
+    if (!data) throw new Error('exchange JSON unavailable')
     if (turnRequests.get(key) !== request || !turnExists(key)) return
-    const separator = part === 'prompt' ? text.search(/^---\r?$/m) : -1
-    turnText.set(key, separator < 0 ? text : text.slice(0, separator).trimEnd())
+    turnText.set(key, part === 'prompt' ? promptWithoutInputs(data) : data.reply)
   } catch {
     if (turnRequests.get(key) !== request || !turnExists(key)) return
+    turnData.set(`${n}:${k}`, null)
     turnText.set(key, null)
     $.ui.toast(`#${n} is not in the transcript (inline text unavailable)`)
   }
@@ -1530,8 +1485,9 @@ export const register: Register = on => {
     questionHint = latest?.finalLast?.endsWith('?') === true &&
       !items.some(item => item.history.some(event => event.n === latest.n && event.on === 'user'))
     const latestK = latest && turnsOf(latest).at(-1)?.k
-    const changedTo = (state: SnapshotItem['on']) => items.filter(item => visibleItemEvents(item.history)
-      .some(event => event.n === latest?.n && (event.k ?? 1) === latestK && event.on === state)).length
+    const changedTo = (state: SnapshotItem['on']) => items.filter(item => (item.events ?? [])
+      .some(event => event.n === latest?.n && event.k === latestK &&
+        event.changes.some(change => (change.kind === 'raised' || change.kind === 'state') && change.on === state))).length
     const done = changedTo('done')
     const dropped = changedTo('dropped')
     const working = changedTo('working')
@@ -1713,7 +1669,7 @@ export const register: Register = on => {
     const rowLabel = (text: string, columns = width) => terminal ? clip(text, columns) : text
     const turnParts = (n: number, turn: Turn): TurnPart[] => [...(turn.k === 1 ? ['prompt' as const] : []),
       ...(turn.inputs ?? []).flatMap((input, i) => input.kind === 'you' ? [`input:${i}` as const] : []),
-      ...(hasTrailer(l, n, turn) ? ['reply' as const] : [])]
+      ...(turn.hasTrailer === true ? ['reply' as const] : [])]
     const visibleExchangeNs = exchangeNs.filter(n => v.threads.some(thread => thread.exchanges.some(exchange => exchange.n === n)))
     const turnAt = (n: number, k: number) => l.threads.flatMap(thread => thread.exchanges).find(exchange => exchange.n === n)
       ?.turns?.find(turn => turn.k === k)
@@ -1723,27 +1679,28 @@ export const register: Register = on => {
     const timestamps = [...openPreviewTimestamps(visibleExchangeNs, turnKeys), ...previewTimestamps]
     const now = timestamps.length > 0 ? await $.clock.now() : 0
     syncAgeTimer($, timestamps, now)
-    const turnItems = (n: number, k: number) => (l.items ?? []).flatMap(item => {
-      const events = visibleItemEvents(item.history)
-      let occurrence = 0
-      return events.flatMap((event, index) => {
-        if (event.n !== n || (event.k ?? 1) !== k) return []
+    const turnItems = (n: number, k: number) => {
+      const occurrence = new Map<string, number>()
+      return (turnAt(n, k)?.items ?? []).map(item => {
+        const count = occurrence.get(item.id) ?? 0
+        occurrence.set(item.id, count + 1)
         const base = `turn-item:${n}:${k}:${item.id}`
-        const key = occurrence === 0 ? base : `${base}:event:${occurrence}`
-        occurrence++
-        const glyph = index === 0 ? '+' : event.on ? STATE_GLYPHS[event.on] : '✎'
-        return [{ id: item.id, key, glyph, on: index > 0 && (event.on === 'agent' || event.on === 'working' || event.on === 'user') ? event.on : undefined }]
+        const key = count === 0 ? base : `${base}:event:${count}`
+        const glyph = item.kind === 'raised' ? '+' : item.kind === 'state' && item.on ? STATE_GLYPHS[item.on] : '✎'
+        return { id: item.id, key, glyph,
+          on: item.kind === 'state' && (item.on === 'agent' || item.on === 'working' || item.on === 'user') ? item.on : undefined }
       })
-    })
-    const turnAnchors = (n: number, k: number): AnchoredEvent[] => (l.items ?? []).flatMap(item => {
-      let state: SnapshotItem['on'] | undefined
-      return item.history.flatMap(event => {
-        state = event.on ?? state
-        return event.n === n && (event.k ?? 1) === k && event.line !== undefined
-          ? [{ id: item.id, on: state ?? item.on, line: event.line, lineId: event.lineId }]
-          : []
-      })
-    })
+    }
+    const turnAnchors = (n: number, k: number): AnchoredEvent[] => {
+      const spans = turnData.get(`${n}:${k}`)?.anchors ?? []
+      return (l.items ?? []).flatMap(item => (item.events ?? []).flatMap(event => {
+        if (event.n !== n || event.k !== k || event.line === undefined) return []
+        const span = spans.find(anchor => anchor.line === event.line)
+        const state = [...event.changes].reverse().find(change => change.on)?.on ?? item.on
+        return [{ id: item.id, on: state, line: event.line, lineId: event.lineId,
+          ...(span ? { start: span.start, end: span.end } : {}) }]
+      }))
+    }
     const revealItem = async (id: string, origin: string, n: number, k: number) => {
       const version = panePressVersion
       const archived = [...l.closed].sort((a, b) => a.closedN - b.closedN || a.n - b.n)
@@ -1795,16 +1752,16 @@ export const register: Register = on => {
       estimatedRows++
       if (!inspectedIds.includes(id)) return
       const item = l.items?.find(item => item.id === id)
-      const lines = item ? itemTimeline(item) : []
+      const lines = item ? itemEventRows(item) : []
       const relationRows = item ? (item.parents?.length ?? 0) + (item.children?.length ? 1 : 0) +
         ((item.on === 'done' || item.on === 'dropped') && item.into ? 1 : 0) + (item.absorbed?.length ? 1 : 0) : 0
       estimatedRows += 2 + relationRows + (lines.length > 1 ? lines.length : 0) + (l.open.some(item => item.id === id) ? 1 : 0) // Border, timeline, relation links, archive controls.
       for (const preview of itemPreviews.get(id)?.values() ?? []) {
-        if (preview.text == null) estimatedRows = Infinity
+        if (!preview.data) estimatedRows = Infinity
         else {
-          const parts = previewParts(preview.text, preview.k)
-          if (parts.prompt !== null) estimatedRows += panelRows(parts.prompt, true)
-          estimatedRows += panelRows(parts.reply, false)
+          const prompt = itemPreviewPrompt(preview.data, preview.n, preview.k)
+          if (prompt !== null) estimatedRows += panelRows(prompt, true)
+          estimatedRows += panelRows(preview.data.reply, false)
         }
       }
       lastItemRow = estimatedRows
@@ -1840,16 +1797,10 @@ export const register: Register = on => {
       }
       flush()
     }
-    // Snapshot edges, not effective timeline changes: even a no-op can touch a turn.
-    const history = new Map((l.items ?? []).map(item => [item.id,
-      [...new Set(item.history.map(event => eventKey(event.n, event.k ?? 1)))]]))
-    const turnMembers = new Map<string, string[]>()
-    const exchangeMembers = new Map<number, string[]>()
-    for (const [id, turns] of history) {
-      for (const turn of turns) turnMembers.set(turn, [...(turnMembers.get(turn) ?? []), id])
-      for (const n of new Set(turns.map(turn => Number(turn.split(':')[0]))))
-        exchangeMembers.set(n, [...(exchangeMembers.get(n) ?? []), id])
-    }
+    const items = l.items ?? []
+    const turnsForItem = (id: string) => items.find(item => item.id === id)?.turns ?? []
+    const idsForTurn = (key: string) => items.filter(item => item.turns?.includes(key)).map(item => item.id)
+    const idsForExchange = (n: number) => items.filter(item => item.turns?.some(turn => turn.startsWith(`${n}:`))).map(item => item.id)
     type Follow = { scope: string; inverse?: true; bold?: true }
     const follows = (strong: string[], subtle: string[] = []): Follow[] => {
       const first = [...new Set(strong)].slice(0, FOLLOW_CAP)
@@ -1857,22 +1808,22 @@ export const register: Register = on => {
       return [...first.map(scope => ({ scope, inverse: true as const })),
         ...second.map(scope => ({ scope, bold: true as const }))]
     }
-    const relatedTurns = (ids: string[]) => [...new Set(ids.flatMap(id => history.get(id) ?? []))]
+    const relatedTurns = (ids: string[]) => [...new Set(ids.flatMap(id => turnsForItem(id)))]
     const exchangeFollow = (n: number) => {
-      const ids = exchangeMembers.get(n) ?? []
+      const ids = idsForExchange(n)
       const others = relatedTurns(ids).filter(turn => Number(turn.split(':')[0]) !== n)
       return follows(ids.map(id => `item:${id}`),
         [...others.map(turn => `x:${turn.split(':')[0]}`), ...others.map(turn => `t:${turn}`)])
     }
     const turnFollow = (n: number, k: number) => {
       const key = eventKey(n, k)
-      const ids = turnMembers.get(key) ?? []
+      const ids = idsForTurn(key)
       return follows(ids.map(id => `item:${id}`), relatedTurns(ids).filter(turn => turn !== key).map(turn => `t:${turn}`))
     }
-    const itemRelated = (id: string) => [...new Set((history.get(id) ?? []).flatMap(turn => turnMembers.get(turn) ?? [])
+    const itemRelated = (id: string) => [...new Set(turnsForItem(id).flatMap(turn => idsForTurn(turn))
       .filter(other => other !== id))]
     const itemFollow = (id: string) => {
-      const turns = history.get(id) ?? []
+      const turns = turnsForItem(id)
       const peers = new Set<string>()
       const item = (l.items ?? []).find(item => item.id === id)
       for (const related of [
@@ -1974,8 +1925,9 @@ export const register: Register = on => {
       const lines = text.split('\n')
       const groups: { start: number; end: number; events: AnchoredEvent[] }[] = []
       for (const event of events) {
-        if (event.line < 0 || event.line >= lines.length) continue
-        const [start, end] = anchorBlock(lines, event.line)
+        const start = event.start ?? event.line
+        const end = event.end ?? event.line
+        if (event.line < 0 || event.line >= lines.length || start < 0 || end >= lines.length) continue
         const group = groups.find(group => group.start === start && group.end === end)
         if (group) group.events.push(event)
         else groups.push({ start, end, events: [event] })
@@ -2008,7 +1960,7 @@ export const register: Register = on => {
         const exchange = l.threads.flatMap(thread => thread.exchanges).find(exchange => exchange.n === n)
         const turn = exchange && turnsOf(exchange).find(turn => turn.k === k)
         const item = l.items?.find(item => item.id === id)
-        const lineId = item?.history.findLast(event => event.n === n && (event.k ?? 1) === k && event.line !== undefined)?.lineId
+        const lineId = item?.events?.findLast(event => event.n === n && event.k === k && event.line !== undefined)?.lineId
         const target = turn && (lineId ?? turn.finalId ?? turn.startId)
         const fallbackId = turn && (lineId ? turn.finalId ?? turn.startId : turn.startId)
         if (!turn || !target || !await scrollTo($, n, target, fallbackId)) await openHistoryFallback($, n, target ?? '')
@@ -2028,8 +1980,8 @@ export const register: Register = on => {
       if (!inspectedIds.includes(id)) return renderHeader(null)
       const item = l.items?.find(item => item.id === id)
       if (!item?.history.length) return null
-      const lines = itemTimeline(item)
-      const sourceK = item.history.at(-1)?.k ?? 1
+      const lines = itemEventRows(item)
+      const sourceK = Number(item.turns?.at(-1)?.split(':')[1] ?? 1)
       const relationLine = (role: string, prefix: string, ids: string[]) => {
         const targets = [...new Set(ids)]
         if (targets.length === 0) return null
@@ -2128,9 +2080,9 @@ export const register: Register = on => {
           {lines.map((line, index) => {
             const key = `item-event:${id}:${line.n}${line.k > 1 ? `:${line.k}` : ''}`
             const preview = previews?.get(eventKey(line.n, line.k))
-            const text = preview?.text
-            const parts = text != null ? previewParts(text, line.k) : null
-            const isCurrent = () => itemPreviews.get(id)?.get(eventKey(line.n, line.k)) === preview && preview?.text === text
+            const data = preview?.data
+            const parts = data ? { prompt: itemPreviewPrompt(data, line.n, line.k), reply: data.reply, anchors: data.anchors } : null
+            const isCurrent = () => itemPreviews.get(id)?.get(eventKey(line.n, line.k)) === preview && preview?.data === data
             const eventLabel: LabelPart[] = [{ text: `#${line.n}${line.k > 1 ? `·${line.k}` : ''} ` }]
             line.changes.forEach((change, changeIndex) => {
               if (changeIndex) eventLabel.push({ text: ', ' })
@@ -2160,16 +2112,18 @@ export const register: Register = on => {
                       const ago = finalTs ? formatAgo(finalTs, now) : ''
                       return <Text key={`${key}:reply-heading`}><Text bold>reply</Text>{ago && <Text dimColor>{` · ${ago}`}</Text>}</Text>
                     })()}
-                    {preview.line === undefined ? exchangeBody(parts.reply.replace(/^## reply[ \t]*\r?\n?/, ''), `${key}:reply`, isCurrent) : (() => {
-                      const body = parts.reply!.replace(/^## reply[ \t]*\r?\n?/, '')
-                      const replyLines = body.split('\n')
+                    {preview.line === undefined ? exchangeBody(parts.reply, `${key}:reply`, isCurrent) : (() => {
+                      const replyLines = parts.reply.split('\n')
                       if (preview.line! < 0 || preview.line! >= replyLines.length) return exchangeBody(parts.reply, `${key}:reply`, isCurrent)
-                      const [start, end] = anchorBlock(replyLines, preview.line!)
+                      const anchor = parts.anchors.find(anchor => anchor.line === preview.line)
+                      if (!anchor) return exchangeBody(parts.reply, `${key}:reply`, isCurrent)
+                      const { start, end } = anchor
+                      const blockAt = (line: number) => parts.anchors.find(anchor => anchor.line === line)
                       const aboveFirst = Math.max(0, start - 3)
-                      const aboveStart = aboveFirst < start ? anchorBlock(replyLines, aboveFirst)[0] : start
+                      const aboveStart = aboveFirst < start ? blockAt(aboveFirst)?.start ?? aboveFirst : start
                       const belowFirst = end + 1
                       const belowLast = Math.min(replyLines.length - 1, belowFirst + 2)
-                      const belowEnd = belowFirst <= belowLast ? anchorBlock(replyLines, belowLast)[1] + 1 : belowFirst
+                      const belowEnd = belowFirst <= belowLast ? (blockAt(belowLast)?.end ?? belowLast) + 1 : belowFirst
                       const aboveHidden = aboveStart
                       const belowHidden = replyLines.length - belowEnd
                       const aboveKey = anchorContextKey(id, line.n, line.k, 'above')
@@ -2195,7 +2149,7 @@ export const register: Register = on => {
                       </Box>
                     })()}
                   </Box>
-                </> : <Text dimColor>{text === null ? 'exchange text unavailable' : 'loading exchange…'}</Text>}
+                </> : <Text dimColor>{preview?.data === null ? 'exchange text unavailable' : 'loading exchange…'}</Text>}
               </Box>}
             </Box>
           })}

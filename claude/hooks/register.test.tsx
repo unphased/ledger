@@ -49,8 +49,146 @@ const DEFAULT_SNAPSHOT: Snapshot = {
   compactions: [],
   titles: [{ n: 6, title: 'Ledger work', by: 'agent' }],
 }
-const snapshotCopy = (snapshot: Snapshot = DEFAULT_SNAPSHOT): Snapshot => structuredClone(snapshot)
+const fixtureSnapshot = (source: Snapshot): Snapshot => {
+  const items = source.items.map(item => {
+    let on: SnapshotItem['on'] | undefined
+    let text: string | undefined
+    const visible = item.history.flatMap((event, index) => {
+      const changedOn = event.on !== on ? event.on : undefined
+      const changedText = event.text !== text ? event.text : undefined
+      on = event.on ?? on
+      text = event.text ?? text
+      if (index !== 0 && changedOn === undefined && changedText === undefined &&
+          event.from === undefined && event.into === undefined && event.line === undefined) return []
+      const changes = index === 0
+        ? [{ kind: 'raised', ...(changedOn ? { on: changedOn } : {}), ...(changedText ? { text: changedText } : {}),
+          ...(event.from ? { from: event.from, ...(event.rel ? { rel: event.rel } : {}) } : {}), ...(event.into ? { into: event.into } : {}) }]
+        : [
+          ...(changedOn ? [{ kind: 'state', on: changedOn, ...(event.into ? { into: event.into } : {}) }] : []),
+          ...(changedText !== undefined ? [{ kind: 'text', text: changedText }] : []),
+          ...(changedOn === undefined && event.from ? [{ kind: 'from', from: event.from, ...(event.rel ? { rel: event.rel } : {}) }] : []),
+          ...(changedOn === undefined && event.into ? [{ kind: 'into', into: event.into }] : []),
+        ]
+      return [{ n: event.n, k: event.k ?? 1, changes, line: event.line, lineId: event.lineId }]
+    })
+    const events: { n: number; k: number; changes: unknown[]; line?: number; lineId?: string }[] = []
+    for (const event of visible) {
+      const previous = events.at(-1)
+      if (previous?.n === event.n && previous.k === event.k) {
+        previous.changes.push(...event.changes)
+        if (event.line !== undefined) { previous.line = event.line; previous.lineId = event.lineId }
+      } else events.push({ n: event.n, k: event.k, changes: [...event.changes],
+        ...(event.line !== undefined ? { line: event.line, lineId: event.lineId } : {}) })
+    }
+    return { ...item, events: events as SnapshotItem['events'],
+      turns: [...new Set(item.history.map(event => `${event.n}:${event.k ?? 1}`))] }
+  })
+  const exchanges = source.exchanges.map(exchange => ({
+    ...exchange,
+    turns: (exchange.turns ?? [{ k: 1, trigger: 'you' as const, startId: exchange.promptId, finalId: exchange.finalId }]).map(turn => ({
+      ...turn,
+      hasTrailer: turn.gist !== undefined || items.some(item => item.history.some(event => event.n === exchange.n && event.k === turn.k)),
+      items: items.flatMap(item => {
+        let on: SnapshotItem['on'] | undefined
+        let text: string | undefined
+        return item.history.flatMap((event, index) => {
+          const changedOn = event.on !== on ? event.on : undefined
+          const changedText = event.text !== text ? event.text : undefined
+          on = event.on ?? on
+          text = event.text ?? text
+          if (index !== 0 && changedOn === undefined && changedText === undefined &&
+              event.from === undefined && event.into === undefined && event.line === undefined) return []
+          if (event.n !== exchange.n || (event.k ?? 1) !== turn.k) return []
+          const kind = (index === 0 ? 'raised' : changedOn ? 'state' : changedText !== undefined ? 'text'
+            : event.from ? 'from' : event.into ? 'into' : 'text') as 'raised' | 'state' | 'text' | 'from' | 'into'
+          const change = kind === 'raised' ? { kind, on: changedOn, text: changedText }
+            : kind === 'state' ? { kind, on: changedOn }
+              : { kind }
+          return [{ id: item.id, kind, ...('on' in change && change.on ? { on: change.on } : {}) }]
+        })
+      }),
+    })),
+  }))
+  const threads: NonNullable<Snapshot['threads']> = []
+  for (const exchange of exchanges) {
+    const label = exchange.pending ? '(not yet in ledger)' : exchange.thread ?? ''
+    const previous = threads.at(-1)
+    if (previous?.label === label) previous.exchanges.push(exchange.n)
+    else threads.push({ label, exchanges: [exchange.n] })
+  }
+  return { ...source, exchanges, items, threads }
+}
+const snapshotCopy = (snapshot: Snapshot = DEFAULT_SNAPSHOT): Snapshot => {
+  const copy = fixtureSnapshot(structuredClone(snapshot))
+  Object.defineProperty(copy, 'toJSON', { value: () => fixtureSnapshot(copy) })
+  return copy
+}
 const snapshotJson = (snapshot: Snapshot = DEFAULT_SNAPSHOT) => JSON.stringify(snapshotCopy(snapshot))
+const fixtureAnchorBlock = (lines: string[], line: number): [number, number] => {
+  let start = -1
+  let marker = ''
+  let length = 0
+  for (let index = 0; index <= line; index++) {
+    const fence = /^ {0,3}(`{3,}|~{3,})/.exec(lines[index] ?? '')
+    if (!fence) continue
+    if (!marker) { start = index; marker = fence[1]![0]!; length = fence[1]!.length }
+    else if (fence[1]![0] === marker && fence[1]!.length >= length) {
+      if (index === line) return [start, index]
+      marker = ''; start = -1
+    }
+  }
+  if (marker && start >= 0) {
+    const close = lines.findIndex((value, index) => index > start &&
+      new RegExp(`^ {0,3}${marker}{${length},}[ \\t]*$`).test(value))
+    return [start, close < 0 ? lines.length - 1 : close]
+  }
+  const isPipe = (value: string) => value.includes('|') && value.trim() !== ''
+  if (isPipe(lines[line] ?? '')) {
+    let first = line
+    let last = line
+    while (first > 0 && isPipe(lines[first - 1]!)) first--
+    while (last + 1 < lines.length && isPipe(lines[last + 1]!)) last++
+    if (last > first && lines.slice(first, last + 1).some(value => /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(value))) return [first, last]
+  }
+  let first = line
+  let last = line
+  while (first > 0 && lines[first - 1]!.trim() !== '') first--
+  while (last + 1 < lines.length && lines[last + 1]!.trim() !== '') last++
+  return [first, last]
+}
+const exchangeJsonFixture = (source: string, argv: readonly string[], snapshots: Record<string, Snapshot>, fallback?: Snapshot) => {
+  try {
+    const value = JSON.parse(source)
+    if (typeof value.prompt === 'string' && typeof value.reply === 'string') return source
+  } catch { /* Convert legacy text fixtures to the structured CLI response. */ }
+  const n = Number(argv[3])
+  const k = Number(argv[argv.indexOf('--turn') + 1] ?? 1)
+  const snapshot = snapshots[argv[2]!] ?? fallback ?? DEFAULT_SNAPSHOT
+  const match = /^## reply[ \t]*\r?$/m.exec(source)
+  let prompt = snapshot.exchanges[n - 1]?.prompt ?? ''
+  let reply = source
+  if (match) {
+    const prefix = source.slice(0, match.index)
+    prompt = prefix.replace(/^## #\d+ prompt\r?\n/, '').trimEnd()
+    reply = source.slice(match.index + match[0].length).replace(/^\r?\n/, '')
+  } else if (source.startsWith(`Exchange ${n} prompt\n`)) {
+    const [first, ...rest] = source.split('\n')
+    prompt = first!.replace(`Exchange ${n} prompt`, snapshot.exchanges[n - 1]?.prompt ?? '')
+    reply = rest.join('\n').replace(new RegExp(`^Exchange ${n} reply\r?\n?`), '')
+  }
+  const inputs = (snapshot.exchanges[n - 1]?.turns?.[k - 1]?.inputs ?? []).map(input => ({
+    kind: input.kind, uuid: input.uuid, text: input.text,
+  }))
+  const human = inputs.filter(input => input.kind === 'you')
+  const initialPrompt = prompt.split(/\n\n## #\d+·\d+ you \(mid-turn\)\r?\n/)[0]!
+  const promptPart = [initialPrompt, ...human.map(input => input.text)].join('\n---\n')
+  const lines = reply.split('\n')
+  return JSON.stringify({ n, k, prompt: promptPart, inputs, reply,
+    anchors: lines.map((_, line) => {
+      const [start, end] = fixtureAnchorBlock(lines, line)
+      return { line, start, end }
+    }) })
+}
 const continuedSnapshot = (parentId = 'parent-session') => {
   const snapshot = snapshotCopy()
   ;(snapshot.session as Snapshot['session'] & { parents?: { id: string; transcript: string }[] }).parents = [
@@ -174,7 +312,19 @@ async function start(
           : command === 'exchange'
             ? { stdout: `Exchange ${e.argv[3]} prompt\nExchange ${e.argv[3]} reply` }
             : null
-    return { value: { exitCode: result?.exitCode ?? (result ? 0 : 127), stdout: result?.stdout ?? '', stderr: result?.stderr ?? (result ? '' : 'binary unavailable'), isStdoutTruncated: false, isStderrTruncated: false } }
+    let stdout = result?.stdout ?? ''
+    if (stdout && command === 'show') {
+      try {
+        const value = JSON.parse(stdout) as Snapshot
+        if (value?.v === 1 && Array.isArray(value.exchanges) && Array.isArray(value.items)) {
+          stdout = JSON.stringify(fixtureSnapshot(value))
+        }
+      } catch { /* Keep intentionally malformed snapshots unchanged. */ }
+    }
+    if (stdout && command === 'exchange' && e.argv.includes('--json')) {
+      stdout = exchangeJsonFixture(stdout, e.argv, snapshots, options.snapshot)
+    }
+    return { value: { exitCode: result?.exitCode ?? (result ? 0 : 127), stdout, stderr: result?.stderr ?? (result ? '' : 'binary unavailable'), isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('command.register', () => ({ value: { command: 'ledger' } }))
   on('command.run', { command: 'rename' }, (_, e) => {
@@ -219,24 +369,24 @@ async function start(
 }
 
 const binarySnapshot = () => snapshotCopy()
-const inputSnapshot = () => {
+const inputSnapshot = (): Snapshot => {
   const snapshot = binarySnapshot()
   const exchange = snapshot.exchanges.at(-1)!
   return { ...snapshot, exchanges: snapshot.exchanges.map(e => e === exchange ? {
     ...e, turns: [
       { ...exchange.turns![0]!, inputs: [
-        { uuid: 'input-a', kind: 'you', text: 'First mid-turn input with a long first line\n\n  verbatim second line  \n' },
-        { uuid: 'notice', kind: 'notification', text: 'Background notification' },
-        { uuid: 'input-b', kind: 'you', text: 'Second input\nAnother line' },
+        { uuid: 'input-a', kind: 'you' as const, text: 'First mid-turn input with a long first line\n\n  verbatim second line  \n' },
+        { uuid: 'notice', kind: 'notification' as const, text: 'Background notification' },
+        { uuid: 'input-b', kind: 'you' as const, text: 'Second input\nAnother line' },
       ] },
       { k: 2, trigger: 'notification', startId: 'notice-2', finalId: 'reply-2', gist: 'Later reply', inputs: [
-        { uuid: 'input-c', kind: 'you', text: 'Later-turn input' },
+        { uuid: 'input-c', kind: 'you' as const, text: 'Later-turn input' },
       ] },
       { k: 3, trigger: 'notification', startId: 'notice-3', finalId: null, inputs: [
-        { uuid: 'input-d', kind: 'you', text: 'Input without a reply' },
+        { uuid: 'input-d', kind: 'you' as const, text: 'Input without a reply' },
       ] },
     ],
-  } : { ...e, turns: e.turns!.map(turn => ({ ...turn, inputs: [] as { uuid: string; kind: string; text: string }[] })) }) }
+  } : { ...e, turns: e.turns!.map(turn => ({ ...turn, inputs: [] as { uuid: string; kind: 'you' | 'notification'; text: string }[] })) }) }
 }
 const completeTurn = ($: Engine) => $.turn.complete({ answer: 'Done', isAborted: false, reason: 'answer', turnId: 'binary-turn', durationMs: 1 } as never)
 const openPane = ($: Engine) => $.command.run({ command: 'ledger', args: '' } as never)
@@ -384,7 +534,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
     snapshot.exchanges.at(-1)!.prompt = 'First prompt words should wrap 😀 😀 😀 😀 😀 😀 😀 😀 😀 😀 😀 😀 😀 😀 😀 😀 😀 😀 😀 😀\nSecond prompt line also wraps cleanly'
     snapshot.exchanges.at(-1)!.turns![0]!.inputs = [{ uuid: 'input', kind: 'you', text: 'First input words should wrap at a word boundary\n\nSecond input line continues here' }]
     const prompt = 'First prompt words should wrap 😀 😀 😀 😀 😀 😀 😀 😀 😀 😀 😀 😀 😀 😀 😀 😀 😀 😀 😀 😀\nSecond prompt line also wraps cleanly'
-    const started = await start($, on, {}, { binary: (command, argv) => ({ stdout: command === 'show' ? JSON.stringify(snapshot) : argv.at(-1) === 'prompt' ? prompt : 'Reply' }) })
+    const started = await start($, on, {}, { snapshot, binary: (command, argv) => ({ stdout: command === 'show' ? JSON.stringify(snapshot)
+      : `## #7 prompt\n${prompt}\n\n## reply\nReply` }) })
     const pane = await $.ui.mount({ ...PANE, surface, props: { ...PANE.props, bodyColumns: 32 } })
     await pane.press({ key: 'x:7' })
     for (const key of ['7:1:prompt', '7:1:input:0']) await pane.press({ key: `turn:${key}` })
@@ -410,12 +561,13 @@ for (const surface of ['terminal', 'desktop'] as const) {
         .toContain(source.trimEnd().replace(/\s+/g, ' '))
       if (source.includes('\n\n')) expect(`\n${continued}`).toContain('\n\n')
     }
-    expect(started.processCalls.filter(call => call.argv[1] === 'exchange').map(call => call.argv.at(-1))).toContain('prompt')
+    expect(started.processCalls.filter(call => call.argv[1] === 'exchange').some(call => call.argv.includes('--json'))).toBe(true)
     await pane.unmount()
   })
 
   test(`${surface} turn rows order bold label, bracketed jump, normal text and keep panels text-only`, async ($, on) => {
-    const started = await start($, on, {}, { binary: command => ({ stdout: command === 'show' ? JSON.stringify(inputSnapshot()) : 'Panel body' }) })
+    const snapshot = inputSnapshot()
+    const started = await start($, on, {}, { snapshot, binary: command => ({ stdout: command === 'show' ? JSON.stringify(snapshot) : 'Panel body' }) })
     const pane = await $.ui.mount({ ...PANE, surface, props: { ...PANE.props, bodyColumns: 48 } })
     await pane.press({ key: 'x:7' })
     type Node = { type: string; props?: { key?: string; bold?: boolean; plain?: boolean; flexDirection?: string; color?: string }; hover?: TextHoverProps; children?: Node[] }
@@ -468,8 +620,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
 
   test(`${surface} input panels use verbatim snapshot text, expand independently, and strip inputs from the prompt`, async ($, on) => {
     const snapshot = inputSnapshot()
-    const started = await start($, on, {}, { binary: (command, argv) => ({ stdout: command === 'show'
-      ? JSON.stringify(snapshot) : argv.at(-1) === 'prompt' ? 'Prompt body\nwith --- inside a line\n\n---\nRepeated mid-turn input' : 'Reply body' }) })
+    const started = await start($, on, {}, { snapshot, binary: (command, argv) => ({ stdout: command === 'show'
+      ? JSON.stringify(snapshot) : `## #7 prompt\nPrompt body\nwith --- inside a line\n\n## reply\nReply body` }) })
     const pane = await $.ui.mount({ ...PANE, surface })
     await pane.press({ key: 'x:7' })
     for (const key of ['7:1:input:0', '7:1:input:2']) await pane.press({ key: `turn:${key}` })
@@ -489,7 +641,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(promptText.replace(/\s+/g, ' ')).toContain('Prompt body with --- inside a line')
     expect(await pane.find({ key: 'turn-panel:7:1:prompt' })).toBeUndefined() // Prompt text expands inline; the fetched prompt still excludes mid-turn inputs.
     expect((await pane.findAll({ type: 'Text' })).some(node => node.text?.includes('Repeated mid-turn input'))).toBe(false)
-    expect(started.processCalls.filter(call => call.argv[1] === 'exchange')).toHaveLength(2)
+    expect(started.processCalls.filter(call => call.argv[1] === 'exchange')).toHaveLength(1) // Prompt and reply share the turn JSON.
     await pane.press({ key: 'turn-jump:7:1:input:0' })
     expect(started.toasts).toEqual(['#7 is not in the transcript and no way to open agent history was found (no Herdr plugin root or frontmost Ghostty)'])
     await pane.press({ key: 'turn:7:1:input:0' })
@@ -514,7 +666,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await pane.find({ key: 'turn-panel:7:1:input:0' })).toBeUndefined()
     await $.ui.input({ plugin: 'ledger', key: 'search', text: '' })
     for (const i of [0, 2]) expect(await pane.find({ key: `turn-panel:7:1:input:${i}` })).toBeUndefined() // Input expansions persist in place across reloads.
-    const inputs = snapshot.exchanges.at(-1)!.turns![0]!.inputs
+    const inputs = snapshot.exchanges.at(-1)!.turns![0]!.inputs!
     const vanished = inputs.pop()!
     await completeTurn($)
     expect(await pane.find({ key: 'turn-panel:7:1:input:0' })).toBeUndefined()
@@ -540,8 +692,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
     ]
     const started = await start($, on, {}, { binary: (command, argv) => {
       if (command === 'show') return { stdout: JSON.stringify(snapshot) }
-      const part = argv[argv.indexOf('--part') + 1]
-      return { stdout: part === 'prompt' ? 'First prompt body\n\n' : `Reply body for turn ${argv[argv.indexOf('--turn') + 1]}` }
+      const k = argv[argv.indexOf('--turn') + 1]
+      return { stdout: `## #7 prompt\nFirst prompt body\n\n## reply\nReply body for turn ${k}` }
     } })
     const pane = await $.ui.mount({ ...PANE, surface })
     await pane.press({ key: 'x:7' })
@@ -564,9 +716,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
       expect(!!panel?.props.borderDimColor).toBe(dim)
     }
     expect(started.processCalls.filter(call => call.argv[1] === 'exchange').map(call => call.argv)).toEqual([
-      ['agent-ledger', 'exchange', TRANSCRIPT, '7', '--log', FILE, '--turn', '1', '--part', 'prompt'],
-      ['agent-ledger', 'exchange', TRANSCRIPT, '7', '--log', FILE, '--turn', '1', '--part', 'reply'],
-      ['agent-ledger', 'exchange', TRANSCRIPT, '7', '--log', FILE, '--turn', '2', '--part', 'reply'],
+      ['agent-ledger', 'exchange', TRANSCRIPT, '7', '--turn', '1', '--json', '--log', FILE],
+      ['agent-ledger', 'exchange', TRANSCRIPT, '7', '--turn', '2', '--json', '--log', FILE],
     ])
     await pane.press({ key: 'turn:7:1:prompt' })
     expect(await pane.find({ type: 'Box', key: 'turn-panel:7:1:prompt' })).toBeUndefined()
@@ -824,7 +975,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const startedFetch = new Promise<void>(resolve => { notify = resolve })
     const started = await start($, on, {}, { binary: async (command, argv) => {
       if (command === 'show') return { stdout: JSON.stringify(binarySnapshot()) }
-      if (argv.includes('--part')) {
+      if (argv.includes('--json')) {
         notify()
         await waiting
         return { stdout: 'late reply' }
@@ -1199,7 +1350,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(headings.map(text => text.startsWith('── Threads') ? 'Threads' : text.match(/Open items \(\d+\)/)?.[0]))
       .toEqual(['Threads', 'Open items (4)'])
     const shown = await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'show' } as never)
-    expect(String(shown.result).indexOf('closed-new')).toBeLessThan(String(shown.result).indexOf('closed-tie'))
+    const itemProjection = String(shown.result).slice(String(shown.result).lastIndexOf('"items":'))
+    expect(itemProjection.indexOf('closed-new')).toBeLessThan(itemProjection.indexOf('closed-tie'))
     expect(JSON.stringify(snapshot)).toBe(original)
     await pane.unmount()
   })
@@ -1422,7 +1574,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const extra = { k: 2, trigger: 'notification' as const, startId: 'notice', finalId: 'later-reply', gist: 'Later gist' }
     snapshot.exchanges.at(-1)!.turns!.push(extra)
     const started = await start($, on, {}, { binary: (command, argv) => ({ stdout: command === 'show'
-      ? JSON.stringify(snapshot) : `body ${argv.at(-1)} ${argv[argv.indexOf('--turn') + 1]}` }) })
+      ? JSON.stringify(snapshot) : `## #${argv[3]} prompt\nbody prompt ${argv[argv.indexOf('--turn') + 1]}\n\n## reply\nbody reply ${argv[argv.indexOf('--turn') + 1]}` }) })
     const pane = await $.ui.mount({ ...PANE, surface })
     await pane.press({ key: 'x:7' })
     for (const key of ['7:1:prompt', '7:1:reply', '7:2:reply']) await pane.press({ key: `turn:${key}` })
@@ -1431,7 +1583,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await completeTurn($)
     expect(await pane.findAll({ type: 'Markdown' })).toHaveLength(2)
     expect((await pane.findAll({ type: 'Text' })).some(node => node.text === 'body prompt 1' && node.props.color === '#d8b4fe')).toBe(true)
-    expect(started.processCalls.filter(call => call.argv[1] === 'exchange')).toHaveLength(3)
+    expect(started.processCalls.filter(call => call.argv[1] === 'exchange')).toHaveLength(2)
     snapshot.exchanges.at(-1)!.turns!.pop()
     await completeTurn($)
     expect(await pane.findAll({ type: 'Markdown' })).toHaveLength(1)
@@ -1440,7 +1592,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await pane.find({ key: 'turn-panel:7:2:reply' })).toBeUndefined()
     expect(await pane.findAll({ type: 'Markdown' })).toHaveLength(1)
     await pane.press({ key: 'turn:7:2:reply' })
-    expect(started.processCalls.filter(call => call.argv[1] === 'exchange')).toHaveLength(4)
+    expect(started.processCalls.filter(call => call.argv[1] === 'exchange')).toHaveLength(3)
     await pane.unmount()
   })
 
@@ -1532,7 +1684,7 @@ test(`an open item inspects its history and latest exchange without nesting pane
     expect(visitTree(selectedRow).some(node => node.type === 'Text' && node.props?.weight === 'bold')).toBe(true)
   }
   expect((await pane.find({ type: 'Markdown' }))?.props.text).toBe('Exchange 7 context')
-  expect(started.processCalls.at(-1)!.argv).toEqual(['agent-ledger', 'exchange', TRANSCRIPT, '7', '--log', FILE, '--turn', '1'])
+  expect(started.processCalls.at(-1)!.argv).toEqual(['agent-ledger', 'exchange', TRANSCRIPT, '7', '--turn', '1', '--json', '--log', FILE])
   expect(scrolls).toEqual([])
   expect(started.toasts).toEqual([])
   await pane.unmount()
@@ -1591,7 +1743,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await Promise.all(events.map(node => itemRowText(pane, String(node.key)))))
       .toEqual(['#1 ○ raised [agent] Original', '#2 ✎ Edited', '#7 ↩ user, ○ agent'])
     expect(events.map(node => node.key)).toEqual(['item-event:noops:1', 'item-event:noops:2', 'item-event:noops:7'])
-    expect(started.processCalls.at(-1)!.argv).toEqual(['agent-ledger', 'exchange', TRANSCRIPT, '7', '--log', FILE, '--turn', '1'])
+    expect(started.processCalls.at(-1)!.argv).toEqual(['agent-ledger', 'exchange', TRANSCRIPT, '7', '--turn', '1', '--json', '--log', FILE])
     expect((await pane.find({ type: 'Markdown' }))?.props.text).toBe('Visible turn 1')
     expect(JSON.stringify(snapshot)).toBe(original)
     await pane.unmount()
@@ -1647,7 +1799,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     snapshot.items = [{ id: 'noise', n: 7, changedN: 7, on: 'agent', text: 'Inspect prompt', history: [{ n: 7, k: 1, on: 'agent', text: 'Inspect prompt' }] }]
     const prompt = `Prompt body\n\n## #7·1 you (mid-turn)\n${human}\n\n## #7·1 notification (mid-turn)\n${notification}\n\n## #7·1 you (mid-turn)\nMore human input`
     const reply = '## reply\nReply body\n## #7·1 notification (mid-turn)\nAssistant literal, not an input'
-    await start($, on, {}, { binary: (command, argv) => ({ stdout: command === 'show' ? JSON.stringify(snapshot)
+    await start($, on, {}, { snapshot, binary: (command, argv) => ({ stdout: command === 'show' ? JSON.stringify(snapshot)
       : argv.includes('--part') ? prompt : `## #7 prompt\n${prompt}\n\n${reply}` }) })
     const pane = await $.ui.mount({ ...PANE, surface })
     await pane.press({ key: 'x:7' })
@@ -1700,18 +1852,18 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(latestReply?.props?.backgroundColor).toBeUndefined()
     expect(latestReply?.props?.borderDimColor).toBe(true)
     expect(started.processCalls.at(-1)!.argv).toEqual([
-      'agent-ledger', 'exchange', TRANSCRIPT, '7', '--log', FILE, '--turn', '2',
+      'agent-ledger', 'exchange', TRANSCRIPT, '7', '--turn', '2', '--json', '--log', FILE,
     ])
     await pane.press({ key: 'item-event:multi:1' })
     expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual(['Reply 1-1', 'Reply 7-2'])
     expect((await pane.findAll({ type: 'Text' })).some(node => node.text === 'Question 1-1' && node.props.color === '#d8b4fe')).toBe(true)
     expect(started.processCalls.at(-1)!.argv).toEqual([
-      'agent-ledger', 'exchange', TRANSCRIPT, '1', '--log', FILE, '--turn', '1',
+      'agent-ledger', 'exchange', TRANSCRIPT, '1', '--turn', '1', '--json', '--log', FILE,
     ])
     await pane.press({ key: 'item-event:multi:1:2' })
     expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual(['Reply 1-1', 'Reply 1-2', 'Reply 7-2'])
     expect(started.processCalls.at(-1)!.argv).toEqual([
-      'agent-ledger', 'exchange', TRANSCRIPT, '1', '--log', FILE, '--turn', '2',
+      'agent-ledger', 'exchange', TRANSCRIPT, '1', '--turn', '2', '--json', '--log', FILE,
     ])
     await pane.unmount()
   })
@@ -1848,7 +2000,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await pane.press({ key: 'anchor-below:anchored:7:4:1' })
     expect((await pane.findAll({ type: 'Markdown' })).at(-1)?.props.text).toContain('Below two\n\nBelow three')
     expect(await pane.find({ type: 'Button', key: 'anchor-below:anchored:7:4:1' })).toBeUndefined()
-    expect(started.processCalls.filter(call => call.argv[1] === 'exchange').map(call => call.argv.at(-1))).toContain('1')
+    expect(started.processCalls.filter(call => call.argv[1] === 'exchange').some(call => call.argv.includes('--json'))).toBe(true)
     await pane.unmount()
   })
 

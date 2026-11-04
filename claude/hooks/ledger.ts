@@ -419,17 +419,6 @@ export function transcriptPath(env: { configDir?: string; home?: string }, cwd: 
 const isItemState = (value: unknown): value is ItemState =>
   value === 'agent' || value === 'working' || value === 'user' || value === 'done' || value === 'dropped'
 
-function threadsOf(exchanges: Exchange[]): Thread[] {
-  const threads: Thread[] = []
-  for (const exchange of exchanges) {
-    const label = exchange.pending ? '(not yet in ledger)' : exchange.thread ?? ''
-    const last = threads[threads.length - 1]
-    if (last?.label === label) last.exchanges.push(exchange)
-    else threads.push({ label, exchanges: [exchange] })
-  }
-  return threads
-}
-
 /** Project the portable snapshot into the existing pane model, without transcript replay. */
 export function fromSnapshot(value: unknown): Ledger {
   const s = value as Snapshot
@@ -440,7 +429,8 @@ export function fromSnapshot(value: unknown): Ledger {
       !text(s.session.transcript) || !optionalText(s.session.title) ||
       (s.session.parents !== undefined && (!Array.isArray(s.session.parents) || s.session.parents.some(parent =>
         !parent || !text(parent.id) || !text(parent.transcript)))) ||
-      !Array.isArray(s.exchanges) || !Array.isArray(s.items) || !Array.isArray(s.compactions) || !Array.isArray(s.titles)) {
+      !Array.isArray(s.exchanges) || !Array.isArray(s.items) || !Array.isArray(s.threads) ||
+      !Array.isArray(s.compactions) || !Array.isArray(s.titles)) {
     throw new Error('Invalid ledger snapshot')
   }
   const exchanges = s.exchanges.map((e, index): Exchange => {
@@ -448,20 +438,43 @@ export function fromSnapshot(value: unknown): Ledger {
         !text(e.prompt) || !text(e.gist) || !optionalText(e.thread) || !optionalText(e.finalLast) || typeof e.pending !== 'boolean') {
       throw new Error('Invalid snapshot exchange')
     }
-    if (e.turns !== undefined && (!Array.isArray(e.turns) || e.turns.some((turn, index) =>
-      !turn || turn.k !== index + 1 || !['you', 'notification', 'interrupt', 'other'].includes(turn.trigger) ||
-      !text(turn.startId) || !(turn.finalId === null || text(turn.finalId)) ||
-      !optionalText(turn.gist) || !optionalText(turn.finalLast)))) {
+    if (!Array.isArray(e.turns) || e.turns.some((turn, index) => {
+      return !turn || turn.k !== index + 1 || !['you', 'notification', 'interrupt', 'other'].includes(turn.trigger) ||
+        !text(turn.startId) || !(turn.finalId === null || text(turn.finalId)) ||
+        !optionalText(turn.gist) || !optionalText(turn.finalLast) || typeof turn.hasTrailer !== 'boolean' ||
+        !Array.isArray(turn.items) || turn.items.some(item => !item || !text(item.id) ||
+          !['raised', 'state', 'text', 'from', 'into'].includes(item.kind) ||
+          (item.on !== undefined && !isItemState(item.on)))
+    })) {
       throw new Error('Invalid snapshot turns')
     }
     return { ...e, promptText: e.prompt, finalText: '' }
   })
   const byN = new Map(exchanges.map(e => [e.n, e]))
+  const threads = s.threads.map(thread => {
+    if (!thread || !text(thread.label) || !Array.isArray(thread.exchanges) ||
+        thread.exchanges.some(n => !positive(n) || !byN.has(n))) {
+      throw new Error('Invalid snapshot threads')
+    }
+    return { label: thread.label, exchanges: thread.exchanges.map(n => byN.get(n)!) }
+  })
+  if (threads.flatMap(thread => thread.exchanges).some((exchange, index) => exchange.n !== index + 1) ||
+      threads.reduce((count, thread) => count + thread.exchanges.length, 0) !== exchanges.length) {
+    throw new Error('Invalid snapshot threads')
+  }
   const open: Ledger['open'] = []
   const closed: Ledger['closed'] = []
   for (const item of s.items) {
     if (!item || !text(item.id) || !text(item.text) || !isItemState(item.on) ||
-        !positive(item.n) || !positive(item.changedN) || !Array.isArray(item.history) || item.history.length === 0) {
+        !positive(item.n) || !positive(item.changedN) || !Array.isArray(item.history) || item.history.length === 0 ||
+        !Array.isArray(item.turns) || item.turns.some(turn => !text(turn) || !/^[0-9]+:[0-9]+$/.test(turn)) ||
+        !Array.isArray(item.events) || item.events.some(event => !event || !positive(event.n) || !positive(event.k) ||
+          !Array.isArray(event.changes) || event.changes.some(change => !change ||
+            !['raised', 'state', 'text', 'from', 'into'].includes(change.kind) ||
+            (change.on !== undefined && !isItemState(change.on)) || !optionalText(change.text) ||
+            !optionalText(change.from) || !optionalText(change.into) || !optionalText(change.rel)) ||
+          (event.line !== undefined && (!Number.isInteger(event.line) || event.line < 0)) ||
+          !optionalText(event.lineId))) {
       throw new Error('Invalid snapshot item')
     }
     let raisedN = item.n
@@ -493,7 +506,7 @@ export function fromSnapshot(value: unknown): Ledger {
     throw new Error('Invalid snapshot metadata')
   }
   return { title: s.session.title ?? null, count: exchanges.length, lastN: exchanges.at(-1)?.n ?? 0,
-    threads: threadsOf(exchanges), open, closed: closed.sort((a, b) => b.closedN - a.closedN || b.n - a.n),
+    threads, open, closed: closed.sort((a, b) => b.closedN - a.closedN || b.n - a.n),
     items: s.items, compactions: s.compactions, titles: s.titles }
 }
 
