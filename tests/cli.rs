@@ -204,6 +204,62 @@ fn empty_brief_always_prints() {
 }
 
 #[test]
+fn brief_includes_tree_outline_focus_suggestion_and_unplaced_items() {
+    let s = Session::new(vec![
+        prompt("p1", "Organize this work"),
+        reply(
+            "a1",
+            &format!(
+                "<!-- ledger {} -->",
+                json!({"items":[
+                    {"id":"loose","on":"agent","text":"Unplaced"},
+                    {"id":"placed","on":"user","text":"Placed"}
+                ]})
+            ),
+        ),
+    ]);
+    let log = s.dir.join("tree.log.jsonl");
+    let records = [
+        json!({"v":2,"kind":"tree","op":"add-node","by":"you","at":{"n":1,"promptId":"p1"},"id":"ledger","label":"Ledger"}),
+        json!({"v":2,"kind":"tree","op":"add-node","by":"you","at":{"n":1,"promptId":"p1"},"id":"pane-ux","label":"Pane UX","parent":"ledger"}),
+        json!({"v":2,"kind":"tree","op":"add-node","by":"you","at":{"n":1,"promptId":"p1"},"id":"engine","label":"Engine","parent":"ledger"}),
+        json!({"v":2,"kind":"tree","op":"place","by":"you","at":{"n":1,"promptId":"p1"},"member":"placed","node":"pane-ux"}),
+        json!({"v":2,"kind":"tree","op":"focus","by":"you","at":{"n":1,"promptId":"p1"},"nodes":["pane-ux","engine"]}),
+    ];
+    fs::write(
+        &log,
+        records
+            .iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
+    .unwrap();
+    let brief = stdout(s.run("brief", &["--log", log.to_str().unwrap()]));
+    assert!(brief.contains(
+        "Topic tree (place items by id):\nledger — Ledger\n  pane-ux — Pane UX\n  engine — Engine\nFocus: Engine, Pane UX\nUnplaced open items: loose\n"
+    ), "{brief}");
+    assert!(!brief.contains("signals"), "{brief}");
+
+    let suggested = Session::new(vec![prompt("p1", "Suggest a focus")]);
+    let suggested_log = suggested.dir.join("tree.log.jsonl");
+    fs::write(
+        &suggested_log,
+        [
+            json!({"v":2,"kind":"tree","op":"add-node","by":"you","at":{"n":1,"promptId":"p1"},"id":"pane-ux","label":"Pane UX"}),
+            json!({"v":2,"kind":"tree","op":"focus","by":"agent","at":{"n":1,"promptId":"p1"},"nodes":["pane-ux"]}),
+        ]
+        .iter()
+        .map(Value::to_string)
+        .collect::<Vec<_>>()
+        .join("\n"),
+    )
+    .unwrap();
+    let brief = stdout(suggested.run("brief", &["--log", suggested_log.to_str().unwrap()]));
+    assert!(brief.contains("Suggested focus: Pane UX\n"), "{brief}");
+}
+
+#[test]
 fn brief_has_all_open_items_user_first_and_only_ten_recent_exchanges() {
     let items: Vec<_> = (0..15).map(|i| json!({"id":format!("i{i}"),"on":if i==14 {"user"} else {"agent"},"text":format!("Item {i}")})).collect();
     let trailer = format!(
@@ -950,6 +1006,134 @@ fn receipts_list_working_items_whenever_they_are_emitted() {
 }
 
 #[test]
+fn receipts_report_tree_changes_once_and_only_new_or_reopened_unplaced_items() {
+    let s = Session::new(vec![
+        prompt("p1", "Baseline"),
+        reply("a1", "Baseline answer"),
+    ]);
+    let log = s.dir.join("tree.log.jsonl");
+    let state = s.dir.join("delivered.json");
+    let args = [
+        "--log",
+        log.to_str().unwrap(),
+        "--state",
+        state.to_str().unwrap(),
+    ];
+    let baseline = ["alpha", "beta", "mover", "merged", "gone"]
+        .iter()
+        .map(|id| json!({"v":2,"kind":"tree","op":"add-node","by":"you","at":{"n":1,"promptId":"p1"},"id":id,"label":id.to_uppercase()}))
+        .collect::<Vec<_>>();
+    fs::write(
+        &log,
+        baseline
+            .iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n",
+    )
+    .unwrap();
+    assert_eq!(stdout(s.run("delta", &args)), "");
+    let snapshot: Value = serde_json::from_str(&stdout(
+        s.run("show", &["--json", "--log", log.to_str().unwrap()]),
+    ))
+    .unwrap();
+    assert!(
+        snapshot["tree"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|node| node["id"] == "gone"),
+        "{snapshot}"
+    );
+
+    s.event(2, json!({}));
+    let changes = [
+        json!({"v":2,"kind":"tree","op":"add-node","by":"you","at":{"n":2,"promptId":"new-p2"},"id":"child","label":"Child","parent":"alpha"}),
+        json!({"v":2,"kind":"tree","op":"rename","by":"you","at":{"n":2,"promptId":"new-p2"},"id":"beta","label":"Renamed"}),
+        json!({"v":2,"kind":"tree","op":"move-node","by":"you","at":{"n":2,"promptId":"new-p2"},"id":"mover","parent":"alpha"}),
+        json!({"v":2,"kind":"tree","op":"merge","by":"you","at":{"n":2,"promptId":"new-p2"},"from":"merged","into":"beta"}),
+        json!({"v":2,"kind":"tree","op":"remove-node","by":"you","at":{"n":2,"promptId":"new-p2"},"id":"gone"}),
+        json!({"v":2,"kind":"tree","op":"focus","by":"you","at":{"n":2,"promptId":"new-p2"},"nodes":["alpha"]}),
+    ];
+    use std::io::Write;
+    let mut file = fs::OpenOptions::new().append(true).open(&log).unwrap();
+    for record in &changes {
+        writeln!(file, "{record}").unwrap();
+    }
+    let after: Value = serde_json::from_str(&stdout(
+        s.run("show", &["--json", "--log", log.to_str().unwrap()]),
+    ))
+    .unwrap();
+    assert!(
+        after["anomalies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|a| a["kind"] != "unknown-tree-id"),
+        "{after}"
+    );
+    let receipt = stdout(s.run("delta", &args));
+    for expected in [
+        "+ node child — Child (under alpha)",
+        "✎ node beta → Renamed",
+        "→ node mover under alpha",
+        "⇢ node merged merged into beta",
+        "✗ node gone removed",
+        "Focus: ALPHA",
+    ] {
+        assert_eq!(
+            receipt.matches(expected).count(),
+            1,
+            "{expected}: {receipt}"
+        );
+    }
+    assert_eq!(stdout(s.run("delta", &args)), "");
+
+    let unplaced = Session::new(vec![
+        prompt("p1", "Baseline"),
+        reply(
+            "a1",
+            "<!-- ledger {\"items\":[{\"id\":\"old\",\"on\":\"done\",\"text\":\"Old\"}]} -->",
+        ),
+    ]);
+    let unplaced_log = unplaced.dir.join("tree.log.jsonl");
+    let unplaced_state = unplaced.dir.join("delivered.json");
+    let unplaced_args = [
+        "--log",
+        unplaced_log.to_str().unwrap(),
+        "--state",
+        unplaced_state.to_str().unwrap(),
+    ];
+    fs::write(
+        &unplaced_log,
+        format!("{}\n", json!({"v":2,"kind":"tree","op":"add-node","by":"you","at":{"n":1,"promptId":"p1"},"id":"topic","label":"Topic"})), 
+    )
+    .unwrap();
+    assert_eq!(stdout(unplaced.run("delta", &unplaced_args)), "");
+    unplaced.event(
+        2,
+        json!({"items":[
+            {"id":"old","on":"agent"},
+            {"id":"fresh","on":"agent","text":"Fresh"}
+        ]}),
+    );
+    let raised = stdout(unplaced.run("delta", &unplaced_args));
+    assert!(raised.contains("Unplaced: old, fresh"), "{raised}");
+    unplaced.event(
+        3,
+        json!({"items":[{"id":"old","on":"done"},{"id":"other","on":"agent","text":"Other"}]}),
+    );
+    let mut file = fs::OpenOptions::new()
+        .append(true)
+        .open(&unplaced_log)
+        .unwrap();
+    writeln!(file, "{}", json!({"v":2,"kind":"tree","op":"place","by":"you","at":{"n":3,"promptId":"new-p3"},"member":"other","node":"topic"})).unwrap();
+    let later = stdout(unplaced.run("delta", &unplaced_args));
+    assert!(!later.contains("Unplaced:"), "{later}");
+}
+
+#[test]
 fn every_25_exchanges_a_receipt_lists_open_items_untouched_that_long() {
     let s = Session::new(vec![]);
     s.event(1, json!({"items":[{"id":"old","on":"agent","text":"Forgotten"},{"id":"fresh","on":"agent","text":"Active"}]}));
@@ -978,6 +1162,7 @@ fn every_25_exchanges_a_receipt_lists_open_items_untouched_that_long() {
     );
     assert!(digest.contains("old [agent] Forgotten (#1)"), "{digest}");
     assert!(!digest.contains("fresh [agent]"), "{digest}");
+    assert!(digest.contains("Unplaced: old, fresh"), "{digest}");
     s.event(
         27,
         json!({"items":[{"id":"fresh","on":"agent","text":"Active 27"}]}),
