@@ -698,3 +698,51 @@ fn snapshot_carries_the_engine_api_level_frontends_check() {
     assert_eq!(snapshot["api"], agent_ledger::API_LEVEL);
     assert!(snapshot["api"].as_u64().unwrap() >= 1);
 }
+
+#[test]
+fn exchange_json_returns_plain_parts_inputs_and_complete_anchor_blocks() {
+    let prompt = |id: &str, text: &str| {
+        json!({"type":"user","uuid":id,"message":{"role":"user","content":text}})
+    };
+    let queued = |id: &str, text: &str, mode: &str, origin: Value| {
+        json!({"type":"attachment","uuid":id,"attachment":{"type":"queued_command","prompt":text,"commandMode":mode,"origin":origin}})
+    };
+    let reply_text = concat!(
+        "Intro paragraph.\n\n",
+        "| A | B |\n| --- | --- |\n| one | two |\n",
+        "<!-- ledger {\"items\":[{\"id\":\"table\",\"on\":\"agent\",\"text\":\"Table\"}]} -->\n\n",
+        "```md\nfenced code\n```\n",
+        "<!-- ledger {\"items\":[{\"id\":\"fence\",\"on\":\"working\",\"text\":\"Fence\"}]} -->\n",
+        "Tail.\n",
+        "<!-- ledger {\"items\":[{\"id\":\"paragraph\",\"on\":\"user\",\"text\":\"Paragraph\",\"at\":\"Intro paragraph\"}]} -->"
+    );
+    let s = Session::new(vec![
+        prompt("p1", "Question"),
+        queued("q-human", "Human followup", "steer", json!({"kind":"human"})),
+        queued("q-notify", "Notification", "task", json!({"kind":"tool"})),
+        reply("a1", reply_text),
+    ]);
+    let prompt_part = stdout(s.run("exchange", &["1", "--turn", "1", "--part", "prompt"]));
+    let reply_part = stdout(s.run("exchange", &["1", "--turn", "1", "--part", "reply"]));
+    let output: Value = serde_json::from_str(&stdout(s.run("exchange", &["1", "--turn", "1", "--json"]))).unwrap();
+
+    assert_eq!(output["n"], 1);
+    assert_eq!(output["k"], 1);
+    assert_eq!(output["prompt"], prompt_part);
+    assert_eq!(output["reply"], reply_part);
+    assert_eq!(
+        output["inputs"],
+        json!([
+            {"uuid":"q-human","kind":"you","text":"Human followup"},
+            {"uuid":"q-notify","kind":"notification","text":"Notification"}
+        ])
+    );
+    assert_eq!(
+        output["anchors"],
+        json!([
+            {"line":4,"start":2,"end":4},
+            {"line":8,"start":6,"end":8},
+            {"line":0,"start":0,"end":0}
+        ])
+    );
+}
