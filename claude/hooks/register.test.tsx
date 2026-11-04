@@ -646,10 +646,10 @@ for (const tagged of [false, true]) {
       binary: () => ({ stdout: JSON.stringify(snapshot) }),
     })
     const pane = await $.ui.mount({ ...PANE, surface: 'desktop', props: { ...PANE.props, bodyColumns: 0 } })
-    expect((await pane.find({ type: 'Button', key: 'x:7' }))?.props.label).toBe(`   #7 ${label}`)
+    expect(await itemRowText(pane, 'x:7')).toBe(`   #7 ${label}`)
     // Expanded, the header drops its indent so it aligns with its ├ turn rows inside the frame.
     await pane.press({ key: 'x:7' })
-    expect((await pane.find({ type: 'Button', key: 'x:7' }))?.props.label).toBe(`#7 ${label}`)
+    expect(await itemRowText(pane, 'x:7')).toBe(`#7 ${label}`)
     // Its turn rows and panels sit one column in from the header.
     expect((await pane.find({ type: 'Box', key: 'exchange-children:7' }))?.props.paddingLeft).toBe(1)
     await pane.press({ key: 'x:7' })
@@ -661,7 +661,7 @@ for (const tagged of [false, true]) {
     if (tagged) {
       expect(await band.find({ type: 'Button', key: 'tag-pin:Desktop' })).not.toBeUndefined()
       await band.press({ key: 'tag-pin:Desktop' })
-      expect((await pane.find({ type: 'Button', key: 'x:7' }))?.props.label).toBe(`   #7 ${label}`)
+      expect(await itemRowText(pane, 'x:7')).toBe(`   #7 ${label}`)
     }
     await band.unmount()
     await pane.unmount()
@@ -1012,8 +1012,8 @@ test(`${surface} provenance inspector links, event rows, hover follows, and arch
   expect(childTree.some(node => node.type === 'Text' && node.props?.dimColor === true && textContent(node).includes('↖ split from '))).toBe(true)
   expect(childTree.some(node => node.type === 'Button' && node.props?.key === 'relation-link:child:parent-0:parent' && node.props?.dimColor === true)).toBe(true)
   expect(childTree.some(node => node.type === 'Text' && node.props?.dimColor === true && textContent(node).includes('→ absorbed into '))).toBe(true)
-  expect((await pane.find({ type: 'Button', key: 'item-event:child:1' }))?.props.label).toBe('#1 ○ raised [agent] Child ← parent')
-  expect((await pane.find({ type: 'Button', key: 'item-event:child:7' }))?.props.label).toBe('#7 ✗ dropped → parent')
+  expect(await itemRowText(pane, 'item-event:child:1')).toBe('#1 ○ raised [agent] Child ← parent')
+  expect(await itemRowText(pane, 'item-event:child:7')).toBe('#7 ✗ dropped → parent')
   expect(childTree.some(node => node.hover?.scope === 'item:parent' && node.hover.inverse)).toBe(true)
   expect(await pane.find({ type: 'Button', key: 'link-back' })).not.toBeUndefined()
   expect(childTree.some(node => node.type === 'Text' && textContent(node).includes('➜'))).toBe(true)
@@ -1050,7 +1050,9 @@ for (const surface of ['terminal', 'desktop'] as const) {
       expect(button.props.plain).toBe(true)
       expect(button.props.dimColor).toBe(true)
     }
-    expect(keys.map(key => buttons.find(button => button.key === key)?.props.label)).toEqual(['raised', 'waiting', 'waiting', 'done', 'dropped', 'edited'])
+    expect(keys.map(key => buttons.find(button => button.key === key)?.props.label)).toEqual(surface === 'terminal'
+      ? ['raised', 'waiting', 'waiting', 'done', 'dropped', 'edited']
+      : [' ', ' [user]', ' ', ' ', ' ', ' '])
     const tree = visitTree(await serializedTree(pane))
     const lists = tree.filter(node => String(node.props?.key).startsWith('turn-items:'))
     expect(lists.map(node => node.props?.flexDirection)).toEqual(['column', 'column', 'column'])
@@ -1059,14 +1061,14 @@ for (const surface of ['terminal', 'desktop'] as const) {
     for (const row of rows) {
       expect(row.props?.flexDirection).toBe('row')
       expect(row.props?.paddingLeft).toBeUndefined()
-      expect(row.children?.filter(node => node.type === 'Button')).toHaveLength(1)
+      expect(visitTree(row).filter(node => node.type === 'Button')).toHaveLength(1)
       expect(row.children?.filter(node => node.type === 'Text').slice(1).every(node => node.props?.dimColor === true)).toBe(true)
       expect(['├ ', '└ ']).toContain(textContent(row.children?.[0]))
     }
     const glyphs = rows.map(row => row.children?.[1]?.children?.join(''))
     expect(glyphs).toEqual(['+ ', '↩ ', '✎ ', '✓ ', '✗ ', '✎ '])
     expect(rows.map(row => textContent(row.children?.[0]))).toEqual(['├ ', '├ ', '├ ', '├ ', '├ ', '└ '])
-    expect(rows[1]?.children?.at(-1)?.children?.join('')).toBe(' [user]')
+    if (surface === 'terminal') expect(rows[1]?.children?.at(-1)?.children?.join('')).toBe(' [user]')
     for (const [turn, item] of [['7:1:reply', keys[0]], ['7:2:reply', keys[3]], ['7:3:reply', keys[5]]] as const) {
       expect(tree.findIndex(node => node.props?.key === `turn:${turn}`)).toBeLessThan(tree.findIndex(node => node.props?.key === item))
     }
@@ -1232,7 +1234,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
         node.props?.color === colors[glyphs[0] as keyof typeof colors] && textContent(node).trim() === glyphs[0])
       expect(itemGlyph?.props?.color).toBe(colors[glyphs[0] as keyof typeof colors])
       expect(visitTree(itemHeader).some(node => node.type === 'Text' && node.hover?.scope === 'item:open' && node.props?.color === undefined)).toBe(true)
-      if (surface === 'terminal') expect(visitTree(itemGlyph!).some(node => node.type === 'Text' && node.hover?.scope === 'x:1' && node.hover.inverse)).toBe(true)
+      expect(visitTree(itemHeader).some(node => node.type === 'Text' && node.hover?.scope === 'x:1' && node.hover.inverse && textContent(node) === 'open')).toBe(true)
+      expect(visitTree(itemGlyph!).some(node => node.hover?.inverse)).toBe(false)
       if (state === 'user') expect(itemGlyph?.props?.weight).toBe('bold')
       if (state === 'mixed') {
         const waitingHeader = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'item-header:waiting')!
@@ -1304,9 +1307,10 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await pane.press({ key: 'archived-section-toggle' })
     await pane.press({ key: 'closed:state-colors:text' })
     const nodes = visitTree(await serializedTree(pane))
-    const row = (n: number) => nodes.find(node => node.type === 'Button' && node.props?.key === `item-event:state-colors:${n}`)!
+    const row = (n: number) => nodes.find(node => node.props?.key === `item-event:state-colors:${n}${surface === 'terminal' ? '' : ':styled'}`)!
     const colored = (n: number, token: string, color: string, bold?: boolean) => {
-      const segment = visitTree(row(n)).find(node => node.type === 'Text' && textContent(node).trim() === token)
+      const rowNodes = visitTree(row(n))
+      const segment = rowNodes.find(node => node.type === 'Text' && textContent(node).trim() === token && node.props?.color === color)
       expect(segment?.props?.color).toBe(color)
       if (bold !== undefined) expect(segment?.props?.bold).toBe(bold)
     }
@@ -1318,7 +1322,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
     colored(3, 'agent', '#93c5fd')
     for (const [n, glyph, state] of [[4, '✓', 'done'], [5, '✗', 'dropped']] as const) {
       const tokens = new Set<string>([glyph, state])
-      const segments = visitTree(row(n)).filter(node => node.type === 'Text' && tokens.has(textContent(node).trim()))
+      const segments = visitTree(row(n)).filter(node => node.type === 'Text' && tokens.has(textContent(node).trim()) &&
+        (node.children ?? []).every(child => typeof child === 'string') && node.props?.color === undefined)
       expect(segments).toHaveLength(2)
       expect(segments.every(node => node.props?.color === undefined)).toBe(true)
     }
@@ -1511,15 +1516,20 @@ test(`an open item inspects its history and latest exchange without nesting pane
   expect(reply?.props?.borderStyle).toBe('round')
   expect(reply?.props?.borderColor).toBe('#67e8f9')
   const events = (await pane.findAll({ type: 'Button' })).filter(button => button.key?.startsWith('item-event:open:'))
-  expect(events.map(button => button.props.label)).toEqual([
+  expect(await Promise.all(events.map(button => itemRowText(pane, String(button.key))))).toEqual([
     '#1 ○ raised [agent] Original task', '#2 ↩ user, ✎ Handed off', '#6 ✎ Edited task', '#7 ○ agent',
   ])
   expect(events.every(button => button.props.plain === true)).toBe(true)
   expect(events.map(button => button.key)).toEqual(['item-event:open:1', 'item-event:open:2', 'item-event:open:6', 'item-event:open:7'])
-  const selected = (await pane.findAll({ type: 'Text' })).find(text => text.text === '#7 ○ agent')
-  expect(selected?.props.weight).toBe('bold')
-  const unselected = (await pane.findAll({ type: 'Text' })).find(text => text.text === '#2 ↩ user, ✎ Handed off')
-  expect(unselected?.props.weight).toBeUndefined()
+  if (surface === 'terminal') {
+    const selected = (await pane.findAll({ type: 'Text' })).find(text => text.text === '#7 ○ agent')
+    expect(selected?.props.weight).toBe('bold')
+    const unselected = (await pane.findAll({ type: 'Text' })).find(text => text.text === '#2 ↩ user, ✎ Handed off')
+    expect(unselected?.props.weight).toBeUndefined()
+  } else {
+    const selectedRow = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'item-event:open:7:styled')!
+    expect(visitTree(selectedRow).some(node => node.type === 'Text' && node.props?.weight === 'bold')).toBe(true)
+  }
   expect((await pane.find({ type: 'Markdown' }))?.props.text).toBe('Exchange 7 context')
   expect(started.processCalls.at(-1)!.argv).toEqual(['agent-ledger', 'exchange', TRANSCRIPT, '7', '--log', FILE, '--turn', '1'])
   expect(scrolls).toEqual([])
@@ -1537,7 +1547,7 @@ test(`item timeline events preview independently and collapse from the item head
   expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual([
     'Exchange 1 context', 'Exchange 6 context', 'Exchange 7 context',
   ])
-  expect((await pane.find({ type: 'Button', key: 'item-event:open:6' }))?.props.label).toBe('#6 ✎ Edited task')
+  expect(await itemRowText(pane, 'item-event:open:6')).toBe('#6 ✎ Edited task')
   expect(started.processCalls.filter(call => call.argv[1] === 'exchange').map(call => call.argv[3])).toEqual(['7', '1', '6'])
   expect(await pane.find({ type: 'Button', key: 'item-close:open' })).toBeUndefined()
   expect((await pane.find({ type: 'Button', key: 'open-collapse-all' }))?.props.plain).toBe(true)
@@ -1577,7 +1587,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await pane.find({ type: 'Text', text: /filtered to 5 exchanges of noops/ })).not.toBeUndefined()
     expect(await pane.find({ key: 'x:3' })).not.toBeUndefined()
     const events = (await pane.findAll({ type: 'Button' })).filter(node => node.key?.startsWith('item-event:noops:'))
-    expect(events.map(node => node.props.label)).toEqual(['#1 ○ raised [agent] Original', '#2 ✎ Edited', '#7 ↩ user, ○ agent'])
+    expect(await Promise.all(events.map(node => itemRowText(pane, String(node.key)))))
+      .toEqual(['#1 ○ raised [agent] Original', '#2 ✎ Edited', '#7 ↩ user, ○ agent'])
     expect(events.map(node => node.key)).toEqual(['item-event:noops:1', 'item-event:noops:2', 'item-event:noops:7'])
     expect(started.processCalls.at(-1)!.argv).toEqual(['agent-ledger', 'exchange', TRANSCRIPT, '7', '--log', FILE, '--turn', '1'])
     expect((await pane.find({ type: 'Markdown' }))?.props.text).toBe('Visible turn 1')
@@ -1680,7 +1691,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(events.map(button => button.key)).toEqual([
       'item-event:multi:1', 'item-event:multi:1:2', 'item-event:multi:7:2',
     ])
-    expect(events.map(button => button.props.label)).toEqual([
+    expect(await Promise.all(events.map(button => itemRowText(pane, String(button.key))))).toEqual([
       '#1 ○ raised [agent] Raised', surface === 'terminal' ? '#1·2 ↩ user, ✎ Asked again, ✎ Edited in sam…' : '#1·2 ↩ user, ✎ Asked again, ✎ Edited in same turn', '#7·2 ✓ done',
     ])
     expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual(['Reply 7-2'])
@@ -1720,10 +1731,11 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await pane.press({ key: 'closed:timeline:text' })
     const lines = (await pane.findAll({ type: 'Button' })).filter(button => button.key?.startsWith('item-event:timeline:'))
     expect(lines.map(button => button.key)).toEqual(['item-event:timeline:1', 'item-event:timeline:6', 'item-event:timeline:7'])
-    expect(lines.map(button => button.props.label)).toEqual([
+    expect(await Promise.all(lines.map(button => itemRowText(pane, String(button.key))))).toEqual([
       '#1 ○ raised [agent] Original, ✎ First edit', '#6 ↩ user, ✎ Edited, ✗ dropped', '#7 ○ agent, ✓ done',
     ])
-    expect((await pane.findAll({ type: 'Text' })).find(text => text.text === '#7 ○ agent, ✓ done')?.props.weight).toBe('bold')
+    if (surface === 'terminal') expect((await pane.findAll({ type: 'Text' })).find(text => text.text === '#7 ○ agent, ✓ done')?.props.weight).toBe('bold')
+    else expect(visitTree(await serializedTree(pane)).some(node => node.type === 'Text' && node.props?.weight === 'bold' && textContent(node).startsWith('#7'))).toBe(true)
     expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual(['Exchange 7 answer'])
     const callsBefore = started.processCalls.length
     const writesBefore = stateWrites
@@ -1733,7 +1745,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await pane.findAll({ type: 'Markdown' })).toHaveLength(0)
     await pane.press({ key: 'item-event:timeline:6' })
     expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual(['Exchange 6 answer'])
-    expect((await pane.findAll({ type: 'Text' })).find(text => text.text === '#6 ↩ user, ✎ Edited, ✗ dropped')?.props.weight).toBe('bold')
+    if (surface === 'terminal') expect((await pane.findAll({ type: 'Text' })).find(text => text.text === '#6 ↩ user, ✎ Edited, ✗ dropped')?.props.weight).toBe('bold')
+    else expect(visitTree(await serializedTree(pane)).some(node => node.type === 'Text' && node.props?.weight === 'bold' && textContent(node).startsWith('#6'))).toBe(true)
     const selectedCalls = started.processCalls.length
     const selectedWrites = stateWrites
     await pane.press({ key: 'item-event:timeline:6' })
@@ -1743,7 +1756,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const outer = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'item-inline:timeline')
     expect(outer?.props?.backgroundColor).toBeUndefined()
     expect(outer?.hover).toEqual({ backgroundColor: '#262626' })
-    expect(visitTree(outer!).some(node => node.hover?.scope?.startsWith('x:') && node.hover.inverse)).toBe(surface === 'terminal')
+    expect(visitTree(outer!).some(node => node.hover?.scope?.startsWith('x:') && node.hover.inverse)).toBe(true)
     await pane.unmount()
   })
 
@@ -1782,12 +1795,12 @@ for (const zone of ['text']) {
     await pane.press({ key: 'archived-section-toggle' })
     await pane.press({ key: `closed:closed:${zone}` })
     expect((await pane.find({ type: 'Markdown' }))?.props.text).toBe('Exchange 6 context')
-    expect((await pane.find({ type: 'Button', key: 'item-event:closed:1' }))?.props.label).toBe('#1 ↩ raised [user] Closed task')
-    expect((await pane.find({ type: 'Button', key: 'item-event:closed:6' }))?.props.label).toBe('#6 ✓ done')
+    expect(await itemRowText(pane, 'item-event:closed:1')).toBe('#1 ↩ raised [user] Closed task')
+    expect(await itemRowText(pane, 'item-event:closed:6')).toBe('#6 ✓ done')
     await pane.press({ key: `closed:closed:${zone}` })
     expect(await pane.find({ type: 'Box', key: 'item-inline:closed' })).toBeUndefined()
     await pane.press({ key: 'closed:dropped:text' })
-    expect((await pane.find({ type: 'Button', key: 'item-event:dropped:7' }))?.props.label).toBe('#7 ✗ dropped')
+    expect(await itemRowText(pane, 'item-event:dropped:7')).toBe('#7 ✗ dropped')
     expect(scrolls).toEqual([])
     await pane.unmount()
   })
@@ -2575,7 +2588,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const header = nodes.find(node => node.type === 'Button' && node.props?.key === 'ask:open')
     expect(header?.hover).toEqual({ scope: 'item:open' })
     expect(visitTree(outer!).filter(node => node.type === 'Box' && node.hover?.scope?.startsWith('item:'))).toHaveLength(0)
-    expect(visitTree(outer!).some(node => node.hover?.inverse === true)).toBe(surface === 'terminal')
+    expect(visitTree(outer!).some(node => node.hover?.inverse === true)).toBe(true)
     expect(visitTree(outer!).some(node => node.props?.key === 'ask:open')).toBe(true)
     const headerScope = visitTree(outer!).find(node => node.props?.key === 'item-header:open')
     expect(headerScope).not.toBeUndefined()
@@ -2584,7 +2597,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(previews.length).toBeGreaterThan(0)
     for (const preview of previews) expect(visitTree(preview).some(node => node.hover?.scope === 'item:open')).toBe(false)
     for (const n of [1, 2, 6, 7]) {
-      const exchange = nodes.find(node => node.type === 'Button' && node.props?.key === `x:${n}`)
+      const exchange = nodes.find(node => node.props?.key === (surface === 'terminal' ? `x:${n}` : `x:${n}:styled`))
       expect(exchange).not.toBeUndefined()
       expect(visitTree(exchange!).some(node => node.type === 'Text' && node.hover?.scope === 'item:open' && node.hover.inverse === true)).toBe(true)
     }
@@ -2596,7 +2609,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
   })
 }
 
-test('exchange rows retain striped tag scopes while item rows do not carry tags', async ($, on) => {
+for (const surface of ['terminal', 'desktop'] as const) {
+test(`exchange and item rows retain striped tag scopes on ${surface}`, async ($, on) => {
   const snapshot = snapshotCopy()
   snapshot.exchanges = [
     { n: 1, promptId: 'p1', finalId: 'f1', prompt: 'Implement chips', gist: 'Implement chips', thread: 'Build', pending: false,
@@ -2615,9 +2629,9 @@ test('exchange rows retain striped tag scopes while item rows do not carry tags'
     ] }),
   }
   await start($, on, files, { snapshot, binary: command => command === 'show' ? { stdout: snapshotJson(snapshot) } : null })
-  const pane = await $.ui.mount(PANE)
+  const pane = await $.ui.mount({ ...PANE, surface })
   await pane.press({ key: 'archived-section-toggle' })
-  type Rendered = { type: string; props?: Record<string, unknown>; hover?: { scope?: string; backgroundColor?: string }; children?: Rendered[] }
+  type Rendered = { type: string; props?: Record<string, unknown>; hover?: { scope?: string; backgroundColor?: string; inverse?: boolean }; children?: Rendered[] }
   const tree = (await pane.findAll({ type: 'Box' }))[0] as Rendered
   const visit = (node: Rendered): Rendered[] => [node, ...(node.children ?? []).flatMap(visit)]
   const memberBoxes = visit(tree).filter(node => typeof node.props?.key === 'string' && node.props.key.startsWith('tag-member:'))
@@ -2628,32 +2642,26 @@ test('exchange rows retain striped tag scopes while item rows do not carry tags'
   expect(backgrounds.get('tag-member:Build:exchange:1')).toBe(tagColor(0).bg)
   expect(backgrounds.get('tag-member:Urgent:exchange:1')).toBe(tagColor(1).bg)
   expect(scopes.get('tag-member:Urgent:exchange:1')).toBe('tag:Urgent')
-  expect(scopes.has('tag-member:Build:ask:a')).toBe(false)
-  expect(scopes.has('tag-member:Build:ask:closed')).toBe(false)
-  expect(scopes.has('tag-member:Urgent:ask:a')).toBe(false)
-  // A lit row shows all its tags: each segment also lights, in its own color, when the row's other tags
-  // are lit, through Text nested in Text, which follows a scope without heating it. So hovering one
-  // segment lights only that segment's tag; only the segment's own group heats.
-  const followers = (segmentKey: string) => {
-    const found: { scope?: string; bg?: string }[] = []
-    const walk = (node: Rendered, inText: boolean) => {
-      if (node.type === 'Text' && node.hover?.scope?.startsWith('tag:') && inText) {
-        found.push({ scope: node.hover.scope, bg: node.hover.backgroundColor })
-      }
-      if (node.type === 'Box' && node !== segment) expect(node.hover?.scope).toBeUndefined()
-      for (const child of node.children ?? []) walk(child, inText || node.type === 'Text')
-    }
-    const segment = memberBoxes.find(node => node.props!.key === segmentKey)!
-    walk(segment, false)
-    return found
-  }
-  expect(followers('tag-member:Build:exchange:1').length).toBeGreaterThan(0)
-  expect(followers('tag-member:Build:exchange:1').every(f => f.scope === 'tag:Urgent' && f.bg === tagColor(0).bg)).toBe(true)
-  expect(followers('tag-member:Urgent:exchange:1').every(f => f.scope === 'tag:Build' && f.bg === tagColor(1).bg)).toBe(true)
+  expect(scopes.get('tag-member:Build:ask:a')).toBe('tag:Build')
+  expect(scopes.get('tag-member:Build:ask:closed')).toBe('tag:Build')
+  expect(scopes.get('tag-member:Urgent:ask:a')).toBeUndefined()
+  expect(backgrounds.get('tag-member:Build:ask:a')).toBe(tagColor(0).bg)
+  expect(backgrounds.get('tag-member:Build:ask:closed')).toBe(tagColor(0).bg)
+  // Hovering a tag stripe heats only that tag's scope; link followers must not
+  // replace the strong tag background or add inverse to the whole segment.
+  const buildSegment = memberBoxes.find(node => node.props!.key === 'tag-member:Build:exchange:1')!
+  const urgentSegment = memberBoxes.find(node => node.props!.key === 'tag-member:Urgent:exchange:1')!
+  expect(visit(buildSegment).slice(1).some(node => node.type === 'Text' && node.hover?.scope?.startsWith('tag:'))).toBe(false)
+  expect(visit(urgentSegment).slice(1).some(node => node.type === 'Text' && node.hover?.scope?.startsWith('tag:'))).toBe(false)
+  expect(visit(buildSegment).some(node => node.hover?.inverse && node.hover.backgroundColor)).toBe(false)
   const exchangeSegments = memberBoxes.filter(node => node.props!.key === 'tag-member:Build:exchange:1' || node.props!.key === 'tag-member:Urgent:exchange:1')
-  expect(exchangeSegments.map(node => visit(node).filter(child => child.type === 'Button').map(child => child.props?.label).join('')).join(''))
-    .toBe('   #1 Implement chips'.padEnd(60))
-  expect(exchangeSegments.map(node => visit(node).filter(child => child.type === 'Button').map(child => String(child.props?.label ?? '').length).reduce((sum, length) => sum + length, 0))).toEqual([30, 30])
+  expect(memberBoxes.some(node => node.props!.key === 'tag-member:Build:ask:a')).toBe(true)
+  expect(memberBoxes.some(node => node.props!.key === 'tag-member:Build:ask:closed')).toBe(true)
+  if (surface === 'terminal') {
+    expect(exchangeSegments.map(node => visit(node).filter(child => child.type === 'Button').map(child => child.props?.label).join('')).join(''))
+      .toBe('   #1 Implement chips'.padEnd(60))
+    expect(exchangeSegments.map(node => visit(node).filter(child => child.type === 'Button').map(child => String(child.props?.label ?? '').length).reduce((sum, length) => sum + length, 0))).toEqual([30, 30])
+  } else expect(await itemRowText(pane, 'x:1')).toBe('   #1 Implement chips')
   const exchangeButtons = exchangeSegments.flatMap(node => visit(node).filter(child => child.type === 'Button'))
   expect(exchangeButtons).toHaveLength(2)
   const closedButtons = visit(tree).filter(child => child.type === 'Button' &&
@@ -2661,6 +2669,7 @@ test('exchange rows retain striped tag scopes while item rows do not carry tags'
   expect(closedButtons.map(button => button.props?.key)).toEqual(['closed:closed:text'])
   await pane.unmount()
 })
+}
 
 for (const surface of ['terminal', 'desktop'] as const) {
 test(`the ${surface} pane lists open asks, collapses older threads and expands the latest`, async ($, on) => {
@@ -3819,7 +3828,7 @@ test(`timeline jumps precede clipped text and one-event items keep row jumps on 
     const tree = visitTree(await serializedTree(pane))
     const row = tree.find(node => node.props?.key === 'item-event:A:6:2:fields')
     expect(row?.props?.paddingLeft).toBe(2)
-    expect(row?.children?.map(node => node.type)).toEqual(['Text', 'Button', 'Button'])
+    expect(row?.children?.map(node => node.type)).toEqual(surface === 'terminal' ? ['Text', 'Button', 'Button'] : ['Text', 'Button', 'Box'])
     expect(textContent(row?.children?.[0] as RenderNode)).toBe('├ ')
     expect(row?.children?.[1]?.props?.key).toBe('item-jump:A:6·2')
     expect(textContent(tree.find(node => node.props?.key === 'item-event:A:7:2:fields')?.children?.[0] as RenderNode)).toBe('└ ')
@@ -3854,8 +3863,8 @@ test(`graph hover uses own sources and nested-only followers on ${surface}`, asy
     const itemBlock = byKey('item-inline:A')!
     const followers = visitTree(itemBlock).filter(node => node.hover?.inverse === true)
     expect(followers.every(node => node.type === 'Text')).toBe(true)
-    expect(followers.some(node => node.hover?.scope === 'x:6')).toBe(surface === 'terminal')
-    expect(followers.some(node => node.hover?.scope === 't:6:1')).toBe(surface === 'terminal')
+    expect(followers.some(node => node.hover?.scope === 'x:6')).toBe(true)
+    expect(followers.some(node => node.hover?.scope === 't:6:1')).toBe(true)
     const checkNested = (node: RenderNode, inText = false) => {
       if (node.hover?.inverse || node.hover?.bold) expect(inText).toBe(true)
       for (const child of node.children ?? []) checkNested(child, node.type === 'Text')
@@ -3868,13 +3877,17 @@ test(`graph hover uses own sources and nested-only followers on ${surface}`, asy
       const collapsed = byKey('x:8')!
       expect(visitTree(collapsed).filter(node => node.hover?.inverse).map(node => node.hover?.scope).sort()).toEqual(['item:B', 'item:C'])
       expect(visitTree(collapsed).some(node => node.hover?.scope === 'x:6')).toBe(false)
-      expect(visitTree(exchange).some(node => node.type === 'Text' && node.hover?.scope === 'item:A' && node.hover.inverse)).toBe(false)
+      const direct = visitTree(exchange).filter(node => node.type === 'Text' && node.hover?.scope === 'item:A' && node.hover.inverse)
+      expect(direct.length).toBeGreaterThan(0)
+      expect(direct.every(node => textContent(node) === '#6')).toBe(true)
       expect(visitTree(byKey('turn-row:6:1:reply')!).some(node => node.type === 'Text' && node.hover?.scope === 'item:A' && node.hover.inverse)).toBe(true)
       expect(visitTree(itemBlock).some(node => node.hover?.scope === 'item:B' && node.hover?.bold === true && !node.hover?.inverse)).toBe(true)
       expect(visitTree(itemBlock).some(node => node.hover?.scope === 'item:C')).toBe(false)
     } else {
-      expect(visitTree(byKey('x:6')!).some(node => node.hover?.scope === 'item:A' && node.hover.inverse)).toBe(false)
-      expect(visitTree(itemBlock).some(node => node.hover?.scope === 'item:B')).toBe(false)
+      const exchange = visitTree(byKey('x:6:styled')!).filter(node => node.type === 'Text' && node.hover?.scope === 'item:A' && node.hover.inverse)
+      expect(exchange.length).toBeGreaterThan(0)
+      expect(exchange.every(node => textContent(node) === '#6')).toBe(true)
+      expect(visitTree(itemBlock).some(node => node.hover?.scope === 'item:B' && node.hover.bold === true)).toBe(true)
     }
     for (const node of nodes.filter(node => node.hover?.scope?.startsWith('row:') &&
       (String(node.props?.key).startsWith('x:') || String(node.props?.key).startsWith('turn:') || String(node.props?.key).startsWith('item:'))))
@@ -3882,17 +3895,40 @@ test(`graph hover uses own sources and nested-only followers on ${surface}`, asy
     await pane.unmount()
 })
 
-test(`tag stripes retain backgrounds and deduplicate item followers on ${surface}`, async ($, on) => {
+test(`tag stripes stack with leading-token links on ${surface}`, async ($, on) => {
   await start($, on, { [TAG_FILE]: JSON.stringify({ tags: [{ name: 'Build', axis: 'work', exchanges: [7], asks: ['open'], color: 0 }] }) },
     { binary: () => ({ stdout: JSON.stringify(itemSnapshot()) }) })
   const pane = await $.ui.mount({ ...PANE, surface })
   const nodes = visitTree(await serializedTree(pane))
   const segment = nodes.find(node => node.props?.key === 'tag-member:Build:exchange:7')!
+  expect(segment.hover?.scope).toBe('tag:Build')
   expect(segment.hover?.backgroundColor).toBe(tagColor(0).bg)
-  const followers = visitTree(segment).filter(node => node.type === 'Text' && node.hover?.scope === 'item:open')
-  expect(followers).toHaveLength(1)
-  expect(followers[0]?.hover?.inverse).toBe(true)
-  if (surface === 'terminal') expect(followers[0]?.hover?.backgroundColor).toBe(tagColor(0).bg)
+  expect(segment.hover?.inverse).toBeUndefined()
+  const exchange = nodes.find(node => node.props?.key === (surface === 'terminal' ? 'x:7' : 'x:7:styled'))!
+  const exchangeLinks = visitTree(exchange).filter(node => node.hover?.inverse)
+  expect(exchangeLinks.length).toBeGreaterThan(0)
+  expect(exchangeLinks.every(node => textContent(node) === '#7')).toBe(true)
+  const itemSegment = nodes.find(node => node.props?.key === 'tag-member:Build:ask:open')!
+  expect(itemSegment.hover?.scope).toBe('tag:Build')
+  expect(itemSegment.hover?.backgroundColor).toBe(tagColor(0).bg)
+  const itemRow = nodes.find(node => node.props?.key === (surface === 'terminal' ? 'ask:open' : 'ask:open:styled'))!
+  const itemLinks = visitTree(itemRow).filter(node => node.hover?.inverse)
+  expect(itemLinks.length).toBeGreaterThan(0)
+  expect(itemLinks.every(node => textContent(node) === 'open')).toBe(true)
+  const sameTurn = visitTree(itemRow).find(node => node.hover?.scope === 'item:closed' && node.hover.bold)
+  expect(sameTurn).not.toBeUndefined()
+  expect(textContent(sameTurn!)).toContain(surface === 'terminal' ? 'open #1 Edited task' : 'open #1')
+  await pane.press({ key: 'ask:open' })
+  await pane.press({ key: 'x:7' })
+  const expanded = visitTree(await serializedTree(pane))
+  const event = expanded.find(node => node.props?.key === 'item-event:open:7:fields')!
+  const eventLinks = visitTree(event).filter(node => node.hover?.inverse)
+  expect(eventLinks.length).toBeGreaterThan(0)
+  expect(eventLinks.every(node => textContent(node) === '#7')).toBe(true)
+  const turnItem = expanded.find(node => node.props?.key === 'turn-item:7:1:open:styled' || node.props?.key === 'turn-item:7:1:open')!
+  const turnItemLinks = visitTree(turnItem).filter(node => node.hover?.inverse)
+  expect(turnItemLinks.length).toBeGreaterThan(0)
+  expect(turnItemLinks.every(node => textContent(node) === 'open')).toBe(true)
   await pane.unmount()
 })
 
@@ -3916,13 +3952,14 @@ test(`hover caps only deduplicated second-order followers on ${surface}`, async 
   await start($, on, {}, { binary: () => ({ stdout: JSON.stringify(snapshot) }) })
   const pane = await $.ui.mount({ ...PANE, surface })
   const nodes = visitTree(await serializedTree(pane))
-  const header = nodes.find(node => node.props?.key === 'ask:peer-0')!
-  const followers = visitTree(header).map(node => node.hover).filter(hover => hover?.inverse || hover?.bold)
-  expect(followers.filter(hover => hover?.inverse).map(hover => hover?.scope).sort()).toEqual(surface === 'terminal' ? ['t:8:1', 'x:8'] : [])
-  expect(followers.filter(hover => hover?.bold)).toHaveLength(surface === 'terminal' ? 10 : 0)
+  const header = nodes.find(node => node.props?.key === (surface === 'terminal' ? 'ask:peer-0' : 'ask:peer-0:styled'))!
+  const followerRoot = surface === 'terminal' ? header : header.children?.[0] ?? header
+  const followers = visitTree(followerRoot).map(node => node.hover).filter(hover => hover?.inverse || hover?.bold)
+  expect(followers.filter(hover => hover?.inverse).map(hover => hover?.scope).sort()).toEqual(['t:8:1', 'x:8'])
+  expect(followers.filter(hover => hover?.bold)).toHaveLength(10)
   expect(new Set(followers.map(hover => hover?.scope)).size).toBe(followers.length)
   expect(followers.some(hover => hover?.scope === 'item:peer-0')).toBe(false)
-  const exchange = nodes.find(node => node.props?.key === 'x:8')!
+  const exchange = nodes.find(node => node.props?.key === (surface === 'terminal' ? 'x:8' : 'x:8:styled'))!
   // First-order follows are capped at 20: each nests a Text and hosts refuse depth > 32.
   expect(visitTree(exchange).filter(node => node.hover?.inverse)).toHaveLength(20)
   await pane.unmount()
