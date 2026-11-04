@@ -1,39 +1,34 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, TextHoverProps } from 'claude-code'
 
-import type { Annotation, ClosedAsk, Exchange, ExchangeJson, Item, ItemChange, Ledger, Snapshot, SnapshotItem, Thread, Turn } from '../types'
-import { buildAutoTagPrompt, buildBackfillPrompt, buildTagPrompt, filterLedger, fromSnapshot, replaceTags, ledgerPath, mergeAutoTags, mergeTags, parseTagDocument, selectUntaggedItems, stripLedgerTrailer, tagColor, tagScope, tagsPath, transcriptPath, validateAutoTagOutput, validateBackfillOutput, validateTagOutput } from './ledger'
-import type { ReviewedItems, SemanticTag, TagInput } from './ledger'
+import type { Annotation, ClosedAsk, Exchange, ExchangeJson, Item, ItemChange, Ledger, Snapshot, SnapshotItem, Thread, Turn, TreeNode } from '../types'
+import { buildBackfillPrompt, filterLedger, fromSnapshot, ledgerPath, stripLedgerTrailer, transcriptPath, validateBackfillOutput } from './ledger'
 export { stripLedgerTrailer } from './ledger'
 
 const PANE = 'ledger'
 /** Minimum engine snapshot `api` level this pane relies on (agent_ledger::API_LEVEL). */
-const ENGINE_API = 2
+const ENGINE_API = 3
 const toggled = atom({ plugin: 'ledger', key: 'toggled' } as const, [])
 const threadStates = atom({ plugin: 'ledger', key: 'threadStates' } as const, null, { shape: 'thread-open-map-v1' })
 const activeSession = atom({ plugin: 'ledger', key: 'sessionId' } as const, null)
 const appliedTitle = atom({ plugin: 'ledger', key: 'appliedTitle' } as const, null)
 const interactive = atom({ plugin: 'ledger', key: 'interactive' } as const, false)
 const search = atom({ plugin: 'ledger', key: 'search' } as const, '')
-const pinned = atom({ plugin: 'ledger', key: 'pinned' } as const, [])
+const view = atom({ plugin: 'ledger', key: 'view' } as const, 'semantic')
+const semanticMembers = atom({ plugin: 'ledger', key: 'semanticMembers' } as const, 'exchanges')
+const collapsedNodes = atom({ plugin: 'ledger', key: 'collapsedNodes' } as const, [])
 const openExchanges = atom({ plugin: 'ledger', key: 'openExchanges' } as const, [])
 const openTurns = atom({ plugin: 'ledger', key: 'openTurns' } as const, [])
 const inspected = atom({ plugin: 'ledger', key: 'inspected' } as const, [])
 
 // Transcript-derived data stays in memory; render hooks never access it through state APIs.
 let currentLedger: Ledger | null = null
-let currentTags: SemanticTag[] = []
-let currentReviewed: ReviewedItems = { exchanges: [], asks: [] }
 let loadVersion = 0
 let searchVersion = 0
 let backfillRunning = false
 let backfillProgress: { done: number; total: number } | null = null
 const titleFailuresNotified = new Set<string>()
-let tagRunning = false
-let tagProgress: string | null = null
-const tagFileWrites = new Map<string, Promise<void>>()
 let questionHint = false
-let autoTagEnabled = false
 let unavailableReason: string | null = null
 let changeSummary = ''
 type Part = 'prompt' | 'reply'
@@ -52,6 +47,15 @@ type TurnImage = {
 const turnImages = new Map<string, TurnImage[]>()
 const turnRequests = new Map<string, symbol>()
 const USER_TURN_FG = '#d8b4fe'
+const nodeScope = (id: string) => `node:${encodeURIComponent(id)}`
+const isDescendant = (tree: readonly TreeNode[], node: TreeNode, ancestor: string) => {
+  let parent = node.parent
+  while (parent) {
+    if (parent === ancestor) return true
+    parent = tree.find(candidate => candidate.id === parent)?.parent ?? null
+  }
+  return false
+}
 const REPLY_BORDER = '#67e8f9'
 const ITEM_BLOCK_HOVER = '#262626'
 const ARCHIVED_PAGE = 25
@@ -85,17 +89,11 @@ export function formatAgo(timestamp: string, now: number): string {
 
 // Hover follow scopes nest one Text each; hosts refuse trees deeper than 32.
 const FOLLOW_CAP = 20
-/** A tag's item ids that a chip or slice follows on hover: open items first, capped. */
-const followedAsks = (tag: { asks: string[] }) => {
-  const open = new Set(currentLedger?.open.map(item => item.id) ?? [])
-  return [...tag.asks.filter(id => open.has(id)), ...tag.asks.filter(id => !open.has(id))].slice(0, FOLLOW_CAP)
-}
 let closedLimit = ARCHIVED_PAGE
 let focusSignature = ''
 let focusShowAll = false
 const unfoldedExchanges = new Map<number, string>()
-// The pointed row is underlined: inverse marks direct links and bold marks same-turn items,
-// and colour tints were confused with tag colours.
+// Unassociated rows use inverse/underline; semantic rows use node colours when pointed.
 const rowHover = (key: string): TextHoverProps => {
   const scope = `row:${encodeURI(key)}`
   if (scope.length <= 64) return { scope, underline: true }
@@ -107,12 +105,13 @@ const rowHover = (key: string): TextHoverProps => {
 type ItemPreview = { n: number; k: number; data?: ExchangeJson | null; line?: number; lineId?: string; state?: SnapshotItem['on'] }
 const itemPreviews = new Map<string, Map<string, ItemPreview>>()
 const anchorContexts = new Set<string>()
-type AnchoredEvent = { id: string; on: SnapshotItem['on']; line: number; lineId?: string; start?: number; end?: number }
+type AnchoredEvent = { id: string; on: SnapshotItem['on']; line: number; lineId?: string; start?: number; end?: number; guessed?: boolean }
 const anchorContextKey = (id: string, n: number, k: number, side: 'above' | 'below') => `${side}:${encodeURIComponent(id)}:${n}:${k}`
 const eventKey = (n: number, k = 1) => `${n}:${k}`
 const itemSelections = new Map<string, { n: number; k: number }>()
 const itemArchiveConfirmations = new Map<string, 'done' | 'dropped'>()
 let landing: { target: string; origin: string; n: number; k: number } | null = null
+let pivotTarget: string | null = null
 let panePressVersion = 0
 
 // Older snapshots have just one turn.
@@ -171,7 +170,10 @@ const refreshAgeTimer = async ($: EngineInterface) => {
 }
 type ItemChangeSegment = { text: string; color?: string; bold?: boolean }
 type ItemTimelineChange = { text: string; segments: ItemChangeSegment[] }
-const itemEventRows = (item: SnapshotItem) => (item.events ?? []).map(event => {
+const itemEventRows = (item: SnapshotItem) => {
+  let previousText = ''
+  const quote = (text: string) => JSON.stringify(text)
+  return (item.events ?? []).map(event => {
   const makeChange = (segments: ItemChangeSegment[]): ItemTimelineChange => ({
     text: segments.map(segment => segment.text).join(''), segments,
   })
@@ -179,19 +181,26 @@ const itemEventRows = (item: SnapshotItem) => (item.events ?? []).map(event => {
     const on = change.on
     const color = on ? STATE_COLORS[on] : undefined
     switch (change.kind) {
-      case 'raised': return [makeChange([
-        { text: `${on ? STATE_GLYPHS[on] : '○'} `, color, bold: on === 'user' },
-        { text: 'raised' },
-        ...(on ? [{ text: ` [${on}]`, color, bold: on === 'user' }] : []),
-        ...(change.text ? [{ text: ` ${change.text}` }] : []),
-        ...(change.from ? [{ text: ` ← ${change.from}` }] : []),
-        ...(change.into ? [{ text: ` → ${change.into}` }] : []),
-      ])]
+      case 'raised':
+        if (change.text !== undefined) previousText = change.text
+        return [makeChange([
+          { text: `${on ? STATE_GLYPHS[on] : '○'} `, color, bold: on === 'user' },
+          { text: 'raised' },
+          ...(on ? [{ text: ` [${on}]`, color, bold: on === 'user' }] : []),
+          ...(change.text ? [{ text: ` ${change.text}` }] : []),
+          ...(change.from ? [{ text: ` ← ${change.from}` }] : []),
+          ...(change.into ? [{ text: ` → ${change.into}` }] : []),
+        ])]
       case 'state': return on ? [makeChange([
         { text: STATE_GLYPHS[on], color, bold: on === 'user' },
         { text: ` ${on}${change.into ? ` → ${change.into}` : ''}`, color, bold: on === 'user' },
       ])] : []
-      case 'text': return change.text !== undefined ? [makeChange([{ text: `✎ ${change.text}` }])] : []
+      case 'text': {
+        if (change.text === undefined) return []
+        const before = previousText
+        previousText = change.text
+        return [makeChange([{ text: `✎ ${quote(before)} → ${quote(change.text)}` }])]
+      }
       case 'from': return change.from ? [makeChange([{ text: `← ${change.from}` }])] : []
       case 'into': return change.into ? [makeChange([{ text: `→ ${change.into}` }])] : []
     }
@@ -199,7 +208,8 @@ const itemEventRows = (item: SnapshotItem) => (item.events ?? []).map(event => {
   const state = [...event.changes].reverse().find(change => change.on)?.on ?? item.on
   const anchors = event.line === undefined ? [] : [{ id: item.id, on: state, line: event.line, lineId: event.lineId }]
   return { n: event.n, k: event.k, changes, anchors }
-})
+  })
+}
 const mermaidCache = new Map<string, { path: string; width: number; height: number; source?: string } | null>()
 const mermaidRunning = new Set<string>()
 type TableCell = { text: string; bold?: boolean; italic?: boolean; code?: boolean }
@@ -207,7 +217,7 @@ type TableLine = TableCell[]
 const tableCache = new Map<string, TableLine[] | null>()
 const tableRunning = new Set<string>()
 
-type ToolInput = Omit<Annotation, 'items' | 'asks' | 'updates'> & { items?: Item[]; action?: 'show' | 'brief' | 'exchange' | 'amend' | 'tags' | 'set_tags'; n?: number; tags?: TagInput[] }
+type ToolInput = Omit<Annotation, 'items' | 'asks' | 'updates'> & { items?: Item[]; action?: 'show' | 'brief' | 'exchange' | 'amend'; n?: number }
 
 async function pathsFor($: EngineInterface) {
   const [ledgerDir, xdgStateHome, home, sessionId] = await Promise.all([
@@ -217,7 +227,7 @@ async function pathsFor($: EngineInterface) {
     $.session.id(),
   ])
   const env = { ledgerDir, xdgStateHome, home }
-  return { ledger: ledgerPath(env, sessionId), tags: tagsPath(env, sessionId) }
+  return { ledger: ledgerPath(env, sessionId) }
 }
 
 async function pathFor($: EngineInterface) {
@@ -238,44 +248,6 @@ async function pathExists($: EngineInterface, path: string) {
   } catch {
     return false
   }
-}
-
-async function withTagFileLock<T>(path: string, action: () => Promise<T>): Promise<T> {
-  const previous = tagFileWrites.get(path) ?? Promise.resolve()
-  let release!: () => void
-  const current = new Promise<void>(resolve => { release = resolve })
-  const queued = previous.then(() => current)
-  tagFileWrites.set(path, queued)
-  await previous
-  try {
-    return await action()
-  } finally {
-    release()
-    if (tagFileWrites.get(path) === queued) tagFileWrites.delete(path)
-  }
-}
-
-async function writeTags($: EngineInterface, path: string, text: string) {
-  return withTagFileLock(path, () => $.fs.write(path, text))
-}
-
-async function tagsForLoad($: EngineInterface, path: string, parents: Snapshot['session']['parents'] = []) {
-  return withTagFileLock(path, async () => {
-    if (await pathExists($, path)) return readFile($, path)
-    for (const parent of parents ?? []) {
-      const parentPath = path.replace(/[^/]+\.tags\.json$/, `${parent.id}.tags.json`)
-      if (!(await pathExists($, parentPath))) continue
-      const inherited = await readFile($, parentPath)
-      if (await pathExists($, path)) return readFile($, path)
-      try {
-        await $.fs.write(path, inherited)
-        return inherited
-      } catch {
-        return readFile($, path)
-      }
-    }
-    return ''
-  })
 }
 
 async function transcriptFile($: EngineInterface) {
@@ -343,11 +315,7 @@ function resetModuleState() {
   titleFailuresNotified.clear()
   backfillRunning = false
   backfillProgress = null
-  currentTags = []
-  tagRunning = false
-  tagProgress = null
   questionHint = false
-  autoTagEnabled = false
   currentLedger = null
   searchVersion++
   unavailableReason = null
@@ -376,14 +344,14 @@ async function resetViewState($: EngineInterface) {
   await update($, openTurns, () => [])
   await update($, toggled, () => [])
   await update($, threadStates, () => null)
-  await update($, pinned, () => [])
+  await update($, collapsedNodes, () => [])
   await update($, search, () => '')
 }
 
-/** Regular loads use only the CLI snapshot and the separate tags file. */
+/** Regular loads use only the CLI snapshot; ontology data comes from API 3. */
 async function load($: EngineInterface) {
   const version = ++loadVersion
-  const [{ ledger: ledgerFile, tags: tagsFile }, transcript] = await Promise.all([pathsFor($), transcriptFile($)])
+  const [ledgerFile, transcript] = await Promise.all([pathFor($), transcriptFile($)])
   let snapshot: Snapshot
   let parsed: Ledger
   let reason: string | null = null
@@ -401,16 +369,8 @@ async function load($: EngineInterface) {
   }
   if (version !== loadVersion) return false
   unavailableReason = null
-  const tagsText = await tagsForLoad($, tagsFile, snapshot.session.parents)
-  const exchanges = parsed.threads.flatMap(thread => thread.exchanges)
-  const asks = [...parsed.open, ...parsed.closed]
-  const tagDocument = parseTagDocument(tagsText, exchanges.map(exchange => exchange.n), asks.map(ask => ask.id))
-  const previousTags = currentTags
-  currentTags = tagDocument.tags
-  currentReviewed = tagDocument.reviewed
-  autoTagEnabled = tagDocument.auto
   const ledger = parsed.count > 0 ? parsed : null
-  const changed = JSON.stringify(currentLedger) !== JSON.stringify(ledger) || JSON.stringify(previousTags) !== JSON.stringify(tagDocument.tags)
+  const changed = JSON.stringify(currentLedger) !== JSON.stringify(ledger)
   const previousLayout = changed ? paneLayout : null
   const pressVersion = panePressVersion
   let scrollToAfterLoad: { to: { key: string }; block: 'start' } | { to: 'end' } | null = null
@@ -519,190 +479,6 @@ async function backfill($: EngineInterface) {
     backfillRunning = false
     backfillProgress = null
     $.ui.invalidate('ui.render')
-  }
-}
-
-async function tagAxis($: EngineInterface, rawAxis: string) {
-  const axis = rawAxis.trim()
-  const snapshot = currentLedger
-  if (tagRunning || !axis || !snapshot) return
-  const exchanges = snapshot.threads.flatMap(thread => thread.exchanges)
-  const open = snapshot.open.map(({ id, text }) => ({ id, text }))
-  const closed = snapshot.closed.map(({ id, text }) => ({ id, text }))
-  tagRunning = true
-  tagProgress = `tagging ${axis}`
-  $.ui.invalidate('ui.render')
-  try {
-    const result = await $.model.complete({
-      model: 'haiku',
-      prompt: buildTagPrompt(
-        axis,
-        currentTags,
-        exchanges.map(exchange => ({
-          n: exchange.n,
-          label: exchange.pending ? exchange.promptText ?? '' : exchange.gist,
-          thread: exchange.thread,
-        })),
-        open,
-        closed,
-      ),
-      effort: 'low',
-    })
-    if (!result.isAnswered) throw new Error(result.reason)
-
-    await load($)
-    const live = currentLedger
-    if (!live) throw new Error('No ledger available after tagging response')
-    const liveExchanges = live.threads.flatMap(thread => thread.exchanges)
-    const liveAsks = [...live.open, ...live.closed]
-    const { tags: path } = await pathsFor($)
-    const existing = parseTagDocument(
-      await readFile($, path),
-      liveExchanges.map(exchange => exchange.n),
-      liveAsks.map(ask => ask.id),
-    )
-    const incoming = validateTagOutput(
-      result.text,
-      axis,
-      liveExchanges.map(exchange => exchange.n),
-      liveAsks.map(ask => ask.id),
-      existing.tags,
-    )
-    if (incoming.length === 0) throw new Error('No valid tags in response')
-    const createsTag = incoming.some(tag => !existing.tags.some(current => current.name.toLowerCase() === tag.name.toLowerCase()))
-    await writeTags($, path, JSON.stringify({
-      tags: mergeTags(existing.tags, incoming),
-      auto: existing.auto,
-      reviewed: createsTag ? { exchanges: [], asks: [] } : existing.reviewed,
-    }))
-    await load($)
-  } catch (error) {
-    $.ui.toast(`Tagging stopped: ${error instanceof Error ? error.message : String(error)}`)
-  } finally {
-    tagRunning = false
-    tagProgress = null
-    $.ui.invalidate('ui.render')
-  }
-}
-
-async function removeTag($: EngineInterface, name: string) {
-  const ledger = currentLedger
-  if (!ledger) return
-  const exchanges = ledger.threads.flatMap(thread => thread.exchanges)
-  const asks = [...ledger.open, ...ledger.closed]
-  try {
-    const { tags: path } = await pathsFor($)
-    const document = parseTagDocument(
-      await readFile($, path),
-      exchanges.map(exchange => exchange.n),
-      asks.map(ask => ask.id),
-    )
-    await writeTags($, path, JSON.stringify({ tags: document.tags.filter(tag => tag.name !== name), auto: document.auto, reviewed: document.reviewed }))
-    await load($)
-  } catch (error) {
-    $.ui.toast(`Tag removal failed: ${error instanceof Error ? error.message : String(error)}`)
-  }
-}
-
-async function runAutoTag($: EngineInterface, force = false) {
-  const snapshot = currentLedger
-  if (tagRunning || !snapshot || (!force && !autoTagEnabled)) return
-  const exchanges = snapshot.threads.flatMap(thread => thread.exchanges)
-  const asks = [
-    ...snapshot.open.map(({ id, text, n }) => ({ id, text, n })),
-    ...snapshot.closed.map(({ id, text, n, status }) => ({ id, text, n, status })),
-  ]
-  const candidates = selectUntaggedItems(
-    exchanges.map(exchange => ({ n: exchange.n, label: exchange.pending ? exchange.promptText ?? '' : exchange.gist })),
-    asks,
-    currentTags,
-    currentReviewed,
-  )
-  if (candidates.length === 0 || (!force && candidates.length < 5)) return
-
-  tagRunning = true
-  tagProgress = `auto-tagging ${candidates.length} items`
-  $.ui.invalidate('ui.render')
-  try {
-    const result = await $.model.complete({
-      model: 'haiku',
-      prompt: buildAutoTagPrompt(currentTags, candidates),
-      effort: 'low',
-    })
-    if (!result.isAnswered) throw new Error(result.reason)
-
-    await load($)
-    const live = currentLedger
-    if (!live) return
-    const liveExchanges = live.threads.flatMap(thread => thread.exchanges)
-    const liveAsks = [
-      ...live.open.map(({ id, text, n }) => ({ id, text, n })),
-      ...live.closed.map(({ id, text, n, status }) => ({ id, text, n, status })),
-    ]
-    const keys = new Set(candidates.map(item => item.kind === 'exchange' ? `exchange:${item.n}` : `ask:${item.id}`))
-    const stillUntagged = selectUntaggedItems(
-      liveExchanges.map(exchange => ({ n: exchange.n, label: exchange.pending ? exchange.promptText ?? '' : exchange.gist })),
-      liveAsks,
-      currentTags,
-      currentReviewed,
-    ).filter(item => keys.has(item.kind === 'exchange' ? `exchange:${item.n}` : `ask:${item.id}`))
-    if (stillUntagged.length === 0) return
-    const incoming = validateAutoTagOutput(
-      result.text,
-      currentTags,
-      stillUntagged.flatMap(item => item.kind === 'exchange' ? [item.n] : []),
-      stillUntagged.flatMap(item => item.kind === 'ask' ? [item.id] : []),
-    )
-    const { tags: path } = await pathsFor($)
-    const document = parseTagDocument(
-      await readFile($, path),
-      liveExchanges.map(exchange => exchange.n),
-      liveAsks.map(ask => ask.id),
-    )
-    const tags = mergeAutoTags(document.tags, incoming)
-    const oldNames = new Set(document.tags.map(tag => tag.name))
-    const createsTag = tags.some(tag => !oldNames.has(tag.name))
-    const taggedExchanges = new Set(incoming.flatMap(tag => tag.exchanges))
-    const taggedAsks = new Set(incoming.flatMap(tag => tag.asks))
-    const reviewed = createsTag ? { exchanges: [], asks: [] } : {
-      exchanges: [...new Set([
-        ...document.reviewed.exchanges,
-        ...stillUntagged.flatMap(item => item.kind === 'exchange' && !taggedExchanges.has(item.n) ? [item.n] : []),
-      ])],
-      asks: [...new Set([
-        ...document.reviewed.asks,
-        ...stillUntagged.flatMap(item => item.kind === 'ask' && !taggedAsks.has(item.id) ? [item.id] : []),
-      ])],
-    }
-    await writeTags($, path, JSON.stringify({ tags, auto: document.auto, reviewed }))
-    await load($)
-  } catch (error) {
-    $.ui.toast(`Auto-tagging stopped: ${error instanceof Error ? error.message : String(error)}`)
-  } finally {
-    tagRunning = false
-    tagProgress = null
-    $.ui.invalidate('ui.render')
-  }
-}
-
-async function toggleAutoTag($: EngineInterface) {
-  const ledger = currentLedger
-  if (!ledger) return
-  const exchanges = ledger.threads.flatMap(thread => thread.exchanges)
-  const asks = [...ledger.open, ...ledger.closed]
-  const enabled = !autoTagEnabled
-  try {
-    const { tags: path } = await pathsFor($)
-    const document = parseTagDocument(
-      await readFile($, path),
-      exchanges.map(exchange => exchange.n),
-      asks.map(ask => ask.id),
-    )
-    await writeTags($, path, JSON.stringify({ tags: document.tags, auto: enabled, reviewed: document.reviewed }))
-    await load($)
-    if (enabled) await runAutoTag($, true)
-  } catch (error) {
-    $.ui.toast(`Auto-tag setting failed: ${error instanceof Error ? error.message : String(error)}`)
   }
 }
 
@@ -1271,13 +1047,43 @@ async function applyLoadedTitle($: EngineInterface) {
   await renameTitle($, title)
 }
 
-function showTags(tags: readonly SemanticTag[], exchangeNs: readonly number[], askIds: readonly string[]) {
-  const taggedNs = new Set(tags.flatMap(tag => tag.exchanges))
-  const taggedAsks = new Set(tags.flatMap(tag => tag.asks))
-  return [
-    ...tags.map(tag => `- ${tag.name} (${tag.axis}): exchanges ${tag.exchanges.map(n => `#${n}`).join(' ') || '-'}; items ${tag.asks.join(' ') || '-'}`),
-    `Untagged: exchanges ${exchangeNs.filter(n => !taggedNs.has(n)).map(n => `#${n}`).join(' ') || '-'}; items ${askIds.filter(id => !taggedAsks.has(id)).join(' ') || '-'}`,
-  ].join('\n')
+async function treeOperation($: EngineInterface, operation: string, fields: Record<string, string>) {
+  const [transcript, path] = await Promise.all([transcriptFile($), pathFor($)])
+  const args = ['tree', transcript, 'op', operation]
+  for (const [key, value] of Object.entries(fields)) args.push(`--${key}`, value)
+  args.push('--by', 'you', '--log', path)
+  await runLedger($, args)
+  await load($)
+}
+
+async function focusNodes($: EngineInterface, nodes: string[]) {
+  try {
+    await treeOperation($, 'focus', { nodes: nodes.join(',') })
+  } catch (error) {
+    $.ui.toast(`Focus failed: ${error instanceof Error ? error.message : String(error)}`)
+  }
+}
+
+async function moveMember($: EngineInterface, kind: 'item' | 'exchange', member: string, from: string[], target: string) {
+  const memberRef = kind === 'exchange' ? `x:${member}` : member
+  try {
+    for (const node of from) if (node !== target) await treeOperation($, 'unplace', { member: memberRef, node })
+    if (target) await treeOperation($, 'place', { member: memberRef, node: target })
+  } catch (error) {
+    $.ui.toast(`Move failed: ${error instanceof Error ? error.message : String(error)}`)
+  }
+}
+
+async function editTree($: EngineInterface, input: string) {
+  const match = /^(add|rename)\s+([^=\s]+)\s*=\s*(.+)$/.exec(input.trim())
+  if (!match) { $.ui.toast('Use add id=Label or rename id=Label'); return }
+  const [, operation, id, label] = match
+  try {
+    if (operation === 'add') await treeOperation($, 'add', { id: id!, label: label!.trim() })
+    else await treeOperation($, 'rename', { id: id!, label: label!.trim() })
+  } catch (error) {
+    $.ui.toast(`Tree edit failed: ${error instanceof Error ? error.message : String(error)}`)
+  }
 }
 
 export const register: Register = on => {
@@ -1297,11 +1103,11 @@ export const register: Register = on => {
     if (isTopInteractive) {
       await $.tool.register({
         name: 'ledger',
-        description: 'Session ledger. brief: the state to reload after a compaction (title, thread, open items, recent gists). Show or amend it with item state updates, retrieve full prompt/reply text by exchange n (exchange, including before compaction), list its tags (tags), or replace the whole tag set (set_tags: each tag is name, optional from, exchanges, asks); not for routine use.',
+        description: 'Session ledger. brief: the state to reload after a compaction (title, thread, open items, recent gists). Show or amend it with item state updates, retrieve full prompt/reply text by exchange n (exchange, including before compaction); topic-tree curation is handled by agent-ledger tree.',
         inputSchema: {
           type: 'object',
           properties: {
-            action: { type: 'string', enum: ['show', 'brief', 'exchange', 'amend', 'tags', 'set_tags'] },
+            action: { type: 'string', enum: ['show', 'brief', 'exchange', 'amend'] },
             n: { type: 'integer', minimum: 1, description: 'Exchange number; required for exchange, optional amendment point (latest by default).' },
             gist: { type: 'string' },
             thread: { type: 'string' },
@@ -1311,13 +1117,6 @@ export const register: Register = on => {
               text: { type: 'string' },
             }, required: ['id', 'on'] } },
             title: { type: 'string' },
-            tags: { type: 'array', items: { type: 'object', properties: {
-              name: { type: 'string' },
-              from: { type: 'string' },
-              axis: { type: 'string' },
-              exchanges: { type: 'array', items: { type: 'number' } },
-              asks: { type: 'array', items: { type: 'string' } },
-            }, required: ['name', 'exchanges', 'asks'] } },
           },
           required: ['action'],
         },
@@ -1401,25 +1200,10 @@ export const register: Register = on => {
       }
     }
     await load($)
-    const current = currentLedger
-    if ((input.action === 'tags' || input.action === 'set_tags') && current) {
-      const exchangeNs = current.threads.flatMap(thread => thread.exchanges).map(exchange => exchange.n)
-      const askIds = [...current.open, ...current.closed].map(ask => ask.id)
-      const { tags: path } = await pathsFor($)
-      const document = parseTagDocument(await readFile($, path), exchangeNs, askIds)
-      if (input.action === 'set_tags') {
-        if (!Array.isArray(input.tags)) return { result: 'set_tags needs tags: [{ name, from?, exchanges, asks }].' }
-        const next = replaceTags(document.tags, document.reviewed, input.tags, exchangeNs, askIds)
-        await writeTags($, path, JSON.stringify({ tags: next.tags, auto: document.auto, reviewed: next.reviewed }))
-        await load($)
-        return { result: showTags(next.tags, exchangeNs, askIds) }
-      }
-      return { result: showTags(document.tags, exchangeNs, askIds) }
-    }
-    return { result: 'Use action show, brief, exchange with n, tags, set_tags, or amend.' }
+    return { result: 'Use action show, brief, exchange with n, or amend.' }
   })
 
-  // Any press in the pane clears pinned tag highlights; hovering never does.
+  // Pane presses own their content anchor; hover never changes view state.
   // The press handler runs first: a transcript scroll is honoured only while it answers the person's input.
   on('ui.press', async ($, e, next) => {
     // Clear before the button runs, so a link can establish a fresh landing.
@@ -1439,11 +1223,11 @@ export const register: Register = on => {
     }
     const result = await next(e)
     if (e.plugin === 'ledger' && e.component === 'Pane') {
-      if ((await read($, pinned)).length > 0) await update($, pinned, () => [])
       // Keep a content toggle where it was pressed; fetching or rendering never scrolls.
-      let key = e.element === 'archived-section-collapse' ? 'archived-section-toggle'
+      const pivot = e.element.startsWith('pivot:') ? pivotTarget : null
+      let key = pivot ?? (e.element === 'archived-section-collapse' ? 'archived-section-toggle'
         : /^(x:|thread:|turn:|turn-text:|ask:|closed:|item-event:|item-insert:|item-expand-all:|item-archive-(done|drop|confirm|cancel):|focus-gap:|anchor-(above|below):)/.test(e.element) ||
-          ['expand-all', 'collapse-all', 'open-collapse-all', 'archived-section-toggle', 'archived-older', 'focus-show-all'].includes(e.element) ? e.element : null
+          ['expand-all', 'collapse-all', 'open-collapse-all', 'archived-section-toggle', 'archived-older', 'focus-show-all'].includes(e.element) ? e.element : null)
       // Disappearing controls anchor real headers, not blank Text (whose keys the native renderer drops).
       if (key === 'focus-show-all') key = 'threads-header'
       const archiveId = /^item-archive-(?:done|drop|confirm|cancel):(.+)$/.exec(e.element)?.[1]
@@ -1455,7 +1239,7 @@ export const register: Register = on => {
       }
       // Anchor again once the host has redrawn: the first scroll meets the stale frame, where the
       // row is still visible, so rows inserted above it (an inspector closing) would push it off.
-      const block = /^(ask:|closed:|item-expand-all:)/.test(e.element) ? 'start' : 'nearest'
+      const block = pivot || /^(ask:|closed:|item-expand-all:)/.test(e.element) ? 'start' : 'nearest'
       if (key) try {
         const press = panePressVersion
         await $.ui.scroll({ to: { key }, in: PANE, block })
@@ -1465,6 +1249,7 @@ export const register: Register = on => {
           await $.ui.scroll({ to: { key }, in: PANE, block })
         }
       } catch { /* Pane no longer placed. */ }
+      if (pivot && pivotTarget === pivot) pivotTarget = null
     }
     return result
   })
@@ -1493,7 +1278,6 @@ export const register: Register = on => {
     const working = changedTo('working')
     changeSummary = done || dropped || working ? ` · ${[working ? `◐${working}` : '', done ? `✓${done}` : '', dropped ? `✗${dropped}` : ''].filter(Boolean).join(' ')} this turn` : ''
     await applyLoadedTitle($)
-    await runAutoTag($)
     return result
   })
 
@@ -1534,7 +1318,6 @@ export const register: Register = on => {
     // Other mods (image-view's paste thumbnails) draw here too: keep theirs below ours.
     const below = await next(e)
     const threadCount = `${l.threads.length} ${l.threads.length === 1 ? 'thread' : 'threads'}`
-    const pins = await read($, pinned)
     // Shown, not merely open: a pane tabbed behind another still reads "open", which brings it forward.
     const paneUp = (await $.ui.panes()).some(pane => pane.id === PANE && pane.isShown)
     const counts = ([
@@ -1551,7 +1334,7 @@ export const register: Register = on => {
               <Text key={`open-count:${state}`} color={STATE_COLORS[state]}>{`${glyph}${count}`}</Text>,
             ]),
           ] : null}
-          {backfillProgress ? ` · backfilling ${backfillProgress.done}/${backfillProgress.total}` : ''}{tagProgress ? ` · ${tagProgress}` : ''}{questionHint ? ' · untracked question?' : ''}{changeSummary}{' '}
+          {backfillProgress ? ` · backfilling ${backfillProgress.done}/${backfillProgress.total}` : ''}{questionHint ? ' · untracked question?' : ''}{changeSummary}{' '}
         </Text>
         <Button
           key="open"
@@ -1566,30 +1349,18 @@ export const register: Register = on => {
     return (
       <Box flexDirection="column">
         {row}
-        {currentTags.length > 0 && (
-          <Box flexDirection="row" flexWrap="wrap" columnGap={2}>
-            {currentTags.map(tag => (
-              <Box
-                key={`tag-chip:${encodeURIComponent(tag.name)}`}
-                backgroundColor={pins.includes(tag.name) ? tagColor(tag.color ?? 0).bg : undefined}
-                hover={{ scope: tagScope(tag.name), backgroundColor: tagColor(tag.color ?? 0).bg }}
-              >
-                <Button
-                  key={`tag-pin:${encodeURIComponent(tag.name)}`}
-                  plain
-                  label={tag.name}
-                  onPress={() => void update($, pinned, list => list.includes(tag.name) ? list.filter(name => name !== tag.name) : [...list, tag.name])}
-                >
-                  {pins.includes(tag.name) && <Text color={tagColor(tag.color ?? 0).fg} weight="bold">◆ </Text>}
-                  <Text color={tagColor(tag.color ?? 0).fg} weight={pins.includes(tag.name) ? 'bold' : undefined}>
-                    {e.surface === 'terminal' ? followedAsks(tag).reduce<JSX.Element | string>((child, id) => <Text hover={{ scope: `item:${id}`, backgroundColor: tagColor(tag.color ?? 0).bg }}>{child}</Text>, tag.name) : tag.name}
-                  </Text>
-                </Button>
-                <Button key={`tag-remove:${encodeURIComponent(tag.name)}`} label=" ×" plain onPress={() => void removeTag($, tag.name)} />
-              </Box>
-            ))}
-          </Box>
-        )}
+        {l.tree.length > 0 && <Box key="minimap" flexDirection="row" flexWrap="wrap" columnGap={1}>
+          {l.tree.slice(0, FOLLOW_CAP).map(node => <Box key={`minimap-segment:${node.id}`}
+            paddingLeft={Math.max(0, node.depth - 1)} hover={{ scope: nodeScope(node.id), backgroundColor: node.color.bg }}>
+            <Button key={`minimap-node:${node.id}`} plain label={`${node.depth > 1 ? '· ' : ''}${node.label}`}
+              hover={{ scope: nodeScope(node.id), backgroundColor: node.color.bg }}
+              onPress={() => focusNodes($, [node.id])}>
+              <Text color={node.color.fg}>{`${node.depth > 1 ? '· ' : ''}${node.label}`}</Text>
+            </Button>
+          </Box>)}
+          {l.tree.length > FOLLOW_CAP && <Text dimColor>{`+${l.tree.length - FOLLOW_CAP}`}</Text>}
+          {(l.untagged.items > 0 || l.untagged.exchanges > 0) && <Text dimColor>untagged</Text>}
+        </Box>}
         {below}
       </Box>
     )
@@ -1619,17 +1390,27 @@ export const register: Register = on => {
     const flipped = await read($, toggled)
     const threadOpenValue = (await read($, threadStates)) ?? {}
     const query = (await read($, search)).trim()
-    const pins = await read($, pinned)
+    const paneView = await read($, view)
+    const memberKind = await read($, semanticMembers)
+    const collapsed = await read($, collapsedNodes)
     const exchangeNs = await read($, openExchanges)
     const turnKeys = await read($, openTurns)
     const inspectedIds = await read($, inspected)
     // A search shows only matching rows, with every section holding a match opened.
-    const v = query ? filterLedger(l, query) : l
-    // Pinned tags open the sections holding their members, so scrolling shows every hit.
-    const pinnedTags = currentTags.filter(tag => pins.includes(tag.name))
-    const pinnedNs = new Set(pinnedTags.flatMap(tag => tag.exchanges))
-    const pinnedAsks = new Set(pinnedTags.flatMap(tag => tag.asks))
+    const searched = query ? filterLedger(l, query) : l
+    const focusedNodes = new Set(l.focus.nodes)
+    const focusedSubtree = new Set(l.tree.filter(node => [...focusedNodes].some(id =>
+      node.id === id || isDescendant(l.tree, node, id))).map(node => node.id))
+    const itemInFocus = (id: string) => (l.items ?? []).find(item => item.id === id)?.nodes?.some(node => focusedSubtree.has(node)) ?? false
+    const v = focusedNodes.size > 0 ? { ...searched,
+      open: searched.open.filter(item => itemInFocus(item.id)),
+      closed: searched.closed.filter(item => itemInFocus(item.id)),
+    } : searched
     const focus = new Set((l.items ?? []).filter(item => inspectedIds.includes(item.id)).flatMap(item => item.history.map(event => event.n)))
+    const matchingExchanges = l.threads.flatMap(thread => thread.exchanges).filter(exchange =>
+      exchange.nodes?.some(node => focusedSubtree.has(node)) || (l.items ?? []).some(item => itemInFocus(item.id) &&
+        item.history.some(event => event.n === exchange.n)))
+    for (const exchange of matchingExchanges) focus.add(exchange.n)
     const focusNs = [...focus].sort((a, b) => a - b)
     const signature = focusNs.join(',')
     if (signature !== focusSignature) {
@@ -1637,9 +1418,10 @@ export const register: Register = on => {
       focusShowAll = false
       unfoldedExchanges.clear()
     }
-    const closedOpen = !!query || v.closed.some(ask => pinnedAsks.has(ask.id) || inspectedIds.includes(ask.id)) || flipped.includes(0)
+    const closedOpen = !!query || v.closed.some(ask => inspectedIds.includes(ask.id)) || flipped.includes(0)
     const baseThreadOpen = (thread: Thread) => isOpen(l, thread, threadOpenValue)
-    const threadOpen = (thread: Thread) => query || thread.exchanges.some(exchange => focus.has(exchange.n) || unfoldedExchanges.has(exchange.n) || pinnedNs.has(exchange.n) || exchangeNs.includes(exchange.n)) ? true : baseThreadOpen(thread)
+    const threadOpen = (thread: Thread) => query || thread.exchanges.some(exchange => focus.has(exchange.n) || unfoldedExchanges.has(exchange.n) || exchangeNs.includes(exchange.n)) ? true : baseThreadOpen(thread)
+    const itemEventCount = (id: string) => l.items?.find(item => item.id === id)?.events?.length ?? 0
     const sortedClosed = [...v.closed].sort((a, b) => a.closedN - b.closedN || a.n - b.n)
     // Keep inspected archives in view even when new closures push them off a page.
     if (!query) for (const [index, item] of sortedClosed.entries()) {
@@ -1692,14 +1474,26 @@ export const register: Register = on => {
       })
     }
     const turnAnchors = (n: number, k: number): AnchoredEvent[] => {
-      const spans = turnData.get(`${n}:${k}`)?.anchors ?? []
-      return (l.items ?? []).flatMap(item => (item.events ?? []).flatMap(event => {
-        if (event.n !== n || event.k !== k || event.line === undefined) return []
+      const data = turnData.get(`${n}:${k}`)
+      const spans = data?.anchors ?? []
+      const events = (l.items ?? []).flatMap(item => (item.events ?? []).flatMap(event =>
+        event.n === n && event.k === k ? [{ item, event }] : []))
+      const realIds = new Set(events.filter(({ event }) => event.line !== undefined).map(({ item }) => item.id))
+      const real = events.flatMap(({ item, event }) => {
+        if (event.line === undefined) return []
         const span = spans.find(anchor => anchor.line === event.line)
         const state = [...event.changes].reverse().find(change => change.on)?.on ?? item.on
         return [{ id: item.id, on: state, line: event.line, lineId: event.lineId,
           ...(span ? { start: span.start, end: span.end } : {}) }]
-      }))
+      })
+      const guessed = events.flatMap(({ item, event }) => {
+        if (event.line !== undefined || realIds.has(item.id)) return []
+        const guess = data?.guesses?.find(candidate => candidate.id === item.id)
+        if (!guess) return []
+        const state = [...event.changes].reverse().find(change => change.on)?.on ?? item.on
+        return [{ id: item.id, on: state, line: guess.line, start: guess.start, end: guess.end, guessed: true }]
+      })
+      return [...real, ...guessed]
     }
     const revealItem = async (id: string, origin: string, n: number, k: number) => {
       const version = panePressVersion
@@ -1722,7 +1516,7 @@ export const register: Register = on => {
     const panelRows = (text: string | null | undefined, prompt: boolean) => text == null || /[^\x20-\x7e\r\n]/.test(text) ? Infinity
       : !prompt && /```|^\s*\|/m.test(text) ? Infinity : wrapped(text, prompt ? Math.max(1, innerWidth - 2) : contentWidth) + (prompt ? 0 : 2)
     const pendingAtTop = l.threads.some(thread => thread.exchanges.some(exchange => exchange.pending)) && !backfillRunning
-    let estimatedRows = (l.title ? 1 : 0) + 1 + (Input ? 1 : 0) + (query ? 1 : 0) + 1 + (tagProgress ? 1 : 0) +
+    let estimatedRows = (l.title ? 1 : 0) + 1 + (Input ? 1 : 0) + (query ? 1 : 0) + 1 +
       (pendingAtTop ? 1 : 0) + 1 + 1 + l.compactions.filter(compact => compact.n === 0).length + l.titles.filter(title => title.n === 0).length
     const rowHeaders: { key: string; row: number }[] = []
     let firstFocusRow: number | undefined
@@ -1778,7 +1572,7 @@ export const register: Register = on => {
     for (const item of sortedOpen) estimateItem(item.id)
     const fits = terminal && e.props.bodyColumns > 0 && firstFocusRow !== undefined &&
       Number.isFinite(lastItemRow - firstFocusRow) && lastItemRow - firstFocusRow <= e.props.scroll.bodyRows
-    const filtering = focus.size > 0 && !fits && !focusShowAll
+    const filtering = !focusShowAll && (focusedNodes.size > 0 || focus.size > 0 && !fits)
     paneLayout = {
       offset: e.props.scroll.offset,
       bodyRows: e.props.scroll.bodyRows,
@@ -1901,19 +1695,28 @@ export const register: Register = on => {
         return <Image key={`${key}:diagram:${index}`} source={{ file: diagram.path, format: 'png' }} columns={columns} rows={rows} alt="diagram" />
       })
     }
-    const anchorCaption = (events: AnchoredEvent[], key: string) => events.length === 1
-      ? <Text key={key} color={STATE_COLORS[events[0]!.on]}>{`▸ ${STATE_GLYPHS[events[0]!.on]} ${events[0]!.id} → ${events[0]!.on}`}</Text>
-      : <Text key={key}>
-          {'▸ '}{events.map((event, index) => <Text key={`${key}:event:${index}`} color={STATE_COLORS[event.on]}>
-            {`${index ? ' · ' : ''}${STATE_GLYPHS[event.on]} ${event.id} → ${event.on}`}
-          </Text>)}
-        </Text>
+    const anchorCaption = (events: AnchoredEvent[], key: string) => {
+      const authored = events.filter(event => !event.guessed)
+      const guessed = events.filter(event => event.guessed)
+      return <Box key={key} flexDirection="column">
+        {authored.length === 1
+          ? <Text color={STATE_COLORS[authored[0]!.on]}>{`▸ ${STATE_GLYPHS[authored[0]!.on]} ${authored[0]!.id} → ${authored[0]!.on}`}</Text>
+          : authored.length > 1
+            ? <Text>{'▸ '}{authored.map((event, index) => <Text key={`${key}:event:${index}`} color={STATE_COLORS[event.on]}>
+                {`${index ? ' · ' : ''}${STATE_GLYPHS[event.on]} ${event.id} → ${event.on}`}
+              </Text>)}</Text> : null}
+        {guessed.length > 0 && <Text key={`${key}:guessed`} dimColor>≈ guessed: not marked by the authoring model</Text>}
+      </Box>
+    }
     const anchorRail = (text: string, key: string, events: AnchoredEvent[], isCurrent: () => boolean, bodyWidth = contentWidth) => {
       const color = STATE_COLORS[events[0]!.on]
+      const isGuessed = events.some(event => event.guessed)
       return <Box key={`anchor-rail:${key}`} flexDirection="column">
         {anchorCaption(events, `anchor-caption:${key}`)}
         <Box key={`anchor-rail:${key}:body`} flexDirection="row" columnGap={1}>
-          <Box key={`anchor-rail:${key}:gutter`} width={1} backgroundColor={color} />
+          {isGuessed
+            ? <Text key={`anchor-rail:${key}:gutter`} dimColor>{text.split('\n').map(() => '┊').join('\n')}</Text>
+            : <Box key={`anchor-rail:${key}:gutter`} width={1} backgroundColor={color} />}
           <Box key={`anchor-rail:${key}:content`} flexGrow={1} flexDirection="column">
             {exchangeBody(text, `${key}:body`, isCurrent, bodyWidth)}
           </Box>
@@ -1928,7 +1731,8 @@ export const register: Register = on => {
         const start = event.start ?? event.line
         const end = event.end ?? event.line
         if (event.line < 0 || event.line >= lines.length || start < 0 || end >= lines.length) continue
-        const group = groups.find(group => group.start === start && group.end === end)
+        const group = groups.find(group => group.start === start && group.end === end &&
+          group.events[0]?.guessed === event.guessed)
         if (group) group.events.push(event)
         else groups.push({ start, end, events: [event] })
       }
@@ -1952,6 +1756,41 @@ export const register: Register = on => {
       if (cursor < lines.length) {
         const after = '\n' + lines.slice(cursor).join('\n')
         appendBody(after, `${key}:after`)
+      }
+      return rendered
+    }
+    const renderReplyBlocks = (data: ExchangeJson, key: string, isCurrent: () => boolean,
+      events: AnchoredEvent[] = [], bodyWidth = contentWidth) => {
+      const blocks = data.replyBlocks
+      if (!blocks?.length) return anchoredReply(data.reply, key, isCurrent, events, bodyWidth)
+      const lineAt = (offset: number) => data.reply.slice(0, Math.max(0, offset)).split(/\r?\n/).length - 1
+      let cursor = 0
+      const positioned = blocks.map(block => {
+        const startChar = data.reply.indexOf(block.text, cursor)
+        if (startChar < 0) return null
+        const start = lineAt(startChar)
+        const end = lineAt(startChar + Math.max(0, block.text.length - 1))
+        cursor = startChar + block.text.length
+        return { block, start, end }
+      })
+      if (positioned.some(block => block === null)) return anchoredReply(data.reply, key, isCurrent, events, bodyWidth)
+      const rendered: JSX.Element[] = []
+      for (const [index, entry] of positioned.entries()) {
+        const { block, start, end } = entry!
+        if (index > 0 && block.toolsBefore > 0) {
+          const calls = `${block.toolsBefore} tool ${block.toolsBefore === 1 ? 'call' : 'calls'}`
+          rendered.push(<Box key={`${key}:tools:${index}`} flexDirection="row">
+            <Text dimColor>{`── ${calls} `}</Text>{ruleFiller()}<Text dimColor>──</Text>
+          </Box>)
+        }
+        const localEvents = events.flatMap(event => {
+          if (event.line < start || event.line > end) return []
+          return [{ ...event, line: event.line - start,
+            ...(event.start !== undefined ? { start: Math.max(0, event.start - start) } : {}),
+            ...(event.end !== undefined ? { end: Math.min(end - start, event.end - start) } : {}) }]
+        })
+        const content = anchoredReply(block.text, `${key}:block:${block.id}`, isCurrent, localEvents, bodyWidth)
+        rendered.push(...(Array.isArray(content) ? content : [content]))
       }
       return rendered
     }
@@ -2031,7 +1870,7 @@ export const register: Register = on => {
       }} />
       const archiveButtons = open && (pending
         ? <>
-            <Text dimColor>{`${pending === 'done' ? 'done' : 'drop'} ${id}?`}</Text>
+            <Text dimColor>{`${pending === 'done' ? 'done' : 'drop'} ${id}?${item.on === 'working' ? ' ◐ working, a job may still be running' : ''}`}</Text>
             <Button key={`item-archive-confirm:${id}`} label="confirm" onPress={async () => {
               itemArchiveConfirmations.delete(id)
               $.ui.invalidate('ui.render')
@@ -2062,7 +1901,7 @@ export const register: Register = on => {
         {promptButton}
         {archiveButtons}
       </Box>
-      const promptText = pending && `${pending === 'done' ? 'done' : 'drop'} ${id}?`
+      const promptText = pending && `${pending === 'done' ? 'done' : 'drop'} ${id}?${item.on === 'working' ? ' ◐ working, a job may still be running' : ''}`
       const buttonWidth = (label: string) => [...label].length + 4
       const expandAllWidth = buttonWidth('▼ all')
       const actionsWidth = open
@@ -2081,7 +1920,19 @@ export const register: Register = on => {
             const key = `item-event:${id}:${line.n}${line.k > 1 ? `:${line.k}` : ''}`
             const preview = previews?.get(eventKey(line.n, line.k))
             const data = preview?.data
-            const parts = data ? { prompt: itemPreviewPrompt(data, line.n, line.k), reply: data.reply, anchors: data.anchors } : null
+            const guess = preview?.line === undefined && line.anchors.length === 0
+              ? data?.guesses?.find(candidate => candidate.id === id) : undefined
+            const previewLine = preview?.line ?? guess?.line
+            const guessedSpan = guess ? { line: guess.line, start: guess.start, end: guess.end } : undefined
+            const previewAnchors = [...(guessedSpan ? [guessedSpan] : []), ...(data?.anchors ?? [])]
+            const parts = data ? { prompt: itemPreviewPrompt(data, line.n, line.k), reply: data.reply, anchors: previewAnchors } : null
+            const previewAnchorEvents: AnchoredEvent[] = [
+              ...line.anchors.map(anchor => {
+                const span = data?.anchors.find(candidate => candidate.line === anchor.line)
+                return { ...anchor, ...(span ? { start: span.start, end: span.end } : {}) }
+              }),
+              ...(guess ? [{ id, on: preview?.state ?? item.on, line: guess.line, start: guess.start, end: guess.end, guessed: true }] : []),
+            ]
             const isCurrent = () => itemPreviews.get(id)?.get(eventKey(line.n, line.k)) === preview && preview?.data === data
             const eventLabel: LabelPart[] = [{ text: `#${line.n}${line.k > 1 ? `·${line.k}` : ''} ` }]
             line.changes.forEach((change, changeIndex) => {
@@ -2112,10 +1963,12 @@ export const register: Register = on => {
                       const ago = finalTs ? formatAgo(finalTs, now) : ''
                       return <Text key={`${key}:reply-heading`}><Text bold>reply</Text>{ago && <Text dimColor>{` · ${ago}`}</Text>}</Text>
                     })()}
-                    {preview.line === undefined ? exchangeBody(parts.reply, `${key}:reply`, isCurrent) : (() => {
+                    {data?.replyBlocks?.length
+                      ? renderReplyBlocks(data, `${key}:reply`, isCurrent, previewAnchorEvents)
+                      : previewLine === undefined ? exchangeBody(parts.reply, `${key}:reply`, isCurrent) : (() => {
                       const replyLines = parts.reply.split('\n')
-                      if (preview.line! < 0 || preview.line! >= replyLines.length) return exchangeBody(parts.reply, `${key}:reply`, isCurrent)
-                      const anchor = parts.anchors.find(anchor => anchor.line === preview.line)
+                      if (previewLine < 0 || previewLine >= replyLines.length) return exchangeBody(parts.reply, `${key}:reply`, isCurrent)
+                      const anchor = guessedSpan ?? parts.anchors.find(anchor => anchor.line === previewLine)
                       if (!anchor) return exchangeBody(parts.reply, `${key}:reply`, isCurrent)
                       const { start, end } = anchor
                       const blockAt = (line: number) => parts.anchors.find(anchor => anchor.line === line)
@@ -2133,7 +1986,8 @@ export const register: Register = on => {
                       const above = aboveExpanded ? replyLines.slice(0, start) : replyLines.slice(aboveStart, start)
                       const below = belowExpanded ? replyLines.slice(end + 1) : replyLines.slice(end + 1, belowEnd)
                       const state = preview.state ?? item.on
-                      const event = { id, on: state, line: preview.line!, lineId: preview.lineId }
+                      const event: AnchoredEvent = { id, on: state, line: previewLine, lineId: preview.lineId,
+                        ...(anchor ? { start: anchor.start, end: anchor.end } : {}), ...(guess ? { guessed: true } : {}) }
                       const toggleContext = (contextKey: string) => {
                         anchorContexts.add(contextKey)
                         $.ui.invalidate('ui.render')
@@ -2198,6 +2052,7 @@ export const register: Register = on => {
     const row = (key: string, label: string | LabelPart[], onPress: () => void, dim = false, hover = rowHover(key), subscriptions: Follow[] = [], columns = width, bold = false, wrap?: 'wrap' | 'end' | 'middle' | 'truncate' | 'truncate-start' | 'truncate-middle' | 'truncate-end'): JSX.Element => {
       const parts = labelParts(label, columns, terminal)
       const text = parts.map(part => part.text).join('')
+      const cue = hover.backgroundColor ? hover : { ...hover, underline: true }
       // On graphical surfaces an indent is padding: leading spaces wrap onto their own line or vanish in a native button.
       const indent = terminal ? 0 : text.length - text.trimStart().length
       if (indent > 0) return <Box key={`${key}:indent`} flexDirection="row" paddingLeft={indent} flexShrink={1} minWidth={0}>
@@ -2217,11 +2072,11 @@ export const register: Register = on => {
         const lead = sliceParts(parts, 0, tailStart)
         const tail = sliceParts(parts, tailStart, text.length)
         const tailText = tail.map(part => part.text).join('') || ' '
-        const leadText = <Text bold={bold || undefined} weight={bold ? 'bold' : undefined} hover={{ ...hover, underline: true }}>
+        const leadText = <Text bold={bold || undefined} weight={bold ? 'bold' : undefined} hover={cue}>
           {followedParts(lead, subscriptions, tokenStart, tokenEnd, 0, dim)}
         </Text>
-        const button = <Button key={key} plain label={tailText} dimColor={dim || undefined} hover={hover} onPress={onPress}>
-          {(!hover.scope?.startsWith('row:') || subscriptions.length > 0) && <Text bold={bold || undefined} weight={bold ? 'bold' : undefined} wrap={wrap} hover={{ ...hover, underline: true }}>
+        const button = <Button key={key} plain label={tailText} dimColor={dim || undefined} hover={cue} onPress={onPress}>
+          {(!hover.scope?.startsWith('row:') || subscriptions.length > 0) && <Text bold={bold || undefined} weight={bold ? 'bold' : undefined} wrap={wrap} hover={cue}>
             {followedParts(tail, subscriptions, tokenStart, tokenEnd, tailStart, dim)}
           </Text>}
         </Button>
@@ -2230,94 +2085,243 @@ export const register: Register = on => {
           <Box flexShrink={1} minWidth={0}>{button}</Box>
         </Box>
       }
-      const button = <Button key={key} plain label={text} dimColor={dim || undefined} hover={hover} onPress={onPress}>
-        {(!hover.scope?.startsWith('row:') || subscriptions.length > 0) && <Text bold={bold || undefined} weight={bold ? 'bold' : undefined} wrap={wrap} hover={{ ...hover, underline: true }}>
+      const button = <Button key={key} plain label={text} dimColor={dim || undefined} hover={cue} onPress={onPress}>
+        {(!hover.scope?.startsWith('row:') || subscriptions.length > 0) && <Text bold={bold || undefined} weight={bold ? 'bold' : undefined} wrap={wrap} hover={cue}>
           {followedParts(parts, subscriptions, tokenStart, tokenEnd, 0, dim)}
         </Text>}
       </Button>
       // Graphical surfaces lay rows out as flex items: let the row shrink so its label wraps.
       return terminal ? button : <Box key={`${key}:shrink`} flexShrink={1} minWidth={0}>{button}</Box>
     }
-    const tagged = (
-      node: ReturnType<typeof row>,
-      kind: string,
+    const coloredMember = (
+      kind: 'exchange' | 'item' | 'turn-item',
       id: string,
-      member: (tag: SemanticTag) => boolean,
+      memberNodes: string[] | undefined,
       label: string | LabelPart[],
+      onPress: () => void,
       dim: boolean,
-      actions: { key: string; start: number; end: number; onPress: () => void; hover: TextHoverProps }[],
+      hover: TextHoverProps,
       subscriptions: Follow[] = [],
       columns = width,
+      actions: { key: string; start: number; end: number; onPress: () => void; hover: TextHoverProps }[] = [],
     ) => {
-      const tags = currentTags.filter(member)
-      if (tags.length === 0) return node
-      const parts = labelParts(label, columns, terminal)
+      const nodes = (memberNodes ?? []).flatMap(id => {
+        const node = l.tree.find(candidate => candidate.id === id)
+        return node ? [node] : []
+      })
+      const memberId = kind === 'exchange' ? id.replace(/^x:/, '')
+        : kind === 'item' ? id.replace(/^ask:/, '').replace(/^closed:/, '').replace(/:text$/, '')
+          : id.replace(/^turn-item:\d+:\d+:/, '').replace(/:event:\d+$/, '')
+      const stripeKey = (nodeId: string) => `node-member:${nodeId}:${kind}:${encodeURIComponent(memberId)}`
+      const fallback = row(id, label, onPress, dim, hover, subscriptions, columns)
+      if (nodes.length === 0) return fallback
+      const rowScope: TextHoverProps = { scope: hover.scope ?? `row:${encodeURI(id)}` }
+      if (!terminal) {
+        const content = row(id, label, onPress, dim, { ...rowScope, backgroundColor: nodes[0]!.color.bg }, subscriptions, columns)
+        // No per-node stripe padding on desktop: every node's hover box spans the row from the same edge.
+        const striped = nodes.reduceRight<JSX.Element>((child, node) => <Box
+          key={stripeKey(node.id)} flexDirection="row"
+          flexShrink={1} minWidth={0} hover={{ scope: nodeScope(node.id), backgroundColor: node.color.bg }}>
+          <Box flexDirection="row" flexShrink={1} minWidth={0}
+            hover={{ scope: rowScope.scope, backgroundColor: node.color.bg }}>{child}</Box>
+        </Box>, content)
+        return striped
+      }
+      const parts = labelParts(label, columns, true)
       const sourceText = parts.map(part => part.text).join('')
-      // A row in a pinned tag stays lit, showing all its tags, as hover does.
-      const pinnedLit = tags.some(tag => pins.includes(tag.name))
-      // Graphical surfaces keep one native, flowing row instead of terminal-sized button slices.
-      if (!terminal) return tags.reduceRight((child, tag) => (
-        <Box key={`tag-member:${encodeURIComponent(tag.name)}:${kind}:${encodeURIComponent(id)}`}
-          // No per-tag stripe padding on desktop: every tag's hover box spans the row from the same edge.
-          flexDirection="column" flexShrink={1} minWidth={0}
-          backgroundColor={pinnedLit ? tagColor(tag.color ?? 0).bg : undefined}
-          hover={{ scope: tagScope(tag.name), backgroundColor: tagColor(tag.color ?? 0).bg }}>
-          {child}
-        </Box>
-      ), node)
       const text = sourceText.padEnd(columns)
-      const segmentWidth = Math.floor(columns / tags.length)
+      const segmentWidth = Math.floor(columns / nodes.length)
       const first = /\S+/.exec(sourceText)
       const tokenStart = first?.index ?? sourceText.length
       const tokenEnd = first ? tokenStart + first[0].length : tokenStart
       const paddedParts = sourceText.length < columns ? [...parts, { text: ' '.repeat(columns - sourceText.length) }] : parts
       const actionParts = new Map<string, number>()
-      const follow = (sliceStart: number, sliceEnd: number, key: string | undefined, hover: TextHoverProps) => (
-        <Text key={key} hover={hover}>
-          {followedParts(sliceParts(paddedParts, sliceStart, sliceEnd), subscriptions, tokenStart, tokenEnd, sliceStart, dim)}
-        </Text>
-      )
-      return (
-        <Box flexDirection="row">
-          {tags.map((tag, index) => {
-            const start = index * segmentWidth
-            const end = index === tags.length - 1 ? columns : start + segmentWidth
-            const pieces = []
-            let cursor = start
-            for (const action of actions) {
-              const actionStart = Math.max(cursor, start, action.start)
-              const actionEnd = Math.min(end, action.end)
-              if (actionStart >= actionEnd) continue
-              if (cursor < actionStart) pieces.push(follow(cursor, actionStart, `text:${cursor}`, action.hover))
-              const part = actionParts.get(action.key) ?? 0
-              actionParts.set(action.key, part + 1)
-              const key = part === 0 ? action.key : `${action.key}:segment:${part}`
-              const actionHover = action.hover
-              pieces.push(
-                <Button key={key} plain label={text.slice(actionStart, actionEnd)} hover={actionHover}
-                  dimColor={dim || undefined} onPress={action.onPress}>
-                  {follow(actionStart, actionEnd, undefined, { ...actionHover, underline: true })}
-                </Button>,
-              )
-              cursor = actionEnd
-            }
-            if (cursor < end) pieces.push(follow(cursor, end, `text:${cursor}`, actions[0]!.hover))
-            return (
-              <Box key={`tag-member:${encodeURIComponent(tag.name)}:${kind}:${encodeURIComponent(id)}`}
-                width={end - start} flexDirection="row"
-                backgroundColor={pinnedLit ? tagColor(tag.color ?? 0).bg : undefined}
-                hover={{ scope: tagScope(tag.name), backgroundColor: tagColor(tag.color ?? 0).bg }}>
-                {pieces}
-              </Box>
-            )
-          })}
-        </Box>
-      )
+      const follow = (from: number, to: number, key: string | undefined, node: TreeNode) => <Text key={key}
+        hover={{ scope: rowScope.scope, backgroundColor: node.color.bg }}>
+        {followedParts(sliceParts(paddedParts, from, to), subscriptions, tokenStart, tokenEnd, from, dim)}
+      </Text>
+      return <Box key={`${id}:stripes`} flexDirection="row">
+        {nodes.map((node, index) => {
+          const start = index * segmentWidth
+          const end = index === nodes.length - 1 ? columns : start + segmentWidth
+          const pieces: JSX.Element[] = []
+          let cursor = start
+          for (const action of actions) {
+            const actionStart = Math.max(cursor, start, action.start)
+            const actionEnd = Math.min(end, action.end)
+            if (actionStart >= actionEnd) continue
+            if (cursor < actionStart) pieces.push(follow(cursor, actionStart, `text:${cursor}`, node))
+            const part = actionParts.get(action.key) ?? 0
+            actionParts.set(action.key, part + 1)
+            const key = part === 0 ? action.key : `${action.key}:segment:${part}`
+            pieces.push(<Button key={key} plain label={text.slice(actionStart, actionEnd)}
+              hover={{ ...rowScope, backgroundColor: node.color.bg }} dimColor={dim || undefined} onPress={action.onPress}>
+              <Text hover={{ ...rowScope, backgroundColor: node.color.bg }}>
+                {followedParts(sliceParts(paddedParts, actionStart, actionEnd), subscriptions, tokenStart, tokenEnd, actionStart, dim)}
+              </Text>
+            </Button>)
+            cursor = actionEnd
+          }
+          if (cursor < end) pieces.push(follow(cursor, end, `text:${cursor}`, node))
+          return <Box key={stripeKey(node.id)} width={end - start}
+            flexDirection="row" hover={{ scope: nodeScope(node.id), backgroundColor: node.color.bg }}>
+            {pieces}
+          </Box>
+        })}
+      </Box>
     }
+
+    const exchanges = l.threads.flatMap(thread => thread.exchanges)
+    const semanticKey = (kind: 'item' | 'exchange', id: string, nodeId?: string) =>
+      nodeId ? `semantic-member:${kind}:${id}:${nodeId}` : `semantic-untagged-member:${kind}:${id}`
+    const pivotTo = async (targetView: 'semantic' | 'chrono', targetKey: string, n?: number, itemId?: string) => {
+      pivotTarget = targetKey
+      if (targetView === 'chrono' && n !== undefined) {
+        unfoldedExchanges.set(n, targetKey)
+        const thread = l.threads.find(thread => thread.exchanges.some(exchange => exchange.n === n))
+        if (thread) {
+          const first = String(thread.exchanges[0]!.n)
+          await update($, threadStates, states => ({ ...(states ?? {}), [first]: true }))
+        }
+        await update($, search, () => '')
+      }
+      if (targetView === 'chrono' && itemId && l.closed.some(item => item.id === itemId)) {
+        const sorted = [...l.closed].sort((a, b) => a.closedN - b.closedN || a.n - b.n)
+        const index = sorted.findIndex(item => item.id === itemId)
+        if (index >= 0) closedLimit = Math.max(closedLimit, Math.ceil((sorted.length - index) / ARCHIVED_PAGE) * ARCHIVED_PAGE)
+        await update($, toggled, list => [...new Set([...list, 0])])
+      }
+      await update($, view, () => targetView)
+    }
+    const focusNames = (ids: string[]) => ids.map(id => l.tree.find(node => node.id === id)?.label ?? id).join(', ')
+    const viewSwitch = <Box key="view-switch" flexDirection="row" columnGap={1}>
+      <Button key="view-semantic" label={paneView === 'semantic' ? '● semantic' : 'semantic'}
+        onPress={() => update($, view, () => 'semantic')} />
+      <Button key="view-chrono" label={paneView === 'chrono' ? '● chrono' : 'chrono'}
+        onPress={() => update($, view, () => 'chrono')} />
+    </Box>
+    const miniMap = <Box key="chrono-minimap" flexDirection="row" flexWrap="wrap" columnGap={1}>
+      {l.tree.slice(0, FOLLOW_CAP).map(node => <Box key={`chrono-node:${node.id}`} paddingLeft={Math.max(0, node.depth - 1)}
+        hover={{ scope: nodeScope(node.id), backgroundColor: node.color.bg }}>
+        <Button key={`chrono-minimap-node:${node.id}`} plain label={node.label}
+          hover={{ scope: nodeScope(node.id), backgroundColor: node.color.bg }} onPress={() => focusNodes($, [node.id])}>
+          <Text color={node.color.fg}>{node.label}</Text>
+        </Button>
+      </Box>)}
+      {l.tree.length > FOLLOW_CAP && <Text dimColor>{`+${l.tree.length - FOLLOW_CAP}`}</Text>}
+    </Box>
+    const notes = l.anomalies.filter(anomaly => anomaly.kind === 'breadth' || anomaly.kind === 'tree-depth')
+    const descendantIds = (node: TreeNode) => new Set(l.tree.filter(candidate =>
+      candidate.id === node.id || isDescendant(l.tree, candidate, node.id)).map(candidate => candidate.id))
+    const nodeCounts = (node: TreeNode) => {
+      const descendants = descendantIds(node)
+      return {
+        exchanges: exchanges.filter(exchange => exchange.nodes?.some(id => descendants.has(id))).length,
+        items: (l.items ?? []).filter(item => item.nodes?.some(id => descendants.has(id))).length,
+      }
+    }
+    const memberControls = (kind: 'exchange' | 'item', id: string, nodes: string[], pivot: () => Promise<void>, memberRef = id) => <Box
+      key={`semantic-actions:${kind}:${id}`} flexDirection="row" columnGap={1}>
+      <Button key={`pivot:${kind}:${id}`} label={paneView === 'semantic' ? '↔ chrono' : '↔ semantic'} hotkey="v" onPress={pivot} />
+      {Input && <Input key={`tree-move:${kind}:${id}`} placeholder="move to node id…" onSubmit={(value: string) =>
+        moveMember($, kind, memberRef, nodes, value.trim() === '-' ? '' : value.trim())} />}
+    </Box>
+    const semanticExchange = (exchange: Exchange, nodeId?: string) => {
+      const key = semanticKey('exchange', String(exchange.n), nodeId)
+      const label = `#${exchange.n} ${exchange.pending ? exchange.promptText ?? '' : exchange.gist}`
+      const target = `x:${exchange.n}`
+      return <Box key={key} flexDirection="column">
+        {coloredMember('exchange', key, exchange.nodes, label, () => pivotTo('chrono', target, exchange.n), exchange.pending === true,
+          { scope: key }, [], width)}
+        {memberControls('exchange', String(exchange.n), exchange.nodes ?? [],
+          () => pivotTo('chrono', target, exchange.n))}
+      </Box>
+    }
+    const semanticItem = (item: SnapshotItem, nodeId?: string) => {
+      const key = semanticKey('item', item.id, nodeId)
+      const archived = item.on === 'done' || item.on === 'dropped'
+      const target = archived ? `closed:${item.id}:text` : `ask:${item.id}`
+      const count = item.events?.length ?? 0
+      const label = `${STATE_GLYPHS[item.on]} ${item.id} #${item.n} ×${count} ${item.text}`
+      return <Box key={key} flexDirection="column">
+        {coloredMember('item', key, item.nodes, label, () => pivotTo('chrono', target, item.n, item.id), archived,
+          { scope: `item:${item.id}` }, itemFollow(item.id), width)}
+        {memberControls('item', item.id, item.nodes ?? [], () => pivotTo('chrono', target, item.n, item.id))}
+      </Box>
+    }
+    const renderSemantic = () => {
+      const selected = focusedNodes.size > 0
+      const visibleNodes = l.tree.filter(node => !selected || focusedSubtree.has(node.id) ||
+        [...focusedNodes].some(id => isDescendant(l.tree, l.tree.find(candidate => candidate.id === id)!, node.id)))
+      const hiddenByCollapse = (node: TreeNode) => {
+        let parent = node.parent
+        while (parent) {
+          if (collapsed.includes(parent)) return true
+          parent = l.tree.find(candidate => candidate.id === parent)?.parent ?? null
+        }
+        return false
+      }
+      const listForNode = (node: TreeNode) => memberKind === 'exchanges'
+        ? exchanges.filter(exchange => exchange.nodes?.includes(node.id)).map(exchange => semanticExchange(exchange, node.id))
+        : (l.items ?? []).filter(item => item.nodes?.includes(node.id)).map(item => semanticItem(item, node.id))
+      const untaggedExchanges = exchanges.filter(exchange => !exchange.nodes?.length)
+      const untaggedItems = (l.items ?? []).filter(item => !item.nodes?.length)
+      const anomalyNotes = notes.map(anomaly => <Text key={`tree-note:${anomaly.kind}`} dimColor>{anomaly.detail}</Text>)
+      return <Box flexDirection="column">
+        {l.title && <Text weight="bold">{rowLabel(l.title)}</Text>}
+        {viewSwitch}
+        <Text dimColor>{`${l.count} exchanges · ${threadCount} · ${l.tree.length} nodes`}</Text>
+        {focusedNodes.size > 0
+          ? <Box flexDirection="row" columnGap={1}><Text dimColor>{`Focus: ${focusNames(l.focus.nodes)}`}</Text>
+              <Button key="semantic-focus-clear" label="clear focus" onPress={() => focusNodes($, [])} /></Box>
+          : l.suggestedFocus && l.suggestedFocus.nodes.length > 0
+            ? <Text dimColor>{`suggested: ${focusNames(l.suggestedFocus.nodes)}`}</Text> : null}
+        {anomalyNotes}
+        {Input && <Input key="tree-edit" placeholder="add id=Label / rename id=Label" onSubmit={(value: string) => editTree($, value)} />}
+        {Input && <Input key="search" placeholder="search…" value={query}
+          onInput={(value: string) => void searchItems($, value)} onSubmit={(value: string) => void searchItems($, value)} />}
+        <Box flexDirection="row" columnGap={1}>
+          <Button key="semantic-exchanges" label={memberKind === 'exchanges' ? '● exchanges' : 'exchanges'}
+            onPress={() => update($, semanticMembers, () => 'exchanges')} />
+          <Button key="semantic-items" label={memberKind === 'items' ? '● items' : 'items'}
+            onPress={() => update($, semanticMembers, () => 'items')} />
+        </Box>
+        {visibleNodes.filter(node => !hiddenByCollapse(node)).map(node => {
+          const counts = nodeCounts(node)
+          const isCollapsed = collapsed.includes(node.id)
+          const related = l.links.filter(link => link.node === node.id || link.other === node.id)
+            .map(link => l.tree.find(other => other.id === (link.node === node.id ? link.other : link.node))?.label).filter(Boolean)
+          return <Box key={`semantic-node-block:${node.id}`} flexDirection="column">
+            <Box key={`semantic-node-header:${node.id}`} flexDirection="row" paddingLeft={Math.max(0, node.depth - 1)} columnGap={1}>
+              <Button key={`semantic-node:${node.id}`} plain label={node.label} hover={{ scope: nodeScope(node.id), backgroundColor: node.color.bg }}
+                onPress={() => focusNodes($, [node.id])}>
+                <Text color={node.color.fg} weight="bold">{`${node.label} `}</Text>
+              </Button>
+              <Button key={`semantic-expand:${node.id}`} label={isCollapsed ? '▶' : '▼'}
+                onPress={() => update($, collapsedNodes, list => list.includes(node.id)
+                  ? list.filter(id => id !== node.id) : [...list, node.id])} />
+              {related.length > 0 && <Text dimColor>{`↔ ${related.join(', ')}`}</Text>}
+            </Box>
+            <Text key={`semantic-count:${node.id}`} dimColor>{`○ ${node.signals.owed} ↩ ${node.signals.waiting} · ${counts.exchanges} exchanges · ${counts.items} items`}</Text>
+            {!isCollapsed && (focusedNodes.size === 0 || focusedSubtree.has(node.id)) && listForNode(node)}
+          </Box>
+        })}
+        {focusedNodes.size === 0 && <Box key="semantic-untagged" flexDirection="column">
+          <Text dimColor>{`untagged · ${l.untagged.exchanges} exchanges · ${l.untagged.items} items`}</Text>
+          {memberKind === 'exchanges' ? untaggedExchanges.map(exchange => semanticExchange(exchange))
+            : untaggedItems.map(item => semanticItem(item))}
+        </Box>}
+        {pendingCount > 0 && !backfillRunning && <Button key="backfill" label={`Backfill ${pendingCount} pending`} onPress={() => backfill($)} />}
+      </Box>
+    }
+
+    if (paneView === 'semantic') return renderSemantic()
 
     return (
       <Box flexDirection="column">
         {l.title && <Text weight="bold">{rowLabel(l.title)}</Text>}
+        {viewSwitch}
+        {l.tree.length > 0 && miniMap}
         <Text dimColor>
           {l.count} exchanges · {threadCount}
         </Text>
@@ -2339,11 +2343,6 @@ export const register: Register = on => {
             <Button key="search-clear" label="clear" onPress={() => void update($, search, () => '')} />
           </Box>
         )}
-        <Box flexDirection="row" columnGap={1}>
-          {Input && <Input key="tag-axis" placeholder="tag by… e.g. build vs plan" onSubmit={(value: string) => void tagAxis($, value)} />}
-          <Button key="tag-auto" label={autoTagEnabled ? 'auto ✓' : 'auto'} onPress={() => void toggleAutoTag($)} />
-        </Box>
-        {tagProgress && <Text dimColor>{tagProgress}…</Text>}
         {pendingCount > 0 && !backfillRunning && <Button key="backfill" label={`Backfill ${pendingCount} pending`} onPress={() => backfill($)} />}
         <Text> </Text>
         {filtering && <Box flexDirection="row" columnGap={1}>
@@ -2422,10 +2421,12 @@ export const register: Register = on => {
                 await refreshAgeTimer($)
               }
               const subscriptions = exchangeFollow(exchange.n)
-              const item = row(key, exchangeLabel, onPress, exchange.pending, { scope: key }, subscriptions, columns)
-              const highlighted = tagged(item, 'exchange', `${exchange.n}`, tag => tag.exchanges.includes(exchange.n), exchangeLabel, exchange.pending === true, [
-                { key, start: 0, end: columns, onPress, hover: { scope: key } },
-              ], subscriptions, columns)
+              const highlighted = coloredMember('exchange', key, exchange.nodes, exchangeLabel, onPress, exchange.pending === true,
+                { scope: key }, subscriptions, columns,
+                [{ key, start: 0, end: columns, onPress, hover: { scope: key } }])
+              const semanticTarget = semanticKey('exchange', String(exchange.n), exchange.nodes?.[0])
+              const pivotButton = <Button key={`pivot:exchange:${exchange.n}`} label="↔ semantic" hotkey="v"
+                onPress={() => pivotTo('semantic', semanticTarget, exchange.n)} />
               const gapAnchor = unfoldedExchanges.get(exchange.n)
               const childKeys = turnsOf(exchange).flatMap(turn => [...turnParts(exchange.n, turn).map(part => `turn:${exchange.n}:${turn.k}:${part}`),
                 ...turnItems(exchange.n, turn.k).map(item => item.key)])
@@ -2453,6 +2454,7 @@ export const register: Register = on => {
                     const subscriptions = turnFollow(exchange.n, turn.k)
                     const toggle = () => toggleTurn($, exchange.n, turn.k, part)
                     const text = input ? input.text : turnText.get(key)
+                    const panelData = turnData.get(`${exchange.n}:${turn.k}`)
                     const request = turnRequests.get(key)
                     const inlineText = prompt && expanded && text != null
                       ? inlinePromptText(text, bodyWidth, childWidth, terminal) : null
@@ -2480,19 +2482,27 @@ export const register: Register = on => {
                           const itemHover = { scope: `item:${item.id}` }
                           const suffix = item.on ? ` [${item.on}]` : ''
                           const label: string | LabelPart[] = terminal ? item.id : [{ text: item.id, dim: true }, { text: suffix, dim: true }]
+                          const sourceItem = (l.items ?? []).find(candidate => candidate.id === item.id)
+                          const itemPress = () => revealItem(item.id, item.key, exchange.n, turn.k)
+                          const labelRow = coloredMember('turn-item', item.key, sourceItem?.nodes, label,
+                            itemPress, true, itemHover, itemFollow(item.id), Math.max(1, childWidth - 4 - suffix.length),
+                            [{ key: item.key, start: 0, end: Math.max(1, childWidth - 4 - suffix.length),
+                              onPress: itemPress, hover: itemHover }])
                           return <Box key={`${item.key}:row`} flexDirection="row">
                             <Text>{`${childKeys.at(-1) === item.key ? '└' : '├'} `}</Text>
                             <Text color={item.on ? STATE_COLORS[item.on] : undefined} weight={item.on === 'user' ? 'bold' : undefined} dimColor>{`${item.glyph} `}</Text>
-                            {row(item.key, label, () => revealItem(item.id, item.key, exchange.n, turn.k), true, itemHover,
-                              itemFollow(item.id), Math.max(1, childWidth - 4 - suffix.length))}
+                            {labelRow}
                             {terminal && item.on && <Text dimColor>{` [${item.on}]`}</Text>}
                           </Box>
                         })}
                       </Box>}
                       {expanded && !prompt && <Box key={`turn-panel:${key}`} flexDirection="column" paddingX={1}
                         borderStyle="round" borderColor={REPLY_BORDER} borderDimColor={turn.k > 1 || undefined}>
-                        {text != null ? anchoredReply(text, `turn-panel:${key}`, () => turnRequests.get(key) === request && turnText.get(key) === text,
-                          turnAnchors(exchange.n, turn.k), Math.max(1, contentWidth - 1))
+                        {text != null ? panelData
+                          ? renderReplyBlocks(panelData, `turn-panel:${key}`, () => turnRequests.get(key) === request && turnText.get(key) === text,
+                            turnAnchors(exchange.n, turn.k), Math.max(1, contentWidth - 1))
+                          : anchoredReply(text, `turn-panel:${key}`, () => turnRequests.get(key) === request && turnText.get(key) === text,
+                            turnAnchors(exchange.n, turn.k), Math.max(1, contentWidth - 1))
                           : <Text dimColor>{text === null ? 'exchange text unavailable' : 'loading exchange…'}</Text>}
                         {imagePreviews(exchange.n, turn.k, 'reply')}
                       </Box>}
@@ -2500,12 +2510,12 @@ export const register: Register = on => {
                   })
                 }) : []
               const block = exchangeOpen ? <Box key={`exchange-block:${exchange.n}`} flexDirection="column" borderStyle="round" borderDimColor hover={{ backgroundColor: ITEM_BLOCK_HOVER }}>
-                {highlighted}
+                <Box flexDirection="row">{highlighted}{pivotButton}</Box>
                 <Box key={`exchange-children:${exchange.n}`} flexDirection="column" paddingLeft={1}>{children}</Box>
               </Box> : highlighted
               return [
                 gapAnchor?.startsWith(`focus-gap:${exchange.n}:`)
-                  ? <Box key={gapAnchor} flexDirection="column">{block}</Box> : block,
+                  ? <Box key={gapAnchor} flexDirection="column">{block}</Box> : <Box key={`exchange-row:${exchange.n}`} flexDirection="row">{block}{!exchangeOpen && pivotButton}</Box>,
                 ...l.compactions.flatMap((compact, index) => compact.n === exchange.n ? [<Text key={`compact:${index}`} dimColor>{compactLabel(compact)}</Text>] : []),
                 ...l.titles.flatMap((change, index) => change.n === exchange.n ? [<Text key={`title:${index}`} dimColor wrap="truncate-end">{titleLabel(change).replace(/[\r\n\t]+/g, ' ')}</Text>] : []),
               ]
@@ -2535,7 +2545,7 @@ export const register: Register = on => {
           const glyph = `${closedAskStatusGlyph(ask.status)} `
           const prefix = `${marked ? '➜ ' : ''}${glyph}`
           const columns = inspectedIds.includes(ask.id) ? innerWidth : width
-          const label = itemLabel(ask.id, `#${ask.n}→#${ask.closedN}`, ask.text)
+          const label = itemLabel(ask.id, `#${ask.n}→#${ask.closedN} ×${itemEventCount(ask.id)}`, ask.text)
           const headerWidth = [...prefix].length + label.reduce((sum, part) => sum + [...part.text].length, 0)
           const back = marked ? landing : null
           const backWidth = back ? 1 + [...`[ ← back to #${back.n}·${back.k} ]`].length : 0
@@ -2547,9 +2557,11 @@ export const register: Register = on => {
           const item = (
             <Box key={`item-header:${ask.id}`} flexDirection="row" flexShrink={terminal ? undefined : 1} minWidth={terminal ? undefined : 0}>
               <Text hover={{ ...itemHover, underline: true }}><Text bold={marked || undefined} dimColor>{followLabel(prefix, subscriptions.filter(follow => follow.bold))}</Text></Text>
-              {tagged(row(rowKey, label, onPress, true, itemHover, subscriptions, rowColumns, marked),
-                'ask', ask.id, tag => tag.asks.includes(ask.id), label, true,
-                [{ key: rowKey, start: 0, end: labelWidth, onPress, hover: itemHover }], subscriptions, rowColumns)}
+              {coloredMember('item', rowKey, l.items?.find(item => item.id === ask.id)?.nodes, label,
+                onPress, true, itemHover, subscriptions, rowColumns,
+                [{ key: rowKey, start: 0, end: labelWidth, onPress, hover: itemHover }])}
+              <Button key={`pivot:item:${ask.id}`} label="↔ semantic" hotkey="v"
+                onPress={() => pivotTo('semantic', semanticKey('item', ask.id, l.items?.find(item => item.id === ask.id)?.nodes?.[0]), ask.n, ask.id)} />
             </Box>
           )
           return <Box key={`closed:${ask.id}`} flexDirection="column">
@@ -2590,7 +2602,7 @@ export const register: Register = on => {
           const marked = landingFor(ask.id)
           const stateGlyph = STATE_GLYPHS[ask.on]
           const prefix = `${marked ? '➜ ' : ''}${stateGlyph} `
-          const label = itemLabel(ask.id, `#${ask.n}`, ask.text, STATE_COLORS[ask.on])
+          const label = itemLabel(ask.id, `#${ask.n} ×${itemEventCount(ask.id)}`, ask.text, STATE_COLORS[ask.on])
           const onPress = () => inspectItem($, ask.id)
           const itemHover = { scope: `item:${ask.id}` }
           const itemTextHover = { ...itemHover, underline: true as const }
@@ -2606,12 +2618,11 @@ export const register: Register = on => {
                   {followLabel(`${stateGlyph} `, subscriptions.filter(follow => follow.bold))}
                 </Text></Text>
               </Box>
-              {tagged(
-                row(key, label, onPress, false, itemHover, subscriptions, Math.max(1, columns - [...prefix].length), marked),
-                'ask', ask.id, tag => tag.asks.includes(ask.id), label, false,
-                [{ key, start: 0, end: label.reduce((sum, part) => sum + part.text.length, 0), onPress, hover: itemHover }],
-                subscriptions, Math.max(1, columns - [...prefix].length),
-              )}
+              {coloredMember('item', key, l.items?.find(item => item.id === ask.id)?.nodes, label,
+                onPress, false, itemHover, subscriptions, Math.max(1, columns - [...prefix].length),
+                [{ key, start: 0, end: label.reduce((sum, part) => sum + part.text.length, 0), onPress, hover: itemHover }])}
+              <Button key={`pivot:item:${ask.id}`} label="↔ semantic" hotkey="v"
+                onPress={() => pivotTo('semantic', semanticKey('item', ask.id, l.items?.find(item => item.id === ask.id)?.nodes?.[0]), ask.n, ask.id)} />
             </Box>
             {actions}
             {backButton(ask.id)}
