@@ -2123,14 +2123,21 @@ export const register: Register = on => {
     }
     const pendingCount = l.threads.flatMap(thread => thread.exchanges).filter(exchange => exchange.pending).length
     const threadCount = `${l.threads.length} ${l.threads.length === 1 ? 'thread' : 'threads'}`
-    const row = (key: string, label: string | LabelPart[], onPress: () => void, dim = false, hover = rowHover(key), subscriptions: Follow[] = [], columns = width, bold = false) => {
+    const row = (key: string, label: string | LabelPart[], onPress: () => void, dim = false, hover = rowHover(key), subscriptions: Follow[] = [], columns = width, bold = false): JSX.Element => {
       const parts = labelParts(label, columns, terminal)
       const text = parts.map(part => part.text).join('')
+      const styledText = (runs: LabelPart[]) => runs.map((part, index) => part.bold || part.dim
+        ? <Text key={`${key}:part:${index}`} bold={part.bold || undefined} weight={part.bold ? 'bold' : undefined} dimColor={part.dim || dim || undefined} color={part.color}>{part.text}</Text>
+        : part.text)
+      // A desktop button draws its text in one plain style, so styled runs before the last go beside it.
+      const lead = !terminal && parts.length > 1 && parts.some(part => part.bold || part.dim) ? parts.slice(0, -1) : []
+      if (lead.length > 0) return <Box key={`${key}:styled`} flexDirection="row" flexShrink={1} minWidth={0}>
+        <Text hover={{ ...hover, underline: true }}>{followLabel(styledText(lead), subscriptions)}</Text>
+        <Box flexShrink={1} minWidth={0}>{row(key, parts.at(-1)!.text, onPress, dim, hover, subscriptions, columns, bold)}</Box>
+      </Box>
       const button = <Button key={key} plain label={text} dimColor={dim || undefined} hover={hover} onPress={onPress}>
         {!hover.scope?.startsWith('row:') && <Text bold={bold || undefined} weight={bold ? 'bold' : undefined} hover={{ ...hover, underline: true }}>
-          {followLabel(parts.length === 1 && !parts[0]!.bold && !parts[0]!.dim ? text : parts.map((part, index) => part.bold || part.dim
-            ? <Text key={`${key}:part:${index}`} bold={part.bold || undefined} weight={part.bold ? 'bold' : undefined} dimColor={part.dim || undefined} color={part.color}>{part.text}</Text>
-            : part.text), subscriptions)}
+          {followLabel(parts.length === 1 && !parts[0]!.bold && !parts[0]!.dim ? text : styledText(parts), subscriptions)}
         </Text>}
       </Button>
       // Graphical surfaces lay rows out as flex items: let the row shrink so its label wraps.
