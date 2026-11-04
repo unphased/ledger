@@ -543,6 +543,64 @@ test('semantic view is home, renders tree counts and suggested focus, and toggle
   await pane.unmount()
 })
 
+test('a topic focus shows in chrono with clear focus, show all lifts it, and focused threads still collapse', async ($, on) => {
+  const snapshot = ontologySnapshot()
+  snapshot.focus = { nodes: ['pane'], by: 'you' }
+  const started = await start($, on, {}, { snapshot, view: 'chrono', binary: (command, argv) => {
+    if (command === 'show') return { stdout: JSON.stringify(snapshot) }
+    if (command === 'tree' && argv.includes('focus')) {
+      snapshot.focus = { nodes: argv[argv.indexOf('--nodes') + 1]!.split(',').filter(Boolean), by: 'you' }
+      return { stdout: '{}' }
+    }
+    return { stdout: '' }
+  } })
+  const pane = await $.ui.mount(PANE)
+  const banner = async () => (await pane.findAll({ type: 'Text' })).find(text =>
+    text.text?.startsWith('filtered to') || text.text?.startsWith('focus:'))?.text
+  expect(await banner()).toContain('in Pane')
+  expect(await pane.find({ type: 'Button', key: 'chrono-focus-clear' })).not.toBeUndefined()
+  // The thread holding the focused exchange collapses and reopens from its header.
+  const thread = snapshot.exchanges.find(exchange => exchange.n === 7)!.thread
+  const first = Math.min(...snapshot.exchanges.filter(exchange => exchange.thread === thread).map(exchange => exchange.n))
+  expect(await pane.find({ key: 'x:7' })).not.toBeUndefined()
+  await pane.press({ key: `thread:${first}` })
+  expect(await pane.find({ key: 'x:7' })).toBeUndefined()
+  await pane.press({ key: `thread:${first}` })
+  expect(await pane.find({ key: 'x:7' })).not.toBeUndefined()
+  await pane.press({ key: 'focus-show-all' })
+  expect(await banner()).toBe('focus: Pane (showing all) ·')
+  await pane.press({ key: 'chrono-focus-clear' })
+  expect(started.processCalls.some(call => call.argv.slice(1).join(' ').includes('op focus --nodes  --by you'))).toBe(true)
+  expect(await banner()).toBeUndefined()
+  await pane.unmount()
+})
+
+test('semantic tree controls expand, collapse, open one level, and show the structure only; members indent under their node', async ($, on) => {
+  const snapshot = ontologySnapshot()
+  await start($, on, {}, { snapshot, view: 'semantic' })
+  const pane = await $.ui.mount(PANE)
+  const shown = async (key: string) => (await pane.find({ key })) !== undefined
+  // Nested: a depth-2 node header indents two columns; its members four.
+  expect((await pane.find({ key: 'semantic-node-header:pane' }))?.props?.paddingLeft).toBe(2)
+  expect((await pane.find({ key: 'semantic-member:exchange:7:pane' }))?.props?.paddingLeft).toBe(4)
+  await pane.press({ key: 'semantic-collapse-all' })
+  expect(await shown('semantic-node:topic')).toBe(true)
+  expect(await shown('semantic-node:pane')).toBe(false)
+  await pane.press({ key: 'semantic-expand-level' })
+  expect(await shown('semantic-node:pane')).toBe(true)
+  expect(await shown('semantic-member:exchange:7:pane')).toBe(false) // pane itself is still collapsed
+  await pane.press({ key: 'semantic-expand-level' })
+  expect(await shown('semantic-member:exchange:7:pane')).toBe(true)
+  await pane.press({ key: 'semantic-tree-only' })
+  expect(await shown('semantic-node:engine')).toBe(true)
+  expect(await shown('semantic-member:exchange:7:pane')).toBe(false)
+  await pane.press({ key: 'semantic-expand-all' })
+  expect(await shown('semantic-member:exchange:7:pane')).toBe(true)
+  // One-glyph controls carry no hotkey: a plain Button with one draws "v: ◷" and overflows its row.
+  expect((await pane.find({ type: 'Button', key: 'pivot:exchange:7' }))?.props?.hotkey).toBeUndefined()
+  await pane.unmount()
+})
+
 test('semantic focus sets and clears through tree operations and hides suggestions while focused', async ($, on) => {
   const snapshot = ontologySnapshot()
   const started = await start($, on, {}, { snapshot, view: 'semantic', binary: (command, argv) => {
@@ -2115,13 +2173,13 @@ for (const surface of ['terminal', 'desktop'] as const) {
     colored(2, 'user', '#fb923c', true)
     colored(3, '○', '#93c5fd')
     colored(3, 'agent', '#93c5fd')
-    for (const [n, glyph, state] of [[4, '✓', 'done'], [5, '✗', 'dropped']] as const) {
-      const tokens = new Set<string>([glyph, state])
-      const segments = visitTree(row(n)).filter(node => node.type === 'Text' && tokens.has(textContent(node).trim()) &&
-        (node.children ?? []).every(child => typeof child === 'string') && node.props?.color === undefined)
-      expect(segments).toHaveLength(2)
-      expect(segments.every(node => node.props?.color === undefined)).toBe(true)
-    }
+    // done is forest green; dropped stays uncoloured (dim grey).
+    colored(4, '✓', '#5f9465')
+    colored(4, 'done', '#5f9465')
+    const tokens = new Set<string>(['✗', 'dropped'])
+    const segments = visitTree(row(5)).filter(node => node.type === 'Text' && tokens.has(textContent(node).trim()) &&
+      (node.children ?? []).every(child => typeof child === 'string') && node.props?.color === undefined)
+    expect(segments).toHaveLength(2)
     await pane.unmount()
   })
 
@@ -3121,7 +3179,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     ])
     expect(await itemRowText(pane, 'closed:closed:text')).toBe('closed #1→#6 Closed task')
     expect(await parts('closed:closed:text')).toEqual([
-      { text: 'closed', bold: true, dim: true, color: undefined }, // archived rows stay dim throughout
+      { text: 'closed', bold: true, dim: true, color: '#5f9465' }, // archived rows stay dim; done ids are forest green
       { text: ' #1→#6 ×2 ', bold: undefined, dim: true, color: undefined },
     ])
     await pane.unmount()

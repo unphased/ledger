@@ -226,6 +226,8 @@ declare module 'claude-code' {
       semanticMembers: 'exchanges' | 'items'
       /** Collapsed semantic node ids. */
       collapsedNodes: string[]
+      /** Semantic view shows only the node structure, no member rows. */
+      semanticTreeOnly: boolean
       /** Exchanges showing their child turn rows. */
       openExchanges: number[]
       /** Independently expanded turn parts, keyed n:k:part. */
