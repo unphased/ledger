@@ -1,5 +1,5 @@
 {
-    "api": 2,
+    "api": 3,
     "compactions": [
         {
             "n": 1,
@@ -14,6 +14,7 @@
             "finalLast": "More visible text",
             "gist": "Plan agreed",
             "n": 1,
+            "nodes": [],
             "pending": false,
             "prompt": "Plan the project",
             "promptId": "p1",
@@ -68,6 +69,7 @@
             "finalLast": "Continue now?",
             "gist": "Resume project",
             "n": 2,
+            "nodes": [],
             "pending": false,
             "prompt": "Continue",
             "promptId": "p2",
@@ -103,6 +105,7 @@
             "finalId": null,
             "gist": "",
             "n": 3,
+            "nodes": [],
             "pending": true,
             "prompt": "[attachment]",
             "promptId": "p3",
@@ -119,6 +122,10 @@
             ]
         }
     ],
+    "focus": {
+        "by": null,
+        "nodes": []
+    },
     "items": [
         {
             "changedN": 2,
@@ -158,6 +165,7 @@
             ],
             "id": "legacy",
             "n": 1,
+            "nodes": [],
             "on": "agent",
             "text": "Legacy still pending",
             "turns": [
@@ -237,6 +245,7 @@
             ],
             "id": "build",
             "n": 1,
+            "nodes": [],
             "on": "user",
             "text": "Approve build",
             "turns": [
@@ -293,6 +302,7 @@
             ],
             "id": "choice",
             "n": 1,
+            "nodes": [],
             "on": "done",
             "text": "Choose color",
             "turns": [
@@ -301,12 +311,14 @@
             ]
         }
     ],
+    "links": [],
     "session": {
         "harness": "claude",
         "id": "transcript",
         "title": "Final plan",
         "transcript": "fixtures/kitchen-sink/transcript.jsonl"
     },
+    "suggestedFocus": null,
     "threads": [
         {
             "exchanges": [
@@ -339,5 +351,10 @@
             "title": "Manual title"
         }
     ],
+    "tree": [],
+    "untagged": {
+        "exchanges": 3,
+        "items": 3
+    },
     "v": 1
 }

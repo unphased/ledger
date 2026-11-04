@@ -1,0 +1,1085 @@
+use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
+
+const DEPTH_LIMIT: usize = 3;
+const PALETTE: [&str; 8] = [
+    "#8e3b46", "#386fa4", "#347d59", "#80612b", "#7651a0", "#287b7d", "#9a5734", "#4f658d",
+];
+
+#[derive(Clone, Debug)]
+pub struct TreeMember {
+    pub id: String,
+    pub kind: &'static str,
+    pub n: usize,
+    pub changed_n: usize,
+    pub state: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct TreeRelation {
+    pub parent: String,
+    pub child: String,
+    pub rel: String,
+    pub child_state: String,
+}
+
+#[derive(Clone, Debug)]
+struct Node {
+    id: String,
+    label: String,
+    parent: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+struct Placement {
+    node: String,
+    by: String,
+}
+
+/// Replayable topic-tree state. Invalid historical records are ignored and reported.
+#[derive(Clone)]
+pub struct TreeState {
+    nodes: Vec<Node>,
+    retired: HashSet<String>,
+    placements: HashMap<String, Vec<Placement>>,
+    links: Vec<(String, String)>,
+    user_focus: Option<Vec<String>>,
+    agent_focus: Option<Vec<String>>,
+    branch_slots: HashMap<String, usize>,
+    human_labels: HashSet<String>,
+    next_branch_slot: usize,
+    known_members: HashSet<String>,
+    anomalies: Vec<Value>,
+    last_n: usize,
+}
+
+impl TreeState {
+    pub fn replay(events: &[Value], prompt_ids: &[String], members: &[TreeMember]) -> Self {
+        let mut state = Self {
+            nodes: vec![],
+            retired: HashSet::new(),
+            placements: HashMap::new(),
+            links: vec![],
+            user_focus: None,
+            agent_focus: None,
+            branch_slots: HashMap::new(),
+            human_labels: HashSet::new(),
+            next_branch_slot: 0,
+            known_members: members.iter().map(|member| member.id.clone()).collect(),
+            anomalies: vec![],
+            last_n: 0,
+        };
+        let mut anchored = vec![];
+        for (order, event) in events.iter().enumerate() {
+            if event["v"] != 2 || event["kind"] != "tree" {
+                continue;
+            }
+            if let Some(n) = event_exchange(event, prompt_ids) {
+                anchored.push((n, order, event));
+            } else {
+                let n = event["at"]["n"].as_u64().unwrap_or(0) as usize;
+                state.last_n = state.last_n.max(n);
+                state.anomaly(
+                    n,
+                    "tree-anchor",
+                    event["id"].as_str(),
+                    "Tree event has no anchor resolving to an exchange in this session.",
+                );
+            }
+        }
+        anchored.sort_by_key(|(n, order, _)| (*n, *order));
+        for (n, _, event) in anchored {
+            state.last_n = state.last_n.max(n);
+            if let Err(error) = state.apply_event(event, n) {
+                let kind = if error.starts_with("unknown node") {
+                    "unknown-tree-id"
+                } else if error.starts_with("unknown member") {
+                    "unknown-tree-member"
+                } else if error.contains("cycle") {
+                    "tree-cycle"
+                } else {
+                    "tree-invalid"
+                };
+                let id = event["id"]
+                    .as_str()
+                    .or_else(|| event["node"].as_str())
+                    .or_else(|| event["member"].as_str())
+                    .or_else(|| event["from"].as_str());
+                state.anomaly(n, kind, id, error);
+            }
+        }
+        state
+    }
+
+    /// Apply one validated-format event. Pinned model proposals are accepted as
+    /// observable no-ops; malformed or unknown operations return an error.
+    pub fn apply_event(&mut self, event: &Value, n: usize) -> Result<(), String> {
+        if event["v"] != 2 || event["kind"] != "tree" {
+            return Err("expected a v:2 kind:tree record".into());
+        }
+        let by = event["by"]
+            .as_str()
+            .ok_or("tree event requires by: you, agent, or model")?;
+        if !matches!(by, "you" | "agent" | "model") {
+            return Err(format!(
+                "invalid tree author {by:?}; expected you, agent, or model"
+            ));
+        }
+        let op = event["op"].as_str().ok_or("tree event requires op")?;
+        self.last_n = self.last_n.max(n);
+        let id = event["id"].as_str().unwrap_or("");
+        match op {
+            "add-node" => {
+                if !valid_id(id) {
+                    return Err(format!(
+                        "invalid node id {id:?}; use stable lowercase kebab-case"
+                    ));
+                }
+                if self.node(id).is_some() {
+                    return Err(format!("node {id:?} already exists"));
+                }
+                if self.retired.contains(id) {
+                    return Err(format!("node id {id:?} was retired and cannot be reused"));
+                }
+                let label = required_string(event, "label")?;
+                let parent = optional_parent(event)?;
+                if let Some(parent) = &parent {
+                    self.require_node(parent)?;
+                }
+                self.nodes.push(Node {
+                    id: id.to_owned(),
+                    label,
+                    parent,
+                });
+                if self.node(id).is_some_and(|node| node.parent.is_none()) {
+                    self.reserve_branch(id);
+                }
+                self.depth_anomaly(id, n);
+            }
+            "rename" => {
+                self.require_node(id)?;
+                let label = required_string(event, "label")?;
+                if by != "you" && self.human_labels.contains(id) {
+                    self.anomaly(
+                        n,
+                        "user-rename",
+                        Some(id),
+                        format!(
+                            "Node {id:?} was renamed by you and cannot be renamed by {by}; ignored."
+                        ),
+                    );
+                    return Ok(());
+                }
+                self.node_mut(id).unwrap().label = label;
+                if by == "you" {
+                    self.human_labels.insert(id.to_owned());
+                }
+            }
+            "move-node" => {
+                self.require_node(id)?;
+                let parent = optional_parent(event)?;
+                if let Some(parent_id) = parent.as_deref() {
+                    self.require_node(parent_id)?;
+                    if parent_id == id || self.is_descendant(parent_id, id) {
+                        return Err(format!(
+                            "moving {id:?} under {parent_id:?} would create a cycle"
+                        ));
+                    }
+                }
+                self.node_mut(id).unwrap().parent = parent;
+                if self.node(id).is_some_and(|node| node.parent.is_none())
+                    && !self.branch_slots.contains_key(id)
+                {
+                    self.reserve_branch(id);
+                }
+                self.depth_anomaly(id, n);
+            }
+            "merge" => {
+                let from = required_string(event, "from")?;
+                let into = required_string(event, "into")?;
+                self.require_node(&from)?;
+                self.require_node(&into)?;
+                if from == into {
+                    return Err("a node cannot be merged into itself".into());
+                }
+                if self.is_descendant(&into, &from) {
+                    return Err(format!(
+                        "merging {from:?} into descendant {into:?} would create a cycle"
+                    ));
+                }
+                if by == "model" {
+                    let pinned: Vec<_> = self
+                        .placements
+                        .iter()
+                        .filter(|(_, placements)| {
+                            placements
+                                .iter()
+                                .any(|placement| placement.node == from && placement.by == "you")
+                        })
+                        .map(|(member, _)| member.clone())
+                        .collect();
+                    if !pinned.is_empty() {
+                        for member in pinned {
+                            self.anomaly(
+                                n,
+                                "pinned-member",
+                                Some(&member),
+                                format!(
+                                    "Model merge would move user-pinned member {member:?}; ignored."
+                                ),
+                            );
+                        }
+                        return Ok(());
+                    }
+                }
+                for node in &mut self.nodes {
+                    if node.parent.as_deref() == Some(&from) {
+                        node.parent = Some(into.clone());
+                    }
+                }
+                for placements in self.placements.values_mut() {
+                    for placement in placements.iter_mut() {
+                        if placement.node == from {
+                            placement.node = into.clone();
+                        }
+                    }
+                    dedup_placements(placements);
+                }
+                for (left, right) in &mut self.links {
+                    if left == &from {
+                        *left = into.clone();
+                    }
+                    if right == &from {
+                        *right = into.clone();
+                    }
+                    let normalized = normalize_link(left.clone(), right.clone());
+                    *left = normalized.0;
+                    *right = normalized.1;
+                }
+                self.links.retain(|(left, right)| left != right);
+                dedup_links(&mut self.links);
+                self.retire(&from);
+                self.depth_anomaly(&into, n);
+            }
+            "remove-node" => {
+                self.require_node(id)?;
+                if by == "model" {
+                    let removed = self.subtree_ids(id);
+                    let pinned: Vec<_> = self
+                        .placements
+                        .iter()
+                        .filter(|(_, placements)| {
+                            placements.iter().any(|placement| {
+                                removed.contains(&placement.node) && placement.by == "you"
+                            })
+                        })
+                        .map(|(member, _)| member.clone())
+                        .collect();
+                    if !pinned.is_empty() {
+                        for member in pinned {
+                            self.anomaly(
+                                n,
+                                "pinned-member",
+                                Some(&member),
+                                format!("Model removal would delete user-pinned member {member:?}; ignored."),
+                            );
+                        }
+                        return Ok(());
+                    }
+                }
+                let removed = self.subtree_ids(id);
+                for removed_id in removed {
+                    self.retire(&removed_id);
+                }
+            }
+            "place" | "unplace" => {
+                let member = required_string(event, "member")?;
+                let node = required_string(event, "node")?;
+                self.require_member(&member)?;
+                self.require_node(&node)?;
+                if op == "place" {
+                    let pinned_elsewhere = by == "model"
+                        && self.placements.get(&member).is_some_and(|placements| {
+                            placements
+                                .iter()
+                                .any(|placement| placement.by == "you" && placement.node != node)
+                        });
+                    if pinned_elsewhere {
+                        self.anomaly(
+                            n,
+                            "pinned-member",
+                            Some(&member),
+                            format!(
+                                "Model placement would move user-pinned member {member:?}; ignored."
+                            ),
+                        );
+                        return Ok(());
+                    }
+                    let placements = self.placements.entry(member).or_default();
+                    if let Some(existing) = placements.iter_mut().find(|p| p.node == node) {
+                        if by == "you" {
+                            existing.by = "you".into();
+                        }
+                    } else {
+                        placements.push(Placement {
+                            node,
+                            by: by.to_owned(),
+                        });
+                    }
+                } else {
+                    let pinned = by == "model"
+                        && self.placements.get(&member).is_some_and(|placements| {
+                            placements
+                                .iter()
+                                .any(|placement| placement.node == node && placement.by == "you")
+                        });
+                    if pinned {
+                        self.anomaly(
+                            n,
+                            "pinned-member",
+                            Some(&member),
+                            format!("Model unplacement would remove user-pinned member {member:?}; ignored."),
+                        );
+                        return Ok(());
+                    }
+                    if let Some(placements) = self.placements.get_mut(&member) {
+                        if let Some(index) = placements.iter().position(|p| p.node == node) {
+                            placements.remove(index);
+                        }
+                        if placements.is_empty() {
+                            self.placements.remove(&member);
+                        }
+                    }
+                }
+            }
+            "link" => {
+                let left = required_string(event, "node")?;
+                let right = required_string(event, "other")?;
+                self.require_node(&left)?;
+                self.require_node(&right)?;
+                if left == right {
+                    return Err("a node cannot link to itself".into());
+                }
+                let pair = normalize_link(left, right);
+                if !self.links.contains(&pair) {
+                    self.links.push(pair);
+                }
+            }
+            "focus" => {
+                if by == "model" {
+                    return Err("focus events must be authored by you or agent".into());
+                }
+                let nodes = event["nodes"]
+                    .as_array()
+                    .ok_or("focus requires nodes: an array")?
+                    .iter()
+                    .map(|value| {
+                        let id = value.as_str().ok_or("focus node ids must be strings")?;
+                        self.require_node(id)?;
+                        Ok(id.to_owned())
+                    })
+                    .collect::<Result<Vec<_>, String>>()?;
+                let mut unique = nodes;
+                unique.sort();
+                unique.dedup();
+                if by == "you" {
+                    self.user_focus = (!unique.is_empty()).then_some(unique);
+                } else {
+                    self.agent_focus = (!unique.is_empty()).then_some(unique);
+                }
+            }
+            _ => return Err(format!("unknown tree operation {op:?}")),
+        }
+        self.last_n = self.last_n.max(n);
+        Ok(())
+    }
+
+    pub fn nodes_for_member(&self, member: &str) -> Vec<String> {
+        self.placements
+            .get(member)
+            .into_iter()
+            .flatten()
+            .filter(|placement| self.node(&placement.node).is_some())
+            .map(|placement| placement.node.clone())
+            .collect()
+    }
+
+    pub fn snapshot(&self, members: &[TreeMember], relations: &[TreeRelation]) -> Value {
+        let depths = self.depths();
+        let mut subtree_members = HashMap::<String, HashSet<String>>::new();
+        for node in &self.nodes {
+            let descendants = self.subtree_ids(&node.id);
+            let set = members
+                .iter()
+                .filter(|member| {
+                    self.placements.get(&member.id).is_some_and(|placements| {
+                        placements
+                            .iter()
+                            .any(|placement| descendants.contains(&placement.node))
+                    })
+                })
+                .map(|member| member.id.clone())
+                .collect();
+            subtree_members.insert(node.id.clone(), set);
+        }
+
+        let mut tree = vec![];
+        for id in self.preorder() {
+            let node = self.node(&id).unwrap();
+            let depth = depths[&id];
+            let root = self.root_id(&id);
+            let slot = self.branch_slots.get(&root).copied().unwrap_or(0);
+            let bg = shade(PALETTE[slot % PALETTE.len()], depth.saturating_sub(1));
+            let fg = if contrast_luminance(&bg) > 0.48 {
+                "#202020"
+            } else {
+                "#ffffff"
+            };
+            let member_ids = &subtree_members[&id];
+            let scoped: Vec<_> = members
+                .iter()
+                .filter(|member| member_ids.contains(&member.id))
+                .collect();
+            let open: Vec<_> = scoped
+                .iter()
+                .filter(|member| {
+                    member.kind == "item" && member.state.as_deref().is_some_and(is_open)
+                })
+                .collect();
+            let waiting = open
+                .iter()
+                .filter(|member| member.state.as_deref() == Some("user"))
+                .count();
+            let owed = open
+                .iter()
+                .filter(|member| matches!(member.state.as_deref(), Some("agent" | "working")))
+                .count();
+            let oldest_open = open.iter().map(|member| member.n).min();
+            let last_active = scoped.iter().map(|member| member.changed_n).max();
+            let open_items: HashSet<_> = open.iter().map(|member| member.id.as_str()).collect();
+            let blocking = open
+                .iter()
+                .filter(|member| {
+                    open_items.contains(member.id.as_str())
+                        && relations.iter().any(|relation| {
+                            relation.parent == member.id
+                                && relation.rel == "split"
+                                && relation.child_state == "user"
+                                && is_open(&relation.child_state)
+                        })
+                })
+                .count();
+            tree.push(json!({
+                "id":node.id,
+                "label":node.label,
+                "parent":node.parent,
+                "color":{"fg":fg,"bg":bg},
+                "depth":depth,
+                "signals":{
+                    "waiting":waiting,
+                    "owed":owed,
+                    "oldestOpen":oldest_open,
+                    "lastActive":last_active,
+                    "blocking":blocking
+                }
+            }));
+        }
+
+        let tagged: HashSet<_> = self
+            .placements
+            .iter()
+            .filter(|(_, placements)| placements.iter().any(|p| self.node(&p.node).is_some()))
+            .map(|(member, _)| member.as_str())
+            .collect();
+        let untagged_items = members
+            .iter()
+            .filter(|member| member.kind == "item" && !tagged.contains(member.id.as_str()))
+            .count();
+        let untagged_exchanges = members
+            .iter()
+            .filter(|member| member.kind == "exchange" && !tagged.contains(member.id.as_str()))
+            .count();
+        let mut anomalies = self.anomalies.clone();
+        let roots = self
+            .nodes
+            .iter()
+            .filter(|node| node.parent.is_none())
+            .count();
+        if roots > PALETTE.len() {
+            anomalies.push(json!({
+                "n":self.last_n,
+                "kind":"breadth",
+                "detail":format!("{roots} top-level branches exceed the {}-color palette; consider merging.", PALETTE.len())
+            }));
+        }
+        json!({
+            "tree":tree,
+            "links":self.links.iter().map(|(node, other)| json!({"node":node,"other":other})).collect::<Vec<_>>(),
+            "focus":{"nodes":self.user_focus.as_deref().unwrap_or(&[]),"by":self.user_focus.as_ref().map(|_| "you")},
+            "suggestedFocus":self.agent_focus.as_ref().filter(|_| self.user_focus.is_none()).map(|nodes| json!({"nodes":nodes,"by":"agent"})),
+            "untagged":{"items":untagged_items,"exchanges":untagged_exchanges},
+            "anomalies":anomalies
+        })
+    }
+
+    fn anomaly(&mut self, n: usize, kind: &str, id: Option<&str>, detail: impl Into<String>) {
+        let mut anomaly = json!({"n":n,"kind":kind,"detail":detail.into()});
+        if let Some(id) = id {
+            anomaly["id"] = json!(id);
+        }
+        self.anomalies.push(anomaly);
+    }
+
+    fn node(&self, id: &str) -> Option<&Node> {
+        self.nodes.iter().find(|node| node.id == id)
+    }
+
+    fn node_mut(&mut self, id: &str) -> Option<&mut Node> {
+        self.nodes.iter_mut().find(|node| node.id == id)
+    }
+
+    fn require_node(&self, id: &str) -> Result<(), String> {
+        if self.node(id).is_some() {
+            return Ok(());
+        }
+        let hint = nearest(id, self.nodes.iter().map(|node| node.id.as_str()));
+        Err(match hint {
+            Some(hint) => format!("unknown node {id:?}. Did you mean {hint:?}?"),
+            None => format!("unknown node {id:?}"),
+        })
+    }
+
+    fn require_member(&self, id: &str) -> Result<(), String> {
+        if self.known_members.contains(id) {
+            return Ok(());
+        }
+        let hint = nearest(id, self.known_members.iter().map(String::as_str));
+        Err(match hint {
+            Some(hint) => format!("unknown member {id:?}. Did you mean {hint:?}?"),
+            None => format!("unknown member {id:?}"),
+        })
+    }
+
+    fn reserve_branch(&mut self, id: &str) {
+        if !self.branch_slots.contains_key(id) {
+            self.branch_slots
+                .insert(id.to_owned(), self.next_branch_slot);
+            self.next_branch_slot += 1;
+        }
+    }
+
+    fn root_id<'a>(&'a self, id: &'a str) -> String {
+        let mut current = id;
+        while let Some(parent) = self.node(current).and_then(|node| node.parent.as_deref()) {
+            current = parent;
+        }
+        current.to_owned()
+    }
+
+    fn is_descendant(&self, candidate: &str, ancestor: &str) -> bool {
+        let mut current = self.node(candidate).and_then(|node| node.parent.as_deref());
+        while let Some(id) = current {
+            if id == ancestor {
+                return true;
+            }
+            current = self.node(id).and_then(|node| node.parent.as_deref());
+        }
+        false
+    }
+
+    fn subtree_ids(&self, root: &str) -> HashSet<String> {
+        self.nodes
+            .iter()
+            .filter(|node| node.id == root || self.is_descendant(&node.id, root))
+            .map(|node| node.id.clone())
+            .collect()
+    }
+
+    fn retire(&mut self, id: &str) {
+        let descendants = self.subtree_ids(id);
+        self.nodes.retain(|node| !descendants.contains(&node.id));
+        self.retired.extend(descendants.iter().cloned());
+        for placements in self.placements.values_mut() {
+            placements.retain(|placement| !descendants.contains(&placement.node));
+        }
+        self.placements
+            .retain(|_, placements| !placements.is_empty());
+        self.links
+            .retain(|(left, right)| !descendants.contains(left) && !descendants.contains(right));
+        for focus in [&mut self.user_focus, &mut self.agent_focus] {
+            if let Some(nodes) = focus {
+                nodes.retain(|node| !descendants.contains(node));
+                if nodes.is_empty() {
+                    *focus = None;
+                }
+            }
+        }
+    }
+
+    fn depths(&self) -> HashMap<String, usize> {
+        self.nodes
+            .iter()
+            .map(|node| {
+                let mut depth = 1;
+                let mut parent = node.parent.as_deref();
+                while let Some(id) = parent {
+                    depth += 1;
+                    parent = self.node(id).and_then(|node| node.parent.as_deref());
+                }
+                (node.id.clone(), depth)
+            })
+            .collect()
+    }
+
+    fn depth_anomaly(&mut self, root: &str, n: usize) {
+        let depths = self.depths();
+        let deepest = self
+            .nodes
+            .iter()
+            .filter(|node| node.id == root || self.is_descendant(&node.id, root))
+            .filter_map(|node| depths.get(&node.id))
+            .copied()
+            .max()
+            .unwrap_or(0);
+        if deepest > DEPTH_LIMIT {
+            self.anomaly(
+                n,
+                "tree-depth",
+                Some(root),
+                format!(
+                    "Tree depth {deepest} exceeds the soft limit {DEPTH_LIMIT}; consider merging."
+                ),
+            );
+        }
+    }
+
+    fn preorder(&self) -> Vec<String> {
+        fn visit(state: &TreeState, parent: Option<&str>, result: &mut Vec<String>) {
+            for node in state
+                .nodes
+                .iter()
+                .filter(|node| node.parent.as_deref() == parent)
+            {
+                result.push(node.id.clone());
+                visit(state, Some(&node.id), result);
+            }
+        }
+        let mut result = vec![];
+        visit(self, None, &mut result);
+        result
+    }
+}
+
+fn optional_parent(value: &Value) -> Result<Option<String>, String> {
+    match value.get("parent") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(parent)) if !parent.trim().is_empty() => Ok(Some(parent.clone())),
+        Some(Value::String(_)) => Err("tree operation parent cannot be empty".into()),
+        Some(_) => Err("tree operation parent must be a node id or null".into()),
+    }
+}
+
+fn required_string(value: &Value, key: &str) -> Result<String, String> {
+    let text = value[key]
+        .as_str()
+        .ok_or_else(|| format!("tree operation requires {key}"))?;
+    if text.trim().is_empty() {
+        return Err(format!("tree operation {key} cannot be empty"));
+    }
+    Ok(text.to_owned())
+}
+
+fn valid_id(id: &str) -> bool {
+    let mut chars = id.chars();
+    if !chars.next().is_some_and(|c| c.is_ascii_lowercase()) {
+        return false;
+    }
+    let mut previous_hyphen = false;
+    for c in chars {
+        if c == '-' {
+            if previous_hyphen {
+                return false;
+            }
+            previous_hyphen = true;
+        } else if c.is_ascii_lowercase() || c.is_ascii_digit() {
+            previous_hyphen = false;
+        } else {
+            return false;
+        }
+    }
+    !previous_hyphen
+}
+
+fn event_exchange(event: &Value, prompt_ids: &[String]) -> Option<usize> {
+    if let Some(prompt_id) = event["at"]["promptId"].as_str()
+        && let Some(index) = prompt_ids.iter().position(|id| id == prompt_id)
+    {
+        return Some(index + 1);
+    }
+    event["at"]["n"]
+        .as_u64()
+        .filter(|n| *n > 0 && *n <= prompt_ids.len() as u64)
+        .map(|n| n as usize)
+}
+
+fn normalize_link(left: String, right: String) -> (String, String) {
+    if left <= right {
+        (left, right)
+    } else {
+        (right, left)
+    }
+}
+
+fn dedup_placements(placements: &mut Vec<Placement>) {
+    let mut unique: Vec<Placement> = vec![];
+    for placement in placements.drain(..) {
+        if let Some(existing) = unique.iter_mut().find(|p| p.node == placement.node) {
+            if placement.by == "you" {
+                existing.by = "you".into();
+            }
+        } else {
+            unique.push(placement);
+        }
+    }
+    *placements = unique;
+}
+
+fn dedup_links(links: &mut Vec<(String, String)>) {
+    let mut seen = HashSet::new();
+    links.retain(|link| seen.insert(link.clone()));
+}
+
+fn is_open(state: &str) -> bool {
+    matches!(state, "agent" | "working" | "user")
+}
+
+fn nearest<'a>(id: &str, values: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+    values
+        .map(|candidate| (candidate, edit_distance(id, candidate)))
+        .filter(|(_, distance)| *distance <= 3)
+        .min_by(|(a, da), (b, db)| da.cmp(db).then_with(|| a.cmp(b)))
+        .map(|(candidate, _)| candidate)
+}
+
+fn edit_distance(a: &str, b: &str) -> usize {
+    let b: Vec<_> = b.chars().collect();
+    let mut row: Vec<_> = (0..=b.len()).collect();
+    for (i, a) in a.chars().enumerate() {
+        let mut diagonal = row[0];
+        row[0] = i + 1;
+        for (j, &b) in b.iter().enumerate() {
+            let above = row[j + 1];
+            row[j + 1] = (above + 1)
+                .min(row[j] + 1)
+                .min(diagonal + usize::from(a != b));
+            diagonal = above;
+        }
+    }
+    row[b.len()]
+}
+
+fn shade(color: &str, depth: usize) -> String {
+    let value = u32::from_str_radix(&color[1..], 16).unwrap();
+    let factor = (depth.min(4) as u32) * 12;
+    let channel = |shift: u32| {
+        let c = (value >> shift) & 0xffu32;
+        c + ((255 - c) * factor / 100)
+    };
+    format!("#{:02x}{:02x}{:02x}", channel(16), channel(8), channel(0))
+}
+
+fn contrast_luminance(hex: &str) -> f64 {
+    let value = u32::from_str_radix(&hex[1..], 16).unwrap();
+    let r = ((value >> 16) & 0xff) as f64 / 255.0;
+    let g = ((value >> 8) & 0xff) as f64 / 255.0;
+    let b = (value & 0xff) as f64 / 255.0;
+    0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn members() -> Vec<TreeMember> {
+        vec![
+            TreeMember {
+                id: "x:p1".into(),
+                kind: "exchange",
+                n: 1,
+                changed_n: 1,
+                state: None,
+            },
+            TreeMember {
+                id: "x:p2".into(),
+                kind: "exchange",
+                n: 2,
+                changed_n: 2,
+                state: None,
+            },
+            TreeMember {
+                id: "work".into(),
+                kind: "item",
+                n: 1,
+                changed_n: 3,
+                state: Some("user".into()),
+            },
+            TreeMember {
+                id: "split-child".into(),
+                kind: "item",
+                n: 2,
+                changed_n: 2,
+                state: Some("user".into()),
+            },
+            TreeMember {
+                id: "active".into(),
+                kind: "item",
+                n: 2,
+                changed_n: 2,
+                state: Some("working".into()),
+            },
+        ]
+    }
+
+    fn event(op: &str, by: &str, fields: Value) -> Value {
+        let mut value = json!({"v":2,"kind":"tree","op":op,"by":by,"at":{"n":1,"promptId":"p1"}});
+        for (key, field) in fields.as_object().unwrap() {
+            value[key] = field.clone();
+        }
+        value
+    }
+
+    fn replay(events: &[Value]) -> TreeState {
+        TreeState::replay(events, &["p1".into(), "p2".into()], &members())
+    }
+
+    #[test]
+    fn replay_validation_cycles_unknown_ids_soft_depth_and_retired_ids() {
+        let state = replay(&[
+            event("add-node", "you", json!({"id":"work","label":"Work"})),
+            event(
+                "add-node",
+                "you",
+                json!({"id":"engine","label":"Engine","parent":"work"}),
+            ),
+            event("move-node", "you", json!({"id":"work","parent":"engine"})),
+            event("rename", "you", json!({"id":"engne","label":"Typo"})),
+            event("remove-node", "you", json!({"id":"engine"})),
+            event("add-node", "you", json!({"id":"engine","label":"Reused"})),
+        ]);
+        assert_eq!(state.nodes.len(), 1);
+        assert_eq!(state.nodes[0].id, "work");
+        assert_eq!(state.anomalies.len(), 3);
+        assert!(
+            state.anomalies[0]["detail"]
+                .as_str()
+                .unwrap()
+                .contains("cycle")
+        );
+        assert!(
+            state.anomalies[1]["detail"]
+                .as_str()
+                .unwrap()
+                .contains("engine")
+        );
+        assert!(
+            state.anomalies[2]["detail"]
+                .as_str()
+                .unwrap()
+                .contains("cannot be reused")
+        );
+
+        let mut events = vec![];
+        let mut parent = None;
+        for id in ["a", "b", "c", "d"] {
+            let mut fields = json!({"id":id,"label":id});
+            if let Some(parent) = parent {
+                fields["parent"] = json!(parent);
+            }
+            events.push(event("add-node", "you", fields));
+            parent = Some(id);
+        }
+        let deep = replay(&events);
+        assert_eq!(deep.nodes.len(), 4);
+        assert_eq!(
+            deep.anomalies
+                .iter()
+                .filter(|a| a["kind"] == "tree-depth")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn merge_rename_move_retire_placements_and_focus_precedence() {
+        let state = replay(&[
+            event("add-node", "you", json!({"id":"plan","label":"Plan"})),
+            event(
+                "add-node",
+                "you",
+                json!({"id":"build","label":"Build","parent":"plan"}),
+            ),
+            event("add-node", "you", json!({"id":"misc","label":"Misc"})),
+            event("rename", "you", json!({"id":"plan","label":"Planning"})),
+            event("rename", "agent", json!({"id":"plan","label":"Reverted"})),
+            event("move-node", "you", json!({"id":"build","parent":"misc"})),
+            event("place", "you", json!({"member":"work","node":"misc"})),
+            event("merge", "you", json!({"from":"misc","into":"plan"})),
+            event("focus", "agent", json!({"nodes":["plan"]})),
+            event("focus", "you", json!({"nodes":["plan"]})),
+            event("focus", "you", json!({"nodes":[]})),
+        ]);
+        assert_eq!(state.node("plan").unwrap().label, "Planning");
+        assert!(state.node("misc").is_none());
+        assert_eq!(state.node("build").unwrap().parent.as_deref(), Some("plan"));
+        assert!(state.retired.contains("misc"));
+        assert_eq!(state.placements["work"][0].node, "plan");
+        assert!(state.anomalies.iter().any(|a| a["kind"] == "user-rename"));
+        let value = state.snapshot(&members(), &[]);
+        assert_eq!(value["suggestedFocus"]["nodes"], json!(["plan"]));
+        assert_eq!(value["focus"]["nodes"], json!([]));
+        let focused = replay(&[
+            event("add-node", "you", json!({"id":"plan","label":"Plan"})),
+            event("focus", "agent", json!({"nodes":["plan"]})),
+            event("focus", "you", json!({"nodes":["plan"]})),
+        ])
+        .snapshot(&members(), &[]);
+        assert_eq!(focused["focus"]["by"], "you");
+        assert_eq!(focused["focus"]["nodes"], json!(["plan"]));
+        assert_eq!(focused["suggestedFocus"], Value::Null);
+    }
+
+    #[test]
+    fn unresolved_anchors_fall_back_to_valid_numbers_and_out_of_range_events_are_ignored() {
+        let mut fallback = event("add-node", "you", json!({"id":"valid","label":"Valid"}));
+        fallback["at"]["promptId"] = json!("unknown-prompt");
+        let mut invalid = event("add-node", "you", json!({"id":"invalid","label":"Invalid"}));
+        invalid["at"]["n"] = json!(99);
+        invalid["at"]["promptId"] = json!("unknown-prompt");
+        let state = replay(&[fallback, invalid]);
+        assert!(state.node("valid").is_some());
+        assert!(state.node("invalid").is_none());
+        assert!(state.anomalies.iter().any(|a| a["kind"] == "tree-anchor"));
+    }
+
+    #[test]
+    fn malformed_parent_values_are_rejected_instead_of_treated_as_roots() {
+        let mut malformed = event("add-node", "model", json!({"id":"child","label":"Child"}));
+        malformed["parent"] = json!(42);
+        let state = replay(&[malformed]);
+        assert!(state.node("child").is_none());
+        assert!(state.anomalies.iter().any(|a| {
+            a["kind"] == "tree-invalid" && a["detail"].as_str().unwrap().contains("parent")
+        }));
+    }
+
+    #[test]
+    fn model_cannot_move_user_pinned_member_and_colors_stay_stable() {
+        let state = replay(&[
+            event("add-node", "you", json!({"id":"first","label":"First"})),
+            event("add-node", "you", json!({"id":"second","label":"Second"})),
+            event("place", "you", json!({"member":"work","node":"first"})),
+            event("merge", "model", json!({"from":"first","into":"second"})),
+            event("place", "model", json!({"member":"work","node":"second"})),
+        ]);
+        let value = state.snapshot(&members(), &[]);
+        assert_eq!(value["anomalies"][0]["kind"], "pinned-member");
+        let colors: Vec<_> = value["tree"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|node| node["color"]["bg"].clone())
+            .collect();
+        assert_ne!(colors[0], colors[1]);
+        assert_eq!(value["tree"][0]["color"]["bg"], colors[0]);
+    }
+
+    #[test]
+    fn model_cannot_remove_a_subtree_with_user_pinned_members() {
+        let state = replay(&[
+            event("add-node", "you", json!({"id":"root","label":"Root"})),
+            event(
+                "add-node",
+                "you",
+                json!({"id":"child","label":"Child","parent":"root"}),
+            ),
+            event("place", "you", json!({"member":"work","node":"child"})),
+            event("remove-node", "model", json!({"id":"root"})),
+        ]);
+        assert!(state.node("root").is_some());
+        assert!(state.node("child").is_some());
+        assert_eq!(state.nodes_for_member("work"), ["child"]);
+        assert!(state.anomalies.iter().any(|a| a["kind"] == "pinned-member"));
+    }
+
+    #[test]
+    fn merge_normalizes_links_before_deduplicating_them() {
+        let state = replay(&[
+            event("add-node", "you", json!({"id":"alpha","label":"Alpha"})),
+            event("add-node", "you", json!({"id":"beta","label":"Beta"})),
+            event("add-node", "you", json!({"id":"gamma","label":"Gamma"})),
+            event("link", "you", json!({"node":"alpha","other":"beta"})),
+            event("link", "you", json!({"node":"beta","other":"gamma"})),
+            event("merge", "you", json!({"from":"alpha","into":"gamma"})),
+        ]);
+        let links = state.snapshot(&members(), &[])["links"].clone();
+        assert_eq!(links, json!([{"node":"beta","other":"gamma"}]));
+    }
+
+    #[test]
+    fn palette_depth_shades_and_breadth_signal_are_deterministic() {
+        let mut events = vec![];
+        for index in 0..9 {
+            let id = format!("branch-{index}");
+            events.push(event("add-node", "you", json!({"id":id,"label":id})));
+        }
+        events.push(event(
+            "add-node",
+            "you",
+            json!({"id":"child","label":"Child","parent":"branch-0"}),
+        ));
+        let view = replay(&events).snapshot(&members(), &[]);
+        let nodes = view["tree"].as_array().unwrap();
+        assert_eq!(nodes[0]["color"]["bg"], nodes[9]["color"]["bg"]);
+        assert_ne!(nodes[0]["color"]["bg"], nodes[1]["color"]["bg"]);
+        assert_ne!(nodes[0]["color"]["bg"], nodes[2]["color"]["bg"]);
+        assert_eq!(
+            nodes[0]["color"]["bg"],
+            replay(&events).snapshot(&members(), &[])["tree"][0]["color"]["bg"]
+        );
+        assert!(view["anomalies"].as_array().unwrap().iter().any(|a| {
+            a["kind"] == "breadth" && a["detail"].as_str().unwrap().contains("consider merging")
+        }));
+    }
+
+    #[test]
+    fn subtree_signals_count_open_items_and_split_blockers_once() {
+        let state = replay(&[
+            event("add-node", "you", json!({"id":"topic","label":"Topic"})),
+            event(
+                "add-node",
+                "you",
+                json!({"id":"sub","label":"Sub","parent":"topic"}),
+            ),
+            event("place", "you", json!({"member":"work","node":"sub"})),
+            event("place", "you", json!({"member":"split-child","node":"sub"})),
+            event("place", "you", json!({"member":"active","node":"sub"})),
+            event("place", "you", json!({"member":"x:p1","node":"topic"})),
+        ]);
+        let value = state.snapshot(
+            &members(),
+            &[TreeRelation {
+                parent: "work".into(),
+                child: "split-child".into(),
+                rel: "split".into(),
+                child_state: "user".into(),
+            }],
+        );
+        let topic = &value["tree"][0]["signals"];
+        assert_eq!(topic["waiting"], 2);
+        assert_eq!(topic["owed"], 1);
+        assert_eq!(topic["oldestOpen"], 1);
+        assert_eq!(topic["lastActive"], 3);
+        assert_eq!(topic["blocking"], 1);
+        assert_eq!(value["untagged"]["exchanges"], 1);
+    }
+}

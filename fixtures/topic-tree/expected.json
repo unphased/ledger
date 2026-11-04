@@ -1,0 +1,158 @@
+{
+    "api": 3,
+    "compactions": [],
+    "exchanges": [
+        {
+            "finalId": "a1",
+            "finalLast": "I will build the tree engine.",
+            "gist": "Build the topic tree",
+            "n": 1,
+            "nodes": [
+                "engine"
+            ],
+            "pending": false,
+            "prompt": "Build the ontology engine",
+            "promptId": "p1",
+            "thread": "",
+            "turns": [
+                {
+                    "finalId": "a1",
+                    "finalLast": "I will build the tree engine.",
+                    "gist": "Build the topic tree",
+                    "hasTrailer": true,
+                    "items": [
+                        {
+                            "id": "engine-plan",
+                            "kind": "raised",
+                            "on": "working"
+                        }
+                    ],
+                    "k": 1,
+                    "startId": "p1",
+                    "trigger": "you"
+                }
+            ]
+        }
+    ],
+    "focus": {
+        "by": "you",
+        "nodes": [
+            "ledger"
+        ]
+    },
+    "items": [
+        {
+            "changedN": 1,
+            "events": [
+                {
+                    "changes": [
+                        {
+                            "kind": "raised",
+                            "on": "working",
+                            "text": "Build the tree engine"
+                        }
+                    ],
+                    "k": 1,
+                    "n": 1
+                }
+            ],
+            "history": [
+                {
+                    "k": 1,
+                    "n": 1,
+                    "on": "working",
+                    "text": "Build the tree engine"
+                }
+            ],
+            "id": "engine-plan",
+            "n": 1,
+            "nodes": [
+                "engine"
+            ],
+            "on": "working",
+            "text": "Build the tree engine",
+            "turns": [
+                "1:1"
+            ]
+        }
+    ],
+    "links": [
+        {
+            "node": "engine",
+            "other": "pane"
+        }
+    ],
+    "session": {
+        "harness": "claude",
+        "id": "transcript",
+        "transcript": "fixtures/topic-tree/transcript.jsonl"
+    },
+    "suggestedFocus": null,
+    "threads": [
+        {
+            "exchanges": [
+                1
+            ],
+            "label": ""
+        }
+    ],
+    "titles": [],
+    "tree": [
+        {
+            "color": {
+                "bg": "#8e3b46",
+                "fg": "#ffffff"
+            },
+            "depth": 1,
+            "id": "ledger",
+            "label": "Ledger",
+            "parent": null,
+            "signals": {
+                "blocking": 0,
+                "lastActive": 1,
+                "oldestOpen": 1,
+                "owed": 1,
+                "waiting": 0
+            }
+        },
+        {
+            "color": {
+                "bg": "#9b525c",
+                "fg": "#ffffff"
+            },
+            "depth": 2,
+            "id": "engine",
+            "label": "Engine",
+            "parent": "ledger",
+            "signals": {
+                "blocking": 0,
+                "lastActive": 1,
+                "oldestOpen": 1,
+                "owed": 1,
+                "waiting": 0
+            }
+        },
+        {
+            "color": {
+                "bg": "#386fa4",
+                "fg": "#ffffff"
+            },
+            "depth": 1,
+            "id": "pane",
+            "label": "Pane",
+            "parent": null,
+            "signals": {
+                "blocking": 0,
+                "lastActive": null,
+                "oldestOpen": null,
+                "owed": 0,
+                "waiting": 0
+            }
+        }
+    ],
+    "untagged": {
+        "exchanges": 0,
+        "items": 0
+    },
+    "v": 1
+}

@@ -1,0 +1,2 @@
+{"type":"user","uuid":"p1","message":{"role":"user","content":"Build the ontology engine"}}
+{"type":"assistant","uuid":"a1","message":{"role":"assistant","content":[{"type":"text","text":"I will build the tree engine.\n<!-- ledger {\"gist\":\"Build the topic tree\",\"items\":[{\"id\":\"engine-plan\",\"on\":\"working\",\"text\":\"Build the tree engine\"}]} -->"}]}}

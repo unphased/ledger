@@ -1,5 +1,5 @@
 {
-    "api": 2,
+    "api": 3,
     "compactions": [
         {
             "n": 2,
@@ -13,6 +13,7 @@
             "finalLast": "After the tool call.",
             "gist": "First reply",
             "n": 1,
+            "nodes": [],
             "pending": false,
             "prompt": "First request",
             "promptId": "a0000001",
@@ -43,6 +44,7 @@
             "finalLast": "Second reply",
             "gist": "Second answer",
             "n": 2,
+            "nodes": [],
             "pending": false,
             "prompt": "Second request",
             "promptId": "a0000004",
@@ -73,6 +75,7 @@
             "finalLast": "Active branch reply",
             "gist": "",
             "n": 3,
+            "nodes": [],
             "pending": true,
             "prompt": "Active branch prompt",
             "promptId": "a0000009",
@@ -92,6 +95,10 @@
             ]
         }
     ],
+    "focus": {
+        "by": null,
+        "nodes": []
+    },
     "items": [
         {
             "changedN": 2,
@@ -137,6 +144,7 @@
             ],
             "id": "pi-item",
             "n": 1,
+            "nodes": [],
             "on": "done",
             "text": "Parse Pi sessions",
             "turns": [
@@ -145,11 +153,13 @@
             ]
         }
     ],
+    "links": [],
     "session": {
         "harness": "pi",
         "id": "transcript",
         "transcript": "fixtures/pi-session/transcript.jsonl"
     },
+    "suggestedFocus": null,
     "threads": [
         {
             "exchanges": [
@@ -166,5 +176,10 @@
         }
     ],
     "titles": [],
+    "tree": [],
+    "untagged": {
+        "exchanges": 3,
+        "items": 1
+    },
     "v": 1
 }

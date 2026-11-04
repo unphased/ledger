@@ -1,6 +1,6 @@
 # Ledger ontology: topic tree, provenance, focus
 
-Status: **draft for review**. Thin-out step 2b (moving tags into the engine) builds this,
+Status: **approved for build (2026-11-04)**; decisions recorded under "Decisions". Thin-out step 2b (moving tags into the engine) builds this,
 not today's flat tags.
 
 **Tags are the nodes.** This is not a replacement for tagging: the existing tag core (and
@@ -104,7 +104,8 @@ sequenceDiagram
 - **Incremental placement:** each new exchange or item is classified as it appears.
   Whole-tree regrouping happens only when asked, through an axis prompt, as the tag-axis input works today.
 - **Diffs, not rewrites:** the model returns operations (`place`, `add-node`, `rename`,
-  `merge`, `move`), and the engine validates them. Unknown ids are rejected, and a cycle or a depth over 3 is rejected.
+  `merge`, `move`), and the engine validates them. Unknown ids and cycles are rejected;
+  depth beyond 3 is accepted with a `tree-depth` anomaly, because 3 is a soft limit.
 - **Pinning:** a member placed `by: you` is never moved by the model. Merges and
   renames by the person are final.
 - **Model calls** go through a configured command (default `claude -p --model haiku`), so the
@@ -113,15 +114,16 @@ sequenceDiagram
 ## 6. Storage and JSON
 
 - **Events** (`v:2`, `kind: tree`) are appended to the session log alongside amends:
-  `add-node`, `rename`, `move-node`, `merge`, `place {member, node}`, `link {member, node}`,
-  `focus {nodes}`, each with `by` and `at` (with prompt uuid).
+  `add-node`, `rename`, `move-node`, `merge`, `remove-node`, `place`, `unplace`, `link`,
+  and `focus`. Each has `by: you|agent|model` and an `at` anchor including the prompt UUID.
+  Exchange members are addressed as `x:<promptId>`; item members use their item id. A link
+  joins two node ids.
 - **Lineage:** continuation sessions inherit the parent's tree events, like amends.
 - **Snapshot** (additive, bumps `api`):
-  - `tree: [{id, label, parent, signals}]`;
-  - `exchanges[].node`, `items[].node`, and optional `links: [nodeId]`;
-  - `focus: {nodes, by}`, `suggestedFocus`.
-- **Migration:** each existing tag becomes a top-level node with its colour, and memberships carry over as they are.
-  Untagged content stays untagged (no colour).
+  - `tree: [{id, label, parent, color, depth, signals}]`;
+  - `exchanges[].nodes`, `items[].nodes`, `links: [{node, other}]`;
+  - `focus: {nodes, by}`, `suggestedFocus`, and root `untagged` item/exchange counts.
+- **No migration:** old flat tags are dropped; the tree starts fresh.
 
 ## 7. Views: semantic first, other topologies as pivots
 
@@ -145,9 +147,19 @@ flowchart LR
 - **Stripes and hover** carry over: a stripe per node in its tree colour, strong background for
   the pointed node, inverse for direct links, bold for second-order.
 
-## Open questions for review
+## Decisions (review, 2026-11-04)
 
-1. Is depth 3 enough, or should it be unbounded?
-2. ~~Should exchanges be tagged directly?~~ Yes: both items and exchanges hang off nodes (semantic-first view).
-3. Should focus persist across sessions (per project), or stay per session?
-4. Should suggested focus be shown always, or only when no focus is set?
+- **No migration** of old flat tags; the tree starts fresh and the old tag code paths are removed.
+- **The semantic view is home**, with a toggle for listing **exchanges** or **items** under each node.
+- **The minimap replaces the tag chips:** a mini tree in the band with the same shape and colours. It stays
+  visible in the chronological view (threads plus items, combined as today) and lights up on hover,
+  so the semantic colouring is always felt while browsing.
+- **Depth:** a soft limit of 3 (beyond it the pane suggests merging). **Focus:** per session. **Suggested focus:**
+  shown only when no focus is set.
+- **Editing semantics:** merging moves the source node's children and memberships to the target,
+  rewrites cross-links, and retires the source id. Removing a node removes its subtree and
+  memberships and retires every removed id. A user's rename cannot be overwritten by an
+  agent/model rename. An empty focus clears that author's focus; a nonempty user focus hides
+  agent suggestions until the user clears it.
+- **Build split:** 2b = engine (tree data, operations, focus, signals, model diffs, CLI, JSON);
+  2c = pane (semantic view, toggle, minimap, pivots, old tag UI removed), after 2a lands.

@@ -13,13 +13,14 @@
             "n": 5
         }
     ],
-    "api": 2,
+    "api": 3,
     "compactions": [],
     "exchanges": [
         {
             "finalId": null,
             "gist": "",
             "n": 1,
+            "nodes": [],
             "pending": true,
             "prompt": "[attachment]",
             "promptId": "image-only",
@@ -39,6 +40,7 @@
             "finalId": null,
             "gist": "",
             "n": 2,
+            "nodes": [],
             "pending": true,
             "prompt": "[attachment]",
             "promptId": "document-only",
@@ -58,6 +60,7 @@
             "finalId": null,
             "gist": "",
             "n": 3,
+            "nodes": [],
             "pending": true,
             "prompt": "[attachment]",
             "promptId": "blank-with-attachment",
@@ -77,6 +80,7 @@
             "finalId": null,
             "gist": "",
             "n": 4,
+            "nodes": [],
             "pending": true,
             "prompt": "[attachment]",
             "promptId": "blank",
@@ -97,6 +101,7 @@
             "finalLast": "A reply",
             "gist": "",
             "n": 5,
+            "nodes": [],
             "pending": false,
             "prompt": "A real first prompt",
             "promptId": "p1",
@@ -123,6 +128,7 @@
             "finalId": null,
             "gist": "",
             "n": 6,
+            "nodes": [],
             "pending": true,
             "prompt": "A real second prompt",
             "promptId": "p2",
@@ -139,6 +145,10 @@
             ]
         }
     ],
+    "focus": {
+        "by": null,
+        "nodes": []
+    },
     "items": [
         {
             "changedN": 5,
@@ -165,6 +175,7 @@
             ],
             "id": "valid-user-item",
             "n": 5,
+            "nodes": [],
             "on": "user",
             "text": "Waiting on the user",
             "turns": [
@@ -172,12 +183,14 @@
             ]
         }
     ],
+    "links": [],
     "session": {
         "harness": "claude",
         "id": "transcript",
         "title": "Agent chosen title",
         "transcript": "fixtures/filter-and-titles/transcript.jsonl"
     },
+    "suggestedFocus": null,
     "threads": [
         {
             "exchanges": [
@@ -218,5 +231,10 @@
             "title": "User renamed this"
         }
     ],
+    "tree": [],
+    "untagged": {
+        "exchanges": 6,
+        "items": 1
+    },
     "v": 1
 }

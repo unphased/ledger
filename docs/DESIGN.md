@@ -211,6 +211,9 @@ header.
 | `hook claude-prompt` | fail-open settings hook: stdin hook JSON, stdout additionalContext only on change |
 | `hook claude-session` | desktop-only SessionStart instruction, fail-open and skipped when supplied by the shim |
 | `diagram [--format svg\|png]` | Mermaid stdin to cached file plus JSON path/dimensions; default PNG |
+| `tree <s> [--json] [--log PATH]` | topic-tree outline and subtree counts; JSON emits tree, links, focus, and untagged counts |
+| `tree <s> op <add\|rename\|move\|merge\|remove\|place\|unplace\|link\|focus> [--field VALUE]… [--by you\|agent\|model]` | validate and append one anchored tree event |
+| `tree <s> auto [--command CMD] [--axis TEXT] [--dry-run]` | ask a configured command for an incremental, validated tree diff |
 | `amend <s> [--log PATH] [--by you\|agent] [--at N[·K]] [--from ID] [--rel split\|followup] [--into ID] --item id=on[:text] … [--gist TEXT] [--thread TEXT] [--title TEXT]` | append one attributed correction event |
 | `watch <s>` | NDJSON: one full snapshot per change |
 | `init [--agents-md \| --claude-md]` | write the instruction for setups with no extension |
@@ -245,8 +248,10 @@ its stdout.
 - **Existing files** are read as they are. A file with no header is Claude's;
   its transcript is resolved once and the header is written.
 - **Precedence.** A legacy per-exchange line still replaces that exchange's
-  trailer. `amend` never rewrites it: one v2 event is appended with `O_APPEND`
-  in a single write. Events are layered after all trailers of `at: {n, k, promptId}`,
+  trailer. `amend` and `tree` never rewrite history: each operation is appended
+  with `O_APPEND` in one write. Tree records use `v:2`, `kind:"tree"`, `by`, and
+  `at: {n, k, promptId}`; continuation filtering applies the same prompt-UUID fork
+  boundary as amendments. Events are layered after all trailers of `at: {n, k, promptId}`,
   resolving `promptId` first and falling back to `n`/`k` if absent or not found.
   Ancestor-log filtering keeps UUID anchors only when they resolve inside that
   fork prefix, preventing a future amendment from falling back onto an earlier
@@ -265,7 +270,10 @@ flowchart LR
 
 Replay follows turn order, so later-turn trailers can change an amended item
 again. Unknown item ids require text; invalid states, out-of-range points, and
-empty amendments exit 2 without writing.
+empty amendments exit 2 without writing. Tree operation ids and members are checked
+before append; cycles and unknown references fail, while depth beyond 3 is retained
+with a `tree-depth` anomaly. The model command reads its JSON prompt from stdin and
+returns an operation array on stdout; no credentials are stored by the engine.
 
 ## Frontends
 

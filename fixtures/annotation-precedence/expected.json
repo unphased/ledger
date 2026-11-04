@@ -1,5 +1,5 @@
 {
-    "api": 2,
+    "api": 3,
     "compactions": [],
     "exchanges": [
         {
@@ -7,6 +7,7 @@
             "finalLast": "Trailer answer",
             "gist": "Latest file annotation",
             "n": 1,
+            "nodes": [],
             "pending": false,
             "prompt": "First question",
             "promptId": "p1",
@@ -29,6 +30,7 @@
             "finalLast": "Current answer",
             "gist": "Live summary",
             "n": 2,
+            "nodes": [],
             "pending": false,
             "prompt": "Backfilled question",
             "promptId": "p2",
@@ -67,6 +69,7 @@
             "finalLast": "No annotation here",
             "gist": "File summary only",
             "n": 3,
+            "nodes": [],
             "pending": false,
             "prompt": "Carry the thread",
             "promptId": "p3",
@@ -87,6 +90,7 @@
             "finalId": null,
             "gist": "",
             "n": 4,
+            "nodes": [],
             "pending": true,
             "prompt": "Remain pending",
             "promptId": "p4",
@@ -103,6 +107,10 @@
             ]
         }
     ],
+    "focus": {
+        "by": null,
+        "nodes": []
+    },
     "items": [
         {
             "changedN": 2,
@@ -137,6 +145,7 @@
             ],
             "id": "old",
             "n": 2,
+            "nodes": [],
             "on": "done",
             "text": "Earlier ask",
             "turns": [
@@ -168,6 +177,7 @@
             ],
             "id": "keep",
             "n": 2,
+            "nodes": [],
             "on": "agent",
             "text": "Preserve this ask",
             "turns": [
@@ -175,12 +185,14 @@
             ]
         }
     ],
+    "links": [],
     "session": {
         "harness": "claude",
         "id": "transcript",
         "title": "Current title",
         "transcript": "fixtures/annotation-precedence/transcript.jsonl"
     },
+    "suggestedFocus": null,
     "threads": [
         {
             "exchanges": [
@@ -203,5 +215,10 @@
         }
     ],
     "titles": [],
+    "tree": [],
+    "untagged": {
+        "exchanges": 4,
+        "items": 2
+    },
     "v": 1
 }

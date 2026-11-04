@@ -2198,22 +2198,31 @@ export const register: Register = on => {
     const row = (key: string, label: string | LabelPart[], onPress: () => void, dim = false, hover = rowHover(key), subscriptions: Follow[] = [], columns = width, bold = false, wrap?: 'wrap' | 'end' | 'middle' | 'truncate' | 'truncate-start' | 'truncate-middle' | 'truncate-end'): JSX.Element => {
       const parts = labelParts(label, columns, terminal)
       const text = parts.map(part => part.text).join('')
+      // On graphical surfaces an indent is padding: leading spaces wrap onto their own line or vanish in a native button.
+      const indent = terminal ? 0 : text.length - text.trimStart().length
+      if (indent > 0) return <Box key={`${key}:indent`} flexDirection="row" paddingLeft={indent} flexShrink={1} minWidth={0}>
+        {row(key, sliceParts(parts, indent, text.length), onPress, dim, hover, subscriptions, columns, bold, wrap)}
+      </Box>
       const first = /\S+/.exec(text)
       const tokenStart = first?.index ?? text.length
       const tokenEnd = first ? tokenStart + first[0].length : tokenStart
       const styled = parts.length > 1 && parts.some(part => part.bold || part.dim || part.color || part.force)
+      // Desktop exchange rows always split "#n" from their text, so every row has one structure (and one hover shape).
+      const splitNumber = !terminal && /^x:\d+$/.test(key)
       // A desktop button draws its own label in one plain style; give styled runs and follower cues a Text beside it.
-      if (!terminal && (styled || subscriptions.length > 0)) {
+      if (!terminal && (styled || subscriptions.length > 0 || splitNumber)) {
         const leadEnd = styled ? parts.slice(0, -1).reduce((sum, part) => sum + part.text.length, 0) : tokenEnd
-        const lead = sliceParts(parts, 0, leadEnd)
-        const tail = sliceParts(parts, leadEnd, text.length)
+        // The separating space ends the lead; a button whose label starts with one pads it again.
+        const tailStart = leadEnd + (text.slice(leadEnd).length - text.slice(leadEnd).trimStart().length)
+        const lead = sliceParts(parts, 0, tailStart)
+        const tail = sliceParts(parts, tailStart, text.length)
         const tailText = tail.map(part => part.text).join('') || ' '
         const leadText = <Text bold={bold || undefined} weight={bold ? 'bold' : undefined} hover={{ ...hover, underline: true }}>
           {followedParts(lead, subscriptions, tokenStart, tokenEnd, 0, dim)}
         </Text>
         const button = <Button key={key} plain label={tailText} dimColor={dim || undefined} hover={hover} onPress={onPress}>
           {(!hover.scope?.startsWith('row:') || subscriptions.length > 0) && <Text bold={bold || undefined} weight={bold ? 'bold' : undefined} wrap={wrap} hover={{ ...hover, underline: true }}>
-            {followedParts(tail, subscriptions, tokenStart, tokenEnd, leadEnd, dim)}
+            {followedParts(tail, subscriptions, tokenStart, tokenEnd, tailStart, dim)}
           </Text>}
         </Button>
         return <Box key={`${key}:styled`} flexDirection="row" flexShrink={1} minWidth={0}>
@@ -2229,6 +2238,8 @@ export const register: Register = on => {
       // Graphical surfaces lay rows out as flex items: let the row shrink so its label wraps.
       return terminal ? button : <Box key={`${key}:shrink`} flexShrink={1} minWidth={0}>{button}</Box>
     }
+    const exchangeGutter = Math.max(0, ...l.threads.flatMap(thread => thread.exchanges)
+      .map(exchange => currentTags.filter(tag => tag.exchanges.includes(exchange.n)).length))
     const tagged = (
       node: ReturnType<typeof row>,
       kind: string,
@@ -2241,7 +2252,11 @@ export const register: Register = on => {
       columns = width,
     ) => {
       const tags = currentTags.filter(member)
-      if (tags.length === 0) return node
+      // Each tag adds a one-column stripe on desktop; pad exchange rows in fewer tags so all their text lines up.
+      const gutter = !terminal && kind === 'exchange' ? exchangeGutter - tags.length : 0
+      const padded = gutter > 0
+        ? <Box key={`x:${id}:gutter`} flexDirection="row" paddingLeft={gutter} flexShrink={1} minWidth={0}>{node}</Box> : node
+      if (tags.length === 0) return padded
       const parts = labelParts(label, columns, terminal)
       const sourceText = parts.map(part => part.text).join('')
       // A row in a pinned tag stays lit, showing all its tags, as hover does.
@@ -2254,7 +2269,7 @@ export const register: Register = on => {
           hover={{ scope: tagScope(tag.name), backgroundColor: tagColor(tag.color ?? 0).bg }}>
           {child}
         </Box>
-      ), node)
+      ), padded)
       const text = sourceText.padEnd(columns)
       const segmentWidth = Math.floor(columns / tags.length)
       const first = /\S+/.exec(sourceText)
@@ -2402,7 +2417,9 @@ export const register: Register = on => {
               const exchangeOpen = exchangeNs.includes(exchange.n)
               const columns = exchangeOpen ? innerWidth : width
               // Collapsed rows indent under their thread; inside the open frame the header aligns with its ├ rows.
-              const exchangeLabel = `${exchangeOpen ? '' : '   '}#${exchange.n} ${label}`
+              // Collapsed rows indent under their thread title's text; on desktop the tag stripes already take some of that.
+              const indent = exchangeOpen ? 0 : terminal ? 3 : Math.max(0, 2 - exchangeGutter)
+              const exchangeLabel = `${' '.repeat(indent)}#${exchange.n} ${label}`
               const onPress = async () => {
                 await update($, openExchanges, list => list.includes(exchange.n)
                   ? list.filter(n => n !== exchange.n)

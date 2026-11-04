@@ -11,7 +11,7 @@
             "n": 2
         }
     ],
-    "api": 2,
+    "api": 3,
     "compactions": [
         {
             "n": 1,
@@ -32,6 +32,7 @@
             "finalLast": "Final answer",
             "gist": "",
             "n": 1,
+            "nodes": [],
             "pending": true,
             "prompt": "First request",
             "promptId": "p1",
@@ -53,6 +54,7 @@
             "finalLast": "Second final answer",
             "gist": "",
             "n": 2,
+            "nodes": [],
             "pending": true,
             "prompt": "Follow-up",
             "promptId": "p2",
@@ -73,6 +75,7 @@
             "finalId": null,
             "gist": "",
             "n": 3,
+            "nodes": [],
             "pending": true,
             "prompt": "Still pending",
             "promptId": "p3",
@@ -89,12 +92,18 @@
             ]
         }
     ],
+    "focus": {
+        "by": null,
+        "nodes": []
+    },
     "items": [],
+    "links": [],
     "session": {
         "harness": "claude",
         "id": "transcript",
         "transcript": "fixtures/replay-basics/transcript.jsonl"
     },
+    "suggestedFocus": null,
     "threads": [
         {
             "exchanges": [
@@ -106,5 +115,10 @@
         }
     ],
     "titles": [],
+    "tree": [],
+    "untagged": {
+        "exchanges": 3,
+        "items": 0
+    },
     "v": 1
 }

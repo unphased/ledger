@@ -1,0 +1,7 @@
+{"v":2,"kind":"tree","op":"add-node","by":"you","at":{"n":1,"k":1,"promptId":"p1"},"id":"ledger","label":"Ledger"}
+{"v":2,"kind":"tree","op":"add-node","by":"you","at":{"n":1,"k":1,"promptId":"p1"},"id":"engine","label":"Engine","parent":"ledger"}
+{"v":2,"kind":"tree","op":"add-node","by":"you","at":{"n":1,"k":1,"promptId":"p1"},"id":"pane","label":"Pane"}
+{"v":2,"kind":"tree","op":"link","by":"agent","at":{"n":1,"k":1,"promptId":"p1"},"node":"engine","other":"pane"}
+{"v":2,"kind":"tree","op":"place","by":"you","at":{"n":1,"k":1,"promptId":"p1"},"member":"x:p1","node":"engine"}
+{"v":2,"kind":"tree","op":"place","by":"you","at":{"n":1,"k":1,"promptId":"p1"},"member":"engine-plan","node":"engine"}
+{"v":2,"kind":"tree","op":"focus","by":"you","at":{"n":1,"k":1,"promptId":"p1"},"nodes":["ledger"]}
