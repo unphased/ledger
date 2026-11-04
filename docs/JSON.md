@@ -63,10 +63,13 @@ every ID as a UUID.
   their records and ledger logs are already included in the snapshot replay.
   Pi sessions are never Claude continuations.
 - **Topic tree (API 3).** `tree` is a preorder list of active nodes with stable kebab-case
-  ids, labels, nullable parent ids, one-based depth, engine-computed `color.fg`/`color.bg`,
-  and subtree `signals`. Top-level branches use a fixed eight-color palette; descendants
-  shade that hue by depth. More than eight top-level nodes adds a `breadth` anomaly with a
-  consider-merging note. A depth beyond the soft limit 3 is accepted and adds `tree-depth`.
+  ids, labels, nullable parent ids, one-based depth, engine-computed colours, and subtree
+  `signals`. `color` is `{fg, bg, text, hue}`: every node has its own hue on one OKLCH ring
+  (leaves split it evenly in preorder, top-level branches are separated by an extra gap, a
+  parent takes the mean of its leaves), and each nesting level is one step darker. `bg` is the
+  node's background, `fg` the text drawn on it, `text` the hue readable on the pane background.
+  Hues re-spread when leaves are added or removed. More than sixteen top-level nodes adds a
+  `breadth` anomaly with a consider-merging note. A depth beyond the soft limit 3 is accepted and adds `tree-depth`.
   `links` contains undirected `{node, other}` cross-links. `exchanges[].nodes` and
   `items[].nodes` are arrays and may be empty or contain multiple ids. Exchange member refs
   in tree events are `x:<promptId>`; item refs are the item id. `untagged` counts items and

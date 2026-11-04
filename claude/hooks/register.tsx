@@ -2403,7 +2403,12 @@ export const register: Register = on => {
     const SEMANTIC_INDENT = 2
     const semanticExchange = (exchange: Exchange, nodeId?: string, indent = SEMANTIC_INDENT) => {
       const key = semanticKey('exchange', String(exchange.n), nodeId)
-      const label = `#${exchange.n} ${exchange.pending ? exchange.promptText ?? '' : exchange.gist}`
+      // Members wear their node's colour on their leading token (the node they are listed under).
+      const nodeText = l.tree.find(node => node.id === nodeId)?.color.text
+      const label: LabelPart[] = [
+        { text: `#${exchange.n}`, color: nodeText, bold: nodeText ? true : undefined },
+        { text: ` ${exchange.pending ? exchange.promptText ?? '' : exchange.gist}` },
+      ]
       const target = `x:${exchange.n}`
       return <Box key={key} flexDirection="column" paddingLeft={indent}>
         <Box flexDirection="row" columnGap={1}>
@@ -2419,9 +2424,11 @@ export const register: Register = on => {
       const archived = item.on === 'done' || item.on === 'dropped'
       const target = archived ? `closed:${item.id}:text` : `ask:${item.id}`
       const count = item.events?.length ?? 0
+      const nodeText = l.tree.find(node => node.id === nodeId)?.color.text
       const label: LabelPart[] = [
         { text: `${STATE_GLYPHS[item.on]} `, color: STATE_COLORS[item.on], bold: item.on === 'user' },
-        { text: `${item.id} #${item.n} ×${count} ${item.text}` },
+        { text: item.id, color: nodeText, bold: nodeText ? true : undefined },
+        { text: ` #${item.n} ×${count} ${item.text}` },
       ]
       return <Box key={key} flexDirection="column" paddingLeft={indent}>
         <Box flexDirection="row" columnGap={1}>
@@ -2517,7 +2524,7 @@ export const register: Register = on => {
               <Text> </Text>
               <Button key={`semantic-node:${node.id}`} plain label={label} hover={{ scope: nodeScope(node.id), backgroundColor: node.color.bg }}
                 onPress={() => focusNodes($, [node.id])}>
-                <Text color={node.color.fg} weight="bold">{label}</Text>
+                <Text color={node.color.text ?? node.color.fg} weight="bold">{label}</Text>
               </Button>
               <Text> </Text>
               <Text key={`semantic-count:${node.id}`} dimColor wrap="truncate-end">{countText}</Text>

@@ -423,12 +423,13 @@ impl TreeState {
         }
 
         let mut tree = vec![];
+        let hues = self.hue_ring();
         for id in self.preorder() {
             let node = self.node(&id).unwrap();
             let depth = depths[&id];
-            let root = self.root_id(&id);
-            let slot = self.branch_slots.get(&root).copied().unwrap_or(0);
-            let bg = branch_colour(slot, depth.saturating_sub(1));
+            let hue = hues[&id];
+            let bg = node_colour(hue, depth, BG_LIGHTNESS, 0.11);
+            let text = node_colour(hue, depth, TEXT_LIGHTNESS, 0.12);
             let fg = if contrast_luminance(&bg) > 0.48 {
                 "#202020"
             } else {
@@ -472,7 +473,7 @@ impl TreeState {
                 "id":node.id,
                 "label":node.label,
                 "parent":node.parent,
-                "color":{"fg":fg,"bg":bg},
+                "color":{"fg":fg,"bg":bg,"text":text,"hue":hue},
                 "depth":depth,
                 "signals":{
                     "waiting":waiting,
@@ -567,13 +568,6 @@ impl TreeState {
         }
     }
 
-    fn root_id<'a>(&'a self, id: &'a str) -> String {
-        let mut current = id;
-        while let Some(parent) = self.node(current).and_then(|node| node.parent.as_deref()) {
-            current = parent;
-        }
-        current.to_owned()
-    }
 
     fn is_descendant(&self, candidate: &str, ancestor: &str) -> bool {
         let mut current = self.node(candidate).and_then(|node| node.parent.as_deref());
@@ -650,6 +644,44 @@ impl TreeState {
                 ),
             );
         }
+    }
+
+    /// Hue per node on one ring: the leaves, in preorder, split the circle evenly, with an extra
+    /// `BRANCH_GAP` leaf-widths between top-level branches; a parent takes the mean of its
+    /// descendant leaves' hues (their span is contiguous, so that is the span's midpoint).
+    fn hue_ring(&self) -> HashMap<String, f64> {
+        let order = self.preorder();
+        let has_children: HashSet<_> = self.nodes.iter().filter_map(|node| node.parent.as_deref()).collect();
+        let roots = self.nodes.iter().filter(|node| node.parent.is_none()).count();
+        let leaves = order.iter().filter(|id| !has_children.contains(id.as_str())).count();
+        let units = leaves as f64 + BRANCH_GAP * roots as f64;
+        let step = if units > 0.0 { 360.0 / units } else { 0.0 };
+        let mut hues = HashMap::new();
+        let mut cursor = 0.0;
+        for id in &order {
+            if self.node(id).is_some_and(|node| node.parent.is_none()) && !hues.is_empty() {
+                cursor += BRANCH_GAP;
+            }
+            if !has_children.contains(id.as_str()) {
+                hues.insert(id.clone(), HUE_START + (cursor + 0.5) * step);
+                cursor += 1.0;
+            }
+        }
+        // Parents, deepest first, from their leaf span.
+        for id in order.iter().rev() {
+            if hues.contains_key(id) {
+                continue;
+            }
+            let span: Vec<f64> = self
+                .subtree_ids(id)
+                .iter()
+                .filter(|other| !has_children.contains(other.as_str()))
+                .filter_map(|leaf| hues.get(leaf.as_str()).copied())
+                .collect();
+            let (low, high) = span.iter().fold((f64::MAX, f64::MIN), |(lo, hi), h| (lo.min(*h), hi.max(*h)));
+            hues.insert(id.clone(), if span.is_empty() { HUE_START } else { (low + high) / 2.0 });
+        }
+        hues
     }
 
     fn preorder(&self) -> Vec<String> {
@@ -777,14 +809,17 @@ fn edit_distance(a: &str, b: &str) -> usize {
     row[b.len()]
 }
 
-/// Branch colour in OKLCH: hue k·137.5° (golden angle) in branch creation order, so existing
-/// branches never shift and new ones land in the widest gap; every 12 branches alternate the
-/// lightness band to stretch distinguishability. Depth lightens the branch's hue (a shade).
-fn branch_colour(slot: usize, depth: usize) -> String {
-    let hue = (25.0 + slot as f64 * 137.507_764) % 360.0;
-    let band = if (slot / 12) % 2 == 0 { 0.0 } else { 0.07 };
-    let lightness = 0.42 + band + depth.min(4) as f64 * 0.07;
-    oklch_hex(lightness, 0.11, hue)
+const HUE_START: f64 = 25.0;
+/// Extra hue, in leaf widths, between neighbouring top-level branches.
+const BRANCH_GAP: f64 = 1.5;
+/// OKLCH lightness at depth 1 and the step down per level: deeper nodes are darker.
+const BG_LIGHTNESS: (f64, f64) = (0.58, 0.07);
+const TEXT_LIGHTNESS: (f64, f64) = (0.86, 0.07);
+
+/// Node colour in OKLCH: its ring hue, darkened one step per nesting level.
+fn node_colour(hue: f64, depth: usize, lightness: (f64, f64), chroma: f64) -> String {
+    let level = depth.saturating_sub(1).min(4) as f64;
+    oklch_hex(lightness.0 - lightness.1 * level, chroma, hue % 360.0)
 }
 
 /// OKLCH → sRGB hex, reducing chroma until the colour fits the sRGB gamut.
@@ -1060,6 +1095,20 @@ mod tests {
     }
 
     #[test]
+    fn breadth_note_appears_past_sixteen_top_level_branches() {
+        let breadth = |count: usize| {
+            let events: Vec<_> = (0..count)
+                .map(|index| event("add-node", "you", json!({"id":format!("b{index}"),"label":"B"})))
+                .collect();
+            replay(&events).snapshot(&members(), &[])["anomalies"]
+                .as_array()
+                .is_some_and(|all| all.iter().any(|a| a["kind"] == "breadth"))
+        };
+        assert!(!breadth(16));
+        assert!(breadth(17));
+    }
+
+    #[test]
     fn hue_ring_splits_leaves_evenly_gaps_branches_averages_parents_and_darkens_by_depth() {
         let add = |id: &str, parent: Option<&str>| {
             let mut fields = json!({"id":id,"label":id});
@@ -1108,61 +1157,6 @@ mod tests {
         let all: HashSet<_> = view["tree"].as_array().unwrap().iter()
             .map(|node| node["color"]["bg"].as_str().unwrap().to_owned()).collect();
         assert_eq!(all.len(), 8);
-    }
-
-    #[test]
-    fn golden_angle_hues_never_repeat_never_shift_and_shade_by_depth() {
-        let branches = |count: usize| {
-            let mut events = vec![];
-            for index in 0..count {
-                let id = format!("branch-{index}");
-                events.push(event("add-node", "you", json!({"id":id,"label":id})));
-            }
-            events.push(event(
-                "add-node",
-                "you",
-                json!({"id":"child","label":"Child","parent":"branch-0"}),
-            ));
-            replay(&events).snapshot(&members(), &[])
-        };
-        let bg = |view: &Value, id: &str| {
-            view["tree"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|node| node["id"] == id)
-                .unwrap()["color"]["bg"]
-                .as_str()
-                .unwrap()
-                .to_owned()
-        };
-        let twenty = branches(20);
-        let colours: HashSet<_> = (0..20)
-            .map(|index| bg(&twenty, &format!("branch-{index}")))
-            .collect();
-        assert_eq!(colours.len(), 20, "every branch gets its own colour");
-        // Adding branches never shifts existing ones (golden angle in creation order).
-        let five = branches(5);
-        for index in 0..5 {
-            let id = format!("branch-{index}");
-            assert_eq!(bg(&five, &id), bg(&twenty, &id));
-        }
-        // A child is a lighter shade of its branch.
-        let luminance = |hex: &str| contrast_luminance(hex);
-        assert!(luminance(&bg(&twenty, "child")) > luminance(&bg(&twenty, "branch-0")));
-        // Breadth is only a soft readability note, and only past 16 branches.
-        let breadth = |view: &Value| {
-            view["anomalies"]
-                .as_array()
-                .is_some_and(|all| all.iter().any(|a| a["kind"] == "breadth"))
-        };
-        assert!(!breadth(&branches(16)));
-        assert!(breadth(&branches(17)));
-        assert_eq!(
-            bg(&twenty, "branch-3"),
-            bg(&branches(20), "branch-3"),
-            "deterministic"
-        );
     }
 
     #[test]

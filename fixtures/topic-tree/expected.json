@@ -118,8 +118,10 @@
     "tree": [
         {
             "color": {
-                "bg": "#7e302d",
-                "fg": "#ffffff"
+                "bg": "#a9692d",
+                "fg": "#ffffff",
+                "hue": 61.0,
+                "text": "#fdc494"
             },
             "depth": 1,
             "id": "ledger",
@@ -135,8 +137,10 @@
         },
         {
             "color": {
-                "bg": "#954440",
-                "fg": "#ffffff"
+                "bg": "#925513",
+                "fg": "#ffffff",
+                "hue": 61.0,
+                "text": "#f2a867"
             },
             "depth": 2,
             "id": "engine",
@@ -152,8 +156,10 @@
         },
         {
             "color": {
-                "bg": "#045c3e",
-                "fg": "#ffffff"
+                "bg": "#3282b5",
+                "fg": "#ffffff",
+                "hue": 241.0,
+                "text": "#a5d8fe"
             },
             "depth": 1,
             "id": "pane",

@@ -575,6 +575,21 @@ test('a topic focus shows in chrono with clear focus, show all lifts it, and foc
   await pane.unmount()
 })
 
+test('semantic node labels and their members\' leading tokens wear the node\'s ring colour', async ($, on) => {
+  const snapshot = ontologySnapshot()
+  snapshot.tree = (snapshot.tree ?? []).map(node => node.id === 'pane' ? { ...node, color: { ...node.color, text: '#a5d8fe', hue: 241 } } : node)
+  await start($, on, {}, { snapshot, view: 'semantic' })
+  const pane = await $.ui.mount(PANE)
+  const coloured = async (key: string, token: string) => visitTree((await pane.find({ key })) as RenderNode)
+    .some(node => node.type === 'Text' && textContent(node).trim() === token && node.props?.color === '#a5d8fe')
+  expect(await coloured('semantic-node:pane', 'Pane')).toBe(true)
+  expect(await coloured('semantic-member:exchange:7:pane', '#7')).toBe(true)
+  await pane.press({ key: 'semantic-items' })
+  const item = snapshot.items.find(candidate => candidate.nodes?.includes('pane'))!
+  expect(await coloured(`semantic-member:item:${item.id}:pane`, item.id)).toBe(true)
+  await pane.unmount()
+})
+
 test('semantic tree controls expand, collapse, open one level, and show the structure only; members indent under their node', async ($, on) => {
   const snapshot = ontologySnapshot()
   await start($, on, {}, { snapshot, view: 'semantic' })

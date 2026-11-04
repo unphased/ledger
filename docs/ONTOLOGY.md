@@ -37,9 +37,17 @@ flowchart TB
 
 ### Colour encodes position
 
-- **Hue per top-level branch, shade per depth:** each top-level node owns a hue, and descendants are lighter or darker shades of it, so a stripe tells you the branch at a glance and the depth by its shade. Siblings vary slightly within their parent's shade band.
-- **Colours never run out:** hues are generated in OKLCH (perceptually even) along the golden angle (k × 137.5°) in branch creation order, so existing branches never change colour and each new one lands in the widest gap. Every 12 branches the lightness band alternates to keep neighbours apart. Past 16 top-level branches the view shows a soft note (`colours get subtle; consider merging`), never a limit.
-- **Untagged content has no colour**, which makes it easy to tell apart from anything placed.
+Every node has its own colour on one hue ring in OKLCH (perceptually even):
+
+- **Leaves split the ring:** the tree is flattened in preorder (the order it renders in) and
+  its leaf nodes take equal slices of the hue circle, with an extra gap of 1.5 slices between
+  top-level branches, so branches read as separate families.
+- **Parents sit between their children:** a node's hue is the mean of its leaves' hues.
+- **Depth darkens:** each nesting level is one lightness step darker, so intermediate nodes
+  sit brighter than the leaves beneath them.
+- **Members wear their node's colour** on their leading token; untagged content has none.
+- **Trade-off:** hues re-spread when leaves are added or removed (even spacing over stability).
+  Past 16 top-level branches the view shows a soft note (`colours get subtle; consider merging`).
 - **Granularity:** exchanges are placed as wholes. An item's nodes are independent of the nodes of the exchange that raised it.
 
 ### Continuity with today's tags

@@ -133,7 +133,8 @@ export type SnapshotItem = {
 }
 
 export type SnapshotThread = { label: string; exchanges: number[] }
-export type TreeColor = { fg: string; bg: string }
+/** fg: text on bg; text: the node's hue readable on the pane background; hue: its ring angle. */
+export type TreeColor = { fg: string; bg: string; text?: string; hue?: number }
 export type TreeSignals = { waiting: number; owed: number; oldestOpen: number | null; lastActive: number | null; blocking: number }
 export type TreeNode = { id: string; label: string; parent: string | null; depth: number; color: TreeColor; signals: TreeSignals }
 export type TreeFocus = { nodes: string[]; by: 'you' | 'agent' | null }
