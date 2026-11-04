@@ -43,6 +43,7 @@ export type Turn = {
 
 export type Exchange = {
   n: number
+  nodes?: string[]
   promptId: string
   finalId: string | null
   gist: string
@@ -123,6 +124,7 @@ export type SnapshotItem = {
   children?: ItemRelation[]
   absorbed?: AbsorbedItem[]
   into?: string
+  nodes?: string[]
   history: ({ n: number; k?: number } & Omit<ItemEvent, 'id'>)[]
   /** Deduped timeline rows; history remains raw replay data. */
   events?: ItemTimelineEvent[]
@@ -131,16 +133,28 @@ export type SnapshotItem = {
 }
 
 export type SnapshotThread = { label: string; exchanges: number[] }
+export type TreeColor = { fg: string; bg: string }
+export type TreeSignals = { waiting: number; owed: number; oldestOpen: number | null; lastActive: number | null; blocking: number }
+export type TreeNode = { id: string; label: string; parent: string | null; depth: number; color: TreeColor; signals: TreeSignals }
+export type TreeFocus = { nodes: string[]; by: 'you' | 'agent' | null }
+export type TreeLink = { node: string; other: string }
+export type TreeAnomaly = { n: number; kind: string; detail: string; id?: string }
 export type Snapshot = {
   v: number
   /** Engine compatibility level; frontends require a minimum. */
   api?: number
   session: { id: string; harness: string; transcript: string; title?: string; parents?: { id: string; transcript: string }[] }
-  exchanges: { n: number; promptId: string; finalId: string | null; prompt: string; gist: string; thread?: string; pending: boolean; finalLast?: string; turns?: Turn[] }[]
+  exchanges: { n: number; promptId: string; finalId: string | null; prompt: string; gist: string; thread?: string; pending: boolean; finalLast?: string; turns?: Turn[]; nodes?: string[] }[]
   items: SnapshotItem[]
   threads?: SnapshotThread[]
   compactions: Compaction[]
   titles: TitleChange[]
+  tree?: TreeNode[]
+  links?: TreeLink[]
+  focus?: TreeFocus
+  suggestedFocus?: TreeFocus | null
+  untagged?: { items: number; exchanges: number }
+  anomalies?: TreeAnomaly[]
 }
 
 export type ExchangeJson = {
@@ -150,6 +164,10 @@ export type ExchangeJson = {
   inputs: { kind: 'you' | 'notification'; uuid: string; text: string }[]
   reply: string
   anchors: { line: number; start: number; end: number }[]
+  /** Heuristic reply spans, distinct from author-authored item anchors. */
+  guesses?: { id: string; line: number; start: number; end: number; score: number }[]
+  /** Optional tool-aware reply pieces; offsets remain relative to `reply`. */
+  replyBlocks?: { id: string; text: string; toolsBefore: number }[]
 }
 
 export type Ledger = {
@@ -163,6 +181,12 @@ export type Ledger = {
   closed: ClosedAsk[]
   /** Normalized item history from the Rust snapshot. */
   items?: SnapshotItem[]
+  tree: TreeNode[]
+  links: TreeLink[]
+  focus: TreeFocus
+  suggestedFocus: TreeFocus | null
+  untagged: { items: number; exchanges: number }
+  anomalies: TreeAnomaly[]
 }
 
 declare module 'claude-code' {
@@ -178,8 +202,12 @@ declare module 'claude-code' {
       interactive: boolean
       /** The pane's search text; empty shows everything. */
       search: string
-      /** Tags whose members stay highlighted in the pane until a pane press. */
-      pinned: string[]
+      /** Semantic or chronological pane topology, persisted per session. */
+      view: 'semantic' | 'chrono'
+      /** Member kind displayed beneath semantic nodes. */
+      semanticMembers: 'exchanges' | 'items'
+      /** Collapsed semantic node ids. */
+      collapsedNodes: string[]
       /** Exchanges showing their child turn rows. */
       openExchanges: number[]
       /** Independently expanded turn parts, keyed n:k:part. */

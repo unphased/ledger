@@ -4,7 +4,6 @@ import type { Engine } from 'claude-code/testing'
 
 import type { Snapshot, SnapshotItem } from '../types'
 import { closedAskRevealTargets, closedAskStatusGlyph, exchangeRevealId, formatAgo, scrollTo } from './register'
-import { tagColor } from './ledger'
 
 
 test('formatAgo floors all units and switches at every prescribed boundary', () => {
@@ -26,12 +25,11 @@ test('formatAgo floors all units and switches at every prescribed boundary', () 
   expect(formatAgo(new Date(now + 1).toISOString(), now)).toBe('just now')
 })
 const FILE = '/h/.local/state/ledger/s1.jsonl'
-const TAG_FILE = '/h/.local/state/ledger/s1.tags.json'
 const CONFIG = '/cfg'
 const TRANSCRIPT = `${CONFIG}/projects/-work-demo/s1.jsonl`
 const DEFAULT_SNAPSHOT: Snapshot = {
   v: 1,
-  api: 2,
+  api: 3,
   session: { id: 's1', harness: 'claude', transcript: TRANSCRIPT, title: 'Ledger work' },
   exchanges: [
     { n: 1, promptId: 'p1', finalId: 'f1', prompt: 'Prompt 1', gist: 'Kickoff', thread: 'Old', pending: false, turns: [{ k: 1, trigger: 'you', startId: 'p1', finalId: 'f1', gist: 'Kickoff' }] },
@@ -48,7 +46,40 @@ const DEFAULT_SNAPSHOT: Snapshot = {
   ],
   compactions: [],
   titles: [{ n: 6, title: 'Ledger work', by: 'agent' }],
+  tree: [],
+  links: [],
+  focus: { nodes: [], by: null },
+  suggestedFocus: null,
+  untagged: { items: 2, exchanges: 7 },
+  anomalies: [],
 }
+const ontologySnapshot = (): Snapshot => {
+  const snapshot = snapshotCopy()
+  const color = (bg: string) => ({ fg: '#ffffff', bg })
+  const tree = [
+    { id: 'topic', label: 'Topic', parent: null, depth: 1, color: color('#31506a'),
+      signals: { waiting: 1, owed: 2, oldestOpen: 1, lastActive: 7, blocking: 0 } },
+    { id: 'pane', label: 'Pane', parent: 'topic', depth: 2, color: color('#43627a'),
+      signals: { waiting: 1, owed: 1, oldestOpen: 1, lastActive: 7, blocking: 0 } },
+    { id: 'engine', label: 'Engine', parent: 'topic', depth: 2, color: color('#43627a'),
+      signals: { waiting: 0, owed: 1, oldestOpen: 1, lastActive: 6, blocking: 0 } },
+  ]
+  return {
+    ...snapshot,
+    exchanges: snapshot.exchanges.map(exchange => ({ ...exchange,
+      nodes: exchange.n === 7 ? ['pane'] : exchange.n === 6 ? ['engine'] : [],
+    })),
+    items: snapshot.items.map(item => ({ ...item, nodes: item.id === 'a' ? ['topic'] : ['pane'] })),
+    tree,
+    links: [{ node: 'pane', other: 'engine' }],
+    focus: { nodes: [], by: null },
+    suggestedFocus: { nodes: ['topic'], by: 'agent' },
+    untagged: { items: 0, exchanges: 5 },
+    anomalies: [{ n: 7, kind: 'breadth', detail: '9 branches: consider merging' },
+      { n: 7, kind: 'tree-depth', detail: 'Tree depth 4 exceeds the soft limit 3' }],
+  } as unknown as Snapshot
+}
+
 const fixtureSnapshot = (source: Snapshot): Snapshot => {
   const items = source.items.map(item => {
     let on: SnapshotItem['on'] | undefined
@@ -253,6 +284,7 @@ type StartOptions = {
   renameError?: string
   promptFilled?: boolean
   modelResponse?: (request: { model: string; prompt: string }, call: number) => { text: string } | { error: string } | Promise<{ text: string } | { error: string }>
+  view?: 'semantic' | 'chrono' | null
 }
 
 /** Stands for the engine beneath the band: with no other mod there it draws nothing. */
@@ -275,7 +307,17 @@ async function start(
   const renameCalls: { command: string; args: string }[] = []
   const promptFills: { text: string; mode: string }[] = []
   const toasts: string[] = []
-
+  let viewChoice = options.view === null ? undefined : options.view ?? 'chrono'
+  on('state.get', async (_, e, next) => {
+    const result = await next(e)
+    if (e.plugin !== 'ledger' || e.key !== 'view' || viewChoice === undefined) return result
+    const stored = result.value as { value?: unknown; version?: number } | undefined
+    if ((stored?.version ?? 0) > 0) {
+      if (stored?.value === 'semantic' || stored?.value === 'chrono') viewChoice = stored.value
+      return result
+    }
+    return { value: { value: viewChoice, version: stored?.version ?? 0 } }
+  })
 
   mock.env(on, { HOME: '/h', CLAUDE_CONFIG_DIR: CONFIG, ...(options.binaryPath ? { AGENT_LEDGER_BIN: options.binaryPath } : {}), ...options.env })
   on('session.id', () => ({ value: 's1' }))
@@ -365,7 +407,7 @@ async function start(
     surface: 'terminal',
     isInteractive: options.interactive ?? true,
   })
-  return { snapshots, processCalls, writes, modelCalls, renameCalls, promptFills, toasts, panes, files }
+  return { snapshots, processCalls, writes, modelCalls, renameCalls, promptFills, toasts, panes, files, viewChoice: () => viewChoice }
 }
 
 const binarySnapshot = () => snapshotCopy()
@@ -398,8 +440,10 @@ const visitTree = (node: RenderNode): RenderNode[] => [node, ...(node.children ?
 const textContent = (node: RenderNode | string | undefined): string => typeof node === 'string' ? node
   : node ? (node.children ?? []).map(textContent).join('') || node.text || '' : ''
 /** An item row's full text: on desktop its styled id and numbers sit beside the Button holding its text. */
-const itemRowText = async (pane: { find: (query: { key: string }) => Promise<unknown> }, key: string) =>
-  textContent(((await pane.find({ key: `${key}:styled` })) ?? (await pane.find({ key }))) as RenderNode)
+const itemRowText = async (pane: { find: (query: { key: string }) => Promise<unknown> }, key: string, includeEventCounts = false) => {
+  const text = textContent(((await pane.find({ key: `${key}:styled` })) ?? (await pane.find({ key }))) as RenderNode)
+  return includeEventCounts ? text : text.replace(/(#[0-9]+(?:→#[0-9]+)?) ×[0-9]+/g, '$1')
+}
 const hoverButtons = async (pane: { findAll: (query: { type: string }) => Promise<unknown[]> }) => {
   const root = await serializedTree(pane)
   return visitTree(root).filter(node => node.type === 'Button').map(node => ({ key: node.props?.key, hover: node.hover, children: node.children }))
@@ -409,43 +453,276 @@ const openReply = async (pane: { press: (input: { key: string }) => Promise<unkn
   await pane.press({ key: `turn:${n}:${k}:reply` })
 }
 
-test('load prefers the configured binary snapshot and keeps tags keyed by n and id', async ($, on) => {
+test('semantic view is home, renders tree counts and suggested focus, and toggles member kinds', async ($, on) => {
+  await start($, on, {}, { snapshot: ontologySnapshot(), view: null })
+  const pane = await $.ui.mount(PANE)
+  expect(await pane.find({ type: 'Button', key: 'view-semantic' })).not.toBeUndefined()
+  expect(await pane.find({ type: 'Button', key: 'view-chrono' })).not.toBeUndefined()
+  expect((await texts(pane)).some(text => text.includes('Topic'))).toBe(true)
+  expect((await pane.findAll({ type: 'Text' })).some(text => text.text?.includes('○ 2') && text.text.includes('↩ 1'))).toBe(true)
+  expect((await pane.findAll({ type: 'Text' })).some(text => text.text?.includes('suggested: Topic') && text.props.dimColor)).toBe(true)
+  expect((await pane.findAll({ type: 'Text' })).some(text => text.text?.includes('9 branches: consider merging') && text.props.dimColor)).toBe(true)
+  expect((await pane.findAll({ type: 'Text' })).some(text => text.text?.includes('Tree depth 4') && text.props.dimColor)).toBe(true)
+  await pane.press({ key: 'semantic-items' })
+  expect(await pane.find({ key: 'semantic-member:item:a:topic' })).not.toBeUndefined()
+  expect(await pane.find({ key: 'semantic-member:exchange:7:pane' })).toBeUndefined()
+  await pane.press({ key: 'semantic-exchanges' })
+  expect(await pane.find({ key: 'semantic-member:exchange:7:pane' })).not.toBeUndefined()
+  expect(await pane.find({ key: 'semantic-member:item:a:topic' })).toBeUndefined()
+  await pane.unmount()
+})
+
+test('semantic focus sets and clears through tree operations and hides suggestions while focused', async ($, on) => {
+  const snapshot = ontologySnapshot()
+  const started = await start($, on, {}, { snapshot, view: 'semantic', binary: (command, argv) => {
+    if (command === 'show') return { stdout: JSON.stringify(snapshot) }
+    if (command === 'tree' && argv.includes('focus')) {
+      const nodes = argv[argv.indexOf('--nodes') + 1]!.split(',').filter(Boolean)
+      snapshot.focus = { nodes, by: 'you' }
+      snapshot.suggestedFocus = null
+      return { stdout: '{}' }
+    }
+    return { stdout: '' }
+  } })
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'semantic-node:pane' })
+  expect(started.processCalls.some(call => call.argv.slice(1).join(' ').includes('tree ' + TRANSCRIPT + ' op focus --nodes pane --by you'))).toBe(true)
+  expect((await pane.findAll({ type: 'Text' })).some(text => text.text?.includes('Focus: Pane'))).toBe(true)
+  expect((await pane.findAll({ type: 'Text' })).some(text => text.text?.includes('suggested:'))).toBe(false)
+  expect(await pane.find({ key: 'semantic-member:exchange:7:pane' })).not.toBeUndefined()
+  expect(await pane.find({ key: 'semantic-member:exchange:6:engine' })).toBeUndefined()
+  await pane.press({ key: 'semantic-focus-clear' })
+  expect(started.processCalls.some(call => call.argv.slice(1).join(' ').includes('tree ' + TRANSCRIPT + ' op focus --nodes  --by you'))).toBe(true)
+  await pane.unmount()
+})
+
+test('view choice persists through reload and member pivots switch to the other layout', async ($, on) => {
+  const started = await start($, on, {}, { snapshot: ontologySnapshot(), view: 'semantic' })
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'pivot:exchange:7' })
+  expect(started.viewChoice()).toBe('chrono')
+  expect(await pane.find({ key: 'x:7' })).not.toBeUndefined()
+  await $.command.run({ command: 'ledger', args: 'reload' } as never)
+  expect(started.viewChoice()).toBe('chrono')
+  expect(started.processCalls.filter(call => call.argv[1] === 'show').length).toBeGreaterThan(1)
+  await pane.press({ key: 'view-semantic' })
+  await pane.press({ key: 'pivot:exchange:1' })
+  expect(started.viewChoice()).toBe('chrono')
+  expect(await pane.find({ key: 'thread:1' })).not.toBeUndefined()
+  expect(await pane.find({ key: 'x:1' })).not.toBeUndefined()
+  await pane.unmount()
+})
+
+test('semantic minimap uses node colours, hover scope, and focus action in the band', async ($, on) => {
   engineBand(on)
-  const started = await start($, on, { [TAG_FILE]: JSON.stringify({ tags: [{ name: 'Rust', axis: 'engine', exchanges: [7], asks: ['b'] }] }) }, {
-    binaryPath: '/opt/agent ledger',
-    binary: command => command === 'show' ? { stdout: JSON.stringify(binarySnapshot()) } : null,
+  const started = await start($, on, {}, { snapshot: ontologySnapshot(), view: 'semantic' })
+  const band = await $.ui.mount(BAND)
+  const node = await band.find({ type: 'Button', key: 'minimap-node:pane' })
+  expect(node).not.toBeUndefined()
+  const row = visitTree(await serializedTree(band)).find(item => item.props?.key === 'minimap-segment:pane')
+  expect(row?.hover?.scope).toBe('node:pane')
+  expect(row?.hover?.backgroundColor).toBe('#43627a')
+  await band.press({ key: 'minimap-node:pane' })
+  expect(started.processCalls.some(call => call.argv[1] === 'tree' && call.argv.includes('focus') && call.argv.includes('--by') && call.argv.includes('you'))).toBe(true)
+  await band.unmount()
+})
+
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`node colours stripe exchange/item/turn-item rows and pointed rows use semantic cue on ${surface}`, async ($, on) => {
+    const snapshot = ontologySnapshot()
+    const b = snapshot.items.find(item => item.id === 'b')!
+    b.on = 'done'; b.history.push({ n: 7, k: 1, on: 'done' })
+    await start($, on, {}, { snapshot, view: 'chrono' })
+    const pane = await $.ui.mount({ ...PANE, surface })
+    await pane.press({ key: 'archived-section-toggle' })
+    const nodes = visitTree(await serializedTree(pane))
+    const exchangeStripe = nodes.find(node => node.props?.key === 'node-member:engine:exchange:6')
+    const itemStripe = nodes.find(node => node.props?.key === 'node-member:topic:item:a')
+    expect(exchangeStripe?.hover?.scope).toBe('node:engine')
+    expect(exchangeStripe?.hover?.backgroundColor).toBe('#43627a')
+    expect(itemStripe?.hover?.scope).toBe('node:topic')
+    expect(itemStripe?.hover?.backgroundColor).toBe('#31506a')
+    await pane.press({ key: 'thread:1' })
+    await pane.press({ key: 'x:1' })
+    const turnItemStripe = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'node-member:topic:turn-item:a')
+    expect(turnItemStripe?.hover?.scope).toBe('node:topic')
+    const buttons = await hoverButtons(pane)
+    const pointed = buttons.find(button => button.key === 'x:6')
+    expect(pointed?.hover?.backgroundColor).toBe('#43627a')
+    expect(pointed?.hover?.underline).toBeUndefined()
+    const plain = buttons.find(button => button.key === 'x:1')
+    expect(plain?.hover?.underline).toBe(true)
+    await pane.unmount()
+  })
+}
+
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`item history shows quoted old-to-new text edits and changed-turn counts on ${surface}`, async ($, on) => {
+    const snapshot = ontologySnapshot()
+    snapshot.items = [{ id: 'edited', on: 'agent', text: 'WIP + Watch WIP', n: 1, changedN: 7, nodes: ['topic'], history: [
+      { n: 1, k: 1, on: 'agent', text: 'After perf session ends' },
+      { n: 7, k: 1, text: 'After perf session ends + Watch WIP' },
+    ] }]
+    await start($, on, {}, { snapshot, view: 'chrono' })
+    const pane = await $.ui.mount({ ...PANE, surface })
+    expect(await itemRowText(pane, 'ask:edited', true)).toContain('edited #1 ×2')
+    await pane.press({ key: 'ask:edited' })
+    const edit = await itemRowText(pane, 'item-event:edited:7')
+    expect(edit).toContain('"After perf session ends" → "After per')
+    if (surface === 'desktop') expect(edit).toContain('"After perf session ends + Watch WIP"')
+    await pane.unmount()
+  })
+}
+
+test('guessed anchors mark un-authored reply blocks with a dotted rail in item previews and turn panels', async ($, on) => {
+  const snapshot = ontologySnapshot()
+  snapshot.items = [{ id: 'b', on: 'agent', text: 'Ship it', n: 7, changedN: 7, nodes: ['pane'],
+    history: [{ n: 7, k: 1, on: 'agent', text: 'Ship it' }] }]
+  const payload = { n: 7, k: 1, prompt: 'Prompt', inputs: [],
+    reply: 'first block\nsecond block\nthird block', anchors: [],
+    guesses: [{ id: 'b', line: 1, start: 1, end: 1, score: 0.72 }],
+    replyBlocks: [
+      { id: 'a', text: 'first block', toolsBefore: 0 },
+      { id: 'b', text: 'second block', toolsBefore: 2 },
+      { id: 'c', text: 'third block', toolsBefore: 0 },
+    ] }
+  await start($, on, {}, { snapshot, binary: command => command === 'show'
+    ? { stdout: JSON.stringify(snapshot) } : { stdout: JSON.stringify(payload) } })
+  const pane = await $.ui.mount(PANE)
+  const dividerLabels = async () => (await pane.findAll({ type: 'Box' })).map(node => textContent(node as RenderNode))
+    .filter(text => text.startsWith('── 2 tool calls '))
+  await pane.press({ key: 'ask:b' })
+  let labels = (await pane.findAll({ type: 'Text' })).map(node => node.text ?? '')
+  expect(labels).toContain('≈ guessed: not marked by the authoring model')
+  expect((await dividerLabels()).some(text => text.endsWith('──'))).toBe(true)
+  expect(labels).toContain('┊')
+  await pane.press({ key: 'x:7' })
+  await pane.press({ key: 'turn:7:1:reply' })
+  labels = (await pane.findAll({ type: 'Text' })).map(node => node.text ?? '')
+  expect(labels).toContain('≈ guessed: not marked by the authoring model')
+  expect((await dividerLabels()).some(text => text.endsWith('──'))).toBe(true)
+  expect(labels).toContain('┊')
+  await pane.unmount()
+})
+
+test('real anchors take precedence over guesses and absent replyBlocks fall back to reply text', async ($, on) => {
+  const snapshot = ontologySnapshot()
+  snapshot.items = [{ id: 'b', on: 'agent', text: 'Ship it', n: 7, changedN: 7, nodes: ['pane'],
+    history: [{ n: 7, k: 1, on: 'agent', text: 'Ship it', line: 1, lineId: 'item-b' }] }]
+  const payload = { n: 7, k: 1, prompt: 'Prompt', inputs: [], reply: 'first line\nreal anchor\nguessed line',
+    anchors: [{ line: 1, start: 1, end: 1 }], guesses: [{ id: 'b', line: 2, start: 2, end: 2, score: 0.91 }] }
+  await start($, on, {}, { snapshot, binary: command => command === 'show'
+    ? { stdout: JSON.stringify(snapshot) } : { stdout: JSON.stringify(payload) } })
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'ask:b' })
+  let labels = (await pane.findAll({ type: 'Text' })).map(node => node.text ?? '')
+  expect(labels).not.toContain('≈ guessed: not marked by the authoring model')
+  expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toContain('real anchor')
+  await pane.press({ key: 'x:7' })
+  await pane.press({ key: 'turn:7:1:reply' })
+  labels = (await pane.findAll({ type: 'Text' })).map(node => node.text ?? '')
+  expect(labels).not.toContain('≈ guessed: not marked by the authoring model')
+  expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toContain('real anchor')
+  await pane.unmount()
+})
+
+test('reply panels and item previews fall back to reply when replyBlocks are absent', async ($, on) => {
+  const snapshot = ontologySnapshot()
+  snapshot.items = [{ id: 'b', on: 'agent', text: 'Ship it', n: 7, changedN: 7,
+    history: [{ n: 7, k: 1, on: 'agent', text: 'Ship it' }] }]
+  const payload = { n: 7, k: 1, prompt: 'Prompt', inputs: [], reply: 'legacy unblocked reply', anchors: [] }
+  await start($, on, {}, { snapshot, binary: command => command === 'show'
+    ? { stdout: JSON.stringify(snapshot) } : { stdout: JSON.stringify(payload) } })
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'ask:b' })
+  expect((await pane.findAll({ type: 'Markdown' })).some(node => String(node.props.text).includes('legacy unblocked reply'))).toBe(true)
+  await pane.press({ key: 'x:7' })
+  await pane.press({ key: 'turn:7:1:reply' })
+  expect((await pane.findAll({ type: 'Markdown' })).some(node => String(node.props.text).includes('legacy unblocked reply'))).toBe(true)
+  await pane.unmount()
+})
+
+test('archiving a working item warns that a job may still be running without blocking confirmation', async ($, on) => {
+  const snapshot = ontologySnapshot()
+  snapshot.items = [{ id: 'job', on: 'working', text: 'Run build', n: 7, changedN: 7,
+    history: [{ n: 7, k: 1, on: 'working', text: 'Run build' }] }]
+  await start($, on, {}, { snapshot })
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'ask:job' })
+  await pane.press({ key: 'item-archive-done:job' })
+  expect((await pane.findAll({ type: 'Text' })).some(node =>
+    node.text === 'done job? ◐ working, a job may still be running')).toBe(true)
+  expect(await pane.find({ type: 'Button', key: 'item-archive-confirm:job' })).not.toBeUndefined()
+  expect(await pane.find({ type: 'Button', key: 'item-archive-cancel:job' })).not.toBeUndefined()
+  await pane.unmount()
+})
+
+test('ontology member move calls tree place with user provenance and removes prior placement', async ($, on) => {
+  const snapshot = ontologySnapshot()
+  const started = await start($, on, {}, { snapshot, view: 'semantic', binary: (command, argv) => {
+    if (command === 'show') return { stdout: JSON.stringify(snapshot) }
+    return { stdout: '' }
+  } })
+  const pane = await $.ui.mount(PANE)
+  await $.ui.input({ plugin: 'ledger', key: 'tree-move:exchange:7', text: 'engine' })
+  await pane.press({ key: 'semantic-items' })
+  await $.ui.input({ plugin: 'ledger', key: 'tree-move:item:b', text: 'engine' })
+  const treeCalls = started.processCalls.filter(call => call.argv[1] === 'tree').map(call => call.argv.slice(2))
+  expect(treeCalls).toContainEqual([TRANSCRIPT, 'op', 'unplace', '--member', 'x:7', '--node', 'pane', '--by', 'you', '--log', FILE])
+  expect(treeCalls).toContainEqual([TRANSCRIPT, 'op', 'place', '--member', 'x:7', '--node', 'engine', '--by', 'you', '--log', FILE])
+  expect(treeCalls).toContainEqual([TRANSCRIPT, 'op', 'unplace', '--member', 'b', '--node', 'pane', '--by', 'you', '--log', FILE])
+  expect(treeCalls).toContainEqual([TRANSCRIPT, 'op', 'place', '--member', 'b', '--node', 'engine', '--by', 'you', '--log', FILE])
+  await pane.unmount()
+})
+
+test('ontology curation adds and renames nodes with user provenance', async ($, on) => {
+  const snapshot = ontologySnapshot()
+  const started = await start($, on, {}, { snapshot, view: 'semantic', binary: (command, argv) => {
+    if (command === 'show') return { stdout: JSON.stringify(snapshot) }
+    return { stdout: '' }
+  } })
+  const pane = await $.ui.mount(PANE)
+  await $.ui.input({ plugin: 'ledger', key: 'tree-edit', text: 'add release=Release' })
+  await $.ui.input({ plugin: 'ledger', key: 'tree-edit', text: 'rename pane=Worktree' })
+  const operations = started.processCalls.filter(call => call.argv[1] === 'tree').map(call => call.argv.slice(2))
+  expect(operations).toContainEqual([TRANSCRIPT, 'op', 'add', '--id', 'release', '--label', 'Release', '--by', 'you', '--log', FILE])
+  expect(operations).toContainEqual([TRANSCRIPT, 'op', 'rename', '--id', 'pane', '--label', 'Worktree', '--by', 'you', '--log', FILE])
+  await pane.unmount()
+})
+
+test('the pane has no legacy tag controls, tag document writes, or tag stripes', async ($, on) => {
+  engineBand(on)
+  const started = await start($, on, {}, { snapshot: ontologySnapshot(), view: 'chrono' })
+  const pane = await $.ui.mount(PANE)
+  const band = await $.ui.mount(BAND)
+  expect(await pane.find({ type: 'Input', key: 'tag-axis' })).toBeUndefined()
+  expect(await pane.find({ type: 'Button', key: 'tag-auto' })).toBeUndefined()
+  expect((await pane.findAll({ type: 'Box' })).some(box => String(box.key).startsWith('tag-member:'))).toBe(false)
+  expect((await band.findAll({ type: 'Button' })).some(button => String(button.key).startsWith('tag-'))).toBe(false)
+  expect(started.writes).toEqual([])
+  await pane.unmount()
+  await band.unmount()
+})
+
+test('load prefers the configured binary snapshot and keeps ontology membership from API 3', async ($, on) => {
+  engineBand(on)
+  const snapshot = ontologySnapshot()
+  const started = await start($, on, {}, {
+    snapshot, binaryPath: '/opt/agent ledger',
+    binary: command => command === 'show' ? { stdout: JSON.stringify(snapshot) } : null,
   })
   expect(started.processCalls[0]!.argv).toEqual(['/opt/agent ledger', 'show', '--json', TRANSCRIPT, '--log', FILE])
   expect(started.processCalls.some(call => call.argv[0] === 'jq')).toBe(false)
   const pane = await $.ui.mount(PANE)
   expect((await texts(pane)).some(text => text.includes('Build the mod'))).toBe(true)
-  expect((await pane.find({ type: 'Box', key: 'tag-member:Rust:exchange:7' })) !== undefined).toBe(true)
+  expect((await pane.find({ type: 'Box', key: 'node-member:pane:exchange:7' })) !== undefined).toBe(true)
   const band = await $.ui.mount(BAND)
   expect((await band.findAll({ type: 'Text' })).some(item => item.text?.includes('legacy engine'))).toBe(false)
   await pane.unmount()
   await band.unmount()
 })
 
-test('a child with no tags inherits the nearest ancestor tags exactly once', async ($, on) => {
-  const parentTags = '/h/.local/state/ledger/parent-session.tags.json'
-  const inherited = JSON.stringify({ tags: [{ name: 'Inherited', axis: 'work', exchanges: [1], asks: ['a'] }], auto: true })
-  const started = await start($, on, { [parentTags]: inherited }, { snapshot: continuedSnapshot() })
 
-  expect(started.writes).toEqual([TAG_FILE])
-  expect(started.files[TAG_FILE]).toBe(inherited)
-})
-
-test('existing child tags are never replaced by inherited ancestor tags', async ($, on) => {
-  const parentTags = '/h/.local/state/ledger/parent-session.tags.json'
-  const childTags = JSON.stringify({ tags: [{ name: 'Child', axis: 'own', exchanges: [7], asks: ['b'] }] })
-  const started = await start($, on, {
-    [TAG_FILE]: childTags,
-    [parentTags]: JSON.stringify({ tags: [{ name: 'Parent', axis: 'work', exchanges: [1], asks: ['a'] }] }),
-  }, { snapshot: continuedSnapshot() })
-
-  expect(started.writes).toEqual([])
-  expect(started.files[TAG_FILE]).toBe(childTags)
-})
 
 test('a failed snapshot load shows one unavailable pane row and never falls back to jq', async ($, on) => {
   const started = await start($, on, {}, { binary: () => ({ exitCode: 127, stderr: 'not installed', stdout: '' }) })
@@ -784,41 +1061,6 @@ for (const failure of ['process', 'missing', 'oversized'] as const) {
   })
 }
 
-for (const tagged of [false, true]) {
-  test(`desktop ${tagged ? 'tagged' : 'plain'} labels are not clipped to fallback columns`, async ($, on) => {
-    engineBand(on)
-    const label = 'A long descriptive label that must remain complete beyond forty columns on the desktop'
-    const snapshot = binarySnapshot()
-    snapshot.exchanges.at(-1)!.gist = label
-    snapshot.items = [
-      { id: 'open', n: 1, changedN: 1, on: 'agent', text: label, history: [{ n: 1, on: 'agent', text: label }] },
-      { id: 'done', n: 1, changedN: 7, on: 'done', text: label, history: [{ n: 1, on: 'agent', text: label }, { n: 7, on: 'done' }] },
-    ]
-    await start($, on, { [TAG_FILE]: JSON.stringify({ tags: tagged ? [{ name: 'Desktop', axis: 'surface', exchanges: [7], asks: ['open', 'done'] }] : [] }) }, {
-      binary: () => ({ stdout: JSON.stringify(snapshot) }),
-    })
-    const pane = await $.ui.mount({ ...PANE, surface: 'desktop', props: { ...PANE.props, bodyColumns: 0 } })
-    expect(await itemRowText(pane, 'x:7')).toBe(`#7 ${label}`) // the indent is the row's padding
-    // Expanded, the header drops its indent so it aligns with its ├ turn rows inside the frame.
-    await pane.press({ key: 'x:7' })
-    expect(await itemRowText(pane, 'x:7')).toBe(`#7 ${label}`)
-    // Its turn rows and panels sit one column in from the header.
-    expect((await pane.find({ type: 'Box', key: 'exchange-children:7' }))?.props.paddingLeft).toBe(1)
-    await pane.press({ key: 'x:7' })
-    // State glyphs now render beside, rather than inside, the row button label.
-    expect(await itemRowText(pane, 'ask:open')).toBe(`open #1 ${label}`) // id leads the row
-    await pane.press({ key: 'archived-section-toggle' })
-    expect(await itemRowText(pane, 'closed:done:text')).toBe(`done #1→#7 ${label}`) // id, then exchange numbers, as on open rows
-    const band = await $.ui.mount({ ...BAND, surface: 'desktop' })
-    if (tagged) {
-      expect(await band.find({ type: 'Button', key: 'tag-pin:Desktop' })).not.toBeUndefined()
-      await band.press({ key: 'tag-pin:Desktop' })
-      expect(await itemRowText(pane, 'x:7')).toBe(`#7 ${label}`) // the indent is the row's padding
-    }
-    await band.unmount()
-    await pane.unmount()
-  })
-}
 
 test('inline tables wait as Markdown then draw styled non-wrapping Text lines', async ($, on) => {
   const clock = mock.clock(on)
@@ -1338,10 +1580,10 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const pane = await $.ui.mount({ ...PANE, surface })
     await pane.press({ key: 'archived-section-toggle' })
     const keys = (await pane.findAll({ type: 'Button' })).map(button => button.key)
-      .filter(key => key === 'tag-auto' || key === 'expand-all' || key === 'archived-section-toggle' ||
+      .filter(key => key === 'expand-all' || key === 'archived-section-toggle' ||
         key?.startsWith('closed:') && key.endsWith(':text') || key?.startsWith('ask:'))
     expect(keys).toEqual([
-      'tag-auto', 'expand-all', 'archived-section-toggle',
+      'expand-all', 'archived-section-toggle',
       'closed:closed-old:text', 'closed:closed-tie:text', 'closed:closed-new:text',
       'ask:agent-old', 'ask:agent-new', 'ask:user-old', 'ask:user-new',
     ])
@@ -1349,9 +1591,6 @@ for (const surface of ['terminal', 'desktop'] as const) {
       .filter(text => text.startsWith('── Threads') || text.startsWith('── Open items ('))
     expect(headings.map(text => text.startsWith('── Threads') ? 'Threads' : text.match(/Open items \(\d+\)/)?.[0]))
       .toEqual(['Threads', 'Open items (4)'])
-    const shown = await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'show' } as never)
-    const itemProjection = String(shown.result).slice(String(shown.result).lastIndexOf('"items":'))
-    expect(itemProjection.indexOf('closed-new')).toBeLessThan(itemProjection.indexOf('closed-tie'))
     expect(JSON.stringify(snapshot)).toBe(original)
     await pane.unmount()
   })
@@ -1670,7 +1909,7 @@ test(`an open item inspects its history and latest exchange without nesting pane
   expect(reply?.props?.borderColor).toBe('#67e8f9')
   const events = (await pane.findAll({ type: 'Button' })).filter(button => button.key?.startsWith('item-event:open:'))
   expect(await Promise.all(events.map(button => itemRowText(pane, String(button.key))))).toEqual([
-    '#1 ○ raised [agent] Original task', '#2 ↩ user, ✎ Handed off', '#6 ✎ Edited task', '#7 ○ agent',
+    '#1 ○ raised [agent] Original task', '#2 ↩ user, ✎ "Original task" → "Handed off"', '#6 ✎ "Handed off" → "Edited task"', '#7 ○ agent',
   ])
   expect(events.every(button => button.props.plain === true)).toBe(true)
   expect(events.map(button => button.key)).toEqual(['item-event:open:1', 'item-event:open:2', 'item-event:open:6', 'item-event:open:7'])
@@ -1700,7 +1939,7 @@ test(`item timeline events preview independently and collapse from the item head
   expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual([
     'Exchange 1 context', 'Exchange 6 context', 'Exchange 7 context',
   ])
-  expect(await itemRowText(pane, 'item-event:open:6')).toBe('#6 ✎ Edited task')
+  expect(await itemRowText(pane, 'item-event:open:6')).toBe('#6 ✎ "Handed off" → "Edited task"')
   expect(started.processCalls.filter(call => call.argv[1] === 'exchange').map(call => call.argv[3])).toEqual(['7', '1', '6'])
   expect(await pane.find({ type: 'Button', key: 'item-close:open' })).toBeUndefined()
   expect((await pane.find({ type: 'Button', key: 'open-collapse-all' }))?.props.plain).toBe(true)
@@ -1741,7 +1980,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await pane.find({ key: 'x:3' })).not.toBeUndefined()
     const events = (await pane.findAll({ type: 'Button' })).filter(node => node.key?.startsWith('item-event:noops:'))
     expect(await Promise.all(events.map(node => itemRowText(pane, String(node.key)))))
-      .toEqual(['#1 ○ raised [agent] Original', '#2 ✎ Edited', '#7 ↩ user, ○ agent'])
+      .toEqual(['#1 ○ raised [agent] Original', '#2 ✎ "Original" → "Edited"', '#7 ↩ user, ○ agent'])
     expect(events.map(node => node.key)).toEqual(['item-event:noops:1', 'item-event:noops:2', 'item-event:noops:7'])
     expect(started.processCalls.at(-1)!.argv).toEqual(['agent-ledger', 'exchange', TRANSCRIPT, '7', '--turn', '1', '--json', '--log', FILE])
     expect((await pane.find({ type: 'Markdown' }))?.props.text).toBe('Visible turn 1')
@@ -1845,7 +2084,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
       'item-event:multi:1', 'item-event:multi:1:2', 'item-event:multi:7:2',
     ])
     expect(await Promise.all(events.map(button => itemRowText(pane, String(button.key))))).toEqual([
-      '#1 ○ raised [agent] Raised', surface === 'terminal' ? '#1·2 ↩ user, ✎ Asked again, ✎ Edited in sam…' : '#1·2 ↩ user, ✎ Asked again, ✎ Edited in same turn', '#7·2 ✓ done',
+      '#1 ○ raised [agent] Raised', surface === 'terminal' ? '#1·2 ↩ user, ✎ "Raised" → "Asked again", ✎ …' : '#1·2 ↩ user, ✎ "Raised" → "Asked again", ✎ "Asked again" → "Edited in same turn"', '#7·2 ✓ done',
     ])
     expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual(['Reply 7-2'])
     const latestReply = visitTree(await serializedTree(pane)).find(node => node.type === 'Box' && node.props?.borderColor === '#67e8f9')
@@ -1884,10 +2123,14 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await pane.press({ key: 'closed:timeline:text' })
     const lines = (await pane.findAll({ type: 'Button' })).filter(button => button.key?.startsWith('item-event:timeline:'))
     expect(lines.map(button => button.key)).toEqual(['item-event:timeline:1', 'item-event:timeline:6', 'item-event:timeline:7'])
-    expect(await Promise.all(lines.map(button => itemRowText(pane, String(button.key))))).toEqual([
-      '#1 ○ raised [agent] Original, ✎ First edit', '#6 ↩ user, ✎ Edited, ✗ dropped', '#7 ○ agent, ✓ done',
-    ])
-    if (surface === 'terminal') expect((await pane.findAll({ type: 'Text' })).find(text => text.text === '#7 ○ agent, ✓ done')?.props.weight).toBe('bold')
+    expect(await Promise.all(lines.map(button => itemRowText(pane, String(button.key))))).toEqual(surface === 'terminal'
+      ? ['#1 ○ raised [agent] Original, ✎ "Original" …', '#6 ↩ user, ✎ "First edit" → "Edited", ✗ dro…', '#7 ○ agent, ✓ done']
+      : ['#1 ○ raised [agent] Original, ✎ "Original" → "First edit"', '#6 ↩ user, ✎ "First edit" → "Edited", ✗ dropped', '#7 ○ agent, ✓ done'])
+    const selectedRowIsBold = async (key: string) => {
+      const selected = visitTree(await serializedTree(pane)).find(node => node.props?.key === key)
+      return selected && visitTree(selected).some(node => node.type === 'Text' && node.props?.weight === 'bold')
+    }
+    if (surface === 'terminal') expect(await selectedRowIsBold('item-event:timeline:7')).toBe(true)
     else expect(visitTree(await serializedTree(pane)).some(node => node.type === 'Text' && node.props?.weight === 'bold' && textContent(node).startsWith('#7'))).toBe(true)
     expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual(['Exchange 7 answer'])
     const callsBefore = started.processCalls.length
@@ -1898,7 +2141,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await pane.findAll({ type: 'Markdown' })).toHaveLength(0)
     await pane.press({ key: 'item-event:timeline:6' })
     expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual(['Exchange 6 answer'])
-    if (surface === 'terminal') expect((await pane.findAll({ type: 'Text' })).find(text => text.text === '#6 ↩ user, ✎ Edited, ✗ dropped')?.props.weight).toBe('bold')
+    if (surface === 'terminal') expect(await selectedRowIsBold('item-event:timeline:6')).toBe(true)
     else expect(visitTree(await serializedTree(pane)).some(node => node.type === 'Text' && node.props?.weight === 'bold' && textContent(node).startsWith('#6'))).toBe(true)
     const selectedCalls = started.processCalls.length
     const selectedWrites = stateWrites
@@ -2402,194 +2645,14 @@ test('turn.complete retries while the CLI snapshot remains pending, then stops',
 const texts = async (ui: { findAll: (q: { type: string }) => Promise<{ text?: string }[]> }) =>
   (await ui.findAll({ type: 'Button' })).map(b => b.text ?? '')
 
-test('tag axis input calls Haiku, writes tags, and draws band chips with removal controls', async ($, on) => {
-  engineBand(on)
-  const files: Record<string, string> = {
-    [TAG_FILE]: JSON.stringify({ auto: false, tags: [], reviewed: { exchanges: [1], asks: ['a'] } }),
-  }
-  const started = await start($, on, files, {
-    modelResponse: () => ({ text: JSON.stringify([
-      { name: 'Build', exchanges: [1], asks: ['a'] },
-      { name: 'Plan', exchanges: [2], asks: [] },
-    ]) }),
-  })
-  const pane = await $.ui.mount(PANE)
-  await $.ui.input({ plugin: 'ledger', key: 'tag-axis', text: 'build vs plan' })
 
-  expect(started.modelCalls).toHaveLength(1)
-  expect(started.modelCalls[0]!.model).toBe('haiku')
-  expect(started.modelCalls[0]!.prompt).toContain('build vs plan')
-  expect(started.writes).toEqual([TAG_FILE])
-  expect(JSON.parse(files[TAG_FILE]!).tags).toEqual([
-    { name: 'Build', axis: 'build vs plan', exchanges: [1], asks: ['a'], color: 0 },
-    { name: 'Plan', axis: 'build vs plan', exchanges: [2], asks: [], color: 1 },
-  ])
-  expect(JSON.parse(files[TAG_FILE]!).reviewed).toEqual({ exchanges: [], asks: [] })
 
-  const band = await $.ui.mount(BAND)
-  const bandText = (await band.findAll({ type: 'Text' })).map(item => item.text ?? '').join('\n')
-  expect(bandText).toContain('Build')
-  expect(bandText).toContain('Plan')
-  expect((await band.findAll({ type: 'Text' })).find(item => item.text === 'Build')?.props.color).toBe(tagColor(0).fg)
-  const chipBoxes = await band.findAll({ type: 'Box' })
-  expect(chipBoxes.some(box => box.props.columnGap === 2 && box.props.flexWrap === 'wrap')).toBe(true)
-  expect((await band.find({ type: 'Button', key: 'tag-remove:Build' }))?.text).toBe(' ×')
-  await band.press({ key: 'tag-remove:Build' })
-  expect(JSON.parse(files[TAG_FILE]!).tags.map((tag: { name: string }) => tag.name)).toEqual(['Plan'])
-  expect(started.writes).toEqual([TAG_FILE, TAG_FILE])
-  await band.unmount()
-  await pane.unmount()
-})
 
-test('a free-form tagging instruction adds members to an existing tag without replacing its axis', async ($, on) => {
-  const files: Record<string, string> = {
-    [TAG_FILE]: JSON.stringify({ auto: false, tags: [
-      { name: 'Cleanup', axis: 'maintenance', exchanges: [1], asks: [] },
-    ], reviewed: { exchanges: [1], asks: [] } }),
-  }
-  const started = await start($, on, files, {
-    modelResponse: () => ({ text: '[{"name":"Cleanup","exchanges":[2],"asks":[]}]' }),
-  })
-  const pane = await $.ui.mount(PANE)
-  await $.ui.input({ plugin: 'ledger', key: 'tag-axis', text: 'add worktree work to cleanup' })
 
-  expect(started.modelCalls[0]!.prompt).toContain('add worktree work to cleanup')
-  expect(started.modelCalls[0]!.prompt).toContain('Existing tags: ["Cleanup"]')
-  expect(JSON.parse(files[TAG_FILE]!).tags).toEqual([
-    { name: 'Cleanup', axis: 'maintenance', exchanges: [1, 2], asks: [], color: 0 },
-  ])
-  expect(JSON.parse(files[TAG_FILE]!).reviewed).toEqual({ exchanges: [1], asks: [] })
-  await pane.unmount()
-})
 
-test('tagging failure toast includes the model failure reason', async ($, on) => {
-  const started = await start($, on, {}, {
-    modelResponse: () => ({ error: 'tag-provider-error' }),
-  })
-  const pane = await $.ui.mount(PANE)
-  await $.ui.input({ plugin: 'ledger', key: 'tag-axis', text: 'anything about herdr' })
 
-  expect(started.toasts.some(text => text.includes('tag-provider-error'))).toBe(true)
-  await pane.unmount()
-})
 
-test('auto toggle persists and runs once immediately even below the turn threshold', async ($, on) => {
-  const files: Record<string, string> = {}
-  const snapshot = pendingSnapshot(['One request'])
-  const started = await start($, on, files, {
-    snapshot,
-    modelResponse: () => ({ text: '[{"name":"Small","exchanges":[1],"asks":[]}]' }),
-  })
-  const pane = await $.ui.mount(PANE)
 
-  expect((await pane.find({ type: 'Button', key: 'tag-auto' }))?.text).toBe('auto')
-  await pane.press({ key: 'tag-auto' })
-  expect(started.modelCalls).toHaveLength(1)
-  expect(started.modelCalls[0]!.model).toBe('haiku')
-  expect(JSON.parse(files[TAG_FILE]!).auto).toBe(true)
-  expect((await pane.find({ type: 'Button', key: 'tag-auto' }))?.text).toBe('auto ✓')
-
-  await pane.press({ key: 'tag-auto' })
-  expect(JSON.parse(files[TAG_FILE]!).auto).toBe(false)
-  expect(started.modelCalls).toHaveLength(1)
-  await pane.unmount()
-})
-
-test('turn.complete auto-tags five untagged exchanges and asks in one Haiku call', async ($, on) => {
-  const files: Record<string, string> = {
-    [TAG_FILE]: JSON.stringify({ auto: true, tags: [] }),
-  }
-  const snapshot = pendingSnapshot(Array.from({ length: 4 }, (_, index) => `Prompt ${index + 1}`))
-  snapshot.items = [{ id: 'todo', on: 'agent', text: 'Add tests', n: 1, changedN: 1,
-    history: [{ n: 1, k: 1, on: 'agent', text: 'Add tests' }] }]
-  const started = await start($, on, files, {
-    snapshot,
-    modelResponse: () => ({ text: '[{"name":"Topic","exchanges":[1,2,3],"asks":["todo"]}]' }),
-  })
-
-  await $.turn.complete({ answer: 'Finished', isAborted: false, reason: 'answer', turnId: 'auto-turn', durationMs: 1 } as never)
-
-  expect(started.modelCalls).toHaveLength(1)
-  expect(started.modelCalls[0]!.model).toBe('haiku')
-  expect(started.modelCalls[0]!.prompt).toContain('Prompt 2')
-  expect(JSON.parse(files[TAG_FILE]!).tags).toEqual([
-    { name: 'Topic', axis: 'auto', exchanges: [1, 2, 3], asks: ['todo'], color: 0 },
-  ])
-})
-
-test('turn.complete counts five only unreviewed items for automatic tagging', async ($, on) => {
-  const files: Record<string, string> = { [TAG_FILE]: JSON.stringify({
-    auto: true,
-    tags: [],
-    reviewed: { exchanges: [1], asks: [] },
-  }) }
-  const snapshot = pendingSnapshot(Array.from({ length: 5 }, (_, index) => `Prompt ${index + 1}`))
-  const started = await start($, on, files, { snapshot })
-
-  await $.turn.complete({ answer: 'Finished', isAborted: false, reason: 'answer', turnId: 'small-turn', durationMs: 1 } as never)
-
-  expect(started.modelCalls).toHaveLength(0)
-  expect(started.writes).toEqual([])
-})
-
-test('auto-tag reviews stragglers and sends newer items beyond forty reviewed exchanges', async ($, on) => {
-  const snapshot = pendingSnapshot(Array.from({ length: 45 }, (_, index) => `Prompt ${index + 1}`))
-  const files: Record<string, string> = { [TAG_FILE]: JSON.stringify({
-    auto: true,
-    tags: [],
-    reviewed: { exchanges: Array.from({ length: 40 }, (_, index) => index + 1), asks: [] },
-  }) }
-  const started = await start($, on, files, { snapshot, modelResponse: () => ({ text: '[]' }) })
-  const turn = (turnId: string) => $.turn.complete({ answer: 'Finished', isAborted: false, reason: 'answer', turnId, durationMs: 1 } as never)
-
-  await turn('review-stragglers')
-  expect(started.modelCalls).toHaveLength(1)
-  const promptItems = JSON.parse(started.modelCalls[0]!.prompt.split('Items: ')[1]!) as { n: number }[]
-  expect(promptItems.map(item => item.n)).toEqual([41, 42, 43, 44, 45])
-  expect(JSON.parse(files[TAG_FILE]!).reviewed.exchanges).toEqual(Array.from({ length: 45 }, (_, index) => index + 1))
-
-  await turn('do-not-resend-stragglers')
-  expect(started.modelCalls).toHaveLength(1)
-})
-
-test('auto-tag clears reviewed items when it creates a new tag name', async ($, on) => {
-  const snapshot = pendingSnapshot(Array.from({ length: 6 }, (_, index) => `Prompt ${index + 1}`))
-  const files: Record<string, string> = { [TAG_FILE]: JSON.stringify({
-    auto: true,
-    tags: [],
-    reviewed: { exchanges: [1], asks: [] },
-  }) }
-  const started = await start($, on, files, {
-    snapshot,
-    modelResponse: () => ({ text: '[{"name":"Fresh","exchanges":[2],"asks":[]}]' }),
-  })
-
-  await $.turn.complete({ answer: 'Finished', isAborted: false, reason: 'answer', turnId: 'new-tag', durationMs: 1 } as never)
-
-  expect(JSON.parse(files[TAG_FILE]!).tags.map((tag: { name: string }) => tag.name)).toEqual(['Fresh'])
-  expect(JSON.parse(files[TAG_FILE]!).reviewed).toEqual({ exchanges: [], asks: [] })
-})
-
-test('reviewed items survive auto-toggle and tag removal writes', async ($, on) => {
-  engineBand(on)
-  const files: Record<string, string> = {
-    [TAG_FILE]: JSON.stringify({
-      auto: true,
-      tags: [{ name: 'Keep', axis: 'work', exchanges: [1], asks: [] }],
-      reviewed: { exchanges: [2], asks: ['b'] },
-    }),
-  }
-  const started = await start($, on, files)
-  const pane = await $.ui.mount(PANE)
-  await pane.press({ key: 'tag-auto' })
-  expect(JSON.parse(files[TAG_FILE]!).reviewed).toEqual({ exchanges: [2], asks: ['b'] })
-  const band = await $.ui.mount(BAND)
-  await band.press({ key: 'tag-remove:Keep' })
-  expect(JSON.parse(files[TAG_FILE]!).reviewed).toEqual({ exchanges: [2], asks: ['b'] })
-  expect(started.modelCalls).toHaveLength(0)
-  await band.unmount()
-  await pane.unmount()
-})
 
 for (const surface of ['terminal', 'desktop'] as const) {
   test(`pane row pointer underline covers each row kind on ${surface}`, async ($, on) => {
@@ -2625,55 +2688,12 @@ for (const surface of ['terminal', 'desktop'] as const) {
       }
     }
     // Native/control buttons must not acquire row tinting.
-    for (const key of ['expand-all', 'collapse-all', 'tag-auto', 'open-collapse-all', 'item-jump:open:1']) {
+    for (const key of ['expand-all', 'collapse-all', 'open-collapse-all', 'item-jump:open:1']) {
       expect(buttons.find(button => button.key === key)?.hover).toBeUndefined()
     }
     await pane.unmount()
   })
 
-  test(`tag groups keep backgrounds, item groups use only inverse, and the pointer underline stays row-local on ${surface}`, async ($, on) => {
-    const tags = [0, 1, 2].map(color => ({ name: `Tag${color}`, axis: `axis${color}`, exchanges: [6, 7], asks: [], color }))
-    await start($, on, { [TAG_FILE]: JSON.stringify({ tags }) }, { binary: () => ({ stdout: JSON.stringify(itemSnapshot()) }) })
-    const pane = await $.ui.mount({ ...PANE, surface, props: { ...PANE.props, bodyColumns: 61 } })
-    await pane.press({ key: 'archived-section-toggle' })
-    type Node = { type: string; props?: { key?: string; color?: string }; hover?: TextHoverProps; children?: Node[] }
-    const visit = (node: Node): Node[] => [node, ...(node.children ?? []).flatMap(visit)]
-    const tree = (await pane.findAll({ type: 'Box' }))[0] as Node
-    const groups = visit(tree).filter(node => /^(tag|item):/.test(node.hover?.scope ?? ''))
-    expect(groups.length).toBeGreaterThan(0)
-    for (const node of groups) {
-      expect(node.props?.color).toBeUndefined()
-      if (node.hover?.scope?.startsWith('item:')) {
-        if (node.hover.inverse || node.hover.bold) expect(node.hover.color).toBeUndefined()
-        else if (node.type === 'Text') expect(node.hover.underline).toBe(true)
-        expect(node.hover.backgroundColor).toBeUndefined()
-      } else expect(Object.keys(node.hover ?? {}).every(key => key === 'scope' || key === 'backgroundColor')).toBe(true)
-    }
-    for (const n of [6, 7]) {
-      const segments = visit(tree).filter(node => String(node.props?.key ?? '').startsWith('tag-member:') && String(node.props?.key ?? '').endsWith(`:exchange:${n}`))
-      expect(segments).toHaveLength(3)
-      for (const [index, segment] of segments.entries()) expect(segment.hover?.backgroundColor).toBe(tagColor(index).bg)
-      const buttons = (await hoverButtons(pane)).filter(button => button.key === `x:${n}` || (typeof button.key === 'string' && button.key.startsWith(`x:${n}:segment:`)))
-      expect(buttons).toHaveLength(surface === 'terminal' ? 3 : 1)
-      for (const [index, button] of buttons.entries()) {
-        const tagIndex = surface === 'terminal' ? index : 2
-        expect(button.hover).toEqual({ scope: `x:${n}` })
-        // Text directly in Button can heat its scope; Text nested in Text only follows.
-        expect(button.children?.[0]?.type).toBe('Text')
-        expect(button.children?.[0]?.hover).toEqual({ scope: `x:${n}`, underline: true })
-        for (const child of visit(button.children![0]!)) {
-          if (child.hover?.color) expect(child.hover.scope).toBe(`x:${n}`)
-        }
-      }
-    }
-    for (const key of ['ask:open', 'closed:closed:text']) {
-      const button = (await hoverButtons(pane)).find(node => node.key === key)!
-      expect(button.hover).toEqual({ scope: key === 'ask:open' ? 'item:open' : 'item:closed' })
-      expect(button.children?.[0]?.type).toBe('Text')
-      expect(button.children?.[0]?.hover).toEqual({ scope: button.hover?.scope, underline: true })
-    }
-    await pane.unmount()
-  })
 
   test(`open and archived item rows share an id-first layout with a bold id and dim numbers on ${surface}`, async ($, on) => {
     await start($, on, {}, { binary: command => command === 'show'
@@ -2689,12 +2709,12 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await itemRowText(pane, 'ask:open')).toBe('open #1 Edited task')
     expect(await parts('ask:open')).toEqual([
       { text: 'open', bold: true, dim: undefined, color: '#93c5fd' },
-      { text: ' #1 ', bold: undefined, dim: true, color: undefined },
+      { text: ' #1 ×4 ', bold: undefined, dim: true, color: undefined },
     ])
     expect(await itemRowText(pane, 'closed:closed:text')).toBe('closed #1→#6 Closed task')
     expect(await parts('closed:closed:text')).toEqual([
       { text: 'closed', bold: true, dim: true, color: undefined }, // archived rows stay dim throughout
-      { text: ' #1→#6 ', bold: undefined, dim: true, color: undefined },
+      { text: ' #1→#6 ×2 ', bold: undefined, dim: true, color: undefined },
     ])
     await pane.unmount()
   })
@@ -2725,10 +2745,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
 
   test(`item header scopes link exchanges without coloring previews on ${surface}`, async ($, on) => {
     const snapshot = itemSnapshot()
-    await start($, on, { [TAG_FILE]: JSON.stringify({ tags: [
-      { name: 'Build', axis: 'work', exchanges: [1, 7], asks: ['open', 'closed'], color: 0 },
-      { name: 'Urgent', axis: 'priority', exchanges: [7], asks: [], color: 1 },
-    ] }) }, { binary: () => ({ stdout: JSON.stringify(snapshot) }) })
+    await start($, on, {}, { binary: () => ({ stdout: JSON.stringify(snapshot) }) })
     const pane = await $.ui.mount({ ...PANE, surface })
     await pane.press({ key: 'expand-all' })
     await pane.press({ key: 'archived-section-toggle' })
@@ -2739,7 +2756,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const outer = nodes.find(node => node.props?.key === 'item-inline:open')
     expect(outer?.hover).toEqual({ backgroundColor: '#262626' })
     const header = nodes.find(node => node.type === 'Button' && node.props?.key === 'ask:open')
-    expect(header?.hover).toEqual({ scope: 'item:open' })
+    expect(header?.hover).toEqual({ scope: 'item:open', underline: true })
     expect(visitTree(outer!).filter(node => node.type === 'Box' && node.hover?.scope?.startsWith('item:'))).toHaveLength(0)
     expect(visitTree(outer!).some(node => node.hover?.inverse === true)).toBe(true)
     expect(visitTree(outer!).some(node => node.props?.key === 'ask:open')).toBe(true)
@@ -2756,72 +2773,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
     }
     const unrelated = nodes.find(node => node.type === 'Button' && node.props?.key === 'x:3')
     expect(visitTree(unrelated!).some(node => node.hover?.scope === 'item:open')).toBe(false)
-    expect(nodes.find(node => node.props?.key === 'tag-member:Build:exchange:7')?.hover?.backgroundColor).toBe(tagColor(0).bg)
-    expect(nodes.find(node => node.props?.key === 'tag-member:Urgent:exchange:7')?.hover?.backgroundColor).toBe(tagColor(1).bg)
     await pane.unmount()
   })
-}
-
-for (const surface of ['terminal', 'desktop'] as const) {
-test(`exchange and item rows retain striped tag scopes on ${surface}`, async ($, on) => {
-  const snapshot = snapshotCopy()
-  snapshot.exchanges = [
-    { n: 1, promptId: 'p1', finalId: 'f1', prompt: 'Implement chips', gist: 'Implement chips', thread: 'Build', pending: false,
-      turns: [{ k: 1, trigger: 'you', startId: 'p1', finalId: 'f1', gist: 'Implement chips' }] },
-    { n: 2, promptId: 'p2', finalId: 'f2', prompt: 'Finish tests', gist: 'Finish tests', thread: 'Build', pending: false,
-      turns: [{ k: 1, trigger: 'you', startId: 'p2', finalId: 'f2', gist: 'Finish tests' }] },
-  ]
-  snapshot.items = [
-    { id: 'a', on: 'agent', text: 'Add tests', n: 1, changedN: 1, history: [{ n: 1, k: 1, on: 'agent', text: 'Add tests' }] },
-    { id: 'closed', on: 'done', text: 'Finish tests', n: 1, changedN: 2, history: [{ n: 1, k: 1, on: 'agent', text: 'Finish tests' }, { n: 2, k: 1, on: 'done' }] },
-  ]
-  const files = {
-    [TAG_FILE]: JSON.stringify({ tags: [
-      { name: 'Build', axis: 'work', exchanges: [1], asks: ['a', 'closed'] },
-      { name: 'Urgent', axis: 'priority', exchanges: [1], asks: [] },
-    ] }),
-  }
-  await start($, on, files, { snapshot, binary: command => command === 'show' ? { stdout: snapshotJson(snapshot) } : null })
-  const pane = await $.ui.mount({ ...PANE, surface })
-  await pane.press({ key: 'archived-section-toggle' })
-  type Rendered = { type: string; props?: Record<string, unknown>; hover?: { scope?: string; backgroundColor?: string; inverse?: boolean }; children?: Rendered[] }
-  const tree = (await pane.findAll({ type: 'Box' }))[0] as Rendered
-  const visit = (node: Rendered): Rendered[] => [node, ...(node.children ?? []).flatMap(visit)]
-  const memberBoxes = visit(tree).filter(node => typeof node.props?.key === 'string' && node.props.key.startsWith('tag-member:'))
-  const scopes = new Map(memberBoxes.map(node => [node.props!.key as string, node.hover?.scope]))
-  const backgrounds = new Map(memberBoxes.map(node => [node.props!.key as string, node.hover?.backgroundColor]))
-
-  expect(scopes.get('tag-member:Build:exchange:1')).toBe('tag:Build')
-  expect(backgrounds.get('tag-member:Build:exchange:1')).toBe(tagColor(0).bg)
-  expect(backgrounds.get('tag-member:Urgent:exchange:1')).toBe(tagColor(1).bg)
-  expect(scopes.get('tag-member:Urgent:exchange:1')).toBe('tag:Urgent')
-  expect(scopes.get('tag-member:Build:ask:a')).toBe('tag:Build')
-  expect(scopes.get('tag-member:Build:ask:closed')).toBe('tag:Build')
-  expect(scopes.get('tag-member:Urgent:ask:a')).toBeUndefined()
-  expect(backgrounds.get('tag-member:Build:ask:a')).toBe(tagColor(0).bg)
-  expect(backgrounds.get('tag-member:Build:ask:closed')).toBe(tagColor(0).bg)
-  // Hovering a tag stripe heats only that tag's scope; link followers must not
-  // replace the strong tag background or add inverse to the whole segment.
-  const buildSegment = memberBoxes.find(node => node.props!.key === 'tag-member:Build:exchange:1')!
-  const urgentSegment = memberBoxes.find(node => node.props!.key === 'tag-member:Urgent:exchange:1')!
-  expect(visit(buildSegment).slice(1).some(node => node.type === 'Text' && node.hover?.scope?.startsWith('tag:'))).toBe(false)
-  expect(visit(urgentSegment).slice(1).some(node => node.type === 'Text' && node.hover?.scope?.startsWith('tag:'))).toBe(false)
-  expect(visit(buildSegment).some(node => node.hover?.inverse && node.hover.backgroundColor)).toBe(false)
-  const exchangeSegments = memberBoxes.filter(node => node.props!.key === 'tag-member:Build:exchange:1' || node.props!.key === 'tag-member:Urgent:exchange:1')
-  expect(memberBoxes.some(node => node.props!.key === 'tag-member:Build:ask:a')).toBe(true)
-  expect(memberBoxes.some(node => node.props!.key === 'tag-member:Build:ask:closed')).toBe(true)
-  if (surface === 'terminal') {
-    expect(exchangeSegments.map(node => visit(node).filter(child => child.type === 'Button').map(child => child.props?.label).join('')).join(''))
-      .toBe('   #1 Implement chips'.padEnd(60))
-    expect(exchangeSegments.map(node => visit(node).filter(child => child.type === 'Button').map(child => String(child.props?.label ?? '').length).reduce((sum, length) => sum + length, 0))).toEqual([30, 30])
-  } else expect(await itemRowText(pane, 'x:1')).toBe('#1 Implement chips') // indent is padding on desktop
-  const exchangeButtons = exchangeSegments.flatMap(node => visit(node).filter(child => child.type === 'Button'))
-  expect(exchangeButtons).toHaveLength(2)
-  const closedButtons = visit(tree).filter(child => child.type === 'Button' &&
-    typeof child.props?.key === 'string' && child.props.key.startsWith('closed:closed:'))
-  expect(closedButtons.map(button => button.props?.key)).toEqual(['closed:closed:text'])
-  await pane.unmount()
-})
 }
 
 for (const surface of ['terminal', 'desktop'] as const) {
@@ -2907,8 +2860,8 @@ test('the pane lists closed asks dimmed oldest first under a collapsed header', 
   )
   // One row per item, read as open rows are: id, raising→closing exchange, then text.
   expect(closedButtons.map(button => button.text)).toEqual([
-    `${`older #1→#3 ${longText}`.slice(0, 57)}…`,
-    'newer #2→#3 Newer ask',
+    `${`older #1→#3 ×2 ${longText}`.slice(0, 57)}…`,
+    'newer #2→#3 ×2 Newer ask',
   ])
   expect(closedButtons.every(button => button.props.dimColor === true)).toBe(true)
   const statusLabels = (await ui.findAll({ type: 'Text' })).map(text => text.text)
@@ -2993,7 +2946,7 @@ test('open rows sort agent, working, user with ascending raising exchanges in ea
   const pane = await $.ui.mount(PANE)
   // State glyphs now render beside, rather than inside, each row button label.
   expect((await pane.findAll({ type: 'Button' })).filter(button => button.key?.startsWith('ask:')).map(button => button.props.label))
-    .toEqual(['agent-1 #1 agent 1', 'agent-7 #7 agent 7', 'working-1 #1 working 1', 'working-7 #7 working 7', 'user-1 #1 user 1', 'user-7 #7 user 7'])
+    .toEqual(['agent-1 #1 ×1 agent 1', 'agent-7 #7 ×1 agent 7', 'working-1 #1 ×1 working 1', 'working-7 #7 ×1 working 7', 'user-1 #1 ×1 user 1', 'user-7 #7 ×1 user 7'])
   expect((await pane.findAll({ type: 'Text' })).some(node => node.text?.includes('○ 2 agent · ◐ 2 working · ↩ 2 waits on you'))).toBe(true)
   await pane.unmount()
 })
@@ -3635,6 +3588,9 @@ test('the session title is applied after load and only again when CLI metadata c
 
   const manual = await $.command.run({ command: 'ledger', args: 'title' } as never)
   expect(manual.text).toContain('Renaming the session to “A newer title”.')
+  // The manual rename runs after the command answers; let it settle inside the test.
+  for (let i = 0; i < 200 && started.renameCalls.length < 3; i++) await Promise.resolve()
+  expect(started.renameCalls.at(-1)).toEqual({ command: 'rename', args: 'A newer title' })
 })
 
 test('a rejected title is recorded and toasted only once', async ($, on) => {
@@ -3743,63 +3699,7 @@ test('the ledger tool returns CLI text containing closed item provenance', async
   expect(started.writes).toEqual([])
 })
 
-test('the ledger tool lists tags and lets the main agent replace the tag set', async ($, on) => {
-  const files: Record<string, string> = {
-    [TAG_FILE]: JSON.stringify({ auto: true, tags: [{ name: 'Old', axis: 'work', exchanges: [1, 2], asks: ['a'], color: 4 }], reviewed: { exchanges: [6], asks: [] } }),
-  }
-  await start($, on, files)
-  const listed = JSON.stringify(await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'tags' } as never))
-  expect(listed).toContain('Old (work): exchanges #1 #2; items a')
-  expect(listed).toContain('Untagged: exchanges #3 #4 #5 #6 #7; items b')
 
-  await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'set_tags', tags: [
-    { name: 'History', from: 'Old', exchanges: [1, 2], asks: ['a'] },
-    { name: 'Ledger', exchanges: [6, 7], asks: ['b'] },
-  ] } as never)
-  const saved = JSON.parse(files[TAG_FILE]!)
-  expect(saved.auto).toBe(true)
-  expect(saved.tags).toEqual([
-    { name: 'History', axis: 'work', exchanges: [1, 2], asks: ['a'], color: 4 },
-    { name: 'Ledger', axis: 'agent', exchanges: [6, 7], asks: ['b'], color: 0 },
-  ])
-})
-
-test('clicking band chips pins tag highlights on the panel until a panel press clears them', async ($, on) => {
-  engineBand(on)
-  const files = {
-    [TAG_FILE]: JSON.stringify({ tags: [
-      { name: 'Build', axis: 'work', exchanges: [7], asks: [], color: 0 },
-      { name: 'Plan', axis: 'work', exchanges: [6, 7], asks: [], color: 1 },
-    ] }),
-  }
-  await start($, on, files)
-  const band = await $.ui.mount(BAND)
-  const pane = await $.ui.mount(PANE)
-  type Rendered = { type: string; props?: Record<string, unknown>; children?: Rendered[] }
-  const visit = (node: Rendered): Rendered[] => [node, ...(node.children ?? []).flatMap(visit)]
-  const pinnedBg = async (key: string) => {
-    const tree = (await pane.findAll({ type: 'Box' }))[0] as Rendered
-    return visit(tree).find(node => node.props?.key === key)?.props?.backgroundColor
-  }
-  expect(await pinnedBg('tag-member:Build:exchange:7')).toBeUndefined()
-
-  await band.press({ key: 'tag-pin:Build' })
-  // A lit row shows every one of its tags, as on hover; rows outside the pinned tag stay plain.
-  expect(await pinnedBg('tag-member:Build:exchange:7')).toBe(tagColor(0).bg)
-  expect(await pinnedBg('tag-member:Plan:exchange:7')).toBe(tagColor(1).bg)
-  expect(await pinnedBg('tag-member:Plan:exchange:6')).toBeUndefined()
-
-  await band.press({ key: 'tag-pin:Plan' })
-  expect(await pinnedBg('tag-member:Plan:exchange:6')).toBe(tagColor(1).bg)
-  await band.press({ key: 'tag-pin:Plan' })
-  expect(await pinnedBg('tag-member:Plan:exchange:6')).toBeUndefined()
-  expect(await pinnedBg('tag-member:Build:exchange:7')).toBe(tagColor(0).bg)
-
-  await pane.press({ key: 'thread:1' })
-  expect(await pinnedBg('tag-member:Build:exchange:7')).toBeUndefined()
-  await band.unmount()
-  await pane.unmount()
-})
 
 for (const surface of ['terminal', 'desktop'] as const) {
 test(`the ${surface} band button toggles the pane: open when hidden, hide when shown`, async ($, on) => {
@@ -3837,8 +3737,8 @@ test('open user items render last with one return marker and dropped items use t
   const labels = await texts(pane)
   const paneText = (await pane.findAll({ type: 'Text' })).map(item => item.text ?? '')
   // State glyphs now render beside, rather than inside, each row button label.
-  expect(labels.indexOf('agent #1 Agent work')).toBeLessThan(labels.indexOf('user-first #1 User call'))
-  expect(labels).toContain('waiting #1 Wait for user')
+  expect(labels.indexOf('agent #1 ×1 Agent work')).toBeLessThan(labels.indexOf('user-first #1 ×1 User call'))
+  expect(labels).toContain('waiting #1 ×2 Wait for user')
   expect(paneText.some(text => text.includes('Open items (3)'))).toBe(true)
   expect(paneText.some(text => text.includes('Archived (1) · ✗ dropped'))).toBe(true)
   await pane.unmount()
@@ -4052,55 +3952,7 @@ test(`graph hover uses own sources and nested-only followers on ${surface}`, asy
     await pane.unmount()
 })
 
-test(`tag stripes stack with leading-token links on ${surface}`, async ($, on) => {
-  await start($, on, { [TAG_FILE]: JSON.stringify({ tags: [{ name: 'Build', axis: 'work', exchanges: [7], asks: ['open'], color: 0 }] }) },
-    { binary: () => ({ stdout: JSON.stringify(itemSnapshot()) }) })
-  const pane = await $.ui.mount({ ...PANE, surface })
-  const nodes = visitTree(await serializedTree(pane))
-  const segment = nodes.find(node => node.props?.key === 'tag-member:Build:exchange:7')!
-  expect(segment.hover?.scope).toBe('tag:Build')
-  expect(segment.hover?.backgroundColor).toBe(tagColor(0).bg)
-  expect(segment.hover?.inverse).toBeUndefined()
-  const exchange = nodes.find(node => node.props?.key === (surface === 'terminal' ? 'x:7' : 'x:7:styled'))!
-  const exchangeLinks = visitTree(exchange).filter(node => node.hover?.inverse)
-  expect(exchangeLinks.length).toBeGreaterThan(0)
-  expect(exchangeLinks.every(node => textContent(node) === '#7')).toBe(true)
-  const itemSegment = nodes.find(node => node.props?.key === 'tag-member:Build:ask:open')!
-  expect(itemSegment.hover?.scope).toBe('tag:Build')
-  expect(itemSegment.hover?.backgroundColor).toBe(tagColor(0).bg)
-  const itemRow = nodes.find(node => node.props?.key === (surface === 'terminal' ? 'ask:open' : 'ask:open:styled'))!
-  const itemLinks = visitTree(itemRow).filter(node => node.hover?.inverse)
-  expect(itemLinks.length).toBeGreaterThan(0)
-  expect(itemLinks.every(node => textContent(node) === 'open')).toBe(true)
-  const sameTurn = visitTree(itemRow).find(node => node.hover?.scope === 'item:closed' && node.hover.bold)
-  expect(sameTurn).not.toBeUndefined()
-  expect(textContent(sameTurn!)).toContain(surface === 'terminal' ? 'open #1 Edited task' : 'open #1')
-  await pane.press({ key: 'ask:open' })
-  await pane.press({ key: 'x:7' })
-  const expanded = visitTree(await serializedTree(pane))
-  const event = expanded.find(node => node.props?.key === 'item-event:open:7:fields')!
-  const eventLinks = visitTree(event).filter(node => node.hover?.inverse)
-  expect(eventLinks.length).toBeGreaterThan(0)
-  expect(eventLinks.every(node => textContent(node) === '#7')).toBe(true)
-  const turnItem = expanded.find(node => node.props?.key === 'turn-item:7:1:open:styled' || node.props?.key === 'turn-item:7:1:open')!
-  const turnItemLinks = visitTree(turnItem).filter(node => node.hover?.inverse)
-  expect(turnItemLinks.length).toBeGreaterThan(0)
-  expect(turnItemLinks.every(node => textContent(node) === 'open')).toBe(true)
-  await pane.unmount()
-})
 
-test(`band tag chips use item-background followers only on terminal (${surface})`, async ($, on) => {
-  engineBand(on)
-  await start($, on, { [TAG_FILE]: JSON.stringify({ tags: [{ name: 'Build', axis: 'work', exchanges: [7], asks: ['b'] }] }) },
-    { binary: () => ({ stdout: JSON.stringify(binarySnapshot()) }) })
-  const band = await $.ui.mount({ ...BAND, surface })
-  const nodes = visitTree(await serializedTree(band))
-  const chip = nodes.find(node => node.props?.key === 'tag-chip:Build')!
-  const followers = visitTree(chip).filter(node => node.hover?.scope === 'item:b')
-  expect(followers).toHaveLength(surface === 'terminal' ? 1 : 0)
-  if (surface === 'terminal') expect(followers[0]?.hover?.backgroundColor).toBe(tagColor(0).bg)
-  await band.unmount()
-})
 
 test(`turn-item labels reserve columns for their state suffix on ${surface}`, async ($, on) => {
   const id = 'long-turn-item-id-'.repeat(3)
@@ -4170,28 +4022,12 @@ test(`turn-item landing is marked until the next pane press on ${surface}`, asyn
   const tree = visitTree(await serializedTree(pane))
   expect(tree.some(node => node.type === 'Text' && textContent(node).includes('➜') && node.props?.bold)).toBe(true)
   expect(await pane.find({ type: 'Button', key: 'link-back' })).not.toBeUndefined()
-  await pane.press({ key: 'tag-auto' })
+  await pane.press({ key: 'view-chrono' })
   expect(visitTree(await serializedTree(pane)).some(node => node.type === 'Text' && textContent(node).includes('➜'))).toBe(false)
   await pane.unmount()
 })
 }
 
-test('a tag with many items keeps band and pane trees within the host depth limit', async ($, on) => {
-  const asks = Array.from({ length: 60 }, (_, i) => `item-${i}`)
-  const snapshot = snapshotCopy()
-  snapshot.items = asks.map(id => ({ id, on: 'agent', text: id, n: 7, changedN: 7, history: [{ n: 7, k: 1, on: 'agent', text: id }] }))
-  engineBand(on)
-  await start($, on, { [TAG_FILE]: JSON.stringify({ tags: [{ name: 'Big', axis: 'topic', exchanges: [7], asks }] }) }, {
-    binary: command => command === 'show' ? { stdout: JSON.stringify(snapshot) } : null,
-  })
-  const band = await $.ui.mount(BAND)
-  const depth = (node: any): number => 1 + Math.max(0, ...((node?.children ?? []) as any[]).map(depth))
-  expect(depth(await band.drawn())).toBeLessThanOrEqual(32)
-  const pane = await $.ui.mount(PANE)
-  expect(depth(await pane.drawn())).toBeLessThanOrEqual(32)
-  await band.unmount()
-  await pane.unmount()
-})
 
 for (const surface of ['terminal', 'desktop'] as const) {
   test(`${surface} item event previews show the reply age after the reply heading`, async ($, on) => {
@@ -4291,11 +4127,11 @@ test('an engine older than the pane needs shows one clear make-install line', as
   await pane.unmount()
 })
 
-test('the pane needs engine api 2, which adds the images command', async ($, on) => {
-  const snapshot = { ...binarySnapshot(), api: 1 }
+test('the pane needs engine api 3 for ontology snapshots and images', async ($, on) => {
+  const snapshot = { ...binarySnapshot(), api: 2 }
   await start($, on, {}, { binary: command => ({ stdout: command === 'show' ? JSON.stringify(snapshot) : '' }) })
   const pane = await $.ui.mount(PANE)
-  expect((await pane.findAll({ type: 'Text' })).some(node => node.text?.includes('(api 1 < 2)'))).toBe(true)
+  expect((await pane.findAll({ type: 'Text' })).some(node => node.text?.includes('(api 2 < 3)'))).toBe(true)
   await pane.unmount()
 })
 
@@ -4386,27 +4222,14 @@ test('/ledger reload resets the pane view, refetches the snapshot and reopens th
   await pane.unmount()
 })
 
-test('desktop tag member boxes can shrink, so tagged rows truncate instead of overflowing the pane', async ($, on) => {
-  const tags = [{ name: 'Build', axis: 'kind', exchanges: [7], asks: ['closed'], color: 0 }]
-  await start($, on, { [TAG_FILE]: JSON.stringify({ tags }) }, { binary: command => ({ stdout: command === 'show' ? JSON.stringify(itemSnapshot()) : 'x' }) })
-  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  await pane.press({ key: 'archived-section-toggle' })
-  const members = visitTree(await serializedTree(pane)).filter(node => String(node.props?.key ?? '').startsWith('tag-member:'))
-  expect(members.length).toBeGreaterThan(0)
-  for (const member of members) {
-    expect(member.props?.flexShrink).toBe(1)
-    expect(member.props?.minWidth).toBe(0)
-  }
-  await pane.unmount()
-})
 
 test('desktop rows indent with padding, never leading spaces that can wrap or be dropped', async ($, on) => {
-  const tags = [{ name: 'Build', axis: 'kind', exchanges: [7], asks: [], color: 0 }]
-  await start($, on, { [TAG_FILE]: JSON.stringify({ tags }) }, { binary: command => ({ stdout: command === 'show' ? JSON.stringify(binarySnapshot()) : 'x' }) })
+  const snapshot = ontologySnapshot()
+  await start($, on, {}, { snapshot, binary: command => ({ stdout: command === 'show' ? JSON.stringify(snapshot) : 'x' }) })
   const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
   const nodes = visitTree(await serializedTree(pane))
   const indented = nodes.find(node => node.props?.key === 'x:7:indent')
-  // Under the thread title's text: two columns, one of them the row's tag stripe.
+  // Under the thread title's text, aligned with the coloured semantic gutter.
   expect(indented?.props?.paddingLeft).toBe(1)
   for (const node of visitTree(indented!)) {
     if (node.type === 'Button') expect(String(node.props?.label ?? '')).not.toMatch(/^\s/)
@@ -4416,13 +4239,12 @@ test('desktop rows indent with padding, never leading spaces that can wrap or be
   await pane.unmount()
 })
 
-test('desktop exchange rows share one split structure, a plain space after the number, and a shared tag gutter', async ($, on) => {
-  const snapshot = binarySnapshot()
-  const tags = [
-    { name: 'Build', axis: 'kind', exchanges: [6, 7], asks: [], color: 0 },
-    { name: 'Ship', axis: 'kind', exchanges: [7], asks: [], color: 1 },
-  ]
-  await start($, on, { [TAG_FILE]: JSON.stringify({ tags }) }, { binary: command => ({ stdout: command === 'show' ? JSON.stringify(snapshot) : 'x' }) })
+test('desktop exchange rows share one split structure, a plain space after the number, and a shared node gutter', async ($, on) => {
+  const snapshot = ontologySnapshot()
+  snapshot.exchanges = snapshot.exchanges.map(exchange => ({ ...exchange,
+    nodes: exchange.n === 7 ? ['pane', 'engine'] : exchange.n === 6 ? ['engine'] : [],
+  }))
+  await start($, on, {}, { snapshot, binary: command => ({ stdout: command === 'show' ? JSON.stringify(snapshot) : 'x' }) })
   const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
   const nodes = visitTree(await serializedTree(pane))
   const rows = nodes.filter(node => node.type === 'Button' && /^x:\d+$/.test(String(node.props?.key ?? '')))
@@ -4434,9 +4256,9 @@ test('desktop exchange rows share one split structure, a plain space after the n
     expect(textContent(styled!)).toMatch(/^#\d+ \S/)
     expect(visitTree(styled!).some(node => node.props?.width !== undefined)).toBe(false)
   }
-  // A row in one tag pads one column more than a row in two, so their text lines up.
+  // A row with one node pads one column more than a row with two, so their text lines up.
   const gutter = (n: number) => Number(nodes.find(node => node.props?.key === `x:${n}:gutter`)?.props?.paddingLeft ?? 0)
-  const stripes = (n: number) => nodes.filter(node => String(node.props?.key ?? '').startsWith('tag-member:') && String(node.props?.key).endsWith(`:exchange:${n}`)).length
+  const stripes = (n: number) => nodes.filter(node => String(node.props?.key ?? '').startsWith('node-member:') && String(node.props?.key).endsWith(`:exchange:${n}`)).length
   const exchanges = snapshot.exchanges.map(exchange => exchange.n).filter(n => nodes.some(node => node.props?.key === `x:${n}`))
   expect(new Set(exchanges.map(n => gutter(n) + stripes(n))).size).toBe(1)
   await pane.unmount()

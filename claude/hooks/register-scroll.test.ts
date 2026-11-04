@@ -59,7 +59,7 @@ const projectSnapshot = (value: Snapshot): Snapshot => {
 const snapshot = (gist = 'First', { exchanges: exchangeCount = 2, items: itemCount = 2, turns = true }: SnapshotOptions = {}) => {
   const value: Snapshot = {
     v: 1,
-    api: 2,
+    api: 3,
     session: { id: 's1', harness: 'claude', transcript: TRANSCRIPT },
     exchanges: Array.from({ length: exchangeCount }, (_, index) => {
       const n = index + 1
@@ -80,6 +80,8 @@ const snapshot = (gist = 'First', { exchanges: exchangeCount = 2, items: itemCou
     threads: [],
     compactions: [],
     titles: [],
+    tree: [], links: [], focus: { nodes: [], by: null }, suggestedFocus: null,
+    untagged: { items: 0, exchanges: exchangeCount }, anomalies: [],
   }
   value.threads = value.exchanges.reduce<NonNullable<Snapshot['threads']>>((threads, exchange) => {
     const label = exchange.pending ? '(not yet in ledger)' : exchange.thread ?? ''
@@ -97,7 +99,7 @@ const snapshot = (gist = 'First', { exchanges: exchangeCount = 2, items: itemCou
 }
 
 type Hook = (engine: EngineInterface, event: any, next: (event: any) => Promise<any>) => any
-type StateKey = 'openExchanges' | 'openTurns' | 'inspected' | 'toggled' | 'pinned' | 'search' | 'threadStates' | 'sessionId'
+type StateKey = 'openExchanges' | 'openTurns' | 'inspected' | 'toggled' | 'search' | 'threadStates' | 'sessionId' | 'view' | 'semanticMembers' | 'collapsedNodes'
 
 // The native test kit's ui.scroll notification cannot observe direct $.ui.scroll calls.
 async function harness(surface: 'terminal' | 'desktop', bodyRows = 30, bodyColumns = 60) {
@@ -120,6 +122,7 @@ async function harness(surface: 'terminal' | 'desktop', bodyRows = 30, bodyColum
   const timers = new Set<{ ms: number; due: number; fn: () => void; canceled: boolean }>()
   let beforeRead: ((key: string) => Promise<void>) | undefined
   const keyOf = (ref: { plugin: string; key: string }) => `${ref.plugin}:${ref.key}`
+  values.set('ledger:view', 'chrono')
   const engine = {
     state: {
       get: async (ref: { plugin: string; key: string }) => {
@@ -300,18 +303,17 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await h.setState('openTurns', ['1:1:reply'])
     await h.setState('inspected', ['item-1'])
     await h.setState('toggled', [1])
-    await h.setState('pinned', ['Build'])
     await h.setState('search', 'question')
     await h.restart('s1')
     for (const [key, value] of [
       ['openExchanges', [1]], ['openTurns', ['1:1:reply']], ['inspected', ['item-1']],
-      ['toggled', [1]], ['pinned', ['Build']], ['search', 'question'],
+      ['toggled', [1]], ['search', 'question'], ['view', 'chrono'],
     ] as const) expect(await h.state(key)).toEqual(value)
     expect(await h.state('sessionId')).toBe('s1')
     await h.restart('s2')
     for (const [key, value] of [
       ['openExchanges', []], ['openTurns', []], ['inspected', []],
-      ['toggled', []], ['pinned', []], ['search', ''],
+      ['toggled', []], ['search', ''], ['view', 'chrono'],
     ] as const) expect(await h.state(key)).toEqual(value)
     expect(await h.state('sessionId')).toBe('s2')
   })
