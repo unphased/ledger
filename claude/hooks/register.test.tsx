@@ -3994,3 +3994,20 @@ test('archived items list their event rows when inspected', async ($, on) => {
   }
   await pane.unmount()
 })
+
+test('Threads collapse-all also collapses expanded exchanges and turn panels', async ($, on) => {
+  await start($, on, {}, { binary: command => ({ stdout: command === 'show' ? JSON.stringify(binarySnapshot()) : '## #7 prompt\nQ\n\n## reply\nA' }) })
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'x:7' })
+  await pane.press({ key: 'turn:7:1:reply' })
+  expect(await pane.find({ type: 'Box', key: 'exchange-block:7' })).not.toBeUndefined()
+  await pane.press({ key: 'collapse-all' })
+  // A thread holding an expanded exchange used to stay open; collapse-all now closes everything.
+  expect(await pane.find({ type: 'Box', key: 'exchange-block:7' })).toBeUndefined()
+  expect(await pane.find({ type: 'Button', key: 'x:7' })).toBeUndefined()
+  for (const key of ['thread:1', 'thread:6']) {
+    const header = await pane.find({ type: 'Button', key })
+    if (header) expect(String(header.props.label).startsWith('▶')).toBe(true)
+  }
+  await pane.unmount()
+})
