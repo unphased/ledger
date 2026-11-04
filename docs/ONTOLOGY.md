@@ -40,8 +40,9 @@ flowchart TB
 Every node has its own colour on one hue ring in OKLCH (perceptually even):
 
 - **Leaves split the ring:** the tree is flattened in preorder (the order it renders in) and
-  its leaf nodes take equal slices of the hue circle, with an extra gap of 1.5 slices between
-  top-level branches, so branches read as separate families.
+  its leaf nodes take equal slices of the hue circle. Neighbouring leaves get an extra gap set by
+  where their paths part: 1.5 slices between top-level branches, 0.8 between groups inside a
+  branch, 0.4 one level further down, none under the same parent, so families read apart.
 - **Parents sit between their children:** a node's hue is the mean of its leaves' hues.
 - **Depth darkens:** each nesting level is one lightness step darker, so intermediate nodes
   sit brighter than the leaves beneath them.

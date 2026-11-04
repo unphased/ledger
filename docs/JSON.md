@@ -65,8 +65,8 @@ every ID as a UUID.
 - **Topic tree (API 3).** `tree` is a preorder list of active nodes with stable kebab-case
   ids, labels, nullable parent ids, one-based depth, engine-computed colours, and subtree
   `signals`. `color` is `{fg, bg, text, hue}`: every node has its own hue on one OKLCH ring
-  (leaves split it evenly in preorder, top-level branches are separated by an extra gap, a
-  parent takes the mean of its leaves), and each nesting level is one step darker. `bg` is the
+  (leaves split it evenly in preorder, with extra gaps between top-level branches and smaller
+  ones between sibling groups; a parent takes the mean of its leaves), and each nesting level is one step darker. `bg` is the
   node's background, `fg` the text drawn on it, `text` the hue readable on the pane background.
   Hues re-spread when leaves are added or removed. More than sixteen top-level nodes adds a
   `breadth` anomaly with a consider-merging note. A depth beyond the soft limit 3 is accepted and adds `tree-depth`.

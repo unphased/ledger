@@ -646,26 +646,50 @@ impl TreeState {
         }
     }
 
-    /// Hue per node on one ring: the leaves, in preorder, split the circle evenly, with an extra
-    /// `BRANCH_GAP` leaf-widths between top-level branches; a parent takes the mean of its
-    /// descendant leaves' hues (their span is contiguous, so that is the span's midpoint).
+    /// Hue per node on one ring: the leaves, in preorder, split the circle evenly. Between two
+    /// neighbouring leaves goes an extra gap set by the level where their paths part
+    /// (`SIBLING_GAPS`: top-level branches widest, deeper sibling groups less); a parent takes the
+    /// mean of its descendant leaves' hues (their span is contiguous: the span's midpoint).
     fn hue_ring(&self) -> HashMap<String, f64> {
         let order = self.preorder();
         let has_children: HashSet<_> = self.nodes.iter().filter_map(|node| node.parent.as_deref()).collect();
-        let roots = self.nodes.iter().filter(|node| node.parent.is_none()).count();
-        let leaves = order.iter().filter(|id| !has_children.contains(id.as_str())).count();
-        let units = leaves as f64 + BRANCH_GAP * roots as f64;
+        let path = |id: &str| {
+            let mut path = vec![id.to_owned()];
+            while let Some(parent) = self.node(path.last().unwrap()).and_then(|node| node.parent.clone()) {
+                path.push(parent);
+            }
+            path.reverse();
+            path
+        };
+        let leaves: Vec<Vec<String>> = order.iter().filter(|id| !has_children.contains(id.as_str())).map(|id| path(id)).collect();
+        let gap = |a: &[String], b: &[String]| {
+            let parted = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+            // Leaves under one parent part at their own level: no gap.
+            if a.len() == b.len() && parted + 1 == a.len() {
+                0.0
+            } else {
+                SIBLING_GAPS.get(parted).copied().unwrap_or(0.0)
+            }
+        };
+        // Offsets in leaf widths, then one shared step so the ring (wrap gap included) closes.
+        let mut offsets = vec![];
+        let mut cursor = 0.0;
+        for (index, leaf) in leaves.iter().enumerate() {
+            if index > 0 {
+                cursor += gap(&leaves[index - 1], leaf);
+            }
+            offsets.push(cursor);
+            cursor += 1.0;
+        }
+        let wrap = match (leaves.first(), leaves.last()) {
+            (Some(first), Some(last)) if leaves.len() > 1 => gap(last, first),
+            _ => 0.0,
+        };
+        let units = cursor + wrap;
         let step = if units > 0.0 { 360.0 / units } else { 0.0 };
         let mut hues = HashMap::new();
-        let mut cursor = 0.0;
-        for id in &order {
-            if self.node(id).is_some_and(|node| node.parent.is_none()) && !hues.is_empty() {
-                cursor += BRANCH_GAP;
-            }
-            if !has_children.contains(id.as_str()) {
-                hues.insert(id.clone(), HUE_START + (cursor + 0.5) * step);
-                cursor += 1.0;
-            }
+        for (leaf, offset) in leaves.iter().zip(offsets) {
+            hues.insert(leaf.last().unwrap().clone(), HUE_START + (offset + 0.5) * step);
         }
         // Parents, deepest first, from their leaf span.
         for id in order.iter().rev() {
@@ -810,8 +834,9 @@ fn edit_distance(a: &str, b: &str) -> usize {
 }
 
 const HUE_START: f64 = 25.0;
-/// Extra hue, in leaf widths, between neighbouring top-level branches.
-const BRANCH_GAP: f64 = 1.5;
+/// Extra hue, in leaf widths, between neighbouring leaves whose paths part at this index:
+/// different top-level branches, then different groups inside one branch, then one level down.
+const SIBLING_GAPS: [f64; 3] = [1.5, 0.8, 0.4];
 /// OKLCH lightness at depth 1 and the step down per level: deeper nodes are darker.
 const BG_LIGHTNESS: (f64, f64) = (0.58, 0.07);
 const TEXT_LIGHTNESS: (f64, f64) = (0.86, 0.07);
@@ -1126,6 +1151,7 @@ mod tests {
             add("c1", Some("c")),
             add("c1a", Some("c1")),
             add("c1b", Some("c1")),
+            add("c2", Some("c")),
         ])
         .snapshot(&members(), &[]);
         let node = |id: &str| {
@@ -1147,16 +1173,20 @@ mod tests {
         // A parent sits at the mean of its children; a leaf root keeps its own slot.
         assert!((hue("a") - (hue("a1") + hue("a2")) / 2.0).abs() < 1e-9);
         assert!((hue("c1") - (hue("c1a") + hue("c1b")) / 2.0).abs() < 1e-9);
-        assert!((hue("c") - hue("c1")).abs() < 1e-9);
+        assert!((hue("c") - (hue("c1a") + hue("c2")) / 2.0).abs() < 1e-9);
         // Same hue, one level deeper: darker background and darker text.
         assert!(contrast_luminance(node("c")["color"]["bg"].as_str().unwrap())
             > contrast_luminance(node("c1")["color"]["bg"].as_str().unwrap()));
         assert!(contrast_luminance(node("c")["color"]["text"].as_str().unwrap())
             > contrast_luminance(node("c1")["color"]["text"].as_str().unwrap()));
+        // Sibling groups inside a branch are set apart too, by less than branches are.
+        let group_gap = hue("c2") - hue("c1b");
+        assert!(group_gap > step * 1.5, "group gap {group_gap} vs step {step}");
+        assert!(group_gap < hue("b") - hue("a2"));
         // Every node gets its own background.
         let all: HashSet<_> = view["tree"].as_array().unwrap().iter()
             .map(|node| node["color"]["bg"].as_str().unwrap().to_owned()).collect();
-        assert_eq!(all.len(), 8);
+        assert_eq!(all.len(), 9);
     }
 
     #[test]
