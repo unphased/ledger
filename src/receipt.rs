@@ -34,6 +34,10 @@ struct Delivered {
     /// Exchange count at the last stale digest (a reminder, never a state change).
     #[serde(default)]
     digest_n: usize,
+    #[serde(default)]
+    tree_event_count: Option<usize>,
+    #[serde(default)]
+    user_focus: Vec<String>,
 }
 
 /// How often (in exchanges) a receipt also lists open items untouched for that long.
@@ -95,6 +99,14 @@ pub fn deliver(
         amend_count: Some(amendments.len()),
         lineage: ledger.lineage_ids().to_vec(),
         digest_n: 0,
+        tree_event_count: Some(ledger.tree_events().len()),
+        user_focus: snapshot["focus"]["nodes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect(),
     };
     let last_n = current.last_n;
     let previous: Option<Delivered> = match fs::read(state_path) {
@@ -133,7 +145,8 @@ pub fn deliver(
             .map(|(a, _)| format!("! #{}: {}", a["n"], a["detail"].as_str().unwrap()))
             .collect();
         let receipt_start = lines.len();
-        if current.compactions > previous.compactions {
+        let compacted = current.compactions > previous.compactions;
+        if compacted {
             lines.push(ledger.brief(transcript));
             lines.extend(metadata);
             lines.extend(new_anomalies);
@@ -217,67 +230,73 @@ pub fn deliver(
             }
             lines.extend(metadata);
             lines.extend(new_anomalies);
-            if last_n >= current.digest_n + STALE_DIGEST_EVERY {
-                current.digest_n = last_n;
-                let stale: Vec<_> = items
-                    .iter()
-                    .filter(|item| {
-                        matches!(item["on"].as_str(), Some("agent" | "working" | "user"))
-                    })
-                    .filter(|item| {
-                        item["changedN"].as_u64().unwrap_or(0) as usize + STALE_DIGEST_EVERY
-                            <= last_n
-                    })
-                    .map(|item| {
-                        format!(
-                            "- {} [{}] {} (#{})",
-                            item["id"].as_str().unwrap(),
-                            item["on"].as_str().unwrap(),
-                            item["text"].as_str().unwrap(),
-                            item["changedN"]
-                        )
-                    })
-                    .collect();
-                if !stale.is_empty() {
+            let tree_start = previous
+                .tree_event_count
+                .unwrap_or_else(|| ledger.tree_events().len())
+                .min(ledger.tree_events().len());
+            lines.extend(tree_change_lines(ledger.tree_events(), tree_start));
+            if previous.user_focus != current.user_focus {
+                if current.user_focus.is_empty() {
+                    lines.push("Focus cleared".into());
+                } else {
                     lines.push(format!(
-                        "Still open, untouched {STALE_DIGEST_EVERY}+ exchanges (for reference; update or close what is stale):"
+                        "Focus: {}",
+                        focus_labels(&snapshot, &current.user_focus).join(", ")
                     ));
-                    lines.extend(stale);
                 }
             }
-            if lines.len() > receipt_start {
-                lines.insert(0, format!("Ledger receipt since #{} (how your trailers were recorded; fix mismatches in your next trailer):", previous.last_n));
-                let open = current
-                    .items
-                    .values()
-                    .filter(|i| matches!(i.on.as_str(), "agent" | "working" | "user"))
-                    .count();
-                let working = current.items.values().filter(|i| i.on == "working").count();
-                let user = current.items.values().filter(|i| i.on == "user").count();
-                let mut parts = vec![];
-                if working > 0 {
-                    parts.push(format!("◐{working}"));
-                }
-                if user > 0 {
-                    parts.push(format!("↩{user}"));
-                }
-                let summary = if parts.is_empty() {
-                    String::new()
-                } else {
-                    format!(" ({})", parts.join(" "))
-                };
+        }
+        let digest_due = last_n >= current.digest_n + STALE_DIGEST_EVERY;
+        if digest_due {
+            current.digest_n = last_n;
+            let stale = stale_item_lines(items, last_n);
+            if !stale.is_empty() {
                 lines.push(format!(
-                    "Open {open}{summary}. Drill down: ledger show | brief | exchange <n>"
+                    "Still open, untouched {STALE_DIGEST_EVERY}+ exchanges (for reference; update or close what is stale):"
                 ));
-                // Keep claimed in-progress work visible so a stale `working` gets noticed.
-                let working: Vec<_> = items
-                    .iter()
-                    .filter(|item| item["on"] == "working")
-                    .map(|item| format!("{} (#{})", item["id"].as_str().unwrap(), item["changedN"]))
-                    .collect();
-                if !working.is_empty() {
-                    lines.push(format!("Working: {}", working.join(", ")));
-                }
+                lines.extend(stale);
+            }
+        }
+        let unplaced = if digest_due {
+            all_unplaced_open_items(items)
+        } else {
+            new_unplaced_open_items(items, &previous)
+        };
+        if !unplaced.is_empty() {
+            lines.push(format!("Unplaced: {}", unplaced.join(", ")));
+        }
+        if !compacted && lines.len() > receipt_start {
+            lines.insert(0, format!("Ledger receipt since #{} (how your trailers were recorded; fix mismatches in your next trailer):", previous.last_n));
+            let open = current
+                .items
+                .values()
+                .filter(|i| matches!(i.on.as_str(), "agent" | "working" | "user"))
+                .count();
+            let working = current.items.values().filter(|i| i.on == "working").count();
+            let user = current.items.values().filter(|i| i.on == "user").count();
+            let mut parts = vec![];
+            if working > 0 {
+                parts.push(format!("◐{working}"));
+            }
+            if user > 0 {
+                parts.push(format!("↩{user}"));
+            }
+            let summary = if parts.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", parts.join(" "))
+            };
+            lines.push(format!(
+                "Open {open}{summary}. Drill down: ledger show | brief | exchange <n>"
+            ));
+            // Keep claimed in-progress work visible so a stale `working` gets noticed.
+            let working: Vec<_> = items
+                .iter()
+                .filter(|item| item["on"] == "working")
+                .map(|item| format!("{} (#{})", item["id"].as_str().unwrap(), item["changedN"]))
+                .collect();
+            if !working.is_empty() {
+                lines.push(format!("Working: {}", working.join(", ")));
             }
         }
     }
@@ -293,6 +312,110 @@ pub fn deliver(
         pending.commit(state_path)?;
     }
     Ok(())
+}
+
+fn tree_change_lines(events: &[Value], start: usize) -> Vec<String> {
+    events
+        .iter()
+        .skip(start)
+        .filter_map(|event| {
+            let op = event["op"].as_str()?;
+            let line = match op {
+                "add-node" => {
+                    let id = event["id"].as_str()?;
+                    let label = event["label"].as_str()?;
+                    let location = event["parent"].as_str().map_or_else(
+                        || "top level".to_owned(),
+                        |parent| format!("under {parent}"),
+                    );
+                    format!("+ node {id} — {label} ({location})")
+                }
+                "rename" => format!(
+                    "✎ node {} → {}",
+                    event["id"].as_str()?,
+                    event["label"].as_str()?
+                ),
+                "move-node" => {
+                    let parent = event["parent"].as_str();
+                    match parent {
+                        Some(parent) => format!("→ node {} under {parent}", event["id"].as_str()?),
+                        None => format!("→ node {} to top level", event["id"].as_str()?),
+                    }
+                }
+                "merge" => format!(
+                    "⇢ node {} merged into {}",
+                    event["from"].as_str()?,
+                    event["into"].as_str()?
+                ),
+                "remove-node" => format!("✗ node {} removed", event["id"].as_str()?),
+                _ => return None,
+            };
+            Some(line)
+        })
+        .collect()
+}
+
+fn focus_labels(snapshot: &Value, nodes: &[String]) -> Vec<String> {
+    nodes
+        .iter()
+        .map(|id| {
+            snapshot["tree"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|node| node["id"].as_str() == Some(id.as_str()))
+                .and_then(|node| node["label"].as_str())
+                .unwrap_or(id)
+                .to_owned()
+        })
+        .collect()
+}
+
+fn all_unplaced_open_items(items: &[Value]) -> Vec<String> {
+    items
+        .iter()
+        .filter(|item| open(&item["on"]))
+        .filter(|item| item["nodes"].as_array().is_none_or(Vec::is_empty))
+        .filter_map(|item| item["id"].as_str().map(str::to_owned))
+        .collect()
+}
+
+fn new_unplaced_open_items(items: &[Value], previous: &Delivered) -> Vec<String> {
+    items
+        .iter()
+        .filter(|item| open(&item["on"]))
+        .filter(|item| item["nodes"].as_array().is_none_or(Vec::is_empty))
+        .filter(|item| {
+            previous
+                .items
+                .get(item["id"].as_str().unwrap())
+                .is_none_or(|old| matches!(old.on.as_str(), "done" | "dropped"))
+        })
+        .filter_map(|item| item["id"].as_str().map(str::to_owned))
+        .collect()
+}
+
+fn open(on: &Value) -> bool {
+    matches!(on.as_str(), Some("agent" | "working" | "user"))
+}
+
+fn stale_item_lines(items: &[Value], last_n: usize) -> Vec<String> {
+    items
+        .iter()
+        .filter(|item| open(&item["on"]))
+        .filter(|item| {
+            item["changedN"].as_u64().unwrap_or(0) as usize + STALE_DIGEST_EVERY <= last_n
+        })
+        .map(|item| {
+            format!(
+                "- {} [{}] {} (#{})",
+                item["id"].as_str().unwrap(),
+                item["on"].as_str().unwrap(),
+                item["text"].as_str().unwrap(),
+                item["changedN"]
+            )
+        })
+        .collect()
 }
 
 fn amendment_metadata(amendments: &[Value], exchanges: &[Value]) -> Vec<String> {

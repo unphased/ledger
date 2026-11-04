@@ -2311,6 +2311,10 @@ impl Ledger {
         &self.amends
     }
 
+    pub fn tree_events(&self) -> &[Value] {
+        &self.tree_events
+    }
+
     pub fn tree_state(&self) -> tree::TreeState {
         tree::TreeState::replay(&self.tree_events, &self.prompt_ids(), &self.tree_members())
     }
@@ -2566,6 +2570,54 @@ impl Ledger {
                         ));
                     }
                 }
+            }
+        }
+        let tree_state = self.tree_state();
+        let tree_view = self.tree_snapshot(&tree_state);
+        let tree = tree_view["tree"].as_array().unwrap();
+        if !tree.is_empty() {
+            lines.push("Topic tree (place items by id):".into());
+            let labels: HashMap<_, _> = tree
+                .iter()
+                .filter_map(|node| Some((node["id"].as_str()?, node["label"].as_str()?)))
+                .collect();
+            for node in tree {
+                let depth = node["depth"].as_u64().unwrap_or(1) as usize;
+                let indent = " ".repeat(depth.saturating_sub(1) * 2);
+                lines.push(format!(
+                    "{indent}{} — {}",
+                    node["id"].as_str().unwrap(),
+                    node["label"].as_str().unwrap()
+                ));
+            }
+            let label_names = |ids: &[Value]| {
+                ids.iter()
+                    .filter_map(Value::as_str)
+                    .map(|id| labels.get(id).copied().unwrap_or(id).to_owned())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            let focus = tree_view["focus"]["nodes"].as_array().unwrap();
+            if !focus.is_empty() {
+                lines.push(format!("Focus: {}", label_names(focus)));
+            } else if let Some(suggested) = tree_view["suggestedFocus"]["nodes"].as_array() {
+                if !suggested.is_empty() {
+                    lines.push(format!("Suggested focus: {}", label_names(suggested)));
+                }
+            }
+            let unplaced: Vec<_> = self
+                .open
+                .iter()
+                .filter_map(|&i| {
+                    let item = &self.items[i];
+                    tree_state
+                        .nodes_for_member(&item.id)
+                        .is_empty()
+                        .then_some(item.id.as_str())
+                })
+                .collect();
+            if !unplaced.is_empty() {
+                lines.push(format!("Unplaced open items: {}", unplaced.join(", ")));
             }
         }
         lines.push("Recent exchanges:".into());
