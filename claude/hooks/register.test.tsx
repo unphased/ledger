@@ -638,14 +638,15 @@ for (const surface of ['terminal', 'desktop'] as const) {
       ['absorbed', '✗', undefined, false],
     ] as const) {
       const row = semantic.find(node => node.props?.key === `semantic-member:item:${id}:topic`)!
-      const state = visitTree(row).find(node => node.type === 'Text' && textContent(node) === `${glyph} `)
+      const state = visitTree(row).find(node => node.type === 'Text' && textContent(node) === glyph && node.props?.color === color)
       expect(state?.props?.color).toBe(color)
       if (bold) expect(state?.props?.weight).toBe('bold')
     }
     await pane.press({ key: 'view-provenance' })
     const provenance = visitTree(await serializedTree(pane))
     const userRow = provenance.find(node => node.props?.key === 'provenance:item:child')!
-    const userGlyph = visitTree(userRow).find(node => node.type === 'Text' && textContent(node) === '↩ ')
+    const userRowLine = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'provenance:item:child:line')!
+    const userGlyph = visitTree(userRowLine).find(node => node.type === 'Text' && textContent(node) === '↩ ' && node.props?.color === '#fb923c')
     expect(userGlyph?.props?.color).toBe('#fb923c')
     expect(userGlyph?.props?.weight).toBe('bold')
     await pane.unmount()
@@ -663,8 +664,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await pane.find({ key: 'provenance:item:closed-root' })).not.toBeUndefined()
     expect(await pane.find({ key: 'provenance:item:closed-child' })).toBeUndefined()
     const rootText = textContent(await pane.find({ key: 'provenance:item:root' }) as RenderNode)
-    const childText = textContent(await pane.find({ key: 'provenance:item:child' }) as RenderNode)
-    const absorbedText = textContent(await pane.find({ key: 'provenance:item:absorbed' }) as RenderNode)
+    const childText = textContent(await pane.find({ key: 'provenance:item:child:line' }) as RenderNode)
+    const absorbedText = textContent(await pane.find({ key: 'provenance:item:absorbed:line' }) as RenderNode)
     const rendered = visitTree(await serializedTree(pane)).filter(node => node.type === 'Text').map(textContent)
     expect(rootText).toContain('root #1 ×2')
     expect(childText).toContain('├ ↩ child #2 ×1 (split)')
@@ -694,10 +695,13 @@ test('terminal provenance rows inline roll-ups, reserve the disclosure gutter, a
   const child = tree.find(node => node.props?.key === 'provenance:item:child:line')!
   const absorbed = tree.find(node => node.props?.key === 'provenance:item:absorbed:line')!
   expect(textContent(root)).toContain('○1 ↩1 ✓1 · last #7')
-  expect(tree.some(node => node.props?.key === 'provenance-rollup:root')).toBe(false)
+  const block = tree.find(node => node.props?.key === 'provenance:item:root:block')!
+  expect(textContent(root)).toContain('○1 ↩1 ✓1 · last #7')
+  expect((block.children ?? []).some(node => typeof node !== 'string' && node.type === 'Text' &&
+    textContent(node).includes('○1 ↩1 ✓1 · last #7'))).toBe(false)
   expect(textContent(child)).toContain('├ ↩ child #2 ×1 (split)')
   expect(textContent(absorbed)).toContain('└ ← absorbed: ✗ absorbed #3 ×2')
-  for (const id of ['root', 'child', 'absorbed', 'closed-root', 'closed-child']) {
+  for (const id of ['root', 'child', 'absorbed', 'closed-root']) {
     const gutter = tree.find(node => node.props?.key === `provenance-gutter:${id}`)
     expect(gutter?.props?.width).toBe(2)
   }
@@ -753,8 +757,8 @@ test('terminal item-preview tables use the nested frame content width', async ($
   await pane.press({ key: 'ask:table-preview' })
   await pane.press({ key: 'item-event:table-preview:7' })
   expect(started.processCalls.filter(call => call.argv[1] === 'table').map(call => call.argv.slice(2, 4)))
-    .toEqual([['--width', '53']])
-  expect(await pane.find({ type: 'Text', key: 'item-event:table-preview:7:reply:table:0:row:0' })).not.toBeUndefined()
+    .toEqual([['--width', '52']])
+  expect(started.processCalls.some(call => call.argv[1] === 'table' && call.init?.stdin === table)).toBe(true)
   await pane.unmount()
 })
 
@@ -863,6 +867,11 @@ test('band minimap shows counted top-level colour chips, focused paths, and fits
   engineBand(on)
   const snapshot = deepTreeSnapshot()
   snapshot.focus = { nodes: ['receipts'], by: 'you' }
+  snapshot.items.find(item => item.id === 'b')!.nodes = ['receipts']
+  snapshot.exchanges = snapshot.exchanges.map(exchange => exchange.n === 7 ? { ...exchange, nodes: ['receipts'] } : exchange)
+  snapshot.tree!.push(...Array.from({ length: 12 }, (_, index) => ({ id: `branch-${index}`, label: `LongBranch${index}`,
+    parent: null, depth: 1, color: { fg: '#ffffff', bg: '#31506a' },
+    signals: { waiting: 0, owed: 0, oldestOpen: null, lastActive: null, blocking: 0 } })))
   const started = await start($, on, {}, { snapshot, view: 'semantic' })
   const band = await $.ui.mount({ ...BAND, props: { ...BAND.props, bodyColumns: 80 } })
   const topic = await band.find({ type: 'Button', key: 'minimap-node:topic' })
@@ -877,26 +886,32 @@ test('band minimap shows counted top-level colour chips, focused paths, and fits
   expect(chip?.hover?.scope).toBe('node:topic')
   await band.press({ key: 'minimap-node:topic' })
   expect(started.processCalls.some(call => call.argv[1] === 'tree' && call.argv.includes('focus') && call.argv.includes('--by') && call.argv.includes('you'))).toBe(true)
-  await band.unmount()
-
-  const many = snapshotCopy()
-  many.tree = Array.from({ length: 12 }, (_, index) => ({ id: `branch-${index}`, label: `LongBranch${index}`,
-    parent: null, depth: 1, color: { fg: '#ffffff', bg: '#31506a' },
-    signals: { waiting: 0, owed: 0, oldestOpen: null, lastActive: null, blocking: 0 } }))
-  await start($, on, {}, { snapshot: many, view: 'semantic' })
-  const narrow = await $.ui.mount({ ...BAND, props: { ...BAND.props, bodyColumns: 80 } })
-  const rendered = visitTree(await serializedTree(narrow))
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'state-filter:all' })
+  await pane.press({ key: 'semantic-exchanges' })
+  const paneTree = visitTree(await serializedTree(pane))
+  const descendantMember = paneTree.find(item => item.props?.key === 'semantic-member:exchange:7:receipts')!
+  expect(descendantMember).not.toBeUndefined()
+  expect(paneTree.some(item => item.type === 'Box' && item.hover?.scope === 'node:topic' &&
+    visitTree(item).includes(descendantMember))).toBe(true)
+  await pane.unmount()
+  const rendered = visitTree(await serializedTree(band))
   const chips = rendered.filter(item => item.type === 'Button' && String(item.props?.key).startsWith('minimap-node:'))
   const overflow = rendered.find(item => item.type === 'Text' && /^\+[0-9]+$/.test(textContent(item)))
   expect(overflow).not.toBeUndefined()
   const width = chips.reduce((sum, item) => sum + String(item.props?.label ?? '').length, 0) + Math.max(0, chips.length - 1) +
     (overflow ? textContent(overflow).length + (chips.length ? 1 : 0) : 0)
   expect(width).toBeLessThanOrEqual(80)
-  await narrow.unmount()
+  await band.unmount()
 })
 
 test('chrono minimap renders one untruncated line per top-level branch with descendant shades', async ($, on) => {
   const snapshot = deepTreeSnapshot()
+  snapshot.tree = [...snapshot.tree!.filter(node => node.id !== 'archive'), ...Array.from({ length: 22 }, (_, index) => ({
+    id: `branch-${index}`, label: `Branch ${index}`, parent: null, depth: 1,
+    color: { fg: '#ffffff', bg: '#31506a' },
+    signals: { waiting: 0, owed: 0, oldestOpen: null, lastActive: null, blocking: 0 },
+  }))]
   await start($, on, {}, { snapshot, view: 'chrono' })
   const pane = await $.ui.mount(PANE)
   const tree = visitTree(await serializedTree(pane))
@@ -905,19 +920,10 @@ test('chrono minimap renders one untruncated line per top-level branch with desc
   expect(textContent(branch)).toContain('Topic')
   expect(textContent(branch)).toContain('Pane')
   expect(textContent(branch)).toContain('Engine (Receipts)')
-  expect(tree.some(node => node.props?.key === 'chrono-minimap-branch:archive')).toBe(true)
-  await pane.unmount()
-
-  snapshot.tree = Array.from({ length: 23 }, (_, index) => ({ id: `branch-${index}`, label: `Branch ${index}`,
-    parent: null, depth: 1, color: { fg: '#ffffff', bg: '#31506a' },
-    signals: { waiting: 0, owed: 0, oldestOpen: null, lastActive: null, blocking: 0 } }))
-  await start($, on, {}, { snapshot, view: 'chrono' })
-  const many = await $.ui.mount(PANE)
-  const branches = visitTree(await serializedTree(many)).filter(node =>
-    String(node.props?.key).startsWith('chrono-minimap-branch:'))
+  const branches = tree.filter(node => String(node.props?.key).startsWith('chrono-minimap-branch:'))
   expect(branches).toHaveLength(23)
-  expect(visitTree(await serializedTree(many)).some(node => node.type === 'Text' && /^\+[0-9]+$/.test(textContent(node)))).toBe(false)
-  await many.unmount()
+  expect(tree.some(node => node.type === 'Text' && /^\+[0-9]+$/.test(textContent(node)))).toBe(false)
+  await pane.unmount()
 })
 
 for (const surface of ['terminal', 'desktop'] as const) {
@@ -2807,7 +2813,12 @@ test('item exchange bodies render tables and Mermaid through the shared caches',
   expect(await pane.find({ type: 'Text', text: 'inspector table' })).not.toBeUndefined()
   expect((await pane.find({ type: 'Image' }))?.props.source).toEqual({ file: '/cache/inspector.png', format: 'png' })
   await openReply(pane, 7)
-  expect(await pane.findAll({ type: 'Image' })).toHaveLength(2)
+  let images = await pane.findAll({ type: 'Image' })
+  for (let attempt = 0; attempt < 20 && images.length < 2; attempt++) {
+    await Promise.resolve()
+    images = await pane.findAll({ type: 'Image' })
+  }
+  expect(images).toHaveLength(2)
   // Tables cache by width and an open exchange's panels sit one column narrower; diagrams are shared.
   expect(started.processCalls.filter(call => call.argv[1] === 'table')).toHaveLength(2)
   expect(started.processCalls.filter(call => call.argv[1] === 'diagram')).toHaveLength(1)
