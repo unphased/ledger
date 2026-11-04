@@ -4233,3 +4233,17 @@ test('/ledger reload resets the pane view, refetches the snapshot and reopens th
   expect(await pane.find({ key: 'turn-panel:7:1:reply' })).toBeUndefined()
   await pane.unmount()
 })
+
+test('desktop tag member boxes can shrink, so tagged rows truncate instead of overflowing the pane', async ($, on) => {
+  const tags = [{ name: 'Build', axis: 'kind', exchanges: [7], asks: ['closed'], color: 0 }]
+  await start($, on, { [TAG_FILE]: JSON.stringify({ tags }) }, { binary: command => ({ stdout: command === 'show' ? JSON.stringify(itemSnapshot()) : 'x' }) })
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await pane.press({ key: 'archived-section-toggle' })
+  const members = visitTree(await serializedTree(pane)).filter(node => String(node.props?.key ?? '').startsWith('tag-member:'))
+  expect(members.length).toBeGreaterThan(0)
+  for (const member of members) {
+    expect(member.props?.flexShrink).toBe(1)
+    expect(member.props?.minWidth).toBe(0)
+  }
+  await pane.unmount()
+})

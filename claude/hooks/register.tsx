@@ -2295,7 +2295,7 @@ export const register: Register = on => {
       // Graphical surfaces keep one native, flowing row instead of terminal-sized button slices.
       if (!terminal) return tags.reduceRight((child, tag) => (
         <Box key={`tag-member:${encodeURIComponent(tag.name)}:${kind}:${encodeURIComponent(id)}`}
-          flexDirection="column" paddingLeft={1}
+          flexDirection="column" paddingLeft={1} flexShrink={1} minWidth={0}
           backgroundColor={pinnedLit ? tagColor(tag.color ?? 0).bg : undefined}
           hover={{ scope: tagScope(tag.name), backgroundColor: tagColor(tag.color ?? 0).bg }}>
           {child}
