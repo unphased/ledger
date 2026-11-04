@@ -4254,7 +4254,8 @@ test('desktop rows indent with padding, never leading spaces that can wrap or be
   const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
   const nodes = visitTree(await serializedTree(pane))
   const indented = nodes.find(node => node.props?.key === 'x:7:indent')
-  expect(indented?.props?.paddingLeft).toBe(3)
+  // Under the thread title's text: two columns, one of them the row's tag stripe.
+  expect(indented?.props?.paddingLeft).toBe(1)
   for (const node of visitTree(indented!)) {
     if (node.type === 'Button') expect(String(node.props?.label ?? '')).not.toMatch(/^\s/)
   }
@@ -4263,7 +4264,7 @@ test('desktop rows indent with padding, never leading spaces that can wrap or be
   await pane.unmount()
 })
 
-test('desktop exchange rows put their number in one fixed-width column and pad to a shared tag gutter', async ($, on) => {
+test('desktop exchange rows share one split structure, a plain space after the number, and a shared tag gutter', async ($, on) => {
   const snapshot = binarySnapshot()
   const tags = [
     { name: 'Build', axis: 'kind', exchanges: [6, 7], asks: [], color: 0 },
@@ -4272,11 +4273,15 @@ test('desktop exchange rows put their number in one fixed-width column and pad t
   await start($, on, { [TAG_FILE]: JSON.stringify({ tags }) }, { binary: command => ({ stdout: command === 'show' ? JSON.stringify(snapshot) : 'x' }) })
   const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
   const nodes = visitTree(await serializedTree(pane))
-  const numbers = nodes.filter(node => /^x:\d+:number$/.test(String(node.props?.key ?? '')))
-  expect(numbers.length).toBeGreaterThan(1)
-  // Every exchange row, linked or not, starts its text after the same number column.
-  expect(new Set(numbers.map(node => node.props?.width)).size).toBe(1)
-  expect(numbers.every(node => node.props?.flexShrink === 0)).toBe(true)
+  const rows = nodes.filter(node => node.type === 'Button' && /^x:\d+$/.test(String(node.props?.key ?? '')))
+  expect(rows.length).toBeGreaterThan(1)
+  for (const row of rows) {
+    // Linked or not, the number is text beside the button, followed by one ordinary space; no fixed-width column.
+    const styled = nodes.find(node => node.props?.key === `${row.props?.key}:styled`)
+    expect(styled).not.toBeUndefined()
+    expect(textContent(styled!)).toMatch(/^#\d+ \S/)
+    expect(visitTree(styled!).some(node => node.props?.width !== undefined)).toBe(false)
+  }
   // A row in one tag pads one column more than a row in two, so their text lines up.
   const gutter = (n: number) => Number(nodes.find(node => node.props?.key === `x:${n}:gutter`)?.props?.paddingLeft ?? 0)
   const stripes = (n: number) => nodes.filter(node => String(node.props?.key ?? '').startsWith('tag-member:') && String(node.props?.key).endsWith(`:exchange:${n}`)).length
