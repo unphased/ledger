@@ -9,11 +9,12 @@ use std::{
 mod amend;
 mod cache;
 mod diagram;
+mod images;
 mod lineage;
 mod receipt;
 mod table;
 
-const USAGE: &str = "usage: agent-ledger show <transcript> [--json] [--log PATH]\n       agent-ledger exchange <transcript> <n> [--turn k] [--part prompt|reply] [--log PATH]\n       agent-ledger brief <transcript> [--log PATH]\n       agent-ledger delta <transcript> [--log PATH] [--state PATH] [--dry-run]\n       agent-ledger amend <transcript> [--log PATH] [--by you|agent] [--at N[·K]] [--item id=on[:text]]… [--from id] [--rel split|followup] [--into id] [--gist TEXT] [--thread TEXT] [--title TEXT]\n       agent-ledger hook claude-prompt\n       agent-ledger table --width N < table.md\n       agent-ledger diagram [--background CSS] [--theme THEME]";
+const USAGE: &str = "usage: agent-ledger show <transcript> [--json] [--log PATH]\n       agent-ledger exchange <transcript> <n> [--turn k] [--part prompt|reply] [--log PATH]\n       agent-ledger images <transcript> <n> [--turn k] [--log PATH]\n       agent-ledger brief <transcript> [--log PATH]\n       agent-ledger delta <transcript> [--log PATH] [--state PATH] [--dry-run]\n       agent-ledger amend <transcript> [--log PATH] [--by you|agent] [--at N[·K]] [--item id=on[:text]]… [--from id] [--rel split|followup] [--into id] [--gist TEXT] [--thread TEXT] [--title TEXT]\n       agent-ledger hook claude-prompt\n       agent-ledger table --width N < table.md\n       agent-ledger diagram [--background CSS] [--theme THEME]";
 
 fn run() -> Result<(), String> {
     let mut args = env::args_os().skip(1);
@@ -22,7 +23,10 @@ fn run() -> Result<(), String> {
         println!("{USAGE}");
         return Ok(());
     }
-    if command != "show" && command != "exchange" && command != "brief" && command != "delta" {
+    if !["show", "exchange", "images", "brief", "delta"]
+        .iter()
+        .any(|name| command == *name)
+    {
         return Err(USAGE.into());
     }
     let mut positional: Vec<OsString> = vec![];
@@ -32,7 +36,7 @@ fn run() -> Result<(), String> {
     while let Some(arg) = args.next() {
         if arg == "--json" && command == "show" {
             json = true;
-        } else if arg == "--turn" && command == "exchange" {
+        } else if arg == "--turn" && (command == "exchange" || command == "images") {
             turn = Some(
                 args.next()
                     .and_then(|s| s.to_str().and_then(|s| s.parse::<usize>().ok()))
@@ -65,7 +69,11 @@ fn run() -> Result<(), String> {
     if part.is_some() && turn.is_none() {
         return Err("--part requires --turn".into());
     }
-    let expected = if command == "exchange" { 2 } else { 1 };
+    let expected = if command == "exchange" || command == "images" {
+        2
+    } else {
+        1
+    };
     if positional.len() != expected {
         return Err(USAGE.into());
     }
@@ -83,10 +91,17 @@ fn run() -> Result<(), String> {
         Some(path) => Some(receipt::lock(path)?),
         None => None,
     };
-    let ledger = load(
-        &transcript,
-        log.unwrap_or_else(|| default_log_path(session_id)),
-    )?;
+    let log = log.unwrap_or_else(|| default_log_path(session_id));
+    if command == "images" {
+        let n: usize = positional[1]
+            .to_str()
+            .and_then(|s| s.parse().ok())
+            .ok_or("exchange number must be a positive integer")?;
+        let loaded = lineage::load(&transcript, Some(log))?;
+        let output = images::list(&loaded.ledger, &loaded.source, n, turn)?;
+        return writeln!(io::stdout().lock(), "{output}").map_err(|e| e.to_string());
+    }
+    let ledger = load(&transcript, log)?;
     let path = transcript.path.to_string_lossy();
     if let Some(state) = state {
         return receipt::deliver(&ledger, &path, &state, dry_run, receipt::write_stdout);
