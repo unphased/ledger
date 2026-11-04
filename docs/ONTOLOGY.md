@@ -33,7 +33,13 @@ flowchart TB
 
 - **Nodes are tags:** `{id, label, parent, color}`. `id` is stable (kebab-case, never reused), while `label` may change. The tree is shallow: 2–3 levels below a session root. Optional cross-links between nodes make it a mind map rather than a strict tree.
 - **Membership stays many-to-many**, as tags are today: an item or exchange may carry several nodes, and stripes and hover keep working unchanged.
-- **Watertight** means **every item and every exchange carries at least one node**. Untagged content sits in a visible `unsorted` node until placed. Roll-up counts count a member once per subtree.
+- **Coverage is not enforced.** Untagged items and exchanges are allowed. They render without colour and count as `untagged` at the root. A hands-off person can leave them; an auto-tuning agent may choose to gather leftovers under a prudent `misc` node. Roll-up counts count a member once per subtree.
+
+### Colour encodes position
+
+- **Hue per top-level branch, shade per depth:** each top-level node owns a hue, and descendants are lighter or darker shades of it, so a stripe tells you the branch at a glance and the depth by its shade. Siblings vary slightly within their parent's shade band.
+- **The palette is deliberately small** (about 8 hues). Having more top-level branches than hues is itself a signal: the pane says `9 branches: consider merging` instead of inventing new colours. This nudges toward less sheer breadth, so there is less to thrash between.
+- **Untagged content has no colour**, which makes it easy to tell apart from anything placed.
 - **Granularity:** exchanges are placed as wholes. An item's nodes are independent of the nodes of the exchange that raised it.
 
 ### Continuity with today's tags
@@ -41,7 +47,7 @@ flowchart TB
 | Today | In the ontology |
 | --- | --- |
 | `<sid>.tags.json`, inherited by continued sessions | tree events in the session log, inherited the same way |
-| a fixed palette colour per tag (least-used first) | a colour per node; children take a shade of their parent's hue |
+| a fixed palette colour per tag (least-used first) | hue per top-level branch, shade per depth (see "Colour encodes position") |
 | band chips: pin keeps members' sections open; `×` removes | chips for focused nodes: pinning a chip sets focus |
 | the tag-axis input ("tag by… build vs plan") | regroup by axis: the model proposes a diff, not a rewrite |
 | auto-tag mode with a reviewed set | incremental placement, same reviewed-set bookkeeping |
@@ -115,7 +121,7 @@ sequenceDiagram
   - `exchanges[].node`, `items[].node`, and optional `links: [nodeId]`;
   - `focus: {nodes, by}`, `suggestedFocus`.
 - **Migration:** each existing tag becomes a top-level node with its colour, and memberships carry over as they are.
-  Untagged content goes to `unsorted`.
+  Untagged content stays untagged (no colour).
 
 ## 7. Pane (after the engine work)
 
