@@ -46,6 +46,8 @@ struct ContinuedIn<'a> {
 
 pub struct Loaded {
     pub ledger: Ledger,
+    /// The replayed transcript text (ancestors stitched in), which image references index by line.
+    pub source: String,
 }
 
 pub struct Transcript {
@@ -261,7 +263,10 @@ pub fn load(transcript: &Transcript, child_log: Option<PathBuf>) -> Result<Loade
     };
     let earlier_exchanges = ledger.earlier_exchanges();
     ledger.set_lineage(parent_metadata, parent_ids, earlier_exchanges);
-    Ok(Loaded { ledger })
+    Ok(Loaded {
+        ledger,
+        source: stitched,
+    })
 }
 
 fn read_source(path: &Path) -> Result<String, String> {

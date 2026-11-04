@@ -7,6 +7,8 @@ import type { ReviewedItems, SemanticTag, TagInput } from './ledger'
 export { stripLedgerTrailer } from './ledger'
 
 const PANE = 'ledger'
+/** Minimum engine snapshot `api` level this pane relies on (agent_ledger::API_LEVEL). */
+const ENGINE_API = 2
 const toggled = atom({ plugin: 'ledger', key: 'toggled' } as const, [])
 const threadStates = atom({ plugin: 'ledger', key: 'threadStates' } as const, null, { shape: 'thread-open-map-v1' })
 const activeSession = atom({ plugin: 'ledger', key: 'sessionId' } as const, null)
@@ -37,6 +39,16 @@ let changeSummary = ''
 type Part = 'prompt' | 'reply'
 type TurnPart = Part | `input:${number}`
 const turnText = new Map<string, string | null>()
+/** A picture in a turn, as `agent-ledger images` caches it; `svgSource` is read for graphical surfaces. */
+type TurnImage = {
+  k: number
+  role: 'you' | 'reply'
+  png: { path: string; width: number; height: number }
+  svg: { path: string; width: number; height: number }
+  svgSource?: string
+}
+/** Each turn's pictures by `n:k`, fetched once when one of its panels first opens. */
+const turnImages = new Map<string, TurnImage[]>()
 const turnRequests = new Map<string, symbol>()
 const USER_TURN_FG = '#d8b4fe'
 const REPLY_BORDER = '#67e8f9'
@@ -380,6 +392,47 @@ async function exchangeText($: EngineInterface, n: number, k?: number, part?: Pa
     ...(k === undefined ? [] : ['--turn', String(k)]), ...(part ? ['--part', part] : [])])
 }
 
+/** Forget everything the module holds about the drawn ledger: on a new session, or `/ledger reload`. */
+function resetModuleState() {
+  titleFailuresNotified.clear()
+  backfillRunning = false
+  backfillProgress = null
+  currentTags = []
+  tagRunning = false
+  tagProgress = null
+  questionHint = false
+  autoTagEnabled = false
+  currentLedger = null
+  searchVersion++
+  unavailableReason = null
+  changeSummary = ''
+  turnText.clear()
+  turnImages.clear()
+  turnRequests.clear()
+  stopAgeTimer()
+  itemSelections.clear()
+  itemArchiveConfirmations.clear()
+  itemPreviews.clear()
+  landing = null
+  panePressVersion++
+  closedLimit = ARCHIVED_PAGE
+  focusSignature = ''
+  focusShowAll = false
+  unfoldedExchanges.clear()
+  paneLayout = null
+}
+
+/** The view state a pane keeps across reloads; cleared for a new session or `/ledger reload`. */
+async function resetViewState($: EngineInterface) {
+  await update($, inspected, () => [])
+  await update($, openExchanges, () => [])
+  await update($, openTurns, () => [])
+  await update($, toggled, () => [])
+  await update($, threadStates, () => null)
+  await update($, pinned, () => [])
+  await update($, search, () => '')
+}
+
 /** Regular loads use only the CLI snapshot and the separate tags file. */
 async function load($: EngineInterface) {
   const version = ++loadVersion
@@ -389,6 +442,8 @@ async function load($: EngineInterface) {
   let reason: string | null = null
   try {
     snapshot = JSON.parse(await runLedger($, ['show', '--json', transcript, '--log', ledgerFile])) as Snapshot
+    // The binary updates on `make install`, the mod on file change: say so when they disagree.
+    if (!((snapshot.api ?? 0) >= ENGINE_API)) throw new Error(`agent-ledger is older than this pane needs (api ${snapshot.api ?? 0} < ${ENGINE_API})`)
     parsed = fromSnapshot(snapshot)
   } catch (error) {
     reason = error instanceof Error ? error.message : String(error)
@@ -1180,9 +1235,26 @@ async function restoreOpenPanels($: EngineInterface) {
   ])
 }
 
+async function fetchTurnImages($: EngineInterface, n: number, k: number) {
+  const key = `${n}:${k}`
+  if (turnImages.has(key)) return
+  turnImages.set(key, [])
+  try {
+    const [transcript, path] = await Promise.all([transcriptFile($), pathFor($)])
+    const images = JSON.parse(await runLedger($, ['images', transcript, String(n), '--turn', String(k), '--log', path])) as TurnImage[]
+    for (const image of images) image.svgSource = (await readFile($, image.svg.path)) || undefined
+    turnImages.set(key, images)
+  } catch {
+    // Previews are extras: a failure leaves the turn's text as it was.
+    return
+  }
+  if (turnImages.get(key)?.length) $.ui.invalidate('ui.render')
+}
+
 async function fetchTurnText($: EngineInterface, n: number, k: number, part: TurnPart) {
   const key = `${n}:${k}:${part}`
   if (part !== 'prompt' && part !== 'reply') return
+  void fetchTurnImages($, n, k)
   const request = Symbol()
   turnRequests.set(key, request)
   if (turnText.has(key)) return
@@ -1260,43 +1332,13 @@ export const register: Register = on => {
     const previousSessionId = await read($, activeSession)
     const sameSession = previousSessionId === null || previousSessionId === sessionId
     await update($, activeSession, () => sessionId)
-    titleFailuresNotified.clear()
-    backfillRunning = false
-    backfillProgress = null
-    currentTags = []
-    tagRunning = false
-    tagProgress = null
-    questionHint = false
-    autoTagEnabled = false
-    currentLedger = null
-    searchVersion++
-    unavailableReason = null
-    changeSummary = ''
-    turnText.clear()
-    turnRequests.clear()
-    stopAgeTimer()
-    itemSelections.clear()
-    itemArchiveConfirmations.clear()
-    itemPreviews.clear()
-    landing = null
-    panePressVersion++
-    closedLimit = ARCHIVED_PAGE
-    focusSignature = ''
-    focusShowAll = false
-    unfoldedExchanges.clear()
-    paneLayout = null
+    resetModuleState()
     if (!sameSession) {
-      await update($, inspected, () => [])
-      await update($, openExchanges, () => [])
-      await update($, openTurns, () => [])
-      await update($, toggled, () => [])
-      await update($, threadStates, () => null)
-      await update($, pinned, () => [])
-      await update($, search, () => '')
+      await resetViewState($)
       await update($, appliedTitle, () => null)
     }
     await update($, interactive, () => isTopInteractive)
-    await $.command.register({ name: 'ledger', description: 'Show this session’s ledger beside the chat' })
+    await $.command.register({ name: 'ledger', description: 'Show this session’s ledger beside the chat; reload resets a stuck or blank pane', argumentHint: '[reload|title]' })
     if (isTopInteractive) {
       await $.tool.register({
         name: 'ledger',
@@ -1346,6 +1388,17 @@ export const register: Register = on => {
   })
 
   on('command.run', { command: 'ledger' }, async ($, e) => {
+    // The relief valve for a wedged or blank pane: drop all held state, refetch, reopen.
+    if (e.args.trim() === 'reload') {
+      resetModuleState()
+      tableCache.clear()
+      mermaidCache.clear()
+      await resetViewState($)
+      await load($)
+      await $.ui.close({ id: PANE })
+      await $.ui.open({ id: PANE, title: 'Ledger', focus: true })
+      return { text: 'Ledger reloaded.' }
+    }
     await load($)
     if (e.args.trim() === 'title') {
       const title = currentLedger?.title
@@ -1587,6 +1640,16 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+    try {
+      return await drawPane()
+    } catch (error) {
+      // Never leave the pane blank: say what broke and how to recover.
+      const { Text } = $.ui.resolve(e)
+      const reason = (error instanceof Error ? error.message : String(error)).replace(/\s+/g, ' ').trim()
+      return <Text dimColor wrap="truncate-end">{`ledger pane failed: ${reason} — run /ledger reload`}</Text>
+    }
+    // The pane's whole drawing; kept at the handler's indentation to keep this diff small.
+    async function drawPane() {
     const elements = $.ui.resolve(e)
     const { Box, Button, Markdown, Text } = elements
     const terminal = e.surface === 'terminal'
@@ -1829,6 +1892,21 @@ export const register: Register = on => {
     }
     // Always called inside an outer Text. Only that outer Text/its Button heats a row.
     // The host guarantees nested follow-only Text on terminal, not desktop.
+    /** A turn's pictures for one side: the cached PNG on the terminal, the SVG thumbnail elsewhere. */
+    const imagePreviews = (n: number, k: number, role: TurnImage['role']) => {
+      const images = (turnImages.get(`${n}:${k}`) ?? []).filter(image => image.role === role)
+      if (images.length === 0) return null
+      const columns = Math.max(1, Math.min(contentWidth - 2, 60))
+      return <Box key={`turn-images:${n}:${k}:${role}`} flexDirection="column" rowGap={1}>
+        {images.map((image, index) => Image
+          // Terminal cells are about twice as tall as they are wide.
+          ? <Image key={`turn-image:${n}:${k}:${role}:${index}`} source={{ file: image.png.path, format: 'png' }} columns={columns}
+            rows={Math.max(1, Math.min(255, Math.round(columns * image.png.height / image.png.width / 2)))} alt="image" />
+          : Svg && image.svgSource
+            ? <Svg key={`turn-image:${n}:${k}:${role}:${index}`} source={image.svgSource} alt="image" width={Math.min(image.svg.width, 480)} />
+            : null)}
+      </Box>
+    }
     const followLabel = (label: JSX.Element | string | (JSX.Element | string)[], subscriptions: Follow[]) => subscriptions.reduce<JSX.Element | string | (JSX.Element | string)[]>(
       (child, hover) => <Text hover={hover}>{child}</Text>, label)
     const ruleFiller = () => <Box flexGrow={1} width={0} minWidth={0} height={1} overflow="hidden">
@@ -2429,6 +2507,7 @@ export const register: Register = on => {
                         </Button>
                       </Box>
                       {inlineText && inlineText.rest.length > 0 && <Text color={USER_TURN_FG}>{inlineText.rest.join('\n')}</Text>}
+                      {part === 'prompt' && expanded && imagePreviews(exchange.n, turn.k, 'you')}
                       {prompt && expanded && text === null && <Text dimColor>exchange text unavailable</Text>}
                       {part === parts.at(-1) && items.length > 0 && <Box key={`turn-items:${exchange.n}:${turn.k}`} flexDirection="column">
                         {items.map(item => {
@@ -2449,11 +2528,12 @@ export const register: Register = on => {
                         {text != null ? anchoredReply(text, `turn-panel:${key}`, () => turnRequests.get(key) === request && turnText.get(key) === text,
                           turnAnchors(exchange.n, turn.k), Math.max(1, contentWidth - 1))
                           : <Text dimColor>{text === null ? 'exchange text unavailable' : 'loading exchange…'}</Text>}
+                        {imagePreviews(exchange.n, turn.k, 'reply')}
                       </Box>}
                     </Box>
                   })
                 }) : []
-              const block = exchangeOpen ? <Box key={`exchange-block:${exchange.n}`} flexDirection="column" borderStyle="round" borderDimColor>
+              const block = exchangeOpen ? <Box key={`exchange-block:${exchange.n}`} flexDirection="column" borderStyle="round" borderDimColor hover={{ backgroundColor: ITEM_BLOCK_HOVER }}>
                 {highlighted}
                 <Box key={`exchange-children:${exchange.n}`} flexDirection="column" paddingLeft={1}>{children}</Box>
               </Box> : highlighted
@@ -2576,5 +2656,6 @@ export const register: Register = on => {
         })}
       </Box>
     )
+    }
   })
 }

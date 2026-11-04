@@ -1,4 +1,5 @@
 {
+    "api": 2,
     "anomalies": [
         {
             "detail": "Answer in #1\u00b71 has no ledger trailer.",

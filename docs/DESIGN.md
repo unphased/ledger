@@ -166,6 +166,25 @@ are read as markup, bounded to 131,072 characters, and drawn with `Svg`, never
 Tagged graphical rows keep one native control with scoped colored gutters,
 rather than splitting the label into terminal-width button slices.
 
+### Image previews
+
+Pictures in an exchange preview inline when its turn panel opens: images you
+pasted under your prompt, images the agent read (tool results) under its reply.
+The transcript holds both as base64 blocks, so previews survive the temporary
+paste files being cleaned up.
+
+```mermaid
+flowchart LR
+  T[transcript base64 blocks] --> E["agent-ledger images s n --turn k"]
+  E --> P["cache/images/hash.png (≤1600px)"] --> TT[terminal: Image file]
+  E --> S["cache/images/hash.svg (JPEG thumb in data URI, ≤131072 chars)"] --> D[desktop: Svg]
+```
+
+`images` prints `[{"k","role":"you"|"reply","png":{path,width,height},"svg":{path,width,height}}]`
+in transcript order. Files are keyed by a hash of the image bytes and reused.
+The desktop has no `Image` element, so its thumbnail is a JPEG inside an SVG,
+shrunk until the markup fits `Svg`'s limit. Engine API level 2 adds the command.
+
 ## Skill
 
 There is one portable skill, `agent-ledger`. It absorbs `ledger-review`.

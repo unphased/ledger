@@ -31,6 +31,7 @@ const CONFIG = '/cfg'
 const TRANSCRIPT = `${CONFIG}/projects/-work-demo/s1.jsonl`
 const DEFAULT_SNAPSHOT: Snapshot = {
   v: 1,
+  api: 2,
   session: { id: 's1', harness: 'claude', transcript: TRANSCRIPT, title: 'Ledger work' },
   exchanges: [
     { n: 1, promptId: 'p1', finalId: 'f1', prompt: 'Prompt 1', gist: 'Kickoff', thread: 'Old', pending: false, turns: [{ k: 1, trigger: 'you', startId: 'p1', finalId: 'f1', gist: 'Kickoff' }] },
@@ -3781,6 +3782,8 @@ test(`section rules and expanded frames account for borders on ${surface}`, asyn
     expect(block?.props?.borderStyle).toBe('round')
     expect(block?.props?.borderDimColor).toBe(true)
     expect(block?.props?.borderColor).toBeUndefined()
+    // An open exchange lifts under the pointer as an inspected item's block does.
+    expect(block?.hover).toEqual({ backgroundColor: '#262626' })
     if (surface === 'terminal') expect(started.processCalls.find(call => call.argv[1] === 'table')?.argv).toEqual(['agent-ledger', 'table', '--width', '37'])
     const turns = expanded.filter(node => node.type === 'Button' && /^turn:7:1:/.test(String(node.props?.key)))
     expect(turns.map(node => node.props?.label)).toEqual(['├ you', '├ reply'])
@@ -4120,5 +4123,111 @@ test('children relation lines group by relation: split into, followed by', async
   for (const [role, id] of [['child-split', 'a'], ['child-split', 'b'], ['child-followup', 'c']] as const) {
     expect(await pane.find({ type: 'Button', key: `relation-link:root:${role}:${id}` })).not.toBeUndefined()
   }
+  await pane.unmount()
+})
+
+test('an engine older than the pane needs shows one clear make-install line', async ($, on) => {
+  const snapshot = { ...binarySnapshot(), api: 0 }
+  await start($, on, {}, { binary: command => ({ stdout: command === 'show' ? JSON.stringify(snapshot) : '' }) })
+  const pane = await $.ui.mount(PANE)
+  const rows = (await pane.findAll({ type: 'Text' })).filter(node => node.text?.includes('agent-ledger unavailable'))
+  expect(rows).toHaveLength(1)
+  expect(rows[0]?.text).toContain('older than this pane needs')
+  expect(rows[0]?.text).toContain('(make install)')
+  await pane.unmount()
+})
+
+test('the pane needs engine api 2, which adds the images command', async ($, on) => {
+  const snapshot = { ...binarySnapshot(), api: 1 }
+  await start($, on, {}, { binary: command => ({ stdout: command === 'show' ? JSON.stringify(snapshot) : '' }) })
+  const pane = await $.ui.mount(PANE)
+  expect((await pane.findAll({ type: 'Text' })).some(node => node.text?.includes('(api 1 < 2)'))).toBe(true)
+  await pane.unmount()
+})
+
+const IMAGES = [
+  { k: 1, role: 'you', png: { path: '/cache/images/a.png', width: 800, height: 400 }, svg: { path: '/cache/images/a.svg', width: 480, height: 240 } },
+  { k: 1, role: 'reply', png: { path: '/cache/images/b.png', width: 300, height: 300 }, svg: { path: '/cache/images/b.svg', width: 300, height: 300 } },
+]
+const imageSvg = (name: string) => `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><image href="data:image/jpeg;base64,${name}"/></svg>`
+
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`opened turn panels preview pasted images under the prompt and read images under the reply on ${surface}`, async ($, on) => {
+    const started = await start($, on, { '/cache/images/a.svg': imageSvg('A'), '/cache/images/b.svg': imageSvg('B') }, {
+      binary: (command, argv) => command === 'show' ? { stdout: JSON.stringify(binarySnapshot()) }
+        : command === 'images' ? { stdout: JSON.stringify(IMAGES) }
+        : { stdout: argv.at(-1) === 'prompt' ? 'Look at this' : 'Seen it' },
+    })
+    const pane = await $.ui.mount({ ...PANE, surface })
+    await pane.press({ key: 'x:7' })
+    expect(started.processCalls.filter(call => call.argv[1] === 'images')).toHaveLength(0) // nothing fetched until a panel opens
+    await pane.press({ key: 'turn:7:1:prompt' })
+    await pane.press({ key: 'turn:7:1:reply' })
+    // One fetch per turn, shared by its prompt and reply panels.
+    expect(started.processCalls.filter(call => call.argv[1] === 'images').map(call => call.argv.slice(1, 4)))
+      .toEqual([['images', TRANSCRIPT, '7']].map(([command, transcript, n]) => [command, transcript, n]))
+    expect(started.processCalls.find(call => call.argv[1] === 'images')?.argv).toContain('--turn')
+    const you = await pane.find({ key: 'turn-images:7:1:you' })
+    const reply = await pane.find({ key: 'turn-images:7:1:reply' })
+    expect(you).not.toBeUndefined()
+    expect(reply).not.toBeUndefined()
+    if (surface === 'terminal') {
+      const images = await pane.findAll({ type: 'Image' })
+      expect(images.map(node => (node.props.source as { file: string }).file)).toEqual(['/cache/images/a.png', '/cache/images/b.png'])
+      for (const node of images) expect(node.props.columns).toBeGreaterThan(0)
+      // Terminal cells are about twice as tall as wide: a 2:1 picture takes a quarter as many rows as columns.
+      expect(images[0]!.props.rows).toBe(Math.round(Number(images[0]!.props.columns) / 4))
+      expect(await pane.findAll({ type: 'Svg' })).toHaveLength(0)
+    } else {
+      const svgs = await pane.findAll({ type: 'Svg' })
+      expect(svgs.map(node => node.props.source)).toEqual([imageSvg('A'), imageSvg('B')])
+      expect(svgs.every(node => Number(node.props.width) > 0 && Number(node.props.width) <= 480)).toBe(true)
+      expect(await pane.findAll({ type: 'Image' })).toHaveLength(0)
+    }
+    await pane.unmount()
+  })
+}
+
+test('turns without images draw no preview rows and a failed images call stays quiet', async ($, on) => {
+  const started = await start($, on, {}, {
+    binary: (command, argv) => command === 'show' ? { stdout: JSON.stringify(binarySnapshot()) }
+      : command === 'images' ? { exitCode: 1, stdout: '' }
+      : { stdout: argv.at(-1) === 'prompt' ? 'Plain' : 'Reply' },
+  })
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await openReply(pane, 7)
+  expect(await pane.find({ key: 'turn-images:7:1:reply' })).toBeUndefined()
+  expect(started.toasts.filter(toast => toast.includes('image'))).toEqual([])
+  await pane.unmount()
+})
+
+test('a pane that fails to draw says why and how to recover instead of going blank', async ($, on) => {
+  // An engine answer the pane does not expect (an image entry without its PNG) breaks the terminal drawing.
+  await start($, on, {}, { binary: (command, argv) => ({ stdout: command === 'show' ? JSON.stringify(binarySnapshot())
+    : command === 'images' ? JSON.stringify([{ k: 1, role: 'reply', svg: { path: '/missing.svg', width: 1, height: 1 } }]) : argv.at(-1) === 'prompt' ? 'Prompt' : 'Reply' }) })
+  const pane = await $.ui.mount(PANE)
+  await openReply(pane, 7)
+  const lines = (await pane.findAll({ type: 'Text' })).map(node => node.text ?? '')
+  expect(lines).toHaveLength(1)
+  expect(lines[0]).toContain('ledger pane failed')
+  expect(lines[0]).toContain('/ledger reload')
+  // The relief valve forgets the broken panel and draws the ledger again.
+  await $.command.run({ command: 'ledger', args: 'reload' } as never)
+  expect((await pane.findAll({ type: 'Text' })).some(node => node.text?.includes('ledger pane failed'))).toBe(false)
+  await pane.unmount()
+})
+
+test('/ledger reload resets the pane view, refetches the snapshot and reopens the pane', async ($, on) => {
+  const started = await start($, on, {}, { binary: (command, argv) => ({ stdout: command === 'show' ? JSON.stringify(binarySnapshot()) : argv.at(-1) === 'prompt' ? 'Prompt' : 'Reply' }) })
+  const pane = await $.ui.mount(PANE)
+  await openReply(pane, 7)
+  await $.ui.input({ plugin: 'ledger', key: 'search', text: 'needle' } as never)
+  const shows = () => started.processCalls.filter(call => call.argv[1] === 'show').length
+  const before = shows()
+  const result = await $.command.run({ command: 'ledger', args: 'reload' } as never) as { text?: string }
+  expect(result.text).toBe('Ledger reloaded.')
+  expect(shows()).toBe(before + 1)
+  expect((await pane.find({ type: 'Input', key: 'search' }))?.props.value).toBe('')
+  expect(await pane.find({ key: 'turn-panel:7:1:reply' })).toBeUndefined()
   await pane.unmount()
 })

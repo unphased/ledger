@@ -95,11 +95,21 @@ pub(crate) enum Row {
         ledger: Option<String>,
     },
     Input(Input),
+    Image(ImageRef),
     Compact(Value),
     Title {
         title: String,
         custom: bool,
     },
+}
+
+/// Where a picture sits in the transcript: its line, then block indexes down to the image block.
+/// `you` for images in a prompt, `reply` for images the agent read in a tool result.
+#[derive(Clone, Debug)]
+pub struct ImageRef {
+    pub line: usize,
+    pub path: Vec<usize>,
+    pub role: &'static str,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -132,6 +142,8 @@ struct Turn {
     prompt: String,
     #[serde(skip)]
     reply: String,
+    #[serde(skip)]
+    images: Vec<ImageRef>,
 }
 
 #[derive(Debug)]
@@ -231,6 +243,10 @@ struct Item {
     #[serde(skip)]
     closed_n: usize,
 }
+
+/// Frontend compatibility level. Bump when a frontend starts relying on new snapshot fields or
+/// CLI behaviour; frontends declare the minimum they need and show `make install` when behind.
+pub const API_LEVEL: u64 = 2;
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Parent {
@@ -497,9 +513,44 @@ fn candidates(text: &str) -> String {
     lines.join("\n")
 }
 
+/// Image blocks of one user message: pasted ones (`you`) and those inside tool results (`reply`).
+fn image_refs(line: usize, blocks: &[Value]) -> Vec<ImageRef> {
+    let is_image = |block: &Value| block["type"] == "image" && block["source"]["type"] == "base64";
+    blocks
+        .iter()
+        .enumerate()
+        .flat_map(|(b, block)| {
+            if is_image(block) {
+                vec![ImageRef {
+                    line,
+                    path: vec![b],
+                    role: "you",
+                }]
+            } else if block["type"] == "tool_result" {
+                let inner = block["content"]
+                    .as_array()
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]);
+                inner
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, inner)| is_image(inner))
+                    .map(|(c, _)| ImageRef {
+                        line,
+                        path: vec![b, c],
+                        role: "reply",
+                    })
+                    .collect()
+            } else {
+                vec![]
+            }
+        })
+        .collect()
+}
+
 fn rows(transcript: &str) -> Vec<Row> {
     let mut result = vec![];
-    for raw in transcript.lines() {
+    for (line, raw) in transcript.lines().enumerate() {
         let Ok(v) = serde_json::from_str::<Value>(raw) else {
             continue;
         };
@@ -564,7 +615,9 @@ fn rows(transcript: &str) -> Vec<Row> {
             let attachment = blocks
                 .iter()
                 .any(|b| matches!(b["type"].as_str(), Some("image" | "document")));
+            let images = image_refs(line, blocks);
             if blocks.iter().any(|b| b["type"] == "tool_result") {
+                result.extend(images.into_iter().map(Row::Image));
                 continue;
             }
             if !content.is_string() && texts.is_empty() && !attachment {
@@ -598,6 +651,7 @@ fn rows(transcript: &str) -> Vec<Row> {
                     // not the turn sequence. Keep its ID and display label intact.
                     prompt.push('\n');
                     prompt.push_str(&full);
+                    result.extend(images.into_iter().map(Row::Image));
                     continue;
                 }
                 // An explicit companion without a preceding prompt is not a turn either.
@@ -636,6 +690,7 @@ fn rows(transcript: &str) -> Vec<Row> {
                 full,
                 trigger,
             });
+            result.extend(images.into_iter().map(Row::Image));
         } else if kind == "assistant" && message["role"] == "assistant" && !texts.is_empty() {
             let full = texts.concat();
             let ledger = candidates(&full);
@@ -1115,6 +1170,13 @@ impl Ledger {
                                 .collect(),
                             prompt: full.clone(),
                             reply: reply_text(turn_rows),
+                            images: turn_rows
+                                .iter()
+                                .filter_map(|row| match row {
+                                    Row::Image(image) => Some(image.clone()),
+                                    _ => None,
+                                })
+                                .collect(),
                         });
                     }
                     let trailer = found_trailer.then_some(merged);
@@ -1597,7 +1659,7 @@ impl Ledger {
             if let Some(last) = &first.final_last { value["finalLast"] = json!(last); }
             value
         }).collect();
-        let mut snapshot = json!({"v":1,"session":session,"exchanges":exchanges,"items":self.items,"compactions":self.compactions,"titles":self.titles});
+        let mut snapshot = json!({"v":1,"api":API_LEVEL,"session":session,"exchanges":exchanges,"items":self.items,"compactions":self.compactions,"titles":self.titles});
         let anomalies: Vec<_> = self.exchanges.iter().flat_map(|e| &e.anomalies).collect();
         if !anomalies.is_empty() {
             snapshot["anomalies"] = json!(anomalies);
@@ -1705,6 +1767,21 @@ impl Ledger {
             "Earlier exchange text: agent-ledger exchange {path} <n>"
         ));
         lines.join("\n")
+    }
+
+    /// The images of exchange `n` (or one turn of it), with each one's turn number.
+    pub fn exchange_images(&self, n: usize, k: Option<usize>) -> Option<Vec<(usize, ImageRef)>> {
+        let e = self.exchanges.get(n.checked_sub(1)?)?;
+        let turns = match k {
+            Some(k) => std::slice::from_ref(e.turns.get(k.checked_sub(1)?)?),
+            None => &e.turns,
+        };
+        Some(
+            turns
+                .iter()
+                .flat_map(|turn| turn.images.iter().map(|image| (turn.k, image.clone())))
+                .collect(),
+        )
     }
 
     pub fn exchange(&self, n: usize) -> Option<String> {

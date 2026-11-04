@@ -104,7 +104,13 @@ trailer. `show --json` includes rejected-event `anomalies` when present.
 
 ## Claude plugin
 
-The Claude mod loads the pane and band with `show --json`. Clicking an exchange
+The Claude mod loads the pane and band with `show --json`. `/ledger` opens the pane;
+`/ledger reload` is the relief valve for a stuck or blank pane: it drops the pane's
+held state and open panels, refetches the snapshot and reopens it. A pane that fails
+to draw shows one line naming the error and `/ledger reload` instead of going blank.
+`/ledger title` renames the session to the ledger's title.
+
+It loads the pane and band with `show --json`. Clicking an exchange
 toggles its full Markdown inline; `jump` scrolls to its transcript response when
 available. If that message is no longer scrollable, Ledger locates `agent-history`
 and tries the installed Herdr opener first, then a new window in frontmost Ghostty;

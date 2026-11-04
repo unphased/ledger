@@ -1,4 +1,5 @@
 {
+  "api": 2,
   "compactions": [
     { "n": 2, "preTokens": 12000, "trigger": "auto" }
   ],
