@@ -227,7 +227,7 @@ fn auto(
             String::from_utf8_lossy(&output.stderr).trim()
         ));
     }
-    let response: Value = serde_json::from_slice(&output.stdout)
+    let response = parse_operation_array(&String::from_utf8_lossy(&output.stdout))
         .map_err(|error| format!("model command must return a JSON operation array: {error}"))?;
     let operations = response
         .as_array()
@@ -565,3 +565,13 @@ mod tests {
 }
 
 const USAGE: &str = "usage: agent-ledger tree <session> [--json] [--log PATH]\n       agent-ledger tree <session> op <add|rename|move|merge|remove|place|unplace|link|focus> [--field VALUE]… [--by you|agent|model] [--log PATH]\n       agent-ledger tree <session> auto [--command CMD] [--axis TEXT] [--dry-run] [--log PATH]";
+
+/// Models often fence their JSON or add a sentence around it: take the outermost array.
+fn parse_operation_array(text: &str) -> Result<Value, serde_json::Error> {
+    serde_json::from_str(text.trim()).or_else(|error| {
+        match (text.find('['), text.rfind(']')) {
+            (Some(start), Some(end)) if start < end => serde_json::from_str(&text[start..=end]),
+            _ => Err(error),
+        }
+    })
+}
