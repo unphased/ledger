@@ -4124,3 +4124,34 @@ test('turns without images draw no preview rows and a failed images call stays q
   expect(started.toasts.filter(toast => toast.includes('image'))).toEqual([])
   await pane.unmount()
 })
+
+test('a pane that fails to draw says why and how to recover instead of going blank', async ($, on) => {
+  // An engine answer the pane does not expect (an image entry without its PNG) breaks the terminal drawing.
+  await start($, on, {}, { binary: (command, argv) => ({ stdout: command === 'show' ? JSON.stringify(binarySnapshot())
+    : command === 'images' ? JSON.stringify([{ k: 1, role: 'reply', svg: { path: '/missing.svg', width: 1, height: 1 } }]) : argv.at(-1) === 'prompt' ? 'Prompt' : 'Reply' }) })
+  const pane = await $.ui.mount(PANE)
+  await openReply(pane, 7)
+  const lines = (await pane.findAll({ type: 'Text' })).map(node => node.text ?? '')
+  expect(lines).toHaveLength(1)
+  expect(lines[0]).toContain('ledger pane failed')
+  expect(lines[0]).toContain('/ledger reload')
+  // The relief valve forgets the broken panel and draws the ledger again.
+  await $.command.run({ command: 'ledger', args: 'reload' } as never)
+  expect((await pane.findAll({ type: 'Text' })).some(node => node.text?.includes('ledger pane failed'))).toBe(false)
+  await pane.unmount()
+})
+
+test('/ledger reload resets the pane view, refetches the snapshot and reopens the pane', async ($, on) => {
+  const started = await start($, on, {}, { binary: (command, argv) => ({ stdout: command === 'show' ? JSON.stringify(binarySnapshot()) : argv.at(-1) === 'prompt' ? 'Prompt' : 'Reply' }) })
+  const pane = await $.ui.mount(PANE)
+  await openReply(pane, 7)
+  await $.ui.input({ plugin: 'ledger', key: 'search', text: 'needle' } as never)
+  const shows = () => started.processCalls.filter(call => call.argv[1] === 'show').length
+  const before = shows()
+  const result = await $.command.run({ command: 'ledger', args: 'reload' } as never) as { text?: string }
+  expect(result.text).toBe('Ledger reloaded.')
+  expect(shows()).toBe(before + 1)
+  expect((await pane.find({ type: 'Input', key: 'search' }))?.props.value).toBe('')
+  expect(await pane.find({ key: 'turn-panel:7:1:reply' })).toBeUndefined()
+  await pane.unmount()
+})

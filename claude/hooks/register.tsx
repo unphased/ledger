@@ -392,6 +392,47 @@ async function exchangeText($: EngineInterface, n: number, k?: number, part?: Pa
     ...(k === undefined ? [] : ['--turn', String(k)]), ...(part ? ['--part', part] : [])])
 }
 
+/** Forget everything the module holds about the drawn ledger: on a new session, or `/ledger reload`. */
+function resetModuleState() {
+  titleFailuresNotified.clear()
+  backfillRunning = false
+  backfillProgress = null
+  currentTags = []
+  tagRunning = false
+  tagProgress = null
+  questionHint = false
+  autoTagEnabled = false
+  currentLedger = null
+  searchVersion++
+  unavailableReason = null
+  changeSummary = ''
+  turnText.clear()
+  turnImages.clear()
+  turnRequests.clear()
+  stopAgeTimer()
+  itemSelections.clear()
+  itemArchiveConfirmations.clear()
+  itemPreviews.clear()
+  landing = null
+  panePressVersion++
+  closedLimit = ARCHIVED_PAGE
+  focusSignature = ''
+  focusShowAll = false
+  unfoldedExchanges.clear()
+  paneLayout = null
+}
+
+/** The view state a pane keeps across reloads; cleared for a new session or `/ledger reload`. */
+async function resetViewState($: EngineInterface) {
+  await update($, inspected, () => [])
+  await update($, openExchanges, () => [])
+  await update($, openTurns, () => [])
+  await update($, toggled, () => [])
+  await update($, threadStates, () => null)
+  await update($, pinned, () => [])
+  await update($, search, () => '')
+}
+
 /** Regular loads use only the CLI snapshot and the separate tags file. */
 async function load($: EngineInterface) {
   const version = ++loadVersion
@@ -1291,44 +1332,13 @@ export const register: Register = on => {
     const previousSessionId = await read($, activeSession)
     const sameSession = previousSessionId === null || previousSessionId === sessionId
     await update($, activeSession, () => sessionId)
-    titleFailuresNotified.clear()
-    backfillRunning = false
-    backfillProgress = null
-    currentTags = []
-    tagRunning = false
-    tagProgress = null
-    questionHint = false
-    autoTagEnabled = false
-    currentLedger = null
-    searchVersion++
-    unavailableReason = null
-    changeSummary = ''
-    turnText.clear()
-    turnImages.clear()
-    turnRequests.clear()
-    stopAgeTimer()
-    itemSelections.clear()
-    itemArchiveConfirmations.clear()
-    itemPreviews.clear()
-    landing = null
-    panePressVersion++
-    closedLimit = ARCHIVED_PAGE
-    focusSignature = ''
-    focusShowAll = false
-    unfoldedExchanges.clear()
-    paneLayout = null
+    resetModuleState()
     if (!sameSession) {
-      await update($, inspected, () => [])
-      await update($, openExchanges, () => [])
-      await update($, openTurns, () => [])
-      await update($, toggled, () => [])
-      await update($, threadStates, () => null)
-      await update($, pinned, () => [])
-      await update($, search, () => '')
+      await resetViewState($)
       await update($, appliedTitle, () => null)
     }
     await update($, interactive, () => isTopInteractive)
-    await $.command.register({ name: 'ledger', description: 'Show this session’s ledger beside the chat' })
+    await $.command.register({ name: 'ledger', description: 'Show this session’s ledger beside the chat; reload resets a stuck or blank pane', argumentHint: '[reload|title]' })
     if (isTopInteractive) {
       await $.tool.register({
         name: 'ledger',
@@ -1378,6 +1388,17 @@ export const register: Register = on => {
   })
 
   on('command.run', { command: 'ledger' }, async ($, e) => {
+    // The relief valve for a wedged or blank pane: drop all held state, refetch, reopen.
+    if (e.args.trim() === 'reload') {
+      resetModuleState()
+      tableCache.clear()
+      mermaidCache.clear()
+      await resetViewState($)
+      await load($)
+      await $.ui.close({ id: PANE })
+      await $.ui.open({ id: PANE, title: 'Ledger', focus: true })
+      return { text: 'Ledger reloaded.' }
+    }
     await load($)
     if (e.args.trim() === 'title') {
       const title = currentLedger?.title
@@ -1619,6 +1640,16 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+    try {
+      return await drawPane()
+    } catch (error) {
+      // Never leave the pane blank: say what broke and how to recover.
+      const { Text } = $.ui.resolve(e)
+      const reason = (error instanceof Error ? error.message : String(error)).replace(/\s+/g, ' ').trim()
+      return <Text dimColor wrap="truncate-end">{`ledger pane failed: ${reason} — run /ledger reload`}</Text>
+    }
+    // The pane's whole drawing; kept at the handler's indentation to keep this diff small.
+    async function drawPane() {
     const elements = $.ui.resolve(e)
     const { Box, Button, Markdown, Text } = elements
     const terminal = e.surface === 'terminal'
@@ -2569,5 +2600,6 @@ export const register: Register = on => {
         })}
       </Box>
     )
+    }
   })
 }
