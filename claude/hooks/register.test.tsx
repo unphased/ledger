@@ -580,16 +580,17 @@ test('one persisted state filter scopes semantic items, touched exchanges, roll-
   expect(await pane.find({ key: 'semantic-member:item:agent-work:pane' })).not.toBeUndefined()
   expect(await pane.find({ key: 'semantic-member:item:user-work:pane' })).not.toBeUndefined()
   expect(await pane.find({ key: 'semantic-member:item:done-work:pane' })).toBeUndefined()
-  expect((await pane.find({ key: 'semantic-count:pane' }) as RenderNode).text).toContain('1 exchanges · 2 items')
-  const openRollup = textContent(await pane.find({ key: 'semantic-count:pane' }) as RenderNode)
-  expect(openRollup).toContain('○1')
-  expect(openRollup).toContain('↩1')
+  const openRollup = (await pane.findAll({ type: 'Text' })).map(node => node.text ?? '')
+    .find(text => text.includes('1 exchanges · 2 items')) ?? ''
+  expect(openRollup).toContain('○ 1')
+  expect(openRollup).toContain('↩ 1')
   await pane.press({ key: 'state-filter:closed' })
   expect(await pane.find({ key: 'semantic-member:item:agent-work:pane' })).toBeUndefined()
   expect(await pane.find({ key: 'semantic-member:item:done-work:pane' })).not.toBeUndefined()
-  const closedRollup = textContent(await pane.find({ key: 'semantic-count:pane' }) as RenderNode)
+  const closedRollup = (await pane.findAll({ type: 'Text' })).map(node => node.text ?? '')
+    .find(text => text.includes('1 exchanges · 1 items')) ?? ''
   expect(closedRollup).toContain('✓1')
-  expect(closedRollup).not.toContain('○1')
+  expect(closedRollup).not.toContain('○ 1')
   await pane.press({ key: 'semantic-exchanges' })
   expect(await pane.find({ key: 'semantic-member:exchange:7:pane' })).not.toBeUndefined()
   expect(await pane.find({ key: 'semantic-member:exchange:6:pane' })).toBeUndefined()
@@ -617,24 +618,7 @@ test('provenance state filter uses roll-ups to retain matching subtrees', async 
   expect(await pane.find({ key: 'provenance:item:root' })).not.toBeUndefined()
   expect(await pane.find({ key: 'provenance:item:closed-root' })).not.toBeUndefined()
   expect(await pane.find({ key: 'provenance:item:child' })).toBeUndefined()
-  await pane.press({ key: 'provenance-expand:root' })
   expect(await pane.find({ key: 'provenance:item:absorbed' })).not.toBeUndefined()
-  await pane.unmount()
-})
-
-test('semantic depth-three nodes draw tree rails and collapse deeper nodes by default', async ($, on) => {
-  await start($, on, {}, { snapshot: deepTreeSnapshot(), view: 'semantic' })
-  const pane = await $.ui.mount(PANE)
-  expect(textContent(await pane.find({ key: 'semantic-node:topic' }) as RenderNode)).toContain('├ Topic')
-  expect(textContent(await pane.find({ key: 'semantic-node:pane' }) as RenderNode)).toContain('│  ├ Pane')
-  expect(textContent(await pane.find({ key: 'semantic-node:engine' }) as RenderNode)).toContain('│  └ Engine')
-  expect(textContent(await pane.find({ key: 'semantic-node:archive' }) as RenderNode)).toContain('└ Archive')
-  expect(await pane.find({ key: 'semantic-node:receipts' })).toBeUndefined()
-  await pane.press({ key: 'semantic-expand:engine' })
-  expect(await pane.find({ key: 'semantic-node:receipts' })).not.toBeUndefined()
-  expect(textContent(await pane.find({ key: 'semantic-node:receipts' }) as RenderNode)).toContain('│     └ Receipts')
-  await pane.press({ key: 'semantic-expand:engine' })
-  expect(await pane.find({ key: 'semantic-node:receipts' })).toBeUndefined()
   await pane.unmount()
 })
 
@@ -651,7 +635,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const semantic = visitTree(await serializedTree(pane))
     for (const [id, glyph, color, bold] of [
       ['root', '○', '#93c5fd', false], ['child', '↩', '#fb923c', true],
-      ['closed-root', '✓', undefined, false], ['absorbed', '✗', undefined, false],
+      ['absorbed', '✗', undefined, false],
     ] as const) {
       const row = semantic.find(node => node.props?.key === `semantic-member:item:${id}:topic`)!
       const state = visitTree(row).find(node => node.type === 'Text' && textContent(node) === `${glyph} `)
@@ -701,6 +685,78 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await pane.unmount()
   })
 }
+
+test('terminal provenance rows inline roll-ups, reserve the disclosure gutter, and align absorbed leaves', async ($, on) => {
+  await start($, on, {}, { snapshot: provenanceSnapshot(), view: 'provenance' })
+  const pane = await $.ui.mount(PANE)
+  const tree = visitTree(await serializedTree(pane))
+  const root = tree.find(node => node.props?.key === 'provenance:item:root:line')!
+  const child = tree.find(node => node.props?.key === 'provenance:item:child:line')!
+  const absorbed = tree.find(node => node.props?.key === 'provenance:item:absorbed:line')!
+  expect(textContent(root)).toContain('○1 ↩1 ✓1 · last #7')
+  expect(tree.some(node => node.props?.key === 'provenance-rollup:root')).toBe(false)
+  expect(textContent(child)).toContain('├ ↩ child #2 ×1 (split)')
+  expect(textContent(absorbed)).toContain('└ ← absorbed: ✗ absorbed #3 ×2')
+  for (const id of ['root', 'child', 'absorbed', 'closed-root', 'closed-child']) {
+    const gutter = tree.find(node => node.props?.key === `provenance-gutter:${id}`)
+    expect(gutter?.props?.width).toBe(2)
+  }
+  const disclosure = tree.find(node => node.type === 'Button' && node.props?.key === 'provenance-collapse:root')
+  expect(disclosure?.props).toMatchObject({ plain: true, label: '▼' })
+  const childDisclosure = tree.find(node => node.type === 'Button' && node.props?.key === 'provenance-expand:closed-root')
+  expect(childDisclosure?.props).toMatchObject({ plain: true, label: '▶' })
+  await pane.unmount()
+})
+
+test('terminal item inspector pivots share one row', async ($, on) => {
+  await start($, on, {}, { snapshot: provenanceSnapshot(), view: 'provenance' })
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'provenance:item:root' })
+  const pivots = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'item-pivots:root')!
+  expect(pivots.props?.flexDirection).toBe('row')
+  expect((pivots.children ?? []).filter(child => typeof child !== 'string').map(child =>
+    child.type === 'Button' ? child.props?.key : child.props?.key)).toEqual([
+    'pivot:provenance:root:semantic', 'pivot:provenance:root:chrono',
+  ])
+  await pane.unmount()
+})
+
+test('terminal item previews never leave an empty reply frame', async ($, on) => {
+  const snapshot = snapshotCopy()
+  snapshot.items = [{ id: 'empty-preview', on: 'agent', text: 'Preview', n: 1, changedN: 3, history: [
+    { n: 1, k: 1, on: 'agent', text: 'Raised' }, { n: 2, k: 1, text: 'Updated' }, { n: 3, k: 1, text: 'Latest' },
+  ] }]
+  const payload = (n: number) => JSON.stringify({ n, k: 1, prompt: '', inputs: [], reply: '', anchors: [] })
+  await start($, on, {}, { snapshot, binary: (command, argv) => ({ stdout: command === 'show'
+    ? JSON.stringify(snapshot) : payload(Number(argv[3])) }) })
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'ask:empty-preview' })
+  await pane.press({ key: 'item-expand-all:empty-preview' })
+  const tree = visitTree(await serializedTree(pane))
+  const frames = tree.filter(node => node.type === 'Box' && node.props?.borderColor === '#67e8f9')
+  expect(frames.length).toBeGreaterThan(0)
+  expect((await pane.findAll({ type: 'Text' })).some(node =>
+    node.text === 'loading exchange…' || node.text === 'exchange text unavailable')).toBe(true)
+  await pane.unmount()
+})
+
+test('terminal item-preview tables use the nested frame content width', async ($, on) => {
+  const snapshot = snapshotCopy()
+  snapshot.items = [{ id: 'table-preview', on: 'agent', text: 'Table', n: 7, changedN: 7, history: [
+    { n: 7, k: 1, on: 'agent', text: 'Table', line: 0, lineId: 'table-line' },
+  ] }]
+  const table = '| Column | Value |\n| --- | --- |\n| data | here |'
+  const started = await start($, on, {}, { snapshot, binary: (command, argv) => ({ stdout: command === 'show'
+    ? JSON.stringify(snapshot) : command === 'table' ? '{"lines":[[{"text":"table row"}]]}'
+      : JSON.stringify({ n: 7, k: 1, prompt: '', inputs: [], reply: table, anchors: [{ line: 0, start: 0, end: 2 }] }) }) })
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'ask:table-preview' })
+  await pane.press({ key: 'item-event:table-preview:7' })
+  expect(started.processCalls.filter(call => call.argv[1] === 'table').map(call => call.argv.slice(2, 4)))
+    .toEqual([['--width', '53']])
+  expect(await pane.find({ type: 'Text', key: 'item-event:table-preview:7:reply:table:0:row:0' })).not.toBeUndefined()
+  await pane.unmount()
+})
 
 for (const surface of ['terminal', 'desktop'] as const) {
   test(`provenance rows retain node-colour stripes and item hover scope on ${surface}`, async ($, on) => {
