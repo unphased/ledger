@@ -1270,8 +1270,13 @@ export const register: Register = on => {
     try {
       result = await next(e)
     } catch (error) {
-      if (e.plugin === 'ledger') modLog(`press ${e.element} failed: ${error instanceof Error ? error.stack ?? error.message : String(error)}`)
-      throw error
+      if (e.plugin !== 'ledger') throw error
+      // Never let a press failure reach the host: it counts failing hooks and turns the whole mod
+      // off (trailers reappear, the pane dies). The usual case is a press on a Button from a frame
+      // that has just been redrawn ("no handler is held under handle"): redraw and carry on.
+      modLog(`press ${e.element} failed: ${error instanceof Error ? error.stack ?? error.message : String(error)}`)
+      $.ui.invalidate('ui.render')
+      return { element: e.element }
     }
     if (e.plugin === 'ledger' && e.component === 'Pane') {
       // Keep a content toggle where it was pressed; fetching or rendering never scrolls.

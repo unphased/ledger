@@ -354,6 +354,7 @@ type StartOptions = {
   onTurnComplete?: (snapshots: Record<string, Snapshot>) => void
   renameError?: string
   promptFilled?: boolean
+  promptFillError?: string
   modelResponse?: (request: { model: string; prompt: string }, call: number) => { text: string } | { error: string } | Promise<{ text: string } | { error: string }>
   view?: 'semantic' | 'chrono' | 'provenance' | null
 }
@@ -455,6 +456,7 @@ async function start(
   on('prompt.compose', () => ({ sections: [] }))
   on('prompt.context', (_, e) => ({ blocks: e.blocks }))
   on('prompt.fill', (_, e) => {
+    if (options.promptFillError) throw new Error(options.promptFillError)
     promptFills.push({ text: e.text, mode: e.mode })
     return { isFilled: options.promptFilled ?? true }
   })
@@ -1164,6 +1166,22 @@ test('ontology curation adds and renames nodes with user provenance', async ($, 
   expect(operations).toContainEqual([TRANSCRIPT, 'op', 'add', '--id', 'release', '--label', 'Release', '--by', 'you', '--log', FILE])
   expect(operations).toContainEqual([TRANSCRIPT, 'op', 'rename', '--id', 'pane', '--label', 'Worktree', '--by', 'you', '--log', FILE])
   await pane.unmount()
+})
+
+test('a pane press whose handler fails is logged and absorbed, never thrown to the host', async ($, on) => {
+  // The host counts failing hooks and turns the mod off; a stale-handle press ("no handler is held
+  // under handle") reaches the mod's ui.press hook as such a rejection.
+  const started = await start($, on, {}, { snapshot: ontologySnapshot(), view: 'chrono',
+    promptFillError: 'ui.press/ui.input/ui.select: no handler is held under handle 235431' })
+  const pane = await $.ui.mount(PANE)
+  const id = ontologySnapshot().items.find(item => item.on !== 'done' && item.on !== 'dropped')!.id
+  await pane.press({ key: `ask:${id}` })
+  await pane.press({ key: `item-insert:${id}` }) // must resolve
+  await pane.unmount()
+  const again = await $.ui.mount(PANE) // a fresh render flushes the buffered failure
+  const log = Object.entries(started.files).find(([path]) => path.endsWith('/mod.log'))?.[1] ?? ''
+  expect(log).toMatch(new RegExp(`press item-insert:${id} failed: `))
+  await again.unmount()
 })
 
 test('the mod log records loads and presses as a bounded ring', async ($, on) => {
