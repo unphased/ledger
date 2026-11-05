@@ -279,7 +279,7 @@ const exchangeJsonFixture = (source: string, argv: readonly string[], snapshots:
     reply = rest.join('\n').replace(new RegExp(`^Exchange ${n} reply\r?\n?`), '')
   }
   const inputs = (snapshot.exchanges[n - 1]?.turns?.[k - 1]?.inputs ?? []).map(input => ({
-    kind: input.kind, uuid: input.uuid, text: input.text, ts: input.ts,
+    kind: input.kind, uuid: input.uuid, text: input.text,
   }))
   const human = inputs.filter(input => input.kind === 'you')
   const initialPrompt = prompt.split(/\n\n## #\d+·\d+ you \(mid-turn\)\r?\n/)[0]!

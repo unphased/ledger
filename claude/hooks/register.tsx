@@ -1528,8 +1528,8 @@ export const register: Register = on => {
       ?.turns?.find(turn => turn.k === k)
     // Item event preview labels keep the age timer alive too.
     const previewTimestamps = inspectedIds.flatMap(id => [...(itemPreviews.get(id)?.values() ?? [])]
-      .flatMap(preview => [turnAt(preview.n, preview.k)?.finalTs, ...(preview.k === 1
-        ? preview.data?.inputs.filter(input => input.kind === 'you').map(input => input.ts) ?? [] : [])]
+      .flatMap(preview => [turnAt(preview.n, preview.k)?.finalTs, ...(preview.k === 1 && preview.data
+        ? turnAt(preview.n, preview.k)?.inputs?.filter(input => input.kind === 'you').map(input => input.ts) ?? [] : [])]
         .filter((ts): ts is string => !!ts)))
     const timestamps = [...openPreviewTimestamps(visibleExchangeNs, turnKeys), ...previewTimestamps]
     const now = timestamps.length > 0 ? await $.clock.now() : 0
@@ -1627,7 +1627,8 @@ export const register: Register = on => {
           if (prompt) {
             if (prompt.text) estimatedRows += panelRows(prompt.text, true)
             for (const input of prompt.inputs) {
-              const ago = input.ts ? formatAgo(input.ts, now) : ''
+              const ts = turnAt(preview.n, preview.k)?.inputs?.find(item => item.uuid === input.uuid)?.ts
+              const ago = ts ? formatAgo(ts, now) : ''
               estimatedRows += wrapped(`#${preview.n}·${preview.k} you (mid-turn)${ago ? ` · ${ago}` : ''}`, Math.max(1, innerWidth - 2))
               estimatedRows += panelRows(input.text.trimEnd(), true)
             }
@@ -2033,7 +2034,8 @@ export const register: Register = on => {
                   {parts.prompt !== null && <Box key={`${key}:prompt`} flexDirection="column" paddingX={1}>
                     {parts.prompt.text !== '' && <Text color={USER_TURN_FG}>{parts.prompt.text}</Text>}
                     {parts.prompt.inputs.map((input, i) => {
-                      const ago = input.ts ? formatAgo(input.ts, now) : ''
+                      const ts = turnAt(line.n, line.k)?.inputs?.find(item => item.uuid === input.uuid)?.ts
+                      const ago = ts ? formatAgo(ts, now) : ''
                       return <Box key={`${key}:input:${i}`} flexDirection="column">
                         <Text><Text bold>{`#${line.n}·${line.k} you (mid-turn)`}</Text>{ago && <Text dimColor>{` · ${ago}`}</Text>}</Text>
                         <Text color={USER_TURN_FG}>{input.text.trimEnd()}</Text>
