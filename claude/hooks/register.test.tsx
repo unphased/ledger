@@ -3371,7 +3371,7 @@ test('the pane lists closed asks dimmed oldest first under a collapsed header', 
   )
   // One row per item, read as open rows are: id, raising→closing exchange, then text.
   expect(closedButtons.map(button => button.text)).toEqual([
-    `${`older #1→#3 ×2 ${longText}`.slice(0, 57)}…`,
+    `${`older #1→#3 ×2 ${longText}`.slice(0, 57 - 8)}…`, // 8 columns go to ↙ p
     'newer #2→#3 ×2 Newer ask',
   ])
   expect(closedButtons.every(button => button.props.dimColor === true)).toBe(true)
@@ -3682,8 +3682,9 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await pane.press({ key: 'archived-section-toggle' })
     const tree = visitTree(await serializedTree(pane))
     for (const id of ['header', 'shelved']) {
-      const header = tree.find(node => node.props?.key === `item-header:${id}`)
-        ?? tree.find(node => node.children?.some(child => child.props?.key === `item-header:${id}`))!
+      // An open item's header is its own row; an archived item's header sits in a row beside its controls.
+      const header = id === 'header' ? tree.find(node => node.props?.key === `item-header:${id}`)!
+        : tree.find(node => node.children?.some(child => child.props?.key === `item-header:${id}`))!
       const buttons = visitTree(header).filter(node => node.type === 'Button')
       expect(buttons.at(-1)?.props?.key).toBe(`item-insert:${id}`)
       expect(buttons.at(-1)?.props?.label).toBe('↙ p')

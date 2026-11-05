@@ -1876,6 +1876,16 @@ export const register: Register = on => {
         try { await $.ui.scroll({ to: { key: link.origin }, in: PANE, block: 'center' }) } catch { /* Pane no longer placed. */ }
       }} />
     }
+    // Every chrono item header ends with this, so an item drops into the prompt without opening it.
+    const INSERT_LABEL = '↙ p'
+    const insertColumns = [...INSERT_LABEL].length + 4 + 1 // "[ ↙ p ]" plus the gap before it
+    const insertButton = (id: string) => <Box key={`item-insert-end:${id}`} flexGrow={1} flexShrink={0} flexDirection="row" justifyContent="flex-end">
+      <Button key={`item-insert:${id}`} label={INSERT_LABEL} onPress={async () => {
+        const item = l.items?.find(item => item.id === id)
+        const result = await $.prompt.fill({ text: `ledger item ${id} (#${item?.n}: ${item?.text ?? ''}) `, mode: 'insert' })
+        if (!result.isFilled) $.ui.toast('prompt box unavailable')
+      }} />
+    </Box>
     const itemInspector = (id: string, header: JSX.Element | ((actions: JSX.Element | null) => JSX.Element), layout?: { width: number; columns: number }) => {
       const renderHeader = (actions: JSX.Element | null) => typeof header === 'function' ? header(actions) : header
       if (!inspectedIds.includes(id)) return renderHeader(null)
@@ -1926,10 +1936,6 @@ export const register: Register = on => {
           if (!itemPreviews.get(id)?.has(eventKey(line.n, line.k))) await inspectItem($, id, line.n, line.k)
         }
       }} />
-      const promptButton = <Button key={`item-insert:${id}`} label="↙ prompt" onPress={async () => {
-        const result = await $.prompt.fill({ text: `ledger item ${id} (#${item.n}: ${item.text ?? ''}) `, mode: 'insert' })
-        if (!result.isFilled) $.ui.toast('prompt box unavailable')
-      }} />
       const archiveButtons = open && (pending
         ? <>
             <Text dimColor>{`${pending === 'done' ? 'done' : 'drop'} ${id}?${item.on === 'working' ? ' ◐ working, a job may still be running' : ''}`}</Text>
@@ -1970,9 +1976,9 @@ export const register: Register = on => {
           onPress={() => pivotTo('provenance', `provenance:item:${id}`, undefined, id)} />,
       ] : []
       const controls = <Box key={`item-actions:${id}`} flexDirection="row" columnGap={1}>
-        {/* Least to most dangerous: view, draft, archive. */}
+        {/* Least to most dangerous: view, archive. A chrono header carries the prompt button; other views keep it here. */}
         {expandAllButton}
-        {promptButton}
+        {typeof header !== 'function' && insertButton(id)}
         {archiveButtons}
       </Box>
       const promptText = pending && `${pending === 'done' ? 'done' : 'drop'} ${id}?${item.on === 'working' ? ' ◐ working, a job may still be running' : ''}`
@@ -1980,9 +1986,9 @@ export const register: Register = on => {
       const expandAllWidth = buttonWidth('▼ all')
       const actionsWidth = open
         ? pending
-          ? buttonWidth('↙ prompt') + promptText!.length + buttonWidth('confirm') + buttonWidth('cancel') + expandAllWidth + 4
-          : buttonWidth('↙ prompt') + buttonWidth('✓ done') + buttonWidth('✗ drop') + expandAllWidth + 3
-        : expandAllWidth + buttonWidth('↙ prompt') + 1
+          ? promptText!.length + buttonWidth('confirm') + buttonWidth('cancel') + expandAllWidth + 3
+          : buttonWidth('✓ done') + buttonWidth('✗ drop') + expandAllWidth + 2
+        : expandAllWidth
       const inline = !!controls && !!layout && (!terminal || layout.width + 1 + actionsWidth <= layout.columns)
       const headerNode = renderHeader(inline ? controls : null)
       return (
@@ -2841,7 +2847,7 @@ export const register: Register = on => {
           const subscriptions = itemFollow(ask.id)
           const itemHover = { scope: `item:${ask.id}` }
           const rowKey = `closed:${ask.id}:text`
-          const rowColumns = Math.max(1, columns - [...prefix].length)
+          const rowColumns = Math.max(1, columns - [...prefix].length - insertColumns)
           const labelWidth = label.reduce((sum, part) => sum + part.text.length, 0)
           const item = (
             <Box key={`item-header:${ask.id}`} flexDirection="row" flexShrink={terminal ? undefined : 1} minWidth={terminal ? undefined : 0}>
@@ -2853,9 +2859,9 @@ export const register: Register = on => {
             </Box>
           )
           return <Box key={`closed:${ask.id}`} flexDirection="column">
-            {itemInspector(ask.id, actions => <Box flexDirection="row" flexWrap="wrap" columnGap={actions ? 1 : undefined}>
-              {item}{actions}{backButton(ask.id)}
-            </Box>, { width: headerWidth + backWidth, columns })}
+            {itemInspector(ask.id, actions => <Box flexDirection="row" flexWrap="wrap" columnGap={1}>
+              {item}{actions}{backButton(ask.id)}{insertButton(ask.id)}
+            </Box>, { width: headerWidth + backWidth + insertColumns, columns })}
           </Box>
         })}
         {closedOpen && searched.closed.length > 0 && <Button
@@ -2898,7 +2904,7 @@ export const register: Register = on => {
           const columns = inspectedIds.includes(ask.id) ? innerWidth : width
           const item = (actions: JSX.Element | null) => <Box key={`item-header:${ask.id}`} flexDirection="row"
             // The terminal measured that the actions fit; the desktop cannot, so its row wraps them below a long title.
-            flexWrap={actions && terminal ? 'nowrap' : 'wrap'} columnGap={actions ? 1 : undefined}>
+            flexWrap={actions && terminal ? 'nowrap' : 'wrap'} columnGap={1}>
             <Box flexDirection="row" flexShrink={terminal ? undefined : 1} minWidth={terminal ? undefined : 0}>
               <Box flexDirection="row">
                 {marked && <Text hover={itemTextHover}><Text bold>{followLabel('➜ ', subscriptions.filter(follow => follow.bold))}</Text></Text>}
@@ -2907,16 +2913,17 @@ export const register: Register = on => {
                 </Text></Text>
               </Box>
               {coloredMember('item', key, l.items?.find(item => item.id === ask.id)?.nodes, label,
-                onPress, false, itemHover, subscriptions, Math.max(1, columns - [...prefix].length),
+                onPress, false, itemHover, subscriptions, Math.max(1, columns - [...prefix].length - insertColumns),
                 [{ key, start: 0, end: label.reduce((sum, part) => sum + part.text.length, 0), onPress, hover: itemHover }])}
             </Box>
             {actions}
             {backButton(ask.id)}
+            {insertButton(ask.id)}
           </Box>
           const headerWidth = [...prefix].length + label.reduce((sum, part) => sum + [...part.text].length, 0)
           const back = landingFor(ask.id) ? landing : null
           const backWidth = back ? 1 + [...`[ ← back to #${back.n}·${back.k} ]`].length : 0
-          return itemInspector(ask.id, item, { width: headerWidth + backWidth, columns })
+          return itemInspector(ask.id, item, { width: headerWidth + backWidth + insertColumns, columns })
         })}
       </Box>
     )
