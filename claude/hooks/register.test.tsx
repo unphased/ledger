@@ -1166,6 +1166,19 @@ test('ontology curation adds and renames nodes with user provenance', async ($, 
   await pane.unmount()
 })
 
+test('the mod log records loads and presses as a bounded ring', async ($, on) => {
+  const started = await start($, on, {}, { snapshot: ontologySnapshot(), view: 'chrono' })
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'view-semantic' })
+  await pane.find({ key: 'view-chrono' }) // a redraw flushes the buffered events
+  const logPath = Object.keys(started.files).find(path => path.endsWith('/mod.log'))!
+  const log = started.files[logPath]!
+  expect(log).toMatch(/ load surface=/)
+  expect(log).toMatch(/ press view-semantic/)
+  expect(log.trim().split('\n').length).toBeLessThanOrEqual(400)
+  await pane.unmount()
+})
+
 test('the pane has no legacy tag controls, tag document writes, or tag stripes', async ($, on) => {
   engineBand(on)
   const started = await start($, on, {}, { snapshot: ontologySnapshot(), view: 'chrono' })
@@ -1175,7 +1188,8 @@ test('the pane has no legacy tag controls, tag document writes, or tag stripes',
   expect(await pane.find({ type: 'Button', key: 'tag-auto' })).toBeUndefined()
   expect((await pane.findAll({ type: 'Box' })).some(box => String(box.key).startsWith('tag-member:'))).toBe(false)
   expect((await band.findAll({ type: 'Button' })).some(button => String(button.key).startsWith('tag-'))).toBe(false)
-  expect(started.writes).toEqual([])
+  // The only file the pane writes on its own is its event log.
+  expect(started.writes.filter(path => !path.endsWith('/mod.log'))).toEqual([])
   await pane.unmount()
   await band.unmount()
 })
@@ -3005,7 +3019,7 @@ test('show returns CLI text and amend delegates metadata and working-state updat
   expect(calls.at(-1)).toEqual(['agent-ledger', 'show', TRANSCRIPT, '--log', FILE])
   await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'amend', n: 7, gist: 'Changed gist', thread: 'Now', title: 'New title',
     items: [{ id: 'open', on: 'working' }] } as never)
-  expect(started.writes).toEqual([])
+  expect(started.writes.filter(path => !path.endsWith('/mod.log'))).toEqual([])
   expect(calls.find(call => call[1] === 'amend')).toEqual(['agent-ledger', 'amend', TRANSCRIPT, '--log', FILE, '--by', 'agent', '--at', '7', '--item', 'open=working', '--gist', 'Changed gist', '--thread', 'Now', '--title', 'New title'])
   await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'amend', gist: 'Context only' } as never)
   expect(calls.filter(call => call[1] === 'amend').at(-1)).toEqual(['agent-ledger', 'amend', TRANSCRIPT, '--log', FILE, '--by', 'agent', '--gist', 'Context only'])
@@ -3867,7 +3881,7 @@ test('manual backfill batches pending CLI exchanges and uses fetched exchange te
   expect(started.modelCalls[0]!.prompt).not.toContain('<!-- ledger')
   expect(started.modelCalls[1]!.prompt).toContain('Previous thread label: Backfilled topic')
   expect(processCalls.some(argv => argv[1] === 'exchange')).toBe(true)
-  expect(started.writes).toEqual([FILE, FILE])
+  expect(started.writes.filter(path => !path.endsWith('/mod.log'))).toEqual([FILE, FILE])
   await ui.unmount()
 })
 
@@ -3913,7 +3927,7 @@ test('manual backfill skips exchanges completed while the model runs', async ($,
   const pane = await $.ui.mount(PANE)
   await pane.press({ key: 'backfill' })
 
-  expect(started.writes).toEqual([])
+  expect(started.writes.filter(path => !path.endsWith('/mod.log'))).toEqual([])
   expect(started.processCalls.some(call => call.argv[1] === 'amend')).toBe(false)
   expect((await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'show' } as never)).result).toContain('Preserve ask')
   await pane.unmount()
@@ -3928,7 +3942,7 @@ test('invalid backfill output stops with an error toast', async ($, on) => {
   await pane.press({ key: 'backfill' })
 
   expect(started.toasts.some(text => text.includes('valid annotations'))).toBe(true)
-  expect(started.writes).toEqual([])
+  expect(started.writes.filter(path => !path.endsWith('/mod.log'))).toEqual([])
   expect(started.modelCalls).toHaveLength(1)
   await pane.unmount()
 })
@@ -3942,7 +3956,7 @@ test('manual backfill stops and reports model failures', async ($, on) => {
   await ui.press({ key: 'backfill' })
 
   expect(started.toasts.some(text => text.includes('api-error'))).toBe(true)
-  expect(started.writes).toEqual([])
+  expect(started.writes.filter(path => !path.endsWith('/mod.log'))).toEqual([])
   expect(started.modelCalls).toHaveLength(1)
   await ui.unmount()
 })
@@ -4007,7 +4021,7 @@ test('the ledger tool returns CLI summary text and emits an amend command for th
     items: [{ id: 'open', on: 'user', text: 'Wait for review' }] } as never)
   expect(calls.find(call => call[1] === 'amend')).toEqual(['agent-ledger', 'amend', TRANSCRIPT, '--log', FILE, '--by', 'agent', '--at', '7',
     '--item', 'open=user:Wait for review', '--gist', 'Improve the mod', '--thread', 'Now', '--title', 'CLI title'])
-  expect(started.writes).toEqual([])
+  expect(started.writes.filter(path => !path.endsWith('/mod.log'))).toEqual([])
 })
 
 test('/ledger reloads the latest CLI snapshot before opening its pane', async ($, on) => {
@@ -4177,7 +4191,7 @@ test('the ledger tool returns CLI text containing closed item provenance', async
   expect(shown.result).toContain('Closed items:')
   expect(shown.result).toContain('a (raised #1, done #2): Clean worktrees')
   expect(calls.at(-1)).toEqual(['agent-ledger', 'show', TRANSCRIPT, '--log', FILE])
-  expect(started.writes).toEqual([])
+  expect(started.writes.filter(path => !path.endsWith('/mod.log'))).toEqual([])
 })
 
 

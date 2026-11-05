@@ -240,6 +240,35 @@ async function pathsFor($: EngineInterface) {
   return { ledger: ledgerPath(env, sessionId) }
 }
 
+// Mod event log (~/.local/state/ledger/mod.log): the last MOD_LOG_LINES events across sessions,
+// for diagnosing a pane that dies without a trace. Only some hooks' $ can write files (not
+// session.start, ui.press or ui.open), so events are buffered and the pane's render flushes them;
+// $.fs has no append, so the ring is rewritten whole.
+const MOD_LOG_LINES = 400
+let modLogLines: string[] | null = null
+let modLogPending: string[] = []
+function modLog(event: string) {
+  modLogPending.push(`${new Date().toISOString()} ${event.replace(/\s+/g, ' ').slice(0, 2000)}`)
+  if (modLogPending.length > MOD_LOG_LINES) modLogPending = modLogPending.slice(-MOD_LOG_LINES)
+}
+async function flushModLog($: EngineInterface) {
+  if (modLogPending.length === 0) return
+  try {
+    const [ledgerDir, stateHome, home, sessionId] = await Promise.all([
+      $.env.get('LEDGER_DIR'), $.env.get('XDG_STATE_HOME'), $.env.get('HOME'), $.session.id(),
+    ])
+    const dir = ledgerDir || (stateHome ? `${stateHome}/ledger` : `${home}/.local/state/ledger`)
+    const path = `${dir}/mod.log`
+    if (modLogLines === null) modLogLines = (await readFile($, path)).split('\n').filter(Boolean)
+    const short = sessionId.slice(0, 8)
+    modLogLines = [...modLogLines, ...modLogPending.map(line => line.replace(' ', ` ${short} `))].slice(-MOD_LOG_LINES)
+    modLogPending = []
+    await $.fs.write(path, `${modLogLines.join('\n')}\n`)
+  } catch {
+    // Logging never breaks the pane.
+  }
+}
+
 async function pathFor($: EngineInterface) {
   return (await pathsFor($)).ledger
 }
@@ -1102,6 +1131,7 @@ async function editTree($: EngineInterface, input: string) {
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
+    modLog(`load surface=${e.surface ?? 'none'} interactive=${e.isInteractive}`)
     const isTopInteractive = e.isInteractive && e.surface !== null
     const sessionId = await $.session.id()
     const previousSessionId = await read($, activeSession)
@@ -1222,6 +1252,7 @@ export const register: Register = on => {
   on('ui.press', async ($, e, next) => {
     // Clear before the button runs, so a link can establish a fresh landing.
     if (e.plugin === 'ledger' && e.component === 'Pane') {
+      modLog(`press ${e.element}`)
       panePressVersion++
       if (landing) {
         landing = null
@@ -1235,7 +1266,13 @@ export const register: Register = on => {
       }
       if (canceled) $.ui.invalidate('ui.render')
     }
-    const result = await next(e)
+    let result: Awaited<ReturnType<typeof next>>
+    try {
+      result = await next(e)
+    } catch (error) {
+      if (e.plugin === 'ledger') modLog(`press ${e.element} failed: ${error instanceof Error ? error.stack ?? error.message : String(error)}`)
+      throw error
+    }
     if (e.plugin === 'ledger' && e.component === 'Pane') {
       // Keep a content toggle where it was pressed; fetching or rendering never scrolls.
       const pivot = e.element.startsWith('pivot:') ? pivotTarget : null
@@ -1314,6 +1351,7 @@ export const register: Register = on => {
   on('ui.open', async ($, e, next) => {
     const result = await next(e)
     if (e.id === PANE) {
+      modLog('pane open')
       $.ui.invalidate('ui.render')
       try { await $.ui.scroll({ to: 'end', in: PANE }) } catch { /* Pane no longer placed. */ }
     }
@@ -1321,7 +1359,10 @@ export const register: Register = on => {
   })
   on('ui.close', async ($, e, next) => {
     const result = await next(e)
-    if (e.id === PANE) $.ui.invalidate('ui.render')
+    if (e.id === PANE) {
+      modLog('pane close')
+      $.ui.invalidate('ui.render')
+    }
     return result
   })
 
@@ -1415,12 +1456,15 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+    await flushModLog($)
     try {
       return await drawPane()
     } catch (error) {
       // Never leave the pane blank: say what broke and how to recover.
       const { Text } = $.ui.resolve(e)
       const reason = (error instanceof Error ? error.message : String(error)).replace(/\s+/g, ' ').trim()
+      modLog(`render failed: ${error instanceof Error ? error.stack ?? error.message : String(error)}`)
+      await flushModLog($)
       return <Text dimColor wrap="truncate-end">{`ledger pane failed: ${reason} — run /ledger reload`}</Text>
     }
     // The pane's whole drawing; kept at the handler's indentation to keep this diff small.
