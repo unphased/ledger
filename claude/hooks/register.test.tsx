@@ -3551,10 +3551,10 @@ test('item inspectors expose prompt insertion and open items expose archive cont
     expect(button?.props.label).toBe(label)
     expect(button?.props.plain).not.toBe(true)
   }
-  expect((await pane.find({ type: 'Button', key: 'item-insert:open' }))?.props.label).toBe('↙ prompt')
+  expect((await pane.find({ type: 'Button', key: 'item-insert:open' }))?.props.label).toBe('↙ p')
   const actions = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'item-actions:open')!
   expect(visitTree(actions).filter(node => node.type === 'Button').map(node => node.props?.key))
-    .toEqual(['item-expand-all:open', 'item-insert:open', 'item-archive-done:open', 'item-archive-drop:open']) // least to most dangerous
+    .toEqual(['item-expand-all:open', 'item-archive-done:open', 'item-archive-drop:open']) // least to most dangerous
   await pane.press({ key: 'open-collapse-all' })
   expect(await pane.find({ key: 'item-archive-done:open' })).toBeUndefined()
   expect(await pane.find({ key: 'item-archive-drop:open' })).toBeUndefined()
@@ -3562,10 +3562,10 @@ test('item inspectors expose prompt insertion and open items expose archive cont
   await pane.press({ key: 'closed:closed:text' })
   expect(await pane.find({ key: 'item-archive-done:closed' })).toBeUndefined()
   expect(await pane.find({ key: 'item-archive-drop:closed' })).toBeUndefined()
-  expect((await pane.find({ type: 'Button', key: 'item-insert:closed' }))?.props.label).toBe('↙ prompt')
+  expect((await pane.find({ type: 'Button', key: 'item-insert:closed' }))?.props.label).toBe('↙ p')
   const archivedActions = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'item-actions:closed')
   expect(archivedActions && visitTree(archivedActions).filter(node => node.type === 'Button').map(node => node.props?.key))
-    .toEqual(['item-expand-all:closed', 'item-insert:closed'])
+    .toEqual(['item-expand-all:closed'])
   await pane.press({ key: 'item-insert:closed' })
   expect(started.promptFills).toEqual([{ text: 'ledger item closed (#1: Closed task) ', mode: 'insert' }])
   await pane.unmount()
@@ -3601,7 +3601,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect((await pane.find({ type: 'Button', key: 'item-expand-all:open' }))?.props.label).toBe('▼ all')
     const openActions = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'item-actions:open')
     expect(openActions && visitTree(openActions).filter(node => node.type === 'Button').map(node => node.props?.key))
-      .toEqual(['item-expand-all:open', 'item-insert:open', 'item-archive-done:open', 'item-archive-drop:open']) // least to most dangerous
+      .toEqual(['item-expand-all:open', 'item-archive-done:open', 'item-archive-drop:open']) // least to most dangerous
     await pane.press({ key: 'item-expand-all:open' })
     for (const n of [1, 2, 6, 7]) expect(await pane.find({ type: 'Box', key: `item-event:open:${n}:preview` })).toBeUndefined()
     expect((await pane.find({ type: 'Button', key: 'item-expand-all:open' }))?.props.label).toBe('▶ all')
@@ -3610,7 +3610,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await pane.press({ key: 'closed:archived:text' })
     const archivedActions = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'item-actions:archived')
     expect(archivedActions && visitTree(archivedActions).filter(node => node.type === 'Button').map(node => node.props?.key))
-      .toEqual(['item-expand-all:archived', 'item-insert:archived'])
+      .toEqual(['item-expand-all:archived'])
     expect((await pane.find({ type: 'Button', key: 'item-expand-all:archived' }))?.props.label).toBe('▽ all') // one auto-expanded of several
     await pane.unmount()
   })
@@ -3632,7 +3632,7 @@ for (const layout of [
     const header = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'item-header:layout')!
     const keys = visitTree(header).filter(node => node.type === 'Button').map(node => node.props?.key)
     expect(keys.includes('item-archive-done:layout')).toBe(layout.inline)
-    expect(keys.includes('item-insert:layout')).toBe(layout.inline)
+    expect(keys.at(-1)).toBe('item-insert:layout') // the header always ends with it, inspected or not
     expect(keys.includes('item-expand-all:layout')).toBe(layout.inline)
     expect(await pane.find({ key: 'item-archive-done:layout' })).not.toBeUndefined()
     if (!layout.inline && layout.surface === 'terminal') {
@@ -3651,7 +3651,7 @@ for (const layout of [
   { surface: 'terminal' as const, width: 40, inline: false },
   { surface: 'desktop' as const, width: 28, inline: true },
 ]) {
-  test(`${layout.surface} archived prompt insertion shares its header only when it fits`, async ($, on) => {
+  test(`${layout.surface} archived expand-all shares its header only when it fits`, async ($, on) => {
     const snapshot = snapshotCopy()
     snapshot.items = [{ id: 'archived-layout', on: 'done', text: 'Archived task', n: 7, changedN: 7,
       history: [{ n: 7, k: 1, on: 'done', text: 'Archived task' }] }]
@@ -3665,6 +3665,36 @@ for (const layout of [
     const inline = !!headerRow?.children?.some(child => child.props?.key === 'item-actions:archived-layout')
     expect(inline).toBe(layout.inline)
     expect(await pane.find({ key: 'item-insert:archived-layout' })).not.toBeUndefined()
+    await pane.unmount()
+  })
+}
+
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`${surface} item headers end with ↙ p, so a closed item drops into the prompt unopened`, async ($, on) => {
+    const snapshot = snapshotCopy()
+    const text = 'A deliberately long task header that cannot fit beside anything at all'
+    snapshot.items = [
+      { id: 'header', on: 'agent', text, n: 7, changedN: 7, history: [{ n: 7, k: 1, on: 'agent', text }] },
+      { id: 'shelved', on: 'done', text: 'Archived task', n: 7, changedN: 7, history: [{ n: 7, k: 1, on: 'done', text: 'Archived task' }] },
+    ]
+    const started = await start($, on, {}, { snapshot })
+    const pane = await $.ui.mount({ ...PANE, surface, props: { ...PANE.props, bodyColumns: 40 } })
+    await pane.press({ key: 'archived-section-toggle' })
+    const tree = visitTree(await serializedTree(pane))
+    for (const id of ['header', 'shelved']) {
+      const header = tree.find(node => node.props?.key === `item-header:${id}`)
+        ?? tree.find(node => node.children?.some(child => child.props?.key === `item-header:${id}`))!
+      const buttons = visitTree(header).filter(node => node.type === 'Button')
+      expect(buttons.at(-1)?.props?.key).toBe(`item-insert:${id}`)
+      expect(buttons.at(-1)?.props?.label).toBe('↙ p')
+    }
+    // The title gives up the button's columns ("[ ↙ p ]" and its gap) so the row never overflows.
+    if (surface === 'terminal') expect(String((await pane.find({ key: 'ask:header' }))?.props.label).length).toBeLessThanOrEqual(40 - 2 - 8)
+    await pane.press({ key: 'item-insert:header' })
+    expect(started.promptFills).toEqual([{ text: `ledger item header (#7: ${text}) `, mode: 'insert' }])
+    expect(await pane.find({ key: 'item-actions:header' })).toBeUndefined() // pressing it does not open the item
+    await pane.press({ key: 'ask:header' })
+    expect(visitTree(await serializedTree(pane)).filter(node => node.props?.key === 'item-insert:header')).toHaveLength(1)
     await pane.unmount()
   })
 }
