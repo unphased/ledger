@@ -2546,6 +2546,11 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await pane.press({ key: 'x:7' })
     await pane.press({ key: 'turn:7:1:prompt' })
     await pane.press({ key: 'ask:noise' })
+    const preview = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'item-event:noise:7:preview')!
+    const previewNodes = visitTree(preview)
+    expect(previewNodes.some(node => node.type === 'Text' && node.props?.color === '#d8b4fe' && textContent(node).includes('you (mid-turn)'))).toBe(false)
+    expect(previewNodes.some(node => node.type === 'Text' && node.props?.bold && node.props?.color === undefined && textContent(node).includes('you (mid-turn)'))).toBe(true)
+    expect(previewNodes.some(node => node.type === 'Text' && node.props?.color === '#d8b4fe' && textContent(node).includes(human))).toBe(true)
     const bodies = (await pane.findAll({ type: 'Markdown' })).map(node => String(node.props.text))
     expect(bodies).toEqual([reply.replace(/^## reply\n/, '')]) // the heading is drawn as a labelled header line
     const prompts = (await pane.findAll({ type: 'Text' })).filter(node => node.props.color === '#d8b4fe' && node.text?.includes('Prompt body'))
