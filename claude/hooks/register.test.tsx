@@ -380,11 +380,17 @@ async function start(
   const promptFills: { text: string; mode: string }[] = []
   const toasts: string[] = []
   let viewChoice = options.view === null ? undefined : options.view ?? 'chrono'
+  // Loads reset the view to chrono; a test's chosen view stands for the person picking one
+  // afterwards, so the load's own write does not count as a pick.
+  // (Tests register their own state.set, so a pick is read off the version moving past the load's.)
+  let starting = true
+  let loadVersion: number | undefined
   on('state.get', async (_, e, next) => {
     const result = await next(e)
     if (e.plugin !== 'ledger' || e.key !== 'view' || viewChoice === undefined) return result
     const stored = result.value as { value?: unknown; version?: number } | undefined
-    if ((stored?.version ?? 0) > 0) {
+    if (!starting) loadVersion ??= stored?.version ?? 0
+    if (!starting && (stored?.version ?? 0) > loadVersion!) {
       if (stored?.value === 'semantic' || stored?.value === 'chrono' || stored?.value === 'provenance') viewChoice = stored.value
       return result
     }
@@ -480,6 +486,7 @@ async function start(
     surface: 'terminal',
     isInteractive: options.interactive ?? true,
   })
+  starting = false
   return { snapshots, processCalls, writes, modelCalls, renameCalls, promptFills, toasts, panes, files, viewChoice: () => viewChoice }
 }
 
@@ -526,8 +533,21 @@ const openReply = async (pane: { press: (input: { key: string }) => Promise<unkn
   await pane.press({ key: `turn:${n}:${k}:reply` })
 }
 
-test('semantic view is home, renders tree counts and suggested focus, and toggles member kinds', async ($, on) => {
+test('chrono is home: the pane opens on chrono at every load, whatever view was picked before', async ($, on) => {
   await start($, on, {}, { snapshot: ontologySnapshot(), view: null })
+  let pane = await $.ui.mount(PANE)
+  expect((await pane.find({ type: 'Button', key: 'view-chrono' }))?.props.label).toMatch(/^● /)
+  await pane.press({ key: 'view-semantic' })
+  expect((await pane.find({ type: 'Button', key: 'view-semantic' }))?.props.label).toMatch(/^● /)
+  await pane.unmount()
+  await ($.session as unknown as { start: (input: SessionStartInput) => Promise<unknown> }).start({ cwd: '/work/demo', surface: 'terminal', isInteractive: true })
+  pane = await $.ui.mount(PANE)
+  expect((await pane.find({ type: 'Button', key: 'view-chrono' }))?.props.label).toMatch(/^● /)
+  await pane.unmount()
+})
+
+test('semantic view renders tree counts and suggested focus, and toggles member kinds', async ($, on) => {
+  await start($, on, {}, { snapshot: ontologySnapshot(), view: 'semantic' })
   const pane = await $.ui.mount(PANE)
   expect(await pane.find({ type: 'Button', key: 'view-semantic' })).not.toBeUndefined()
   expect(await pane.find({ type: 'Button', key: 'view-chrono' })).not.toBeUndefined()

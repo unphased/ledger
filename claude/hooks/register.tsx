@@ -14,7 +14,7 @@ const activeSession = atom({ plugin: 'ledger', key: 'sessionId' } as const, null
 const appliedTitle = atom({ plugin: 'ledger', key: 'appliedTitle' } as const, null)
 const interactive = atom({ plugin: 'ledger', key: 'interactive' } as const, false)
 const search = atom({ plugin: 'ledger', key: 'search' } as const, '')
-const view = atom({ plugin: 'ledger', key: 'view' } as const, 'semantic')
+const view = atom({ plugin: 'ledger', key: 'view' } as const, 'chrono')
 const semanticMembers = atom({ plugin: 'ledger', key: 'semanticMembers' } as const, 'exchanges')
 const itemStateFilter = atom({ plugin: 'ledger', key: 'itemStateFilter' } as const, 'all')
 const collapsedNodes = atom({ plugin: 'ledger', key: 'collapsedNodes' } as const, [])
@@ -1141,6 +1141,8 @@ export const register: Register = on => {
       await update($, appliedTitle, () => null)
     }
     await update($, interactive, () => isTopInteractive)
+    // Every load opens on chrono, the view that stays usable in a terminal; the others are a press away.
+    await update($, view, () => 'chrono')
     await $.command.register({ name: 'ledger', description: 'Show this session’s ledger beside the chat; reload resets a stuck or blank pane', argumentHint: '[reload|title]' })
     if (isTopInteractive) {
       await $.tool.register({
