@@ -1089,6 +1089,12 @@ fn receipts_report_tree_changes_once_and_only_new_or_reopened_unplaced_items() {
         );
     }
     assert_eq!(stdout(s.run("delta", &args)), "");
+    s.event(3, json!({}));
+    let mut file = fs::OpenOptions::new().append(true).open(&log).unwrap();
+    writeln!(file, "{}", json!({"v":2,"kind":"tree","op":"focus","by":"you","at":{"n":3,"promptId":"new-p3"},"nodes":[]})).unwrap();
+    let cleared = stdout(s.run("delta", &args));
+    assert_eq!(cleared.matches("Focus cleared").count(), 1, "{cleared}");
+    assert_eq!(stdout(s.run("delta", &args)), "");
 
     let unplaced = Session::new(vec![
         prompt("p1", "Baseline"),
