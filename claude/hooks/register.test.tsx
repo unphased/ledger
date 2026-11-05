@@ -10,7 +10,7 @@ test('formatAgo floors all units and switches at every prescribed boundary', () 
   const now = Date.parse('2025-01-01T00:00:00Z')
   const day = 24 * 60 * 60
   const cases: [number, string][] = [
-    [59, '59s ago'], [60, '1m0s ago'], [9 * 60 + 59, '9m59s ago'],
+    [59, '<1m ago'], [60, '1m ago'], [9 * 60 + 59, '9m ago'],
     [10 * 60, '10m ago'], [59 * 60 + 59, '59m ago'], [60 * 60, '1h0m ago'],
     [23 * 60 * 60 + 59 * 60, '23h59m ago'], [day, '1d0h0m ago'],
     [89 * day, '89d0h0m ago'], [90 * day, '3mo0d0h0m ago'],
@@ -1194,6 +1194,11 @@ test('the mod log records loads and presses as a bounded ring', async ($, on) =>
   expect(log).toMatch(/ load surface=/)
   expect(log).toMatch(/ press view-semantic/)
   expect(log.trim().split('\n').length).toBeLessThanOrEqual(400)
+  // Other sessions write the same file: a flush keeps their lines rather than replaying a stale copy.
+  started.files[logPath] = `${log}2026-01-01T00:00:00.000Z other123 press x:9\n`
+  await pane.press({ key: 'view-semantic' })
+  await pane.find({ key: 'view-chrono' })
+  expect(started.files[logPath]).toMatch(/other123 press x:9/)
   await pane.unmount()
 })
 

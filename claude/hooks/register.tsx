@@ -76,9 +76,9 @@ export function formatAgo(timestamp: string, now: number): string {
   const elapsed = Date.parse(timestamp)
   if (!Number.isFinite(elapsed) || elapsed > now) return 'just now'
   const seconds = Math.floor((now - elapsed) / 1000)
-  if (seconds < 60) return `${seconds}s ago`
+  // Minutes are the finest unit: a per-second clock would redraw the pane every second.
+  if (seconds < 60) return '<1m ago'
   const minutes = Math.floor(seconds / 60)
-  if (seconds < 10 * 60) return `${minutes}m${seconds % 60}s ago`
   if (seconds < 60 * 60) return `${minutes}m ago`
   const hours = Math.floor(minutes / 60)
   const minute = minutes % 60
@@ -161,22 +161,20 @@ const stopAgeTimer = () => {
   ageTimer = null
   ageTimerPeriod = 0
 }
-const syncAgeTimer = ($: EngineInterface, timestamps: readonly string[], now: number) => {
+// Once a minute, never per second: every redraw replaces each Button's handle, and a click that
+// lands mid-redraw meets a stale one ("no handler is held under handle N").
+const AGE_TICK_MS = 60_000
+const syncAgeTimer = ($: EngineInterface, timestamps: readonly string[]) => {
   if (timestamps.length === 0) { stopAgeTimer(); return }
-  const period = timestamps.some(timestamp => {
-    const parsed = Date.parse(timestamp)
-    return !Number.isFinite(parsed) || now - parsed < 10 * 60 * 1000
-  }) ? 1000 : 60_000
-  if (ageTimer && ageTimerPeriod === period) return
+  if (ageTimer && ageTimerPeriod === AGE_TICK_MS) return
   stopAgeTimer()
-  ageTimerPeriod = period
-  ageTimer = $.clock.every(period, () => $.ui.invalidate('ui.render'))
+  ageTimerPeriod = AGE_TICK_MS
+  ageTimer = $.clock.every(AGE_TICK_MS, () => $.ui.invalidate('ui.render'))
 }
 const refreshAgeTimer = async ($: EngineInterface) => {
   const [exchangeNs, turnKeys] = await Promise.all([read($, openExchanges), read($, openTurns)])
   const timestamps = openPreviewTimestamps(exchangeNs, turnKeys)
-  if (timestamps.length === 0) { stopAgeTimer(); return }
-  syncAgeTimer($, timestamps, await $.clock.now())
+  syncAgeTimer($, timestamps)
 }
 type ItemChangeSegment = { text: string; color?: string; bold?: boolean }
 type ItemTimelineChange = { text: string; segments: ItemChangeSegment[] }
@@ -245,7 +243,6 @@ async function pathsFor($: EngineInterface) {
 // session.start, ui.press or ui.open), so events are buffered and the pane's render flushes them;
 // $.fs has no append, so the ring is rewritten whole.
 const MOD_LOG_LINES = 400
-let modLogLines: string[] | null = null
 let modLogPending: string[] = []
 function modLog(event: string) {
   modLogPending.push(`${new Date().toISOString()} ${event.replace(/\s+/g, ' ').slice(0, 2000)}`)
@@ -259,9 +256,10 @@ async function flushModLog($: EngineInterface) {
     ])
     const dir = ledgerDir || (stateHome ? `${stateHome}/ledger` : `${home}/.local/state/ledger`)
     const path = `${dir}/mod.log`
-    if (modLogLines === null) modLogLines = (await readFile($, path)).split('\n').filter(Boolean)
+    // Re-read every flush: other sessions write this file too, and a cached copy would erase their lines.
+    const existing = (await readFile($, path)).split('\n').filter(Boolean)
     const short = sessionId.slice(0, 8)
-    modLogLines = [...modLogLines, ...modLogPending.map(line => line.replace(' ', ` ${short} `))].slice(-MOD_LOG_LINES)
+    const modLogLines = [...existing, ...modLogPending.map(line => line.replace(' ', ` ${short} `))].slice(-MOD_LOG_LINES)
     modLogPending = []
     await $.fs.write(path, `${modLogLines.join('\n')}\n`)
   } catch {
@@ -1581,7 +1579,7 @@ export const register: Register = on => {
       .flatMap(preview => turnAt(preview.n, preview.k)?.finalTs ?? []))
     const timestamps = [...openPreviewTimestamps(visibleExchangeNs, turnKeys), ...previewTimestamps]
     const now = timestamps.length > 0 ? await $.clock.now() : 0
-    syncAgeTimer($, timestamps, now)
+    syncAgeTimer($, timestamps)
     const turnItems = (n: number, k: number) => {
       const occurrence = new Map<string, number>()
       return (turnAt(n, k)?.items ?? []).map(item => {
