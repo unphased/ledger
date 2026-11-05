@@ -626,13 +626,13 @@ for (const surface of ['terminal', 'desktop'] as const) {
     for (const key of [
       'x:2', 'turn:2:1:prompt', 'turn-text:2:1:prompt', 'x:2',
       'ask:item-1', 'item-insert:item-1', 'item-event:item-1:1', 'item-event:item-1:1',
-      'focus-gap:2:2', 'focus-show-all', 'ask:item-1',
+      'ask:item-1',
       'thread:1', 'thread:1', 'expand-all', 'collapse-all', 'ask:item-2', 'open-collapse-all',
     ]) {
       h.scrolls.length = 0
       h.failScroll(key === 'open-collapse-all')
       await h.press(key)
-      const anchor = key === 'focus-show-all' ? 'threads-header' : key === 'open-collapse-all' ? 'open-items-header' : key
+      const anchor = key === 'open-collapse-all' ? 'open-items-header' : key
       // Anchored now and again after the host has redrawn: the first scroll meets the stale frame,
       // where the row is still visible, so rows inserted above it (an inspector closing) would push it off.
       const anchors = key === 'open-collapse-all' ? 1 : ANCHORS_PER_PRESS // a failed first scroll skips the re-anchors
@@ -738,25 +738,6 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await h.state('inspected')).toEqual(['item-1', 'item-2'])
     expect(h.scrolls.at(-1)).toEqual({ to: { key: 'ask:item-2' }, in: 'ledger', block: 'center' })
   })
-
-  for (const { rows, text, fits } of [
-    { rows: 11, text: '', fits: true }, // Includes the open inspector's archive control row.
-    { rows: 10, text: '', fits: false },
-    { rows: 11, text: 'a'.repeat(113), fits: false },
-    { rows: 100, text: '```mermaid\nflowchart LR\nA-->B\n```', fits: false },
-  ]) {
-    test(`focus span uses viewport and wrapped bordered reply rows (${rows}, ${text.length}) on ${surface}`, async () => {
-      const h = await harness(surface, rows)
-      h.setExchangeText(text)
-      await h.press('ask:item-1')
-      h.scrolls.length = 0
-      await h.render()
-      expect(await h.hasKey('focus-show-all', 'Button')).toBe(surface === 'desktop' || !fits)
-      expect(h.scrolls).toEqual([])
-      await h.render()
-      expect(h.scrolls).toEqual([])
-    })
-  }
 
   test(`input panels survive silent reloads, clean vanished keys and jump to their UUID on ${surface}`, async () => {
     const h = await harness(surface)

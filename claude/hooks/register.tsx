@@ -94,11 +94,6 @@ export function formatAgo(timestamp: string, now: number): string {
 // Hover follow scopes nest one Text each; hosts refuse trees deeper than 32.
 const FOLLOW_CAP = 20
 let closedLimit = ARCHIVED_PAGE
-let focusSignature = ''
-let focusShowAll = false
-/** Threads the person collapsed while a focus forced them open; cleared when the focus changes. */
-const collapsedUnderFocus = new Set<string>()
-const unfoldedExchanges = new Map<number, string>()
 // Unassociated rows use inverse/underline; semantic rows use node colours when pointed.
 const rowHover = (key: string): TextHoverProps => {
   const scope = `row:${encodeURI(key)}`
@@ -368,9 +363,6 @@ function resetModuleState() {
   landing = null
   panePressVersion++
   closedLimit = ARCHIVED_PAGE
-  focusSignature = ''
-  focusShowAll = false
-  unfoldedExchanges.clear()
   paneLayout = null
 }
 
@@ -1097,14 +1089,6 @@ async function treeOperation($: EngineInterface, operation: string, fields: Reco
   await load($)
 }
 
-async function focusNodes($: EngineInterface, nodes: string[]) {
-  try {
-    await treeOperation($, 'focus', { nodes: nodes.join(',') })
-  } catch (error) {
-    $.ui.toast(`Focus failed: ${error instanceof Error ? error.message : String(error)}`)
-  }
-}
-
 async function moveMember($: EngineInterface, kind: 'item' | 'exchange', member: string, from: string[], target: string) {
   const memberRef = kind === 'exchange' ? `x:${member}` : member
   try {
@@ -1289,10 +1273,9 @@ export const register: Register = on => {
       // Keep a content toggle where it was pressed; fetching or rendering never scrolls.
       const pivot = e.element.startsWith('pivot:') ? pivotTarget : null
       let key = pivot ?? (e.element === 'archived-section-collapse' ? 'archived-section-toggle'
-        : /^(x:|thread:|turn:|turn-text:|ask:|closed:|item-event:|item-insert:|item-expand-all:|item-archive-(done|drop|confirm|cancel):|focus-gap:|anchor-(above|below):)/.test(e.element) ||
-          ['expand-all', 'collapse-all', 'open-collapse-all', 'archived-section-toggle', 'archived-older', 'focus-show-all'].includes(e.element) ? e.element : null)
+        : /^(x:|thread:|turn:|turn-text:|ask:|closed:|item-event:|item-insert:|item-expand-all:|item-archive-(done|drop|confirm|cancel):|anchor-(above|below):)/.test(e.element) ||
+          ['expand-all', 'collapse-all', 'open-collapse-all', 'archived-section-toggle', 'archived-older'].includes(e.element) ? e.element : null)
       // Disappearing controls anchor real headers, not blank Text (whose keys the native renderer drops).
-      if (key === 'focus-show-all') key = 'threads-header'
       const archiveId = /^item-archive-(?:done|drop|confirm|cancel):(.+)$/.exec(e.element)?.[1]
       if (archiveId) key = currentLedger?.open.some(item => item.id === archiveId) ? `ask:${archiveId}` : 'open-items-header'
       if (key === 'archived-older' && closedLimit >= (currentLedger?.closed.length ?? 0)) key = 'archived-section-toggle'
@@ -1415,19 +1398,6 @@ export const register: Register = on => {
     )
     const branches = l.tree.filter(node => node.parent === null)
     const minimapChips = branches.map(node => {
-      const focusedId = l.focus.nodes.find(id => {
-        const target = l.tree.find(candidate => candidate.id === id)
-        return target !== undefined && (target.id === node.id || isDescendant(l.tree, target, node.id))
-      })
-      const path = focusedId ? (() => {
-        const ids = [focusedId]
-        let parent = l.tree.find(candidate => candidate.id === focusedId)?.parent ?? null
-        while (parent) {
-          ids.unshift(parent)
-          parent = l.tree.find(candidate => candidate.id === parent)?.parent ?? null
-        }
-        return ids.map(id => l.tree.find(candidate => candidate.id === id)?.label ?? id).join(' › ')
-      })() : node.label
       const descendants = new Set(l.tree.filter(candidate => candidate.id === node.id || isDescendant(l.tree, candidate, node.id))
         .map(candidate => candidate.id))
       const members = new Set([
@@ -1435,7 +1405,7 @@ export const register: Register = on => {
         ...l.threads.flatMap(thread => thread.exchanges.flatMap(exchange =>
           exchange.nodes?.some(id => descendants.has(id)) ? [`exchange:${exchange.n}`] : [])),
       ])
-      const label = `${path} ${members.size}`
+      const label = `${node.label} ${members.size}`
       return { node, label, width: [...label].length }
     })
     const bandWidth = e.props.bodyColumns > 0 ? e.props.bodyColumns : 80
@@ -1454,11 +1424,8 @@ export const register: Register = on => {
         {branches.length > 0 && <Box key="minimap" flexDirection="row" flexWrap="nowrap" columnGap={1}>
           {minimapChips.slice(0, chipCount).map(({ node, label }) => <Box key={`minimap-segment:${node.id}`}
             backgroundColor={node.color.bg} hover={{ scope: nodeScope(node.id), backgroundColor: node.color.bg }}>
-            <Button key={`minimap-node:${node.id}`} plain label={label}
-              hover={{ scope: nodeScope(node.id), backgroundColor: node.color.bg }}
-              onPress={() => focusNodes($, [node.id])}>
-              <Text color={node.color.fg}>{label}</Text>
-            </Button>
+            <Text key={`minimap-node:${node.id}`} color={node.color.fg}
+              hover={{ scope: nodeScope(node.id), backgroundColor: node.color.bg }}>{label}</Text>
           </Box>)}
           {overflow > 0 && <Text key="minimap-overflow" dimColor>{`+${overflow}`}</Text>}
         </Box>}
@@ -1505,9 +1472,6 @@ export const register: Register = on => {
     const inspectedIds = await read($, inspected)
     // A search shows only matching rows, with every section holding a match opened.
     const searched = query ? filterLedger(l, query) : l
-    const focusedNodes = new Set(l.focus.nodes)
-    const focusedSubtree = new Set(l.tree.filter(node => [...focusedNodes].some(id =>
-      node.id === id || isDescendant(l.tree, node, id))).map(node => node.id))
     const allExchanges = l.threads.flatMap(thread => thread.exchanges)
     const itemMatchesFilter = (item: SnapshotItem) => stateFilter === 'all' ||
       (stateFilter === 'open' ? item.on === 'agent' || item.on === 'working' || item.on === 'user'
@@ -1527,37 +1491,18 @@ export const register: Register = on => {
       return stateFilter === 'open' ? touched.some(item => item.on === 'agent' || item.on === 'working' || item.on === 'user')
         : touched.length > 0 && touched.every(item => item.on === 'done' || item.on === 'dropped')
     }
-    const itemInFocus = (id: string) => (l.items ?? []).find(item => item.id === id)?.nodes?.some(node => focusedSubtree.has(node)) ?? false
-    const v = focusedNodes.size > 0 && !focusShowAll ? { ...searched,
-      open: searched.open.filter(item => itemInFocus(item.id)),
-      closed: searched.closed.filter(item => itemInFocus(item.id)),
-    } : searched
-    const focus = new Set((l.items ?? []).filter(item => inspectedIds.includes(item.id)).flatMap(item => item.history.map(event => event.n)))
-    const matchingExchanges = l.threads.flatMap(thread => thread.exchanges).filter(exchange =>
-      exchange.nodes?.some(node => focusedSubtree.has(node)) || (l.items ?? []).some(item => itemInFocus(item.id) &&
-        item.history.some(event => event.n === exchange.n)))
-    for (const exchange of matchingExchanges) focus.add(exchange.n)
-    const focusNs = [...focus].sort((a, b) => a - b)
-    const signature = focusNs.join(',')
-    if (signature !== focusSignature) {
-      focusSignature = signature
-      focusShowAll = false
-      unfoldedExchanges.clear()
-      collapsedUnderFocus.clear()
-    }
-    const closedOpen = !!query || v.closed.some(ask => inspectedIds.includes(ask.id)) || flipped.includes(0)
+    const closedOpen = !!query || searched.closed.some(ask => inspectedIds.includes(ask.id)) || flipped.includes(0)
     const baseThreadOpen = (thread: Thread) => isOpen(l, thread, threadOpenValue)
-    const threadForced = (thread: Thread) => !!query || thread.exchanges.some(exchange => focus.has(exchange.n) || unfoldedExchanges.has(exchange.n) || exchangeNs.includes(exchange.n))
-    const threadOpen = (thread: Thread) => !query && collapsedUnderFocus.has(String(thread.exchanges[0]!.n)) ? false : query || thread.exchanges.some(exchange => focus.has(exchange.n) || unfoldedExchanges.has(exchange.n) || exchangeNs.includes(exchange.n)) ? true : baseThreadOpen(thread)
+    const threadOpen = (thread: Thread) => !!query || thread.exchanges.some(exchange => exchangeNs.includes(exchange.n)) || baseThreadOpen(thread)
     const itemEventCount = (id: string) => l.items?.find(item => item.id === id)?.events?.length ?? 0
-    const sortedClosed = [...v.closed].sort((a, b) => a.closedN - b.closedN || a.n - b.n)
+    const sortedClosed = [...searched.closed].sort((a, b) => a.closedN - b.closedN || a.n - b.n)
     // Keep inspected archives in view even when new closures push them off a page.
     if (!query) for (const [index, item] of sortedClosed.entries()) {
       if (inspectedIds.includes(item.id)) closedLimit = Math.max(closedLimit, Math.ceil((sortedClosed.length - index) / ARCHIVED_PAGE) * ARCHIVED_PAGE)
     }
     const visibleClosed = query ? sortedClosed : sortedClosed.slice(-closedLimit)
     const openOrder = { agent: 0, working: 1, user: 2 }
-    const sortedOpen = [...v.open].sort((a, b) => openOrder[a.on] - openOrder[b.on] || a.n - b.n)
+    const sortedOpen = [...searched.open].sort((a, b) => openOrder[a.on] - openOrder[b.on] || a.n - b.n)
     const knownStatuses = Object.keys(CLOSED_STATUS_GLYPHS) as ClosedAsk['status'][]
     const statuses = [...new Set(l.closed.map(ask => ask.status))]
     const legendStatuses = [
@@ -1567,7 +1512,7 @@ export const register: Register = on => {
     // Counted per state so the header answers "how many wait on me" at a glance.
     const openLegend = ([['agent', 'agent'], ['working', 'working'], ['user', 'waits on you']] as const)
       .flatMap(([state, label]) => {
-        const count = v.open.filter(ask => ask.on === state).length
+        const count = searched.open.filter(ask => ask.on === state).length
         return count > 0 ? [{ state, segment: `${STATE_GLYPHS[state]} ${count} ${label}` }] : []
       })
     const width = e.props.bodyColumns > 0 ? e.props.bodyColumns : 40
@@ -1580,7 +1525,7 @@ export const register: Register = on => {
     const turnParts = (n: number, turn: Turn): TurnPart[] => [...(turn.k === 1 ? ['prompt' as const] : []),
       ...(turn.inputs ?? []).flatMap((input, i) => input.kind === 'you' ? [`input:${i}` as const] : []),
       ...(turn.hasTrailer === true ? ['reply' as const] : [])]
-    const visibleExchangeNs = exchangeNs.filter(n => v.threads.some(thread => thread.exchanges.some(exchange => exchange.n === n)))
+    const visibleExchangeNs = exchangeNs.filter(n => searched.threads.some(thread => thread.exchanges.some(exchange => exchange.n === n)))
     const turnAt = (n: number, k: number) => l.threads.flatMap(thread => thread.exchanges).find(exchange => exchange.n === n)
       ?.turns?.find(turn => turn.k === k)
     // Item event previews label their reply with its age too, so they keep the timer alive.
@@ -1647,14 +1592,11 @@ export const register: Register = on => {
     let estimatedRows = (l.title ? 1 : 0) + 1 + (Input ? 1 : 0) + (query ? 1 : 0) + 1 +
       (pendingAtTop ? 1 : 0) + 1 + 1 + l.compactions.filter(compact => compact.n === 0).length + l.titles.filter(title => title.n === 0).length
     const rowHeaders: { key: string; row: number }[] = []
-    let firstFocusRow: number | undefined
-    let lastItemRow = 0
-    for (const thread of v.threads) {
+    for (const thread of searched.threads) {
       rowHeaders.push({ key: `thread:${thread.exchanges[0]!.n}`, row: estimatedRows })
       estimatedRows++
       if (!threadOpen(thread)) continue
       for (const exchange of thread.exchanges) {
-        if (focus.has(exchange.n) && firstFocusRow === undefined) firstFocusRow = estimatedRows
         rowHeaders.push({ key: `x:${exchange.n}`, row: estimatedRows })
         estimatedRows++
         if (exchangeNs.includes(exchange.n)) estimatedRows += 2 // Outer border.
@@ -1686,9 +1628,8 @@ export const register: Register = on => {
           estimatedRows += panelRows(preview.data.reply, false)
         }
       }
-      lastItemRow = estimatedRows
     }
-    if (v.closed.length) {
+    if (searched.closed.length) {
       estimatedRows += 2
       if (closedOpen) {
         if (visibleClosed.length < sortedClosed.length) estimatedRows++
@@ -1696,28 +1637,13 @@ export const register: Register = on => {
         estimatedRows++ // Footer collapse.
       }
     }
-    if (v.open.length) estimatedRows += 2
+    if (searched.open.length) estimatedRows += 2
     for (const item of sortedOpen) estimateItem(item.id)
-    const fits = terminal && e.props.bodyColumns > 0 && firstFocusRow !== undefined &&
-      Number.isFinite(lastItemRow - firstFocusRow) && lastItemRow - firstFocusRow <= e.props.scroll.bodyRows
-    const filtering = !focusShowAll && (focusedNodes.size > 0 || focus.size > 0 && !fits)
     paneLayout = {
       offset: e.props.scroll.offset,
       bodyRows: e.props.scroll.bodyRows,
-      totalRows: estimatedRows + (filtering || focusedNodes.size > 0 ? 1 : 0),
-      headers: filtering || focusedNodes.size > 0 ? rowHeaders.map(header => ({ ...header, row: header.row + 1 })) : rowHeaders,
-    }
-    // Inspecting collapses every thread to the item's exchanges, but exchanges the person expanded stay.
-    const kept = (n: number) => focus.has(n) || unfoldedExchanges.has(n) || exchangeNs.includes(n)
-    const gaps = new Map<number, number[]>()
-    if (filtering) {
-      let run: number[] = []
-      const flush = () => { if (run.length) gaps.set(run[0]!, run); run = [] }
-      for (const exchange of v.threads.flatMap(thread => thread.exchanges)) {
-        if (kept(exchange.n)) flush()
-        else run.push(exchange.n)
-      }
-      flush()
+      totalRows: estimatedRows,
+      headers: rowHeaders,
     }
     const items = l.items ?? []
     const turnsForItem = (id: string) => items.find(item => item.id === id)?.turns ?? []
@@ -2355,7 +2281,6 @@ export const register: Register = on => {
         await update($, search, () => '')
       }
       if (targetView === 'chrono' && n !== undefined) {
-        unfoldedExchanges.set(n, targetKey)
         const thread = l.threads.find(thread => thread.exchanges.some(exchange => exchange.n === n))
         if (thread) {
           const first = String(thread.exchanges[0]!.n)
@@ -2371,7 +2296,6 @@ export const register: Register = on => {
       }
       await update($, view, () => targetView)
     }
-    const focusNames = (ids: string[]) => ids.map(id => l.tree.find(node => node.id === id)?.label ?? id).join(', ')
     const viewSwitch = <Box key="view-switch" flexDirection="row" columnGap={1}>
       <Button key="view-semantic" label={paneView === 'semantic' ? `● ${VIEW_GLYPHS.semantic} semantic` : `${VIEW_GLYPHS.semantic} semantic`}
         onPress={() => update($, view, () => 'semantic')} />
@@ -2384,22 +2308,16 @@ export const register: Register = on => {
       {l.tree.filter(node => node.parent === null).map(branch => {
         const children = l.tree.filter(node => node.parent === branch.id)
         return <Box key={`chrono-minimap-branch:${branch.id}`} flexDirection="row" flexWrap="wrap">
-          <Button key={`chrono-minimap-node:${branch.id}`} plain label={branch.label}
-            hover={{ scope: nodeScope(branch.id), backgroundColor: branch.color.bg }} onPress={() => focusNodes($, [branch.id])}>
-            <Text color={branch.color.fg}>{branch.label}</Text>
-          </Button>
+          <Text key={`chrono-minimap-node:${branch.id}`} color={branch.color.fg}
+            hover={{ scope: nodeScope(branch.id), backgroundColor: branch.color.bg }}>{branch.label}</Text>
           {children.flatMap((child, index) => [
             <Text key={`chrono-minimap-separator:${child.id}`} dimColor>{`${index === 0 ? ' ' : ' · '}`}</Text>,
-            <Button key={`chrono-minimap-node:${child.id}`} plain label={child.label}
-              hover={{ scope: nodeScope(child.id), backgroundColor: child.color.bg }} onPress={() => focusNodes($, [child.id])}>
-              <Text color={child.color.fg}>{child.label}</Text>
-            </Button>,
-            ...l.tree.filter(node => node.parent === child.id).map(grandchild => <Button key={`chrono-minimap-node:${grandchild.id}`}
-              plain label={` (${grandchild.label})`}
-              hover={{ scope: nodeScope(grandchild.id), backgroundColor: grandchild.color.bg }}
-              onPress={() => focusNodes($, [grandchild.id])}>
-              <Text color={grandchild.color.fg}>{` (${grandchild.label})`}</Text>
-            </Button>),
+            <Text key={`chrono-minimap-node:${child.id}`} color={child.color.fg}
+              hover={{ scope: nodeScope(child.id), backgroundColor: child.color.bg }}>{child.label}</Text>,
+            ...l.tree.filter(node => node.parent === child.id).map(grandchild => <Text key={`chrono-minimap-node:${grandchild.id}`}
+              color={grandchild.color.fg} hover={{ scope: nodeScope(grandchild.id), backgroundColor: grandchild.color.bg }}>
+              {` (${grandchild.label})`}
+            </Text>),
           ])}
         </Box>
       })}
@@ -2496,9 +2414,6 @@ export const register: Register = on => {
       </Box>
     }
     const renderSemantic = () => {
-      const selected = focusedNodes.size > 0
-      const visibleNodes = l.tree.filter(node => !selected || focusedSubtree.has(node.id) ||
-        [...focusedNodes].some(id => isDescendant(l.tree, l.tree.find(candidate => candidate.id === id)!, node.id)))
       const hiddenByCollapse = (node: TreeNode) => {
         let parent = node.parent
         while (parent) {
@@ -2516,10 +2431,10 @@ export const register: Register = on => {
       // Depth-first order: parents before their children, siblings in tree order (l.tree is creation order).
       const ordered: TreeNode[] = []
       const placeChildren = (parent: string | null) => {
-        for (const node of visibleNodes) if ((node.parent ?? null) === parent && !ordered.includes(node)) { ordered.push(node); placeChildren(node.id) }
+        for (const node of l.tree) if ((node.parent ?? null) === parent && !ordered.includes(node)) { ordered.push(node); placeChildren(node.id) }
       }
       placeChildren(null)
-      for (const node of visibleNodes) if (!ordered.includes(node)) { ordered.push(node); placeChildren(node.id) }
+      for (const node of l.tree) if (!ordered.includes(node)) { ordered.push(node); placeChildren(node.id) }
       const hasChildren = (node: TreeNode) => l.tree.some(candidate => candidate.parent === node.id)
       const allNodeIds = l.tree.map(node => node.id)
       const untaggedExchanges = exchanges.filter(exchange => exchangeMatchesFilter(exchange) && !exchange.nodes?.length)
@@ -2529,11 +2444,6 @@ export const register: Register = on => {
         {l.title && <Text weight="bold">{rowLabel(l.title)}</Text>}
         {viewSwitch}
         <Text dimColor>{`${l.count} exchanges · ${threadCount} · ${l.tree.length} nodes`}</Text>
-        {focusedNodes.size > 0
-          ? <Box flexDirection="row" columnGap={1}><Text dimColor>{`Focus: ${focusNames(l.focus.nodes)}`}</Text>
-              <Button key="semantic-focus-clear" label="clear focus" onPress={() => focusNodes($, [])} /></Box>
-          : l.suggestedFocus && l.suggestedFocus.nodes.length > 0
-            ? <Text dimColor>{`suggested: ${focusNames(l.suggestedFocus.nodes)}`}</Text> : null}
         {anomalyNotes}
         {Input && <Input key="tree-edit" placeholder="add id=Label / rename id=Label" onSubmit={(value: string) => editTree($, value)} />}
         {Input && <Input key="search" placeholder="search…" value={query}
@@ -2579,21 +2489,22 @@ export const register: Register = on => {
                 : <Text> </Text>}
               <Text> </Text>
               <Button key={`semantic-node:${node.id}`} plain label={label} hover={{ scope: nodeScope(node.id), backgroundColor: node.color.bg }}
-                onPress={() => focusNodes($, [node.id])}>
+                onPress={() => update($, collapsedNodes, list => list.includes(node.id)
+                  ? list.filter(id => id !== node.id) : [...list, node.id])}>
                 <Text color={node.color.text ?? node.color.fg} weight="bold">{label}</Text>
               </Button>
               <Text> </Text>
               <Text key={`semantic-count:${node.id}`} dimColor wrap="truncate-end">{countText}</Text>
             </Box>
             {related.length > 0 && !isCollapsed && <Text dimColor wrap="truncate-end">{`${' '.repeat(indent + 2)}↔ ${related.join(', ')}`}</Text>}
-            {!isCollapsed && !treeOnly && (focusedNodes.size === 0 || focusedSubtree.has(node.id)) && listForNode(node)}
+            {!isCollapsed && !treeOnly && listForNode(node)}
           </Box>
         })}
-        {focusedNodes.size === 0 && <Box key="semantic-untagged" flexDirection="column">
+        <Box key="semantic-untagged" flexDirection="column">
           <Text dimColor>{`untagged · ${l.untagged.exchanges} exchanges · ${l.untagged.items} items`}</Text>
           {memberKind === 'exchanges' ? untaggedExchanges.map(exchange => semanticExchange(exchange))
             : untaggedItems.map(item => semanticItem(item))}
-        </Box>}
+        </Box>
         {pendingCount > 0 && !backfillRunning && <Button key="backfill" label={`Backfill ${pendingCount} pending`} onPress={() => backfill($)} />}
       </Box>
     }
@@ -2714,20 +2625,13 @@ export const register: Register = on => {
         {query && (
           <Box flexDirection="row" columnGap={1}>
             <Text color="#f9e2af" weight="bold">
-              {rowLabel(`▶ FILTER "${query}" · ${v.threads.reduce((sum, thread) => sum + thread.exchanges.length, 0)} exchanges · ${v.open.length + v.closed.length} items`, Math.max(0, width - 10))}
+              {rowLabel(`▶ FILTER "${query}" · ${searched.threads.reduce((sum, thread) => sum + thread.exchanges.length, 0)} exchanges · ${searched.open.length + searched.closed.length} items`, Math.max(0, width - 10))}
             </Text>
             <Button key="search-clear" label="clear" onPress={() => void update($, search, () => '')} />
           </Box>
         )}
         {pendingCount > 0 && !backfillRunning && <Button key="backfill" label={`Backfill ${pendingCount} pending`} onPress={() => backfill($)} />}
         <Text> </Text>
-        {(filtering || focusedNodes.size > 0) && <Box flexDirection="row" columnGap={1}>
-          <Text dimColor wrap="truncate-end">{filtering
-            ? `filtered to ${focus.size} ${focus.size === 1 ? 'exchange' : 'exchanges'}${focusedNodes.size > 0 ? ` in ${focusNames(l.focus.nodes)}` : ''}${inspectedIds.length > 0 ? ` of ${inspectedIds.join(', ')}` : ''} ·`
-            : `focus: ${focusNames(l.focus.nodes)} (showing all) ·`}</Text>
-          {filtering && <Button key="focus-show-all" label="show all" onPress={() => { focusShowAll = true; $.ui.invalidate('ui.render') }} />}
-          {focusedNodes.size > 0 && <Button key="chrono-focus-clear" label="clear focus" onPress={() => focusNodes($, [])} />}
-        </Box>}
         <Box key="threads-header" flexDirection="row" flexWrap="nowrap" columnGap={1}>
           <Text weight="bold" wrap="truncate-end">── Threads </Text>
           {ruleFiller()}
@@ -2747,7 +2651,6 @@ export const register: Register = on => {
             hotkey="c"
             onPress={async () => {
               // A full collapse: expanded exchanges and turn panels would otherwise hold their threads open.
-              unfoldedExchanges.clear()
               await update($, openExchanges, () => [])
               await update($, openTurns, () => [])
               await refreshAgeTimer($)
@@ -2760,40 +2663,23 @@ export const register: Register = on => {
         </Box>
         {l.compactions.flatMap((compact, index) => compact.n === 0 ? [<Text key={`compact:${index}`} dimColor>{compactLabel(compact)}</Text>] : [])}
         {l.titles.flatMap((change, index) => change.n === 0 ? [<Text key={`title:${index}`} dimColor wrap="truncate-end">{titleLabel(change).replace(/[\r\n\t]+/g, ' ')}</Text>] : [])}
-        {v.threads.flatMap(thread => {
+        {searched.threads.flatMap(thread => {
           const first = thread.exchanges[0]!.n
           const header = row(
             `thread:${first}`,
             `${threadOpen(thread) ? '▼' : '▶'} ${thread.label} ${span(thread)}`,
             () => {
               const key = String(first)
-              // A focus holds this thread open: toggle what is shown, not the stored default underneath.
-              if (!query && (collapsedUnderFocus.has(key) || threadForced(thread))) {
-                if (collapsedUnderFocus.has(key)) collapsedUnderFocus.delete(key)
-                else collapsedUnderFocus.add(key)
-                $.ui.invalidate('ui.render')
-                return
-              }
               return update($, threadStates, states => {
                 const current = states ?? {}
                 return { ...current, [key]: !(current[key] ?? thread === l.threads.at(-1)) }
               })
             },
           )
-          if (!threadOpen(thread) && (!filtering || collapsedUnderFocus.has(String(first)))) return [header]
+          if (!threadOpen(thread)) return [header]
           return [
-            ...(!filtering || thread.exchanges.some(exchange => kept(exchange.n)) ? [header] : []),
+            header,
             ...thread.exchanges.flatMap(exchange => {
-              if (filtering && !kept(exchange.n)) {
-                const run = gaps.get(exchange.n)
-                if (!run) return []
-                const gapKey = `focus-gap:${run[0]}:${run.at(-1)}`
-                return [<Button key={gapKey} plain
-                  label={`≡ #${run[0]}–#${run.at(-1)} (${run.length})`} onPress={() => {
-                    for (const n of run) unfoldedExchanges.set(n, gapKey)
-                    $.ui.invalidate('ui.render')
-                  }} />]
-              }
               const label = exchange.pending ? exchange.promptText ?? '' : exchange.gist
               const key = `x:${exchange.n}`
               const exchangeOpen = exchangeNs.includes(exchange.n)
@@ -2816,7 +2702,6 @@ export const register: Register = on => {
               const semanticTarget = semanticKey('exchange', String(exchange.n), exchange.nodes?.[0])
               const pivotButton = <Button key={`pivot:exchange:${exchange.n}`} plain dimColor label={VIEW_GLYPHS.semantic}
                 onPress={() => pivotTo('semantic', semanticTarget, exchange.n)} />
-              const gapAnchor = unfoldedExchanges.get(exchange.n)
               const childKeys = turnsOf(exchange).flatMap(turn => [...turnParts(exchange.n, turn).map(part => `turn:${exchange.n}:${turn.k}:${part}`),
                 ...turnItems(exchange.n, turn.k).map(item => item.key)])
               const children = exchangeOpen ? turnsOf(exchange).flatMap(turn => {
@@ -2903,23 +2788,22 @@ export const register: Register = on => {
                 <Box key={`exchange-children:${exchange.n}`} flexDirection="column" paddingLeft={1}>{children}</Box>
               </Box> : highlighted
               return [
-                gapAnchor?.startsWith(`focus-gap:${exchange.n}:`)
-                  ? <Box key={gapAnchor} flexDirection="column">{block}</Box> : <Box key={`exchange-row:${exchange.n}`} flexDirection="row">{block}</Box>,
+                <Box key={`exchange-row:${exchange.n}`} flexDirection="row">{block}</Box>,
                 ...l.compactions.flatMap((compact, index) => compact.n === exchange.n ? [<Text key={`compact:${index}`} dimColor>{compactLabel(compact)}</Text>] : []),
                 ...l.titles.flatMap((change, index) => change.n === exchange.n ? [<Text key={`title:${index}`} dimColor wrap="truncate-end">{titleLabel(change).replace(/[\r\n\t]+/g, ' ')}</Text>] : []),
               ]
             }),
           ]
         })}
-        {v.closed.length > 0 && <Text> </Text>}
-        {v.closed.length > 0 && (
+        {searched.closed.length > 0 && <Text> </Text>}
+        {searched.closed.length > 0 && (
           <Box key="archived-header" flexDirection="row" flexWrap="nowrap" columnGap={1}>
-            <Text weight="bold" wrap="truncate-end">{`── Archived (${v.closed.length}) · ${legendStatuses.map(status => `${closedAskStatusGlyph(status)} ${status}`).join(' ')} `}</Text>
+            <Text weight="bold" wrap="truncate-end">{`── Archived (${searched.closed.length}) · ${legendStatuses.map(status => `${closedAskStatusGlyph(status)} ${status}`).join(' ')} `}</Text>
             {ruleFiller()}
             <Button key="archived-section-toggle" label={closedOpen ? '▼' : '▶'} onPress={async () => {
                 if (closedOpen) {
                   closedLimit = ARCHIVED_PAGE
-                  for (const item of v.closed) if (inspectedIds.includes(item.id)) await closeInspector($, item.id)
+                  for (const item of searched.closed) if (inspectedIds.includes(item.id)) await closeInspector($, item.id)
                 }
                 await update($, toggled, list => closedOpen ? list.filter(n => n !== 0) : [...list, 0])
               }} />
@@ -2958,21 +2842,21 @@ export const register: Register = on => {
             </Box>, { width: headerWidth + backWidth, columns })}
           </Box>
         })}
-        {closedOpen && v.closed.length > 0 && <Button
+        {closedOpen && searched.closed.length > 0 && <Button
           key="archived-section-collapse"
           plain
-          label={`▲ collapse Archived (${v.closed.length})`}
+          label={`▲ collapse Archived (${searched.closed.length})`}
           hover={rowHover('archived-section-collapse')}
           onPress={async () => {
             closedLimit = ARCHIVED_PAGE
-            for (const item of v.closed) if (inspectedIds.includes(item.id)) await closeInspector($, item.id)
+            for (const item of searched.closed) if (inspectedIds.includes(item.id)) await closeInspector($, item.id)
             await update($, toggled, list => list.filter(n => n !== 0))
           }}
         />}
-        {v.open.length > 0 && <Text> </Text>}
-        {(v.open.length > 0 || inspectedIds.length > 0) && <Box key="open-items-header" flexDirection="row" flexWrap="nowrap" columnGap={1}>
+        {searched.open.length > 0 && <Text> </Text>}
+        {(searched.open.length > 0 || inspectedIds.length > 0) && <Box key="open-items-header" flexDirection="row" flexWrap="nowrap" columnGap={1}>
           <Text weight="bold" wrap="truncate-end">
-            {`── Open items (${v.open.length}) · `}
+            {`── Open items (${searched.open.length}) · `}
             {openLegend.flatMap(({ state, segment }, index) => [
               ...(index > 0 ? [' · '] : []),
               <Text key={`open-legend:${state}`} color={STATE_COLORS[state]}>{segment}</Text>,

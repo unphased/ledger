@@ -629,14 +629,16 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await start($, on, {}, { snapshot: deepTreeSnapshot() })
     const band = await $.ui.mount({ ...BAND, surface })
     const pane = await $.ui.mount({ ...PANE, surface })
-    for (const [mounted, prefix] of [[band, 'minimap-node:'], [pane, 'chrono-minimap-node:']] as const) {
-      const nodes = visitTree(await serializedTree(mounted))
-      const chips = nodes.filter(node => String(node.props?.key).startsWith(prefix))
-      expect(chips.length).toBeGreaterThan(0)
-      expect(chips.every(node => node.type === 'Text' && !!node.props?.color)).toBe(true)
-      expect(nodes.some(node => node.type === 'Button' && String(node.props?.key).startsWith(prefix))).toBe(false)
+    // The test renderer strips Text keys; inspect the keyed minimap containers instead.
+    for (const [mounted, key] of [[band, 'minimap'], [pane, 'chrono-minimap']] as const) {
+      const root = visitTree(await serializedTree(mounted)).find(node => node.props?.key === key)!
+      expect(root).not.toBeUndefined()
+      const nodes = visitTree(root)
+      expect(nodes.filter(node => node.type === 'Text' && !!node.props?.color).length).toBeGreaterThan(0)
+      expect(nodes.some(node => node.type === 'Button')).toBe(false)
     }
-    expect(textContent((await band.find({ key: 'minimap-node:topic' })) as RenderNode)).toBe('Topic 4')
+    const topic = visitTree(await serializedTree(band)).find(node => node.props?.key === 'minimap-segment:topic')!
+    expect(textContent(topic)).toBe('Topic 4')
     await pane.unmount()
     await band.unmount()
   })
@@ -658,14 +660,13 @@ for (const surface of ['terminal', 'desktop'] as const) {
   })
 }
 
-test('semantic view renders tree counts and suggested focus, and toggles member kinds', async ($, on) => {
+test('semantic view renders tree counts and toggles member kinds', async ($, on) => {
   await start($, on, {}, { snapshot: ontologySnapshot(), view: 'semantic' })
   const pane = await $.ui.mount(PANE)
   expect(await pane.find({ type: 'Button', key: 'view-semantic' })).not.toBeUndefined()
   expect(await pane.find({ type: 'Button', key: 'view-chrono' })).not.toBeUndefined()
   expect((await texts(pane)).some(text => text.includes('Topic'))).toBe(true)
   expect((await pane.findAll({ type: 'Text' })).some(text => text.text?.includes('○ 2') && text.text.includes('↩ 1'))).toBe(true)
-  expect((await pane.findAll({ type: 'Text' })).some(text => text.text?.includes('suggested: Topic') && text.props.dimColor)).toBe(true)
   expect((await pane.findAll({ type: 'Text' })).some(text => text.text?.includes('9 branches: consider merging') && text.props.dimColor)).toBe(true)
   expect((await pane.findAll({ type: 'Text' })).some(text => text.text?.includes('Tree depth 4') && text.props.dimColor)).toBe(true)
   await pane.press({ key: 'semantic-items' })
@@ -674,38 +675,6 @@ test('semantic view renders tree counts and suggested focus, and toggles member 
   await pane.press({ key: 'semantic-exchanges' })
   expect(await pane.find({ key: 'semantic-member:exchange:7:pane' })).not.toBeUndefined()
   expect(await pane.find({ key: 'semantic-member:item:a:topic' })).toBeUndefined()
-  await pane.unmount()
-})
-
-test('a topic focus shows in chrono with clear focus, show all lifts it, and focused threads still collapse', async ($, on) => {
-  const snapshot = ontologySnapshot()
-  snapshot.focus = { nodes: ['pane'], by: 'you' }
-  const started = await start($, on, {}, { snapshot, view: 'chrono', binary: (command, argv) => {
-    if (command === 'show') return { stdout: JSON.stringify(snapshot) }
-    if (command === 'tree' && argv.includes('focus')) {
-      snapshot.focus = { nodes: argv[argv.indexOf('--nodes') + 1]!.split(',').filter(Boolean), by: 'you' }
-      return { stdout: '{}' }
-    }
-    return { stdout: '' }
-  } })
-  const pane = await $.ui.mount(PANE)
-  const banner = async () => (await pane.findAll({ type: 'Text' })).find(text =>
-    text.text?.startsWith('filtered to') || text.text?.startsWith('focus:'))?.text
-  expect(await banner()).toContain('in Pane')
-  expect(await pane.find({ type: 'Button', key: 'chrono-focus-clear' })).not.toBeUndefined()
-  // The thread holding the focused exchange collapses and reopens from its header.
-  const thread = snapshot.exchanges.find(exchange => exchange.n === 7)!.thread
-  const first = Math.min(...snapshot.exchanges.filter(exchange => exchange.thread === thread).map(exchange => exchange.n))
-  expect(await pane.find({ key: 'x:7' })).not.toBeUndefined()
-  await pane.press({ key: `thread:${first}` })
-  expect(await pane.find({ key: 'x:7' })).toBeUndefined()
-  await pane.press({ key: `thread:${first}` })
-  expect(await pane.find({ key: 'x:7' })).not.toBeUndefined()
-  await pane.press({ key: 'focus-show-all' })
-  expect(await banner()).toBe('focus: Pane (showing all) ·')
-  await pane.press({ key: 'chrono-focus-clear' })
-  expect(started.processCalls.some(call => call.argv.slice(1).join(' ').includes('op focus --nodes  --by you'))).toBe(true)
-  expect(await banner()).toBeUndefined()
   await pane.unmount()
 })
 
@@ -747,30 +716,6 @@ test('semantic tree controls expand, collapse, open one level, and show the stru
   expect(await shown('semantic-member:exchange:7:pane')).toBe(true)
   // One-glyph controls carry no hotkey: a plain Button with one draws "v: ◷" and overflows its row.
   expect((await pane.find({ type: 'Button', key: 'pivot:exchange:7' }))?.props?.hotkey).toBeUndefined()
-  await pane.unmount()
-})
-
-test('semantic focus sets and clears through tree operations and hides suggestions while focused', async ($, on) => {
-  const snapshot = ontologySnapshot()
-  const started = await start($, on, {}, { snapshot, view: 'semantic', binary: (command, argv) => {
-    if (command === 'show') return { stdout: JSON.stringify(snapshot) }
-    if (command === 'tree' && argv.includes('focus')) {
-      const nodes = argv[argv.indexOf('--nodes') + 1]!.split(',').filter(Boolean)
-      snapshot.focus = { nodes, by: 'you' }
-      snapshot.suggestedFocus = null
-      return { stdout: '{}' }
-    }
-    return { stdout: '' }
-  } })
-  const pane = await $.ui.mount(PANE)
-  await pane.press({ key: 'semantic-node:pane' })
-  expect(started.processCalls.some(call => call.argv.slice(1).join(' ').includes('tree ' + TRANSCRIPT + ' op focus --nodes pane --by you'))).toBe(true)
-  expect((await pane.findAll({ type: 'Text' })).some(text => text.text?.includes('Focus: Pane'))).toBe(true)
-  expect((await pane.findAll({ type: 'Text' })).some(text => text.text?.includes('suggested:'))).toBe(false)
-  expect(await pane.find({ key: 'semantic-member:exchange:7:pane' })).not.toBeUndefined()
-  expect(await pane.find({ key: 'semantic-member:exchange:6:engine' })).toBeUndefined()
-  await pane.press({ key: 'semantic-focus-clear' })
-  expect(started.processCalls.some(call => call.argv.slice(1).join(' ').includes('tree ' + TRANSCRIPT + ' op focus --nodes  --by you'))).toBe(true)
   await pane.unmount()
 })
 
@@ -1070,7 +1015,7 @@ test('view choice persists through reload and member pivots switch to the other 
   await pane.unmount()
 })
 
-test('band minimap shows counted top-level colour chips, focused paths, and fits 80 columns', async ($, on) => {
+test('band minimap shows counted top-level colour chips and fits 80 columns', async ($, on) => {
   engineBand(on)
   const snapshot = deepTreeSnapshot()
   snapshot.focus = { nodes: ['receipts'], by: 'you' }
@@ -1079,20 +1024,18 @@ test('band minimap shows counted top-level colour chips, focused paths, and fits
   snapshot.tree!.push(...Array.from({ length: 12 }, (_, index) => ({ id: `branch-${index}`, label: `LongBranch${index}`,
     parent: null, depth: 1, color: { fg: '#ffffff', bg: '#31506a' },
     signals: { waiting: 0, owed: 0, oldestOpen: null, lastActive: null, blocking: 0 } })))
-  const started = await start($, on, {}, { snapshot, view: 'semantic' })
+  await start($, on, {}, { snapshot, view: 'semantic' })
   const band = await $.ui.mount({ ...BAND, props: { ...BAND.props, bodyColumns: 80 } })
-  const topic = await band.find({ type: 'Button', key: 'minimap-node:topic' })
-  expect(topic).not.toBeUndefined()
-  expect(await band.find({ type: 'Button', key: 'minimap-node:archive' })).not.toBeUndefined()
-  expect(await band.find({ type: 'Button', key: 'minimap-node:pane' })).toBeUndefined()
-  expect(topic?.props.label).toContain('Topic › Engine › Receipts')
-  expect(topic?.props.label).toContain('4')
   const nodes = visitTree(await serializedTree(band))
+  const topic = nodes.find(node => node.props?.key === 'minimap-segment:topic')
+  expect(topic).not.toBeUndefined()
+  expect(nodes.find(node => node.props?.key === 'minimap-segment:archive')).not.toBeUndefined()
+  expect(nodes.find(node => node.props?.key === 'minimap-segment:pane')).toBeUndefined()
+  expect(textContent(topic)).toBe('Topic 4')
+  expect(topic?.children?.[0]?.type).toBe('Text')
   const chip = nodes.find(item => item.props?.key === 'minimap-segment:topic')
   expect(chip?.props?.backgroundColor).toBe('#31506a')
   expect(chip?.hover?.scope).toBe('node:topic')
-  await band.press({ key: 'minimap-node:topic' })
-  expect(started.processCalls.some(call => call.argv[1] === 'tree' && call.argv.includes('focus') && call.argv.includes('--by') && call.argv.includes('you'))).toBe(true)
   const pane = await $.ui.mount(PANE)
   await pane.press({ key: 'state-filter:all' })
   await pane.press({ key: 'semantic-exchanges' })
@@ -1103,10 +1046,10 @@ test('band minimap shows counted top-level colour chips, focused paths, and fits
     'node-branch-member:topic:exchange:semantic-member%3Aexchange%3A7%3Areceipts' && item.hover?.scope === 'node:topic')).toBe(true)
   await pane.unmount()
   const rendered = visitTree(await serializedTree(band))
-  const chips = rendered.filter(item => item.type === 'Button' && String(item.props?.key).startsWith('minimap-node:'))
+  const chips = rendered.filter(item => item.type === 'Box' && String(item.props?.key).startsWith('minimap-segment:'))
   const overflow = rendered.find(item => item.type === 'Text' && /^\+[0-9]+$/.test(textContent(item)))
   expect(overflow).not.toBeUndefined()
-  const width = chips.reduce((sum, item) => sum + String(item.props?.label ?? '').length, 0) + Math.max(0, chips.length - 1) +
+  const width = chips.reduce((sum, item) => sum + textContent(item).length, 0) + Math.max(0, chips.length - 1) +
     (overflow ? textContent(overflow).length + (chips.length ? 1 : 0) : 0)
   expect(width).toBeLessThanOrEqual(80)
   await band.unmount()
@@ -2120,90 +2063,6 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await pane.unmount()
   })
 
-  test(`${surface} item focus filters by the union of inspected raw history exchanges`, async ($, on) => {
-    const snapshot = snapshotCopy()
-    snapshot.exchanges = Array.from({ length: 7 }, (_, index) => {
-      const n = index + 1
-      return { n, promptId: `p${n}`, finalId: `f${n}`, prompt: `Prompt ${n}`, gist: `Exchange ${n}`,
-        thread: n <= 3 ? 'Alpha' : 'Beta', pending: false,
-        turns: [{ k: 1, trigger: 'you', startId: `p${n}`, finalId: `f${n}`, gist: `Exchange ${n}` }] }
-    })
-    snapshot.items = [
-      { id: 'focus-a', n: 2, changedN: 2, on: 'agent', text: 'A', history: [{ n: 2, k: 1, on: 'agent', text: 'A' }] },
-      { id: 'focus-b', n: 6, changedN: 6, on: 'agent', text: 'B', history: [{ n: 6, k: 1, on: 'agent', text: 'B' }] },
-    ]
-    await start($, on, {}, { binary: () => ({ stdout: JSON.stringify(snapshot) }) })
-    const pane = await $.ui.mount({ ...PANE, surface, props: { ...PANE.props, scroll: { offset: 0, bodyRows: 2 } } })
-    expect(await pane.find({ type: 'Button', key: 'focus-show-all' })).toBeUndefined()
-    await pane.press({ key: 'ask:focus-a' })
-    await pane.press({ key: 'ask:focus-b' })
-    expect((await pane.find({ type: 'Text', text: /filtered to 2 exchanges of focus-a, focus-b ·/ }))?.text).toContain('filtered to 2 exchanges of focus-a, focus-b ·')
-    expect(await pane.find({ key: 'x:1' })).toBeUndefined()
-    expect(await pane.find({ key: 'x:2' })).not.toBeUndefined()
-    expect(await pane.find({ key: 'x:6' })).not.toBeUndefined()
-    expect(await pane.find({ key: 'thread:1' })).not.toBeUndefined()
-    expect(await pane.find({ key: 'thread:4' })).not.toBeUndefined()
-    const gap = await pane.find({ type: 'Button', key: 'focus-gap:3:5' })
-    expect(gap?.props.label).toContain('≡ #3–#5')
-    expect(gap?.props.label).toContain('3')
-    await pane.press({ key: 'focus-gap:3:5' })
-    for (let n = 2; n <= 6; n++) expect(await pane.find({ key: `x:${n}` })).not.toBeUndefined()
-    for (const n of [1, 7]) expect(await pane.find({ key: `x:${n}` })).toBeUndefined()
-    expect(await pane.find({ type: 'Button', key: 'focus-gap:3:5' })).toBeUndefined()
-    await pane.press({ key: 'focus-show-all' })
-    expect(await pane.find({ type: 'Button', key: 'focus-show-all' })).toBeUndefined()
-    for (let n = 1; n <= 7; n++) expect(await pane.find({ key: `x:${n}` })).not.toBeUndefined()
-    await pane.press({ key: 'ask:focus-b' })
-    expect((await pane.find({ type: 'Button', key: 'focus-show-all' }))?.props.disabled).not.toBe(true)
-    expect((await pane.find({ type: 'Text', text: /filtered to 1 exchange of focus-a ·/ }))?.text).toContain('filtered to 1 exchange of focus-a ·')
-    expect(await pane.find({ key: 'focus-gap:3:7' })).not.toBeUndefined()
-    await pane.press({ key: 'ask:focus-a' })
-    expect(await pane.find({ type: 'Button', key: 'focus-show-all' })).toBeUndefined()
-    await pane.unmount()
-  })
-
-  test(`${surface} item focus collapses threads but keeps expanded exchanges visible`, async ($, on) => {
-    const snapshot = snapshotCopy()
-    snapshot.exchanges = Array.from({ length: 9 }, (_, index) => {
-      const n = index + 1
-      return { n, promptId: `p${n}`, finalId: `f${n}`, prompt: `Prompt ${n}`, gist: `Exchange ${n}`,
-        thread: n <= 3 ? 'Alpha' : n <= 6 ? 'Beta' : 'Gamma', pending: false,
-        turns: [{ k: 1, trigger: 'you', startId: `p${n}`, finalId: `f${n}`, gist: `Exchange ${n}` }] }
-    })
-    snapshot.items = [{ id: 'focus-a', n: 2, changedN: 2, on: 'agent', text: 'A', history: [{ n: 2, k: 1, on: 'agent', text: 'A' }] }]
-    await start($, on, {}, { binary: () => ({ stdout: JSON.stringify(snapshot) }) })
-    const pane = await $.ui.mount({ ...PANE, surface, props: { ...PANE.props, scroll: { offset: 0, bodyRows: 2 } } })
-    // Beta: opened, one exchange expanded, then collapsed again. Gamma: open by default, still filtered.
-    await pane.press({ key: 'thread:4' })
-    await pane.press({ key: 'x:5' })
-    await pane.press({ key: 'thread:4' })
-    await pane.press({ key: 'ask:focus-a' })
-    expect(await pane.find({ type: 'Text', text: /filtered to/ })).not.toBeUndefined()
-    for (const n of [2, 5]) expect(await pane.find({ key: `x:${n}` })).not.toBeUndefined()
-    for (const n of [1, 3, 4, 6, 7, 8, 9]) expect(await pane.find({ key: `x:${n}` })).toBeUndefined()
-    expect(await pane.find({ key: 'focus-gap:3:4' })).not.toBeUndefined()
-    expect(await pane.find({ key: 'focus-gap:6:9' })).not.toBeUndefined()
-    await pane.unmount()
-  })
-
-  test(`${surface} expanded item focus fits the viewport when possible`, async ($, on) => {
-    const scrolls = itemScrollSpy(on)
-    const snapshot = binarySnapshot()
-    snapshot.items = [{ id: 'fit', n: 6, changedN: 6, on: 'agent', text: 'Short', history: [{ n: 6, k: 1, on: 'agent', text: 'Short' }] }]
-    await start($, on, {}, { binary: () => ({ stdout: JSON.stringify(snapshot) }) })
-    const pane = await $.ui.mount({ ...PANE, surface, props: { ...PANE.props, scroll: { offset: 0, bodyRows: 100 } } })
-    await pane.press({ key: 'ask:fit' })
-    if (surface === 'terminal') {
-      expect(await pane.find({ type: 'Text', text: /filtered to/ })).toBeUndefined()
-      for (const n of [6, 7]) expect(await pane.find({ key: `x:${n}` })).not.toBeUndefined()
-      expect(await pane.find({ key: 'thread:1' })).not.toBeUndefined()
-      expect(await pane.find({ key: 'focus-gap:1:5' })).toBeUndefined()
-      // Exact pane scrolling is exercised in the imperative-scroll harness.
-    } else {
-      expect((await pane.find({ type: 'Text', text: /filtered to 1 exchange of fit ·/ }))?.text).toContain('filtered to 1 exchange of fit ·')
-    }
-    await pane.unmount()
-  })
 }
 
 for (const surface of ['terminal', 'desktop'] as const) {
@@ -2621,8 +2480,6 @@ for (const surface of ['terminal', 'desktop'] as const) {
       ? JSON.stringify(snapshot) : `Visible turn ${argv[argv.indexOf('--turn') + 1]}` }) })
     const pane = await $.ui.mount({ ...PANE, surface, props: { ...PANE.props, scroll: { offset: 0, bodyRows: 2 } } })
     await pane.press({ key: 'ask:noops' })
-    expect(await pane.find({ type: 'Text', text: /filtered to 5 exchanges of noops/ })).not.toBeUndefined()
-    expect(await pane.find({ key: 'x:3' })).not.toBeUndefined()
     const events = (await pane.findAll({ type: 'Button' })).filter(node => node.key?.startsWith('item-event:noops:'))
     expect(await Promise.all(events.map(node => itemRowText(pane, String(node.key)))))
       .toEqual(['#1 ○ raised [agent] Original', '#2 ✎ "Original" → "Edited"', '#7 ↩ user, ○ agent'])
@@ -3323,7 +3180,6 @@ for (const surface of ['terminal', 'desktop'] as const) {
       'ask:open': '#c4b5fd', 'closed:closed:text': '#c4b5fd',
       'item-event:open:1': '#c4b5fd', 'item-event:open:2': '#c4b5fd',
     }
-    if (await pane.find({ key: 'focus-show-all' })) await pane.press({ key: 'focus-show-all' })
     const buttons = await hoverButtons(pane)
     for (const [key, color] of Object.entries(colors)) {
       const button = buttons.find(button => button.key === key)
@@ -3386,7 +3242,6 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(new Set(scopes).size).toBe(rows.length)
     const before = new Map(rows.map(button => [button.key, button.hover?.scope]))
     await pane.press({ key: 'x:7' })
-    if (await pane.find({ key: 'focus-show-all' })) await pane.press({ key: 'focus-show-all' })
     for (const button of (await hoverButtons(pane)).filter(button => before.has(button.key)))
       expect(button.hover?.scope).toBe(before.get(button.key))
     for (const button of rows) expect(Object.keys(button.hover ?? {}).sort()).toEqual(['scope', 'underline'])
@@ -3400,7 +3255,6 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await pane.press({ key: 'expand-all' })
     await pane.press({ key: 'archived-section-toggle' })
     await pane.press({ key: 'ask:open' })
-    if (await pane.find({ type: 'Button', key: 'focus-show-all' })) await pane.press({ key: 'focus-show-all' })
     const tree = await serializedTree(pane)
     const nodes = visitTree(tree)
     const outer = nodes.find(node => node.props?.key === 'item-inline:open')
@@ -4560,7 +4414,6 @@ test(`graph hover uses own sources and nested-only followers on ${surface}`, asy
     await pane.press({ key: 'closed:A:text' })
     await pane.press({ key: 'x:6' })
     await pane.press({ key: 'x:7' })
-    if (await pane.find({ key: 'focus-show-all' })) await pane.press({ key: 'focus-show-all' })
     const nodes = visitTree(await serializedTree(pane))
     const byKey = (key: string) => nodes.find(node => node.props?.key === key)
     expect(byKey('x:6')?.hover?.scope).toBe('x:6')
