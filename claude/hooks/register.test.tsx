@@ -565,6 +565,99 @@ test('the load registers /ledger and the ledger tool before it resets the view',
   await pane.unmount()
 })
 
+for (const surface of ['terminal', 'desktop'] as const) {
+  for (const threads of ['default', 'expand-all', 'collapse-all'] as const) {
+    test(`inspecting items leaves thread states and exchange rows unchanged (${threads}) on ${surface}`, async ($, on) => {
+      await start($, on, {}, { snapshot: snapshotCopy() })
+      const pane = await $.ui.mount({ ...PANE, surface, props: { ...PANE.props, scroll: { offset: 0, bodyRows: 2 } } })
+      if (threads !== 'default') await pane.press({ key: threads })
+      const threadRows = async () => (await pane.findAll({ type: 'Button' }))
+        .filter(node => /^(thread:|x:)/.test(String(node.props.key)))
+        .map(node => [node.props.key, node.props.label])
+      const before = await threadRows()
+      expect(before.length).toBeGreaterThan(0)
+      const noFilter = async () => {
+        const nodes = visitTree(await serializedTree(pane))
+        expect(nodes.some(node => /^focus-(show-all|gap:)/.test(String(node.props?.key)))).toBe(false)
+        expect(nodes.some(node => node.type === 'Text' && textContent(node).includes('filtered to'))).toBe(false)
+        expect(await threadRows()).toEqual(before)
+      }
+      await noFilter()
+      for (const id of ['a', 'b', 'a', 'b']) {
+        await pane.press({ key: `ask:${id}` })
+        await noFilter()
+      }
+      await pane.unmount()
+    })
+  }
+
+  test(`engine topic focus never filters chrono or semantic or exposes focus controls on ${surface}`, async ($, on) => {
+    const snapshot = ontologySnapshot()
+    snapshot.focus = { nodes: ['pane'], by: 'you' }
+    snapshot.items.push({ id: 'untagged', on: 'agent', text: 'Unsorted work', n: 2, changedN: 2,
+      nodes: [], history: [{ n: 2, k: 1, on: 'agent', text: 'Unsorted work' }] })
+    await start($, on, {}, { snapshot })
+    const pane = await $.ui.mount({ ...PANE, surface })
+    const noFocus = async () => {
+      const nodes = visitTree(await serializedTree(pane))
+      expect(nodes.some(node => /focus-(clear|show-all|gap:)/.test(String(node.props?.key)))).toBe(false)
+      expect(nodes.some(node => /clear focus|Focus:|suggested:|filtered to/.test(textContent(node)))).toBe(false)
+    }
+    await pane.press({ key: 'expand-all' })
+    for (const item of snapshot.items) expect(await pane.find({ key: `ask:${item.id}` })).not.toBeUndefined()
+    for (const exchange of snapshot.exchanges) expect(await pane.find({ key: `x:${exchange.n}` })).not.toBeUndefined()
+    await noFocus()
+    expect(await pane.find({ type: 'Button', key: 'view-provenance' })).not.toBeUndefined()
+    await pane.press({ key: 'view-semantic' })
+    await pane.press({ key: 'semantic-items' })
+    expect(await pane.find({ key: 'semantic-untagged-member:item:untagged' })).not.toBeUndefined()
+    for (const [id, node] of [['a', 'topic'], ['b', 'pane']]) {
+      expect(await pane.find({ key: `semantic-member:item:${id}:${node}` })).not.toBeUndefined()
+    }
+    await noFocus()
+    await pane.press({ key: 'semantic-exchanges' })
+    for (let n = 1; n <= 5; n++) expect(await pane.find({ key: `semantic-untagged-member:exchange:${n}` })).not.toBeUndefined()
+    for (const [n, node] of [[6, 'engine'], [7, 'pane']]) {
+      expect(await pane.find({ key: `semantic-member:exchange:${n}:${node}` })).not.toBeUndefined()
+    }
+    await noFocus()
+    await pane.unmount()
+  })
+
+  test(`minimap chips are coloured text, never pressable controls on ${surface}`, async ($, on) => {
+    engineBand(on)
+    await start($, on, {}, { snapshot: deepTreeSnapshot() })
+    const band = await $.ui.mount({ ...BAND, surface })
+    const pane = await $.ui.mount({ ...PANE, surface })
+    for (const [mounted, prefix] of [[band, 'minimap-node:'], [pane, 'chrono-minimap-node:']] as const) {
+      const nodes = visitTree(await serializedTree(mounted))
+      const chips = nodes.filter(node => String(node.props?.key).startsWith(prefix))
+      expect(chips.length).toBeGreaterThan(0)
+      expect(chips.every(node => node.type === 'Text' && !!node.props?.color)).toBe(true)
+      expect(nodes.some(node => node.type === 'Button' && String(node.props?.key).startsWith(prefix))).toBe(false)
+    }
+    expect(textContent((await band.find({ key: 'minimap-node:topic' })) as RenderNode)).toBe('Topic 4')
+    await pane.unmount()
+    await band.unmount()
+  })
+
+  test(`semantic node labels toggle the same collapse state as disclosure glyphs on ${surface}`, async ($, on) => {
+    const started = await start($, on, {}, { snapshot: ontologySnapshot(), view: 'semantic' })
+    const pane = await $.ui.mount({ ...PANE, surface })
+    expect(await pane.find({ key: 'semantic-member:exchange:7:pane' })).not.toBeUndefined()
+    await pane.press({ key: 'semantic-node:pane' })
+    expect(await pane.find({ key: 'semantic-member:exchange:7:pane' })).toBeUndefined()
+    await pane.press({ key: 'semantic-expand:pane' })
+    expect(await pane.find({ key: 'semantic-member:exchange:7:pane' })).not.toBeUndefined()
+    await pane.press({ key: 'semantic-node:topic' })
+    expect(await pane.find({ key: 'semantic-node:pane' })).toBeUndefined()
+    await pane.press({ key: 'semantic-node:topic' })
+    expect(await pane.find({ key: 'semantic-node:pane' })).not.toBeUndefined()
+    expect(started.processCalls.some(call => call.argv[1] === 'tree' && call.argv.includes('focus'))).toBe(false)
+    await pane.unmount()
+  })
+}
+
 test('semantic view renders tree counts and suggested focus, and toggles member kinds', async ($, on) => {
   await start($, on, {}, { snapshot: ontologySnapshot(), view: 'semantic' })
   const pane = await $.ui.mount(PANE)
