@@ -1141,8 +1141,6 @@ export const register: Register = on => {
       await update($, appliedTitle, () => null)
     }
     await update($, interactive, () => isTopInteractive)
-    // Every load opens on chrono, the view that stays usable in a terminal; the others are a press away.
-    await update($, view, () => 'chrono')
     await $.command.register({ name: 'ledger', description: 'Show this session’s ledger beside the chat; reload resets a stuck or blank pane', argumentHint: '[reload|title]' })
     if (isTopInteractive) {
       await $.tool.register({
@@ -1171,6 +1169,15 @@ export const register: Register = on => {
     await applyLoadedTitle($)
     // A plugin reload keeps which panels are open but not their fetched text: fetch it again.
     if (sameSession && previousSessionId !== null) void restoreOpenPanels($)
+    // Every load opens on chrono, the view that stays usable in a terminal; the others are a press away.
+    // Last, and never fatal: on a reload the pane is open and reads this key, and a write that failed
+    // before the registrations above cost the session its /ledger command and ledger tool.
+    try {
+      await update($, view, () => 'chrono')
+    } catch (error) {
+      modLog(`view reset failed: ${error instanceof Error ? error.stack ?? error.message : String(error)}`)
+    }
+    modLog('load done')
     return next(e)
   })
 

@@ -357,6 +357,8 @@ type StartOptions = {
   promptFillError?: string
   modelResponse?: (request: { model: string; prompt: string }, call: number) => { text: string } | { error: string } | Promise<{ text: string } | { error: string }>
   view?: 'semantic' | 'chrono' | 'provenance' | null
+  /** Record the load's view write among the registrations, to check their order. */
+  traceLoadOrder?: boolean
 }
 
 /** Stands for the engine beneath the band: with no other mod there it draws nothing. */
@@ -446,13 +448,18 @@ async function start(
     }
     return { value: { exitCode: result?.exitCode ?? (result ? 0 : 127), stdout, stderr: result?.stderr ?? (result ? '' : 'binary unavailable'), isStdoutTruncated: false, isStderrTruncated: false } }
   })
-  on('command.register', () => ({ value: { command: 'ledger' } }))
+  const registered: string[] = []
+  if (options.traceLoadOrder) on('state.set', async (_, e, next) => {
+    if (starting && e.plugin === 'ledger' && e.key === 'view') registered.push('view')
+    return next(e)
+  })
+  on('command.register', () => { registered.push('command'); return { value: { command: 'ledger' } } })
   on('command.run', { command: 'rename' }, (_, e) => {
     renameCalls.push({ command: e.command, args: e.args })
     if (options.renameError) throw new Error(options.renameError)
     return e.origin.kind === 'plugin' ? { value: { text: 'Renamed.' } } : { text: 'Renamed.' }
   })
-  on('tool.register', () => ({ value: { tool: 'mcp__ledger__ledger' } }))
+  on('tool.register', () => { registered.push('tool'); return { value: { tool: 'mcp__ledger__ledger' } } })
   on('session.messages', () => ({ value: [] as never }))
   on('fs.write', (_, e) => {
     writes.push(e.path)
@@ -487,7 +494,7 @@ async function start(
     isInteractive: options.interactive ?? true,
   })
   starting = false
-  return { snapshots, processCalls, writes, modelCalls, renameCalls, promptFills, toasts, panes, files, viewChoice: () => viewChoice }
+  return { snapshots, processCalls, writes, modelCalls, renameCalls, promptFills, toasts, panes, files, registered, viewChoice: () => viewChoice }
 }
 
 const binarySnapshot = () => snapshotCopy()
@@ -543,6 +550,18 @@ test('chrono is home: the pane opens on chrono at every load, whatever view was 
   await ($.session as unknown as { start: (input: SessionStartInput) => Promise<unknown> }).start({ cwd: '/work/demo', surface: 'terminal', isInteractive: true })
   pane = await $.ui.mount(PANE)
   expect((await pane.find({ type: 'Button', key: 'view-chrono' }))?.props.label).toMatch(/^● /)
+  await pane.unmount()
+})
+
+test('the load registers /ledger and the ledger tool before it resets the view', async ($, on) => {
+  // On a reload the pane is open and reads the view; a write there that failed before the
+  // registrations cost the session its /ledger command and ledger tool.
+  const started = await start($, on, {}, { snapshot: ontologySnapshot(), view: null, traceLoadOrder: true })
+  expect(started.registered).toEqual(['command', 'tool', 'view'])
+  const pane = await $.ui.mount(PANE)
+  await pane.find({ key: 'view-chrono' })
+  const logPath = Object.keys(started.files).find(path => path.endsWith('/mod.log'))!
+  expect(started.files[logPath]).toMatch(/ load done/)
   await pane.unmount()
 })
 

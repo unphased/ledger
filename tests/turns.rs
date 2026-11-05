@@ -536,6 +536,24 @@ fn at_resolves_whitespace_normalized_quote_and_placement_wins() {
 }
 
 #[test]
+fn found_at_quote_beats_mid_reply_placement() {
+    // The trailer sits after a later paragraph, but `at` names the heading far above it,
+    // past a numbered list: the quote is the author's explicit pick, so it wins.
+    let s = snapshot(
+        vec![
+            prompt("p1", "Question"),
+            reply(
+                "a1",
+                "## Getting the ledger back\n\nRun the reload.\n\n1. First\n2. Second\n\nThe tests pass.\n<!-- ledger {\"items\":[{\"id\":\"restore\",\"on\":\"user\",\"text\":\"Reload\",\"at\":\"Getting the ledger back\"}]} -->\n\n## Next section",
+            ),
+        ],
+        "",
+    );
+    assert_eq!(s["items"][0]["history"][0]["line"], 0);
+    assert!(s.get("anomalies").is_none());
+}
+
+#[test]
 fn crlf_trailer_lines_do_not_shift_quote_anchor_coordinates() {
     let s = snapshot(
         vec![

@@ -1407,20 +1407,10 @@ fn anchor_event(event: &mut Event, reply: &ReplyText, position: usize) -> Option
                 .as_deref()
                 .is_some_and(|text| !trim(text).is_empty())
     };
-    let has_later_text = reply.raw[position + 1..].iter().any(|line| nonblank(line));
-    let placed = if has_later_text {
-        reply.raw[..position]
-            .iter()
-            .rfind(|line| nonblank(line))
-            .and_then(|line| {
-                line.stripped
-                    .map(|index| (index, reply.visible[index].1.clone()))
-            })
-    } else {
-        None
-    };
-    let anchor = placed.or_else(|| {
-        let quote = normalized_whitespace(event.at.as_deref()?);
+    // A quote is the author's explicit pick, so a found `at` wins; a mid-reply trailer's
+    // position (the last text line above it) is the fallback.
+    let quoted = event.at.as_deref().and_then(|at| {
+        let quote = normalized_whitespace(at);
         if quote.is_empty() {
             return None;
         }
@@ -1432,6 +1422,19 @@ fn anchor_event(event: &mut Event, reply: &ReplyText, position: usize) -> Option
                 normalized_whitespace(text)
                     .contains(&quote)
                     .then(|| (line, id.clone()))
+            })
+    });
+    let has_later_text = reply.raw[position + 1..].iter().any(|line| nonblank(line));
+    let anchor = quoted.or_else(|| {
+        if !has_later_text {
+            return None;
+        }
+        reply.raw[..position]
+            .iter()
+            .rfind(|line| nonblank(line))
+            .and_then(|line| {
+                line.stripped
+                    .map(|index| (index, reply.visible[index].1.clone()))
             })
     });
     if let Some((line, id)) = anchor {
