@@ -335,11 +335,9 @@ const promptWithoutInputs = (data: ExchangeJson) => {
   }
   return prompt
 }
-const itemPreviewPrompt = (data: ExchangeJson, n: number, k: number) => {
-  if (k !== 1) return null
-  const prompt = [promptWithoutInputs(data), ...data.inputs.filter(input => input.kind === 'you')
-    .map(input => `## #${n}·${k} you (mid-turn)\n${input.text}`)].join('\n\n').trimEnd()
-  return prompt || null
+const itemPreviewPrompt = (data: ExchangeJson, k: number) => k !== 1 ? null : {
+  text: promptWithoutInputs(data).trimEnd(),
+  inputs: data.inputs.filter(input => input.kind === 'you'),
 }
 
 /** Forget everything the module holds about the drawn ledger: on a new session, or `/ledger reload`. */
@@ -1528,9 +1526,11 @@ export const register: Register = on => {
     const visibleExchangeNs = exchangeNs.filter(n => searched.threads.some(thread => thread.exchanges.some(exchange => exchange.n === n)))
     const turnAt = (n: number, k: number) => l.threads.flatMap(thread => thread.exchanges).find(exchange => exchange.n === n)
       ?.turns?.find(turn => turn.k === k)
-    // Item event previews label their reply with its age too, so they keep the timer alive.
+    // Item event preview labels keep the age timer alive too.
     const previewTimestamps = inspectedIds.flatMap(id => [...(itemPreviews.get(id)?.values() ?? [])]
-      .flatMap(preview => turnAt(preview.n, preview.k)?.finalTs ?? []))
+      .flatMap(preview => [turnAt(preview.n, preview.k)?.finalTs, ...(preview.k === 1
+        ? preview.data?.inputs.filter(input => input.kind === 'you').map(input => input.ts) ?? [] : [])]
+        .filter((ts): ts is string => !!ts)))
     const timestamps = [...openPreviewTimestamps(visibleExchangeNs, turnKeys), ...previewTimestamps]
     const now = timestamps.length > 0 ? await $.clock.now() : 0
     syncAgeTimer($, timestamps)
@@ -1623,8 +1623,15 @@ export const register: Register = on => {
       for (const preview of itemPreviews.get(id)?.values() ?? []) {
         if (!preview.data) estimatedRows = Infinity
         else {
-          const prompt = itemPreviewPrompt(preview.data, preview.n, preview.k)
-          if (prompt !== null) estimatedRows += panelRows(prompt, true)
+          const prompt = itemPreviewPrompt(preview.data, preview.k)
+          if (prompt) {
+            if (prompt.text) estimatedRows += panelRows(prompt.text, true)
+            for (const input of prompt.inputs) {
+              const ago = input.ts ? formatAgo(input.ts, now) : ''
+              estimatedRows += wrapped(`#${preview.n}·${preview.k} you (mid-turn)${ago ? ` · ${ago}` : ''}`, Math.max(1, innerWidth - 2))
+              estimatedRows += panelRows(input.text.trimEnd(), true)
+            }
+          }
           estimatedRows += panelRows(preview.data.reply, false)
         }
       }
@@ -1992,7 +1999,7 @@ export const register: Register = on => {
             const previewLine = preview?.line ?? guess?.line
             const guessedSpan = guess ? { line: guess.line, start: guess.start, end: guess.end } : undefined
             const previewAnchors = [...(guessedSpan ? [guessedSpan] : []), ...(data?.anchors ?? [])]
-            const parts = data ? { prompt: itemPreviewPrompt(data, line.n, line.k), reply: data.reply, anchors: previewAnchors } : null
+            const parts = data ? { prompt: itemPreviewPrompt(data, line.k), reply: data.reply, anchors: previewAnchors } : null
             const hasReplyText = !!parts && (parts.reply.trim().length > 0 ||
               !!data?.replyBlocks?.some(block => block.text.trim().length > 0))
             const previewBodyWidth = Math.max(1, contentWidth - 2)
@@ -2024,7 +2031,14 @@ export const register: Register = on => {
               {preview && <Box key={`${key}:preview`} flexDirection="column">
                 {parts ? <>
                   {parts.prompt !== null && <Box key={`${key}:prompt`} flexDirection="column" paddingX={1}>
-                    <Text color={USER_TURN_FG}>{parts.prompt.trimEnd()}</Text>
+                    {parts.prompt.text !== '' && <Text color={USER_TURN_FG}>{parts.prompt.text}</Text>}
+                    {parts.prompt.inputs.map((input, i) => {
+                      const ago = input.ts ? formatAgo(input.ts, now) : ''
+                      return <Box key={`${key}:input:${i}`} flexDirection="column">
+                        <Text><Text bold>{`#${line.n}·${line.k} you (mid-turn)`}</Text>{ago && <Text dimColor>{` · ${ago}`}</Text>}</Text>
+                        <Text color={USER_TURN_FG}>{input.text.trimEnd()}</Text>
+                      </Box>
+                    })}
                   </Box>}
                   <Box key={`${key}:reply`} flexDirection="column" borderStyle="round" borderColor={REPLY_BORDER}
                     borderDimColor={line.k > 1 || undefined} paddingX={1}>

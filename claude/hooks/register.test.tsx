@@ -279,7 +279,7 @@ const exchangeJsonFixture = (source: string, argv: readonly string[], snapshots:
     reply = rest.join('\n').replace(new RegExp(`^Exchange ${n} reply\r?\n?`), '')
   }
   const inputs = (snapshot.exchanges[n - 1]?.turns?.[k - 1]?.inputs ?? []).map(input => ({
-    kind: input.kind, uuid: input.uuid, text: input.text,
+    kind: input.kind, uuid: input.uuid, text: input.text, ts: input.ts,
   }))
   const human = inputs.filter(input => input.kind === 'you')
   const initialPrompt = prompt.split(/\n\n## #\d+·\d+ you \(mid-turn\)\r?\n/)[0]!
@@ -2534,12 +2534,13 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const human = 'Human followup\n## Ordinary heading\nHuman detail'
     const notification = '<task-notification>\n## Internal heading\n## #123 Overview\nPrivate notification noise\n</task-notification>'
     snapshot.exchanges.at(-1)!.turns![0]!.inputs = [
-      { uuid: 'human', kind: 'you', text: human }, { uuid: 'notification', kind: 'notification', text: notification },
+      { uuid: 'human', kind: 'you', text: human, ts: '2026-01-01T00:00:00Z' }, { uuid: 'notification', kind: 'notification', text: notification },
       { uuid: 'more-human', kind: 'you', text: 'More human input' },
     ]
     snapshot.items = [{ id: 'noise', n: 7, changedN: 7, on: 'agent', text: 'Inspect prompt', history: [{ n: 7, k: 1, on: 'agent', text: 'Inspect prompt' }] }]
     const prompt = `Prompt body\n\n## #7·1 you (mid-turn)\n${human}\n\n## #7·1 notification (mid-turn)\n${notification}\n\n## #7·1 you (mid-turn)\nMore human input`
     const reply = '## reply\nReply body\n## #7·1 notification (mid-turn)\nAssistant literal, not an input'
+    on('clock.now', () => ({ value: Date.parse('2026-01-02T00:00:00Z') }))
     await start($, on, {}, { snapshot, binary: (command, argv) => ({ stdout: command === 'show' ? JSON.stringify(snapshot)
       : argv.includes('--part') ? prompt : `## #7 prompt\n${prompt}\n\n${reply}` }) })
     const pane = await $.ui.mount({ ...PANE, surface })
@@ -2550,11 +2551,12 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const previewNodes = visitTree(preview)
     expect(previewNodes.some(node => node.type === 'Text' && node.props?.color === '#d8b4fe' && textContent(node).includes('you (mid-turn)'))).toBe(false)
     expect(previewNodes.some(node => node.type === 'Text' && node.props?.bold && node.props?.color === undefined && textContent(node).includes('you (mid-turn)'))).toBe(true)
+    expect(previewNodes.some(node => node.type === 'Text' && node.props?.dimColor && textContent(node) === ' · 1d0h0m ago')).toBe(true)
     expect(previewNodes.some(node => node.type === 'Text' && node.props?.color === '#d8b4fe' && textContent(node).includes(human))).toBe(true)
     const bodies = (await pane.findAll({ type: 'Markdown' })).map(node => String(node.props.text))
     expect(bodies).toEqual([reply.replace(/^## reply\n/, '')]) // the heading is drawn as a labelled header line
-    const prompts = (await pane.findAll({ type: 'Text' })).filter(node => node.props.color === '#d8b4fe' && node.text?.includes('Prompt body'))
-    expect(prompts.length).toBeGreaterThanOrEqual(2)
+    const prompts = (await pane.findAll({ type: 'Text' })).filter(node => node.props.color === '#d8b4fe')
+    expect(prompts.filter(node => node.text?.includes('Prompt body')).length).toBeGreaterThanOrEqual(2)
     expect(prompts.every(node => node.props.color === '#d8b4fe')).toBe(true)
     const promptText = prompts.map(node => node.text).join('\n')
     expect(promptText).toContain('Prompt body')
