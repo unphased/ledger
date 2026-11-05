@@ -129,14 +129,21 @@ sequenceDiagram
   A->>L: manual brief / show / exchange n, when needed
 ```
 
-Every emitted receipt also lists the items marked `working`, and every 25 exchanges one lists open items untouched for that long (a reminder, never a state change). The same prompt hook delivers both terse receipts and the full brief after a
-new compaction; **no timers, schedules, or background injection**. Its delivered
-state lives in `<cache>/agent-ledger/<sid>.delivered.json`. Errors fail open:
+Every emitted receipt also lists the items marked `working`. Receipts report topic-node
+changes and focus changes since the last receipt; `Unplaced: id, …` flags items raised or
+reopened open without a node. Every 25 exchanges the stale digest lists open items untouched
+for that long and all open unplaced items (a reminder, never a state change). The same prompt
+hook delivers both terse receipts and the full brief after a new compaction; **no timers,
+schedules, or background injection**. Its delivered state lives in
+`<cache>/agent-ledger/<sid>.delivered.json`. Errors fail open:
 the prompt proceeds without context (set `AGENT_LEDGER_DEBUG` for diagnostics).
 
 - **The brief** arrives automatically after compaction through the settings
   hook. `agent-ledger brief` and the `ledger` tool's `brief` action stay available
-  for manual pulls. Settings command hooks work even where org policy blocks
+  for manual pulls. After open items, it gives the active topic tree in preorder
+  (`id — Label`, two spaces per level), then user `Focus:` or `Suggested focus:`
+  labels and any unplaced open-item IDs. The outline omits node signals and is absent
+  when the tree is empty. Settings command hooks work even where org policy blocks
   mod `classic.*`, `prompt.compose`, and `prompt.context` hooks.
 - **The skill** handles drill-down: `show`, `exchange <n>` (text from before a
   compaction) and auditing.

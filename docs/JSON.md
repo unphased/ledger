@@ -180,6 +180,14 @@ every ID as a UUID.
   than eight top-level branches), and validation anomalies such as `unknown-tree-id` and
   `tree-cycle`. Anomalies explain ignored or missing input without changing replay results.
   Delta receipts keep their existing item-diff lines and mark anomaly lines with `!`.
+  Tree receipts report new, renamed, moved, merged, and removed nodes, and report user-focus
+  changes by current labels. `Unplaced: id, …` lists items raised or reopened since the prior
+  receipt that remain open without a node; every 25 exchanges the stale digest also lists all
+  open unplaced items. Receipts use the lean snapshot path, omitting turn and provenance
+  projections. `agent-ledger brief` lists all open items, then (when nonempty) the topic tree in
+  preorder as `id — Label`, indented two spaces per level, followed by active `Focus:` or
+  `Suggested focus:` labels and any `Unplaced open items:` IDs. It omits tree signals and the
+  entire tree section when there are no active nodes.
   Diagnostics follow effective log/trailer precedence; malformed trailers are reported even
   when a log entry overrides them.
 - **`titles[].by`:**
