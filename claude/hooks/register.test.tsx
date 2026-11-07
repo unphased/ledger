@@ -3208,6 +3208,19 @@ for (const surface of ['terminal', 'desktop'] as const) {
   })
 
 
+  test(`item event rows draw like every other row so the pointer underlines them on ${surface}`, async ($, on) => {
+    // The only row passing wrap="truncate-end" lost its hover underline live; the terminal row clips itself.
+    await start($, on, {}, { binary: command => command === 'show'
+      ? { stdout: JSON.stringify(itemSnapshot()) } : { stdout: 'Item context' } })
+    const pane = await $.ui.mount({ ...PANE, surface })
+    await pane.press({ key: 'ask:open' })
+    const button = (await hoverButtons(pane)).find(button => button.key === 'item-event:open:1')
+    expect(button?.hover?.underline).toBe(true)
+    expect((button?.children?.[0] as { props?: { wrap?: string } } | undefined)?.props?.wrap)
+      .toBe(surface === 'terminal' ? undefined : 'truncate-end')
+    await pane.unmount()
+  })
+
   test(`open and archived item rows share an id-first layout with a bold id and dim numbers on ${surface}`, async ($, on) => {
     await start($, on, {}, { binary: command => command === 'show'
       ? { stdout: JSON.stringify(itemSnapshot()) } : { stdout: 'Item context' } })
