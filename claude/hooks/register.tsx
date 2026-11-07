@@ -2032,7 +2032,8 @@ export const register: Register = on => {
                 <Text>{index === lines.length - 1 ? '└ ' : '├ '}</Text>
                 {itemJump(id, line.n, line.k)}
                 {row(key, eventLabel, () => inspectItem($, id, line.n, line.k), false, rowHover(key), subscriptions,
-                  Math.max(1, innerWidth - 14), !!preview, 'truncate-end')}
+                  // The terminal row clips itself; a wrap prop there cost it the pointer underline.
+                  Math.max(1, innerWidth - 14), !!preview, terminal ? undefined : 'truncate-end')}
                 {line.anchors.length > 0 && <Text key={`${key}:anchor-marker`} dimColor>¶</Text>}
               </Box>
               {preview && <Box key={`${key}:preview`} flexDirection="column">
