@@ -1174,6 +1174,26 @@ export const register: Register = on => {
     return { sections: [...result.sections.filter(item => item.id !== section.id), section] }
   })
 
+  // Probe: do the host's own side calls (/btw, recap blurbs) cross model.fork / model.complete?
+  // Logs who called and the heads of prompt and reply to mod.log; never changes the call.
+  const probeModelCall = (op: string, e: unknown, origin: unknown, result: unknown) => {
+    try {
+      const prompt = String((e as { prompt?: unknown }).prompt ?? '')
+      const reply = result && typeof result === 'object' && 'text' in result ? String((result as { text: unknown }).text) : ''
+      modLog(`${op} origin=${JSON.stringify(origin ?? null)} prompt=${JSON.stringify(prompt.slice(0, 300))} reply=${JSON.stringify(reply.slice(0, 300))}`)
+    } catch { /* A probe never breaks the call. */ }
+  }
+  on('model.fork', async ($, e, next) => {
+    const result = await next(e)
+    probeModelCall('model.fork', e, (next as unknown as { origin?: unknown }).origin, result)
+    return result
+  })
+  on('model.complete', async ($, e, next) => {
+    const result = await next(e)
+    probeModelCall('model.complete', e, (next as unknown as { origin?: unknown }).origin, result)
+    return result
+  })
+
   on('command.run', { command: 'ledger' }, async ($, e) => {
     // The relief valve for a wedged or blank pane: drop all held state, refetch, reopen.
     if (e.args.trim() === 'reload') {
