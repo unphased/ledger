@@ -1806,7 +1806,8 @@ export const register: Register = on => {
             ? <Text key={`anchor-rail:${key}:gutter`} dimColor>{text.split('\n').map(() => '┊').join('\n')}</Text>
             : <Box key={`anchor-rail:${key}:gutter`} width={1} backgroundColor={color} />}
           <Box key={`anchor-rail:${key}:content`} flexGrow={1} flexDirection="column">
-            {exchangeBody(text, `${key}:body`, isCurrent, bodyWidth)}
+            {/* Tables and diagrams lay out beside the rail: one gutter column plus the gap. */}
+            {exchangeBody(text, `${key}:body`, isCurrent, Math.max(1, bodyWidth - 2))}
           </Box>
         </Box>
       </Box>

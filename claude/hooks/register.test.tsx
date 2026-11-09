@@ -896,7 +896,7 @@ test('terminal item previews never leave an empty reply frame', async ($, on) =>
   await pane.unmount()
 })
 
-test('terminal item-preview tables use the nested frame content width', async ($, on) => {
+test('terminal item-preview tables use the nested frame content width, less the anchor rail', async ($, on) => {
   const snapshot = snapshotCopy()
   snapshot.items = [{ id: 'table-preview', on: 'agent', text: 'Table', n: 7, changedN: 7, history: [
     { n: 7, k: 1, on: 'agent', text: 'Table', line: 0, lineId: 'table-line' },
@@ -908,8 +908,9 @@ test('terminal item-preview tables use the nested frame content width', async ($
   const pane = await $.ui.mount(PANE)
   await pane.press({ key: 'ask:table-preview' })
   await pane.press({ key: 'item-event:table-preview:7' })
+  // The anchored table sits behind the rail's gutter and gap: 52 frame columns less 2.
   expect(started.processCalls.filter(call => call.argv[1] === 'table').map(call => call.argv.slice(2, 4)))
-    .toEqual([['--width', '52']])
+    .toEqual([['--width', '50']])
   expect(started.processCalls.some(call => call.argv[1] === 'table' && call.init?.stdin === table)).toBe(true)
   await pane.unmount()
 })
