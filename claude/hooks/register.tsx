@@ -1290,7 +1290,10 @@ export const register: Register = on => {
     if (e.plugin === 'ledger' && e.component === 'Pane') {
       // Keep a content toggle where it was pressed; fetching or rendering never scrolls.
       const pivot = e.element.startsWith('pivot:') ? pivotTarget : null
+      const footer = /^(thread|exchange)-collapse:(\d+)$/.exec(e.element)
       let key = pivot ?? (e.element === 'archived-section-collapse' ? 'archived-section-toggle'
+        : e.element === 'open-section-collapse' ? 'open-items-header'
+        : footer ? `${footer[1] === 'thread' ? 'thread' : 'x'}:${footer[2]}`
         : /^(x:|thread:|turn:|turn-text:|ask:|closed:|item-event:|item-insert:|item-expand-all:|item-archive-(done|drop|confirm|cancel):|anchor-(above|below):)/.test(e.element) ||
           ['expand-all', 'collapse-all', 'open-collapse-all', 'archived-section-toggle', 'archived-older'].includes(e.element) ? e.element : null)
       // Disappearing controls anchor real headers, not blank Text (whose keys the native renderer drops).
@@ -1628,8 +1631,10 @@ export const register: Register = on => {
             estimatedRows += panelRows(input?.text ?? turnText.get(`${exchange.n}:${turn.k}:${part}`), part === 'prompt' || !!input)
           }
         }
+        if (exchangeNs.includes(exchange.n)) estimatedRows++ // Footer collapse.
         estimatedRows += l.compactions.filter(c => c.n === exchange.n).length + l.titles.filter(t => t.n === exchange.n).length
       }
+      estimatedRows++ // Footer collapse.
     }
     const estimateItem = (id: string) => {
       rowHeaders.push({ key: l.open.some(item => item.id === id) ? `ask:${id}` : `closed:${id}:raised`, row: estimatedRows })
@@ -1667,6 +1672,7 @@ export const register: Register = on => {
     }
     if (searched.open.length) estimatedRows += 2
     for (const item of sortedOpen) estimateItem(item.id)
+    if (sortedOpen.some(item => inspectedIds.includes(item.id))) estimatedRows++ // Footer collapse.
     paneLayout = {
       offset: e.props.scroll.offset,
       bodyRows: e.props.scroll.bodyRows,
@@ -2829,6 +2835,8 @@ export const register: Register = on => {
               const block = exchangeOpen ? <Box key={`exchange-block:${exchange.n}`} flexDirection="column" borderStyle="round" borderDimColor hover={{ backgroundColor: ITEM_BLOCK_HOVER }}>
                 <Box flexDirection="row" columnGap={1}>{highlighted}{pivotButton}</Box>
                 <Box key={`exchange-children:${exchange.n}`} flexDirection="column" paddingLeft={1}>{children}</Box>
+                <Button key={`exchange-collapse:${exchange.n}`} plain label={`▲ collapse #${exchange.n}`}
+                  hover={rowHover(`exchange-collapse:${exchange.n}`)} onPress={onPress} />
               </Box> : highlighted
               return [
                 <Box key={`exchange-row:${exchange.n}`} flexDirection="row">{block}</Box>,
@@ -2836,6 +2844,17 @@ export const register: Register = on => {
                 ...l.titles.flatMap((change, index) => change.n === exchange.n ? [<Text key={`title:${index}`} dimColor wrap="truncate-end">{titleLabel(change).replace(/[\r\n\t]+/g, ' ')}</Text>] : []),
               ]
             }),
+            <Box key={`thread-footer:${first}`} flexDirection="row" paddingLeft={terminal ? 3 : 2}>
+              <Button key={`thread-collapse:${first}`} plain label={`▲ collapse ${thread.label}`}
+                hover={rowHover(`thread-collapse:${first}`)} onPress={async () => {
+                  // Like collapse-all, for one thread: its open exchanges and turn panels shut with it.
+                  const ns = new Set(thread.exchanges.map(exchange => exchange.n))
+                  await update($, openExchanges, list => list.filter(n => !ns.has(n)))
+                  await update($, openTurns, list => list.filter(key => !ns.has(Number(key.split(':')[0]))))
+                  await refreshAgeTimer($)
+                  await update($, threadStates, states => ({ ...states, [String(first)]: false }))
+                }} />
+            </Box>,
           ]
         })}
         {searched.closed.length > 0 && <Text> </Text>}
@@ -2946,6 +2965,16 @@ export const register: Register = on => {
           const backWidth = back ? 1 + [...`[ ← back to #${back.n}·${back.k} ]`].length : 0
           return itemInspector(ask.id, item, { width: headerWidth + backWidth + insertColumns, columns })
         })}
+        {inspectedIds.some(id => searched.open.some(item => item.id === id)) && <Button
+          key="open-section-collapse"
+          plain
+          label={`▲ collapse Open items (${searched.open.length})`}
+          hover={rowHover('open-section-collapse')}
+          onPress={async () => {
+            itemPreviews.clear()
+            await update($, inspected, () => [])
+          }}
+        />}
       </Box>
     )
     }

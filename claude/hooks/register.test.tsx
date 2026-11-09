@@ -3347,6 +3347,42 @@ test('expand-all and collapse-all control every thread without changing Archived
   await ui.unmount()
 })
 
+for (const surface of ['terminal', 'desktop'] as const) {
+test(`open threads, exchanges and items collapse from their bottoms on ${surface}`, async ($, on) => {
+  await start($, on, {}, { binary: itemBinary })
+  const ui = await $.ui.mount({ ...PANE, surface })
+
+  // The open thread ends with its own collapse row; closed threads have none.
+  expect(String((await ui.find({ type: 'Button', key: 'thread-collapse:6' }))?.props.label)).toBe('▲ collapse Now')
+  expect(await ui.find({ type: 'Button', key: 'thread-collapse:1' })).toBeUndefined()
+
+  // An open exchange ends with one too, inside its frame, and it closes only that exchange.
+  expect(await ui.find({ type: 'Button', key: 'exchange-collapse:7' })).toBeUndefined()
+  await ui.press({ key: 'x:7' })
+  expect(String((await ui.find({ type: 'Button', key: 'exchange-collapse:7' }))?.props.label)).toBe('▲ collapse #7')
+  await ui.press({ key: 'exchange-collapse:7' })
+  expect(await ui.find({ type: 'Box', key: 'exchange-block:7' })).toBeUndefined()
+  expect(String((await ui.find({ type: 'Button', key: 'thread-collapse:6' }))?.props.label)).toBe('▲ collapse Now')
+
+  // Collapsing a thread from its bottom also shuts the exchanges it holds open.
+  await ui.press({ key: 'x:7' })
+  await ui.press({ key: 'thread-collapse:6' })
+  expect((await texts(ui)).some(label => label.startsWith('▶ Now'))).toBe(true)
+  expect(await ui.find({ type: 'Button', key: 'thread-collapse:6' })).toBeUndefined()
+  await ui.press({ key: 'thread:6' })
+  expect(await ui.find({ type: 'Box', key: 'exchange-block:7' })).toBeUndefined()
+
+  // Open items: the section ends with a collapse row while any item is open.
+  expect(await ui.find({ type: 'Button', key: 'open-section-collapse' })).toBeUndefined()
+  await ui.press({ key: 'ask:open' })
+  expect(String((await ui.find({ type: 'Button', key: 'open-section-collapse' }))?.props.label)).toContain('▲ collapse')
+  await ui.press({ key: 'open-section-collapse' })
+  expect(await ui.find({ type: 'Box', key: 'item-inline:open' })).toBeUndefined()
+  expect(await ui.find({ type: 'Button', key: 'open-section-collapse' })).toBeUndefined()
+  await ui.unmount()
+})
+}
+
 test('pressing a collapsed thread expands it', async ($, on) => {
   await start($, on, {})
   const ui = await $.ui.mount(PANE)
