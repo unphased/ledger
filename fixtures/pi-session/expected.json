@@ -104,6 +104,7 @@
             "changedN": 2,
             "events": [
                 {
+                    "anchor": "placed",
                     "changes": [
                         {
                             "kind": "raised",

@@ -258,7 +258,10 @@ fn trailer_anchors_behave_like_the_cli_record_and_never_touch_state() {
     assert_eq!(event(&via_trailer)["anchor"], "corrected");
     assert_eq!(event(&via_trailer)["anchorBy"], "agent");
     assert_eq!(via_trailer["items"].as_array().unwrap().len(), 1);
-    assert_eq!(via_trailer["items"][0]["history"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        via_trailer["items"][0]["history"].as_array().unwrap().len(),
+        1
+    );
     assert_eq!(via_trailer["items"][0]["on"], "agent");
 }
 
@@ -358,7 +361,9 @@ fn cli_appends_one_record_and_replay_applies_it() {
     assert_eq!(shown["items"][0]["history"][0]["line"], 1);
     stdout(s.run(
         "anchor",
-        &["--item", "rust", "--event", "1·1", "--line", "3", "--by", "agent"],
+        &[
+            "--item", "rust", "--event", "1·1", "--line", "3", "--by", "agent",
+        ],
     ));
     stdout(s.run("anchor", &["--item", "rust", "--event", "1", "--clear"]));
     assert_eq!(fs::read_to_string(&s.log).unwrap().lines().count(), 3);
@@ -392,7 +397,10 @@ fn cli_rejects_an_event_where_the_item_has_no_event() {
     rows.push(prompt("p2", "Next"));
     rows.push(reply("a2", "Plain answer"));
     let s = Session::new(&rows);
-    let out = s.run("anchor", &["--item", "rust", "--event", "2", "--at", "Plain"]);
+    let out = s.run(
+        "anchor",
+        &["--item", "rust", "--event", "2", "--at", "Plain"],
+    );
     assert_eq!(out.status.code(), Some(2));
     assert!(!s.log.exists());
 }
@@ -415,7 +423,10 @@ fn receipt_adds_one_anchor_line_and_nothing_else() {
     let state = s.dir.join("state.json");
     let state = state.to_str().unwrap();
     stdout(s.run("delta", &["--state", state]));
-    stdout(s.run("anchor", &["--item", "rust", "--event", "1", "--at", "On a Rust engine"]));
+    stdout(s.run(
+        "anchor",
+        &["--item", "rust", "--event", "1", "--at", "On a Rust engine"],
+    ));
     let receipt = stdout(s.run("delta", &["--state", state]));
     assert!(
         receipt.contains("⚓ rust #1·1 → \"On a Rust engine"),

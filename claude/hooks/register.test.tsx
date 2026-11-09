@@ -171,16 +171,17 @@ const fixtureSnapshot = (source: Snapshot): Snapshot => {
           ...(changedOn === undefined && event.from ? [{ kind: 'from', from: event.from, ...(event.rel ? { rel: event.rel } : {}) }] : []),
           ...(changedOn === undefined && event.into ? [{ kind: 'into', into: event.into }] : []),
         ]
-      return [{ n: event.n, k: event.k ?? 1, changes, line: event.line, lineId: event.lineId }]
+      return [{ n: event.n, k: event.k ?? 1, changes, line: event.line, lineId: event.lineId, anchor: event.anchor, anchorBy: event.anchorBy }]
     })
-    const events: { n: number; k: number; changes: unknown[]; line?: number; lineId?: string }[] = []
+    const events: { n: number; k: number; changes: unknown[]; line?: number; lineId?: string; anchor?: string; anchorBy?: string }[] = []
     for (const event of visible) {
       const previous = events.at(-1)
       if (previous?.n === event.n && previous.k === event.k) {
         previous.changes.push(...event.changes)
-        if (event.line !== undefined) { previous.line = event.line; previous.lineId = event.lineId }
+        if (event.line !== undefined) { previous.line = event.line; previous.lineId = event.lineId; previous.anchor = event.anchor; previous.anchorBy = event.anchorBy }
       } else events.push({ n: event.n, k: event.k, changes: [...event.changes],
-        ...(event.line !== undefined ? { line: event.line, lineId: event.lineId } : {}) })
+        ...(event.line !== undefined ? { line: event.line, lineId: event.lineId,
+          ...(event.anchor ? { anchor: event.anchor } : {}), ...(event.anchorBy ? { anchorBy: event.anchorBy } : {}) } : {}) })
     }
     return { ...item, events: events as SnapshotItem['events'],
       turns: [...new Set(item.history.map(event => `${event.n}:${event.k ?? 1}`))] }
@@ -1143,15 +1144,48 @@ test('guessed anchors mark un-authored reply blocks with a dotted rail in item p
     .filter(text => text.startsWith('── 2 tool calls '))
   await pane.press({ key: 'ask:b' })
   let labels = (await pane.findAll({ type: 'Text' })).map(node => node.text ?? '')
-  expect(labels).toContain('≈ guessed: not marked by the authoring model')
+  expect(labels).toContain('≈ guessed for b: not marked by the authoring model')
   expect((await dividerLabels()).some(text => text.endsWith('──'))).toBe(true)
   expect(labels).toContain('┊')
   await pane.press({ key: 'x:7' })
   await pane.press({ key: 'turn:7:1:reply' })
   labels = (await pane.findAll({ type: 'Text' })).map(node => node.text ?? '')
-  expect(labels).toContain('≈ guessed: not marked by the authoring model')
+  expect(labels).toContain('≈ guessed for b: not marked by the authoring model')
   expect((await dividerLabels()).some(text => text.endsWith('──'))).toBe(true)
   expect(labels).toContain('┊')
+  await pane.unmount()
+})
+
+test('a guessed block names every item it is guessed for', async ($, on) => {
+  const snapshot = ontologySnapshot()
+  snapshot.items = ['a', 'b'].map(id => ({ id, on: 'agent' as const, text: `Item ${id}`, n: 7, changedN: 7, nodes: ['pane'],
+    history: [{ n: 7, k: 1, on: 'agent' as const, text: `Item ${id}` }] }))
+  const payload = { n: 7, k: 1, prompt: 'Prompt', inputs: [], reply: 'first block\nshared block\nthird block', anchors: [],
+    guesses: [{ id: 'a', line: 1, start: 1, end: 1, score: 0.72 }, { id: 'b', line: 1, start: 1, end: 1, score: 0.7 }] }
+  await start($, on, {}, { snapshot, binary: command => command === 'show'
+    ? { stdout: JSON.stringify(snapshot) } : { stdout: JSON.stringify(payload) } })
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'x:7' })
+  await pane.press({ key: 'turn:7:1:reply' })
+  const labels = (await pane.findAll({ type: 'Text' })).map(node => node.text ?? '')
+  expect(labels).toContain('≈ guessed for a, b: not marked by the authoring model')
+  await pane.unmount()
+})
+
+test('a corrected anchor is marked as anchored later and by whom, never as guessed', async ($, on) => {
+  const snapshot = ontologySnapshot()
+  snapshot.items = [{ id: 'b', on: 'agent', text: 'Ship it', n: 7, changedN: 7, nodes: ['pane'],
+    history: [{ n: 7, k: 1, on: 'agent', text: 'Ship it', line: 1, lineId: 'item-b', anchor: 'corrected', anchorBy: 'agent' }] }]
+  const payload = { n: 7, k: 1, prompt: 'Prompt', inputs: [], reply: 'first line\nreal anchor\nthird line',
+    anchors: [{ line: 1, start: 1, end: 1 }], guesses: [] }
+  await start($, on, {}, { snapshot, binary: command => command === 'show'
+    ? { stdout: JSON.stringify(snapshot) } : { stdout: JSON.stringify(payload) } })
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'x:7' })
+  await pane.press({ key: 'turn:7:1:reply' })
+  const labels = (await pane.findAll({ type: 'Text' })).map(node => textContent(node as RenderNode))
+  expect(labels.some(label => label.includes('⚓ anchored later by agent'))).toBe(true)
+  expect(labels.some(label => label.startsWith('≈ guessed'))).toBe(false)
   await pane.unmount()
 })
 
@@ -1166,12 +1200,12 @@ test('real anchors take precedence over guesses and absent replyBlocks fall back
   const pane = await $.ui.mount(PANE)
   await pane.press({ key: 'ask:b' })
   let labels = (await pane.findAll({ type: 'Text' })).map(node => node.text ?? '')
-  expect(labels).not.toContain('≈ guessed: not marked by the authoring model')
+  expect(labels.some(label => label.startsWith('≈ guessed'))).toBe(false)
   expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toContain('real anchor')
   await pane.press({ key: 'x:7' })
   await pane.press({ key: 'turn:7:1:reply' })
   labels = (await pane.findAll({ type: 'Text' })).map(node => node.text ?? '')
-  expect(labels).not.toContain('≈ guessed: not marked by the authoring model')
+  expect(labels.some(label => label.startsWith('≈ guessed'))).toBe(false)
   expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toContain('real anchor')
   await pane.unmount()
 })

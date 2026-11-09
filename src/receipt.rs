@@ -37,6 +37,8 @@ struct Delivered {
     #[serde(default)]
     tree_event_count: Option<usize>,
     #[serde(default)]
+    anchor_count: Option<usize>,
+    #[serde(default)]
     user_focus: Vec<String>,
 }
 
@@ -100,6 +102,7 @@ pub fn deliver(
         lineage: ledger.lineage_ids().to_vec(),
         digest_n: 0,
         tree_event_count: Some(ledger.tree_events().len()),
+        anchor_count: Some(ledger.anchor_corrections().len()),
         user_focus: snapshot["focus"]["nodes"]
             .as_array()
             .into_iter()
@@ -133,10 +136,16 @@ pub fn deliver(
         .map_or(last_n, |old| old.digest_n);
     if let Some(previous) = previous.filter(|_| !continued) {
         let amend_cursor = previous.amend_count.unwrap_or(0).min(amendments.len());
-        let metadata = amendment_metadata(
+        let mut metadata = amendment_metadata(
             &amendments[amend_cursor..],
             snapshot["exchanges"].as_array().unwrap(),
         );
+        let corrections = ledger.anchor_corrections();
+        let anchor_cursor = previous
+            .anchor_count
+            .unwrap_or(corrections.len())
+            .min(corrections.len());
+        metadata.extend(corrections[anchor_cursor..].iter().map(anchor_line));
         let old_anomalies: HashSet<_> = previous.anomalies.iter().collect();
         let new_anomalies: Vec<_> = anomalies
             .iter()
@@ -416,6 +425,25 @@ fn stale_item_lines(items: &[Value], last_n: usize) -> Vec<String> {
             )
         })
         .collect()
+}
+
+/// One informational line per applied anchor correction.
+fn anchor_line(correction: &Value) -> String {
+    let (id, n, k) = (
+        correction["id"].as_str().unwrap_or_default(),
+        correction["n"].as_u64().unwrap_or(0),
+        correction["k"].as_u64().unwrap_or(0),
+    );
+    match correction["text"].as_str() {
+        Some(text) => {
+            let mut quote: String = text.chars().take(40).collect();
+            if quote.chars().count() < text.chars().count() {
+                quote.push('…');
+            }
+            format!("⚓ {id} #{n}·{k} → \"{quote}\"")
+        }
+        None => format!("⚓ {id} #{n}·{k} anchor cleared"),
+    }
 }
 
 fn amendment_metadata(amendments: &[Value], exchanges: &[Value]) -> Vec<String> {

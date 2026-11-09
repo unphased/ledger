@@ -71,6 +71,7 @@ claude --append-system-prompt-file claude/INSTRUCTION.md
 | `agent-ledger brief <transcript>` | Restore compact ledger context |
 | `agent-ledger delta <transcript>` | Print changes since the last receipt |
 | `agent-ledger amend <transcript> ...` | Append a correction or state change |
+| `agent-ledger anchor <transcript> --item ID --event N[·K] (--at TEXT \| --line L \| --clear)` | Correct where an item event is anchored in the reply |
 | `agent-ledger hook claude-prompt` | Deliver a prompt receipt |
 | `agent-ledger hook claude-session` | Supply the Desktop session instruction |
 | `agent-ledger tree <transcript> ...` | Inspect or edit the topic tree |

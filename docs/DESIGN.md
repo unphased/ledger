@@ -275,6 +275,18 @@ flowchart LR
   T["turn n·k trailers"] --> A["amends at n·k, file order"] --> N[next turn]
 ```
 
+Anchor corrections (`v:2`, `kind:"anchor"`, `by`, `target: {id, n, k, promptId}`, and one of
+`at` quote / `line` / `clear:true`) are a third append-only record kind, written by
+`agent-ledger anchor` or replayed from a trailer's `anchors` array (`by: agent`, at that
+trailer's turn). Item resolution never reads them: only the display `line`/`lineId` of the
+targeted item's events at `n·k` changes, so states, text, provenance and receipt state lines
+are identical with or without them. Layering: by the turn the record was written at, trailers
+before log records, then file order; a correction beats the authored anchor, the last one
+wins, `clear` falls back to the authored anchor or to guessing. The record's point is its
+`target` (`at` is the quote), so continuation filtering drops records beyond the fork exactly
+like amend records. Unresolvable records on replay add an `anchor-not-found` anomaly and are
+ignored.
+
 Replay follows turn order, so later-turn trailers can change an amended item
 again. Unknown item ids require text; invalid states, out-of-range points, and
 empty amendments exit 2 without writing. Tree operation ids and members are checked

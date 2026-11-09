@@ -103,10 +103,13 @@ const rowHover = (key: string): TextHoverProps => {
   for (const character of key) hash = BigInt.asUintN(64, (hash ^ BigInt(character.codePointAt(0)!)) * 0x100000001b3n)
   return { scope: `row:${hash.toString(16)}`, underline: true }
 }
-type ItemPreview = { n: number; k: number; data?: ExchangeJson | null; line?: number; lineId?: string; state?: SnapshotItem['on'] }
+type ItemPreview = { n: number; k: number; data?: ExchangeJson | null; line?: number; lineId?: string; state?: SnapshotItem['on']; correctedBy?: string }
 const itemPreviews = new Map<string, Map<string, ItemPreview>>()
 const anchorContexts = new Set<string>()
-type AnchoredEvent = { id: string; on: SnapshotItem['on']; line: number; lineId?: string; start?: number; end?: number; guessed?: boolean }
+type AnchoredEvent = { id: string; on: SnapshotItem['on']; line: number; lineId?: string; start?: number; end?: number; guessed?: boolean; correctedBy?: string }
+// Corrections written after the fact (`agent-ledger anchor`, trailer `anchors`) are shown apart from authored placement.
+const correctedBy = (event: { anchor?: string; anchorBy?: string }) =>
+  event.anchor === 'corrected' ? { correctedBy: event.anchorBy ?? 'agent' } : {}
 const anchorContextKey = (id: string, n: number, k: number, side: 'above' | 'below') => `${side}:${encodeURIComponent(id)}:${n}:${k}`
 const eventKey = (n: number, k = 1) => `${n}:${k}`
 const itemSelections = new Map<string, { n: number; k: number }>()
@@ -209,7 +212,7 @@ const itemEventRows = (item: SnapshotItem) => {
     }
   })
   const state = [...event.changes].reverse().find(change => change.on)?.on ?? item.on
-  const anchors = event.line === undefined ? [] : [{ id: item.id, on: state, line: event.line, lineId: event.lineId }]
+  const anchors = event.line === undefined ? [] : [{ id: item.id, on: state, line: event.line, lineId: event.lineId, ...correctedBy(event) }]
   return { n: event.n, k: event.k, changes, anchors }
   })
 }
@@ -937,7 +940,7 @@ async function inspectItem($: EngineInterface, id: string, selectedN?: number, s
   }
   const state = [...event.changes].reverse().find(change => change.on)?.on ?? item.on
   const preview: ItemPreview = { n, k,
-    ...(event.line !== undefined ? { line: event.line, lineId: event.lineId, state } : {}),
+    ...(event.line !== undefined ? { line: event.line, lineId: event.lineId, state, ...(correctedBy(event).correctedBy ? { correctedBy: correctedBy(event).correctedBy } : {}) } : {}),
   }
   previews.set(key, preview)
   $.ui.invalidate('ui.render')
@@ -1580,7 +1583,7 @@ export const register: Register = on => {
         if (event.line === undefined) return []
         const span = spans.find(anchor => anchor.line === event.line)
         const state = [...event.changes].reverse().find(change => change.on)?.on ?? item.on
-        return [{ id: item.id, on: state, line: event.line, lineId: event.lineId,
+        return [{ id: item.id, on: state, line: event.line, lineId: event.lineId, ...correctedBy(event),
           ...(span ? { start: span.start, end: span.end } : {}) }]
       })
       const guessed = events.flatMap(({ item, event }) => {
@@ -1804,7 +1807,10 @@ export const register: Register = on => {
             ? <Text>{'▸ '}{authored.map((event, index) => <Text key={`${key}:event:${index}`} color={STATE_COLORS[event.on]}>
                 {`${index ? ' · ' : ''}${STATE_GLYPHS[event.on]} ${event.id} → ${event.on}`}
               </Text>)}</Text> : null}
-        {guessed.length > 0 && <Text key={`${key}:guessed`} dimColor>≈ guessed: not marked by the authoring model</Text>}
+        {authored.some(event => event.correctedBy) && <Text key={`${key}:corrected`} dimColor>
+          {`⚓ anchored later by ${[...new Set(authored.flatMap(event => event.correctedBy ?? []))].join(' and ')}`}</Text>}
+        {guessed.length > 0 && <Text key={`${key}:guessed`} dimColor>
+          {`≈ guessed for ${[...new Set(guessed.map(event => event.id))].join(', ')}: not marked by the authoring model`}</Text>}
       </Box>
     }
     const anchorRail = (text: string, key: string, events: AnchoredEvent[], isCurrent: () => boolean, bodyWidth = contentWidth) => {
@@ -2118,7 +2124,8 @@ export const register: Register = on => {
                       const below = belowExpanded ? replyLines.slice(end + 1) : replyLines.slice(end + 1, belowEnd)
                       const state = preview.state ?? item.on
                       const event: AnchoredEvent = { id, on: state, line: previewLine, lineId: preview.lineId,
-                        ...(anchor ? { start: anchor.start, end: anchor.end } : {}), ...(guess ? { guessed: true } : {}) }
+                        ...(anchor ? { start: anchor.start, end: anchor.end } : {}), ...(guess ? { guessed: true } : {}),
+                        ...(preview.correctedBy ? { correctedBy: preview.correctedBy } : {}) }
                       const toggleContext = (contextKey: string) => {
                         anchorContexts.add(contextKey)
                         $.ui.invalidate('ui.render')

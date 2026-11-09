@@ -147,6 +147,11 @@ every ID as a UUID.
   `{n, k, promptId}`; replay resolves the prompt UUID first and falls back to
   `n`/`k` when it is missing or unknown. Ancestor logs keep a UUID anchor only
   when it resolves inside that fork prefix.
+  `anchor` records (`agent-ledger anchor`, or a trailer `anchors` array) correct the
+  display line of an item's events at one `n·k` and nothing else. A corrected
+  history entry carries `anchor: "corrected"` and `anchorBy: "you" | "agent"`; `events`
+  entries with a `line` carry `anchor` as `placed` (mid-reply trailer), `quoted`
+  (`at`) or `corrected` (plus `anchorBy`); no `line` means unanchored.
   The pane calls `done` and `dropped` items **archived**. Optional derived
   relation fields are omitted when empty: `parents` and `children` contain
   `{id, rel, n}`, `absorbed` contains `{id, n}`, and `into` is the target id
@@ -164,7 +169,7 @@ every ID as a UUID.
   without text), `closed-unknown-id` (an id's first event is `done` or `dropped`
   with text, and a currently open id is within edit distance 3),
   `anchor-not-found` (an item's optional trailer `at` quote matches no
-  stripped-reply line), `misplaced-relation` (`from` on a non-creating event
+  stripped-reply line, or an anchor correction could not be applied or parsed), `misplaced-relation` (`from` on a non-creating event
   or `into` on a non-closing event), `unknown-relation` (unknown relation target,
   with a near match when available), `self-relation` (self-reference), and
   `answer-without-trailer` (a `you` turn has assistant
@@ -210,7 +215,9 @@ every ID as a UUID.
   at least 1.1: +10 for a verbatim item-ID mention (hyphens may be spaces), +1
   per distinctive item-text word, divided by the square root of the block word
   count. Guesses are heuristic, not authored placements; real anchors always
-  take precedence. The optional `k` field is present when `--turn` was specified.
+  take precedence. `placements` lists the turn's anchored item events as
+  `{id, line, anchor, by?}` (`anchor` is `placed`, `quoted` or `corrected`; `by` only when
+  corrected); an item present there is never guessed. The optional `k` field is present when `--turn` was specified.
 - **Compatibility:** consumers must tolerate added fields. The turn-1 meaning of
   exchange `finalId`/`finalLast` is an intentional behavior change within v1;
   other removals or semantic changes bump `v`.

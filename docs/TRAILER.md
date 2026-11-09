@@ -94,6 +94,25 @@ and `--into id` for its single `--item`.
   the first stripped-reply line containing that text, with whitespace collapsed
   and case preserved. A placement anchor wins over `at`; an unresolved quote
   records an `anchor-not-found` anomaly and leaves the event unanchored.
+- **Correcting anchors later.** An event left unanchored (trailers batched at
+  the reply end without `"at"`) can be fixed afterwards. An anchor correction is
+  a display annotation on existing events of one item in one turn; it never
+  changes state, text or provenance. A later correction beats the original
+  placement or `at`; among corrections for one target the last wins; `clear`
+  restores the original anchor (or none). Two ways to write one, same meaning:
+
+  ```text
+  agent-ledger anchor <s> --item ID --event N[·K] (--at TEXT | --line L | --clear) [--by you|agent]
+  <!-- ledger {"anchors":[{"id":"rust-no-daemon-engine","n":17,"k":1,"at":"On a Rust engine"}]} -->
+  ```
+
+  The trailer form is a top-level `anchors` array (entries `{id, n?, k?, at | line | clear:true}`;
+  `n` defaults to the trailer's own exchange, `k` to that exchange's last turn),
+  kept apart from `items` and recorded as `by: agent`. `at` and `line` use the
+  rules above. A bad entry (unknown item, no event there, unresolvable quote or
+  line) records an `anchor-not-found` anomaly and is ignored; the CLI refuses it
+  with exit 2 and writes nothing. The receipt acknowledges each applied
+  correction with `⚓ <id> #n·k → "<line start>…"`.
 - An exchange runs from a prompt the user typed to the next one. Turns the
   user didn't start (task notifications, interrupts) belong to the exchange
   before them, and should carry only changes.

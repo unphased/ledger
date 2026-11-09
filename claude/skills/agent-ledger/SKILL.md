@@ -43,6 +43,7 @@ The pane's `↙ prompt` button inserts `ledger item <id> (#n: text)` into the us
 
 1. Look the item up with `show` (`--json` for its history): its current state, every event (`#n·k`, state, text, `from`/`into`), and the anchored line of each event.
 2. Read what it came from with `exchange <n> --turn k --part reply` for the events that matter. The raising event, plus the latest one, usually suffice. The anchored paragraph is the exact spot.
+   An event with no anchor, or a wrong one, can be corrected: `agent-ledger anchor <s> --item ID --event N[·K] (--at TEXT | --line L | --clear)`. It only moves where the event points in the reply; the item's state is unchanged.
 3. Then do what the user asked about it, and record the outcome in your trailer under the **same id** (state change, rewritten text, or a follow-up with `from`).
 
 Don't guess from the inserted one-line text alone. It is a handle, not the context.
@@ -68,7 +69,7 @@ Don't guess from the inserted one-line text alone. It is a handle, not the conte
 | `new-id-without-text` | A new id without `text`. Re-send with text, or use the existing id you meant. |
 | `closed-unknown-id` | You closed an id that never existed, but one close to it is open. Use the suggested id. |
 | `answer-without-trailer` | A reply to the user had no trailer. Add the missed items or gist in the next one. |
-| `anchor-not-found` | An `at` quote matched nothing. The event still counts but isn't anchored. |
+| `anchor-not-found` | An `at` quote (or a trailer `anchors` entry) matched nothing. The event still counts but isn't anchored; fix it with `agent-ledger anchor <s> --item ID --event N[·K] --at TEXT` or a later trailer `{"anchors":[{"id":"…","n":N,"k":K,"at":"…"}]}`. |
 | `unknown-relation` / `misplaced-relation` | A `from`/`into` names a missing id, or sits on the wrong kind of event. |
 
 ## Auditing and reorganising (only when the user asks)

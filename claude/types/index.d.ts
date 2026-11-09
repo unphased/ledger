@@ -11,6 +11,9 @@ export type ItemEvent = {
   derived?: boolean
   line?: number
   lineId?: string
+  /** Set only when a later anchor correction placed `line`. */
+  anchor?: 'corrected'
+  anchorBy?: 'you' | 'agent'
 }
 /** Legacy v1 annotation fields, accepted when loading old sessions and backfill lines. */
 export type Ask = { id: string; text: string }
@@ -113,6 +116,9 @@ export type ItemTimelineEvent = {
   changes: ItemChange[]
   line?: number
   lineId?: string
+  /** How the line was set: authored placement, an `at` quote, or a later correction. */
+  anchor?: 'placed' | 'quoted' | 'corrected'
+  anchorBy?: 'you' | 'agent'
 }
 export type SnapshotItem = {
   id: string
@@ -180,6 +186,7 @@ export type ExchangeJson = {
   anchors: { line: number; start: number; end: number }[]
   /** Heuristic reply spans, distinct from author-authored item anchors. */
   guesses?: { id: string; line: number; start: number; end: number; score: number }[]
+  placements?: { id: string; line: number; anchor: 'placed' | 'quoted' | 'corrected'; by?: 'you' | 'agent' }[]
   /** Optional tool-aware reply pieces; offsets remain relative to `reply`. */
   replyBlocks?: { id: string; text: string; toolsBefore: number }[]
 }

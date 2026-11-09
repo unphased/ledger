@@ -116,11 +116,6 @@ pub fn run() -> Result<(), String> {
     let sid = &transcript.session_id;
     let log_path = log_path.unwrap_or_else(|| default_log_path(sid));
     let loaded = crate::lineage::load(&transcript, Some(log_path.clone()))?;
-    let child_log = match fs::read_to_string(&log_path) {
-        Ok(log) => log,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(error) => return Err(format!("{}: {error}", log_path.display())),
-    };
     let snapshot = loaded
         .ledger
         .snapshot_without_view_models(sid, &transcript.path.to_string_lossy());
@@ -173,11 +168,21 @@ pub fn run() -> Result<(), String> {
     record["at"] = json!({"n":n,"k":k,"promptId":exchange["promptId"]});
     record["ts"] = json!(timestamp());
     record["items"] = Value::Array(items);
+    append_record(&log_path, &record)
+}
+
+/// Append one record in a single O_APPEND write; never rewrites existing bytes.
+pub(crate) fn append_record(log_path: &std::path::Path, record: &Value) -> Result<(), String> {
+    let child_log = match fs::read_to_string(log_path) {
+        Ok(log) => log,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(format!("{}: {error}", log_path.display())),
+    };
     let mut line = Vec::new();
     if !child_log.is_empty() && !child_log.ends_with('\n') {
         line.push(b'\n');
     }
-    serde_json::to_writer(&mut line, &record).map_err(|e| e.to_string())?;
+    serde_json::to_writer(&mut line, record).map_err(|e| e.to_string())?;
     line.push(b'\n');
     if let Some(parent) = log_path.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -190,7 +195,7 @@ pub fn run() -> Result<(), String> {
         options.mode(0o600);
     }
     let mut file = options
-        .open(&log_path)
+        .open(log_path)
         .map_err(|e| format!("{}: {e}", log_path.display()))?;
     // One O_APPEND write: never rewrite existing bytes or split a record across writes.
     let written = file.write(&line).map_err(|e| e.to_string())?;
@@ -200,7 +205,7 @@ pub fn run() -> Result<(), String> {
     Ok(())
 }
 
-fn timestamp() -> String {
+pub(crate) fn timestamp() -> String {
     utc(SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()

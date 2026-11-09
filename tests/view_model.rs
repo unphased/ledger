@@ -100,7 +100,8 @@ fn snapshot_exposes_deduped_item_events_and_turn_projections() {
                 {"kind":"text","text":"Updated text"}
             ],
             "line":2,
-            "lineId":"a3"
+            "lineId":"a3",
+            "anchor":"placed"
         }])
     );
     assert_eq!(snapshot["items"][0]["turns"], json!(["1:1", "1:2"]));

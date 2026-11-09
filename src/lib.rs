@@ -35,6 +35,34 @@ struct Event {
     line_id: Option<String>,
     #[serde(skip)]
     at: Option<String>,
+    /// How the line was set: placed, quoted or corrected (display only).
+    #[serde(skip)]
+    anchor: Option<&'static str>,
+    #[serde(skip)]
+    anchor_by: Option<String>,
+    /// The authored anchor, kept while a correction overrides it.
+    #[serde(skip)]
+    original: Option<Original>,
+}
+
+type Original = (Option<usize>, Option<String>, Option<&'static str>);
+
+#[derive(Clone, Debug)]
+enum AnchorHow {
+    At(String),
+    Line(usize),
+    Clear,
+}
+
+/// An anchor correction from a trailer `anchors` entry or a log record, applied after replay.
+struct PendingAnchor {
+    point: (usize, usize),
+    from_log: bool,
+    by: String,
+    id: String,
+    n: Option<usize>,
+    k: Option<usize>,
+    how: AnchorHow,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -44,6 +72,7 @@ struct Annotation {
     title: Option<String>,
     items: Vec<Event>,
     diagnostics: Vec<Diagnostic>,
+    anchors: Vec<(String, Option<usize>, Option<usize>, AnchorHow)>,
 }
 
 impl Annotation {
@@ -59,6 +88,7 @@ impl Annotation {
         }
         self.items.extend(other.items);
         self.diagnostics.extend(other.diagnostics);
+        self.anchors.extend(other.anchors);
     }
 }
 
@@ -148,6 +178,9 @@ struct Turn {
     images: Vec<ImageRef>,
     #[serde(skip)]
     reply_blocks: Vec<ReplyBlock>,
+    /// Stripped reply lines with their message ids: the coordinates anchors use.
+    #[serde(skip)]
+    visible: Vec<(String, String)>,
 }
 
 #[derive(Debug)]
@@ -192,6 +225,13 @@ struct Change {
     line: Option<usize>,
     #[serde(rename = "lineId", skip_serializing_if = "Option::is_none")]
     line_id: Option<String>,
+    /// Only `corrected` is exposed here; placed and quoted show on the timeline events.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    anchor: Option<&'static str>,
+    #[serde(rename = "anchorBy", skip_serializing_if = "Option::is_none")]
+    anchor_by: Option<String>,
+    #[serde(skip)]
+    anchor_kind: Option<&'static str>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -283,6 +323,8 @@ pub struct Ledger {
     titles: Vec<Value>,
     amends: Vec<Value>,
     tree_events: Vec<Value>,
+    /// Applied anchor corrections in application order, for receipts.
+    anchor_corrections: Vec<Value>,
     parents: Vec<Parent>,
     lineage_ids: Vec<String>,
     earlier_exchanges: usize,
@@ -346,10 +388,17 @@ fn timeline_change(kind: &str, on: Option<&str>, text: Option<&str>, event: &Cha
     change
 }
 
+type EffectiveChange = (
+    usize,
+    usize,
+    Vec<Value>,
+    Option<usize>,
+    Option<String>,
+    Option<(&'static str, Option<String>)>,
+);
+
 /// Effective item timeline changes, using the pane's state/text comparison semantics.
-fn effective_item_changes(
-    item: &Item,
-) -> Vec<(usize, usize, Vec<Value>, Option<usize>, Option<String>)> {
+fn effective_item_changes(item: &Item) -> Vec<EffectiveChange> {
     let (mut on, mut text) = (None, None);
     let mut visible_index = 0;
     let mut result = Vec::new();
@@ -396,6 +445,9 @@ fn effective_item_changes(
             changes,
             event.line,
             event.line_id.clone(),
+            event
+                .anchor_kind
+                .map(|kind| (kind, event.anchor_by.clone())),
         ));
         visible_index += 1;
     }
@@ -419,9 +471,9 @@ fn item_projections(
         .map(|(n, k)| format!("{n}:{k}"))
         .collect();
 
-    let mut grouped: BTreeMap<(usize, usize), (Vec<Value>, Option<(usize, Option<String>)>)> =
-        BTreeMap::new();
-    for (n, k, changes, line, line_id) in effective_item_changes(item) {
+    type Grouped = (Vec<Value>, Option<(usize, Option<String>)>, Option<Value>);
+    let mut grouped: BTreeMap<(usize, usize), Grouped> = BTreeMap::new();
+    for (n, k, changes, line, line_id, anchor) in effective_item_changes(item) {
         if !changes.is_empty() {
             let kind = changes
                 .iter()
@@ -443,16 +495,23 @@ fn item_projections(
         entry.0.extend(changes);
         if let Some(line) = line {
             entry.1 = Some((line, line_id));
+            entry.2 = anchor.map(|(kind, by)| match by {
+                Some(by) => json!({"anchor":kind,"anchorBy":by}),
+                None => json!({"anchor":kind}),
+            });
         }
     }
     let events = grouped
         .into_iter()
-        .map(|((n, k), (changes, anchor))| {
+        .map(|((n, k), (changes, anchor, kind))| {
             let mut event = json!({"n":n,"k":k,"changes":changes});
             if let Some((line, line_id)) = anchor {
                 event["line"] = json!(line);
                 if let Some(line_id) = line_id {
                     event["lineId"] = json!(line_id);
+                }
+                for (key, value) in kind.iter().filter_map(Value::as_object).flatten() {
+                    event[key] = value.clone();
                 }
             }
             event
@@ -899,12 +958,16 @@ fn guess_score(block: &str, id: &str, distinctive: &HashSet<String>) -> f64 {
 }
 
 fn amendment_exchange_index(value: &Value, prompt_ids: &[String]) -> Option<usize> {
-    if let Some(prompt_id) = value["at"]["promptId"].as_str()
+    point_exchange_index(&value["at"], prompt_ids)
+}
+
+fn point_exchange_index(at: &Value, prompt_ids: &[String]) -> Option<usize> {
+    if let Some(prompt_id) = at["promptId"].as_str()
         && let Some(index) = prompt_ids.iter().position(|id| id == prompt_id)
     {
         return Some(index);
     }
-    value["at"]["n"]
+    at["n"]
         .as_u64()?
         .checked_sub(1)
         .and_then(|n| usize::try_from(n).ok())
@@ -973,6 +1036,37 @@ fn merged_into(text: &str) -> Option<String> {
     (last_word != next_word).then(|| id.to_ascii_lowercase())
 }
 
+fn parse_anchor_entry(
+    entry: &Value,
+) -> Result<(String, Option<usize>, Option<usize>, AnchorHow), String> {
+    let id = string(entry, "id")
+        .filter(|id| !id.is_empty())
+        .ok_or("Anchor entry has no item id.")?;
+    let number = |key: &str| -> Result<Option<usize>, String> {
+        match entry.get(key) {
+            None => Ok(None),
+            Some(value) => value
+                .as_u64()
+                .filter(|n| *n > 0)
+                .map(|n| Some(n as usize))
+                .ok_or_else(|| format!("Anchor for item {id:?} has an invalid {key}.")),
+        }
+    };
+    let (n, k) = (number("n")?, number("k")?);
+    let how = if entry.get("clear") == Some(&json!(true)) {
+        AnchorHow::Clear
+    } else if let Some(at) = entry.get("at").and_then(Value::as_str) {
+        AnchorHow::At(at.to_owned())
+    } else if let Some(line) = entry.get("line").and_then(Value::as_u64) {
+        AnchorHow::Line(line as usize)
+    } else {
+        return Err(format!(
+            "Anchor for item {id:?} needs at, line or clear:true."
+        ));
+    };
+    Ok((id, n, k, how))
+}
+
 fn annotation(value: &Value) -> Annotation {
     let mut result = Annotation {
         gist: string(value, "gist"),
@@ -980,7 +1074,18 @@ fn annotation(value: &Value) -> Annotation {
         title: string(value, "title"),
         items: vec![],
         diagnostics: vec![],
+        anchors: vec![],
     };
+    for entry in array(value, "anchors") {
+        match parse_anchor_entry(entry) {
+            Ok(anchor) => result.anchors.push(anchor),
+            Err(detail) => result.diagnostics.push(Diagnostic {
+                kind: "anchor-not-found".into(),
+                id: string(entry, "id"),
+                detail,
+            }),
+        }
+    }
     for entry in array(value, "items") {
         let id = string(entry, "id");
         let on_present = entry.get("on").is_some();
@@ -1021,6 +1126,9 @@ fn annotation(value: &Value) -> Annotation {
                 line: None,
                 line_id: None,
                 at: string(entry, "at"),
+                anchor: None,
+                anchor_by: None,
+                original: None,
             });
         }
     }
@@ -1039,6 +1147,9 @@ fn annotation(value: &Value) -> Annotation {
                 line: None,
                 line_id: None,
                 at: None,
+                anchor: None,
+                anchor_by: None,
+                original: None,
             });
         }
     }
@@ -1069,6 +1180,9 @@ fn annotation(value: &Value) -> Annotation {
             line: None,
             line_id: None,
             at: None,
+            anchor: None,
+            anchor_by: None,
+            original: None,
         });
     }
     result
@@ -1399,6 +1513,32 @@ fn normalized_whitespace(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// Resolve a correction to a stripped-reply line; `None` means clear. A quote matches the
+/// first line containing it, whitespace collapsed, case preserved (the `at` rule).
+fn resolve_anchor(
+    visible: &[(String, String)],
+    how: &AnchorHow,
+) -> Result<Option<(usize, String)>, String> {
+    match how {
+        AnchorHow::Clear => Ok(None),
+        AnchorHow::Line(line) => visible
+            .get(*line)
+            .map(|(_, id)| Some((*line, id.clone())))
+            .ok_or_else(|| format!("line {line} is out of range")),
+        AnchorHow::At(at) => {
+            let quote = normalized_whitespace(at);
+            if quote.is_empty() {
+                return Err("empty quote".into());
+            }
+            visible
+                .iter()
+                .position(|(text, _)| normalized_whitespace(text).contains(&quote))
+                .map(|line| Some((line, visible[line].1.clone())))
+                .ok_or_else(|| format!("quote {at:?} was not found in the reply"))
+        }
+    }
+}
+
 fn anchor_event(event: &mut Event, reply: &ReplyText, position: usize) -> Option<Diagnostic> {
     let nonblank = |line: &ReplyLine| {
         !line.trailer
@@ -1424,6 +1564,7 @@ fn anchor_event(event: &mut Event, reply: &ReplyText, position: usize) -> Option
                     .then(|| (line, id.clone()))
             })
     });
+    let quoted_found = quoted.is_some();
     let has_later_text = reply.raw[position + 1..].iter().any(|line| nonblank(line));
     let anchor = quoted.or_else(|| {
         if !has_later_text {
@@ -1438,6 +1579,11 @@ fn anchor_event(event: &mut Event, reply: &ReplyText, position: usize) -> Option
             })
     });
     if let Some((line, id)) = anchor {
+        event.anchor = Some(if event.at.is_some() && quoted_found {
+            "quoted"
+        } else {
+            "placed"
+        });
         event.line = Some(line);
         event.line_id = Some(id);
         return None;
@@ -1618,13 +1764,21 @@ fn filter_ancestor_log(
             let Ok(record) = serde_json::from_str::<Value>(line) else {
                 return true;
             };
-            if record["v"] == 2 && matches!(record["kind"].as_str(), Some("amend" | "tree")) {
-                if let Some(prompt_id) = record["at"]["promptId"].as_str() {
+            if record["v"] == 2
+                && matches!(record["kind"].as_str(), Some("amend" | "tree" | "anchor"))
+            {
+                // Anchor records spend `at` on the quote; their point is the target.
+                let point = if record["kind"] == "anchor" {
+                    &record["target"]
+                } else {
+                    &record["at"]
+                };
+                if let Some(prompt_id) = point["promptId"].as_str() {
                     return exchange_numbers
                         .get(prompt_id)
                         .is_some_and(|number| *number <= last_ancestor_exchange);
                 }
-                return record["at"]["n"]
+                return point["n"]
                     .as_u64()
                     .is_none_or(|number| number as usize <= last_ancestor_exchange);
             }
@@ -1704,6 +1858,7 @@ impl Ledger {
         let mut by_prompt = HashMap::new();
         let mut amends = vec![];
         let mut tree_events = vec![];
+        let mut anchor_records = vec![];
         for raw in log.lines() {
             let Ok(value) = serde_json::from_str::<Value>(raw) else {
                 continue;
@@ -1714,6 +1869,8 @@ impl Ledger {
                 }
             } else if value["v"] == 2 && value["kind"] == "tree" {
                 tree_events.push(value);
+            } else if value["v"] == 2 && value["kind"] == "anchor" {
+                anchor_records.push(value);
             } else if let Some(id) = string(&value, "prompt_id") {
                 by_prompt.insert(id, value);
             }
@@ -1729,11 +1886,13 @@ impl Ledger {
             titles: vec![],
             amends,
             tree_events,
+            anchor_corrections: vec![],
             parents: vec![],
             lineage_ids: vec![],
             earlier_exchanges: 0,
         };
         let mut carried_thread = String::new();
+        let mut pending_anchors: Vec<PendingAnchor> = vec![];
         for (i, row) in rows.iter().enumerate() {
             match row {
                 Row::Compact(value) => {
@@ -1818,6 +1977,17 @@ impl Ledger {
                             for event in &mut a.items {
                                 event.k = Some(k);
                             }
+                            for (id, tn, tk, how) in std::mem::take(&mut a.anchors) {
+                                pending_anchors.push(PendingAnchor {
+                                    point: (n, k),
+                                    from_log: false,
+                                    by: "agent".into(),
+                                    id,
+                                    n: tn,
+                                    k: tk,
+                                    how,
+                                });
+                            }
                             merged.merge(a);
                         }
                         turns.push(Turn {
@@ -1839,6 +2009,7 @@ impl Ledger {
                             prompt: full.clone(),
                             reply: reply_text(turn_rows),
                             reply_blocks: reply_blocks(turn_rows),
+                            visible: reply_lines.visible.clone(),
                             images: turn_rows
                                 .iter()
                                 .filter_map(|row| match row {
@@ -1932,6 +2103,9 @@ impl Ledger {
                                 line: None,
                                 line_id: None,
                                 at: None,
+                                anchor: None,
+                                anchor_by: None,
+                                original: None,
                             });
                         }
                     }
@@ -1971,6 +2145,36 @@ impl Ledger {
                 _ => {}
             }
         }
+        for record in &anchor_records {
+            let (Some(by @ ("you" | "agent")), Some(id)) =
+                (record["by"].as_str(), record["target"]["id"].as_str())
+            else {
+                continue;
+            };
+            let Some(index) = point_exchange_index(&record["target"], &prompt_ids) else {
+                continue;
+            };
+            let how = if record["clear"] == true {
+                AnchorHow::Clear
+            } else if let Some(at) = record["at"].as_str() {
+                AnchorHow::At(at.to_owned())
+            } else if let Some(line) = record["line"].as_u64() {
+                AnchorHow::Line(line as usize)
+            } else {
+                continue;
+            };
+            let k = record["target"]["k"].as_u64().map(|k| k as usize);
+            pending_anchors.push(PendingAnchor {
+                point: (index + 1, k.unwrap_or(0)),
+                from_log: true,
+                by: by.to_owned(),
+                id: id.to_owned(),
+                n: Some(index + 1),
+                k,
+                how,
+            });
+        }
+        result.apply_anchors(pending_anchors);
         let turn_counts: Vec<_> = result
             .exchanges
             .iter()
@@ -2221,6 +2425,12 @@ impl Ledger {
                     derived,
                     line: event.line,
                     line_id: event.line_id.clone(),
+                    anchor: event.anchor.filter(|anchor| *anchor == "corrected"),
+                    anchor_by: event
+                        .anchor
+                        .filter(|anchor| *anchor == "corrected")
+                        .and(event.anchor_by.clone()),
+                    anchor_kind: event.anchor,
                 });
             }
             if let Some(title) = &e.annotation.title {
@@ -2287,6 +2497,139 @@ impl Ledger {
                 .then(result.items[b].raised_n.cmp(&result.items[a].raised_n))
         });
         result
+    }
+
+    /// Layer anchor corrections over the authored anchors, in replay order: by the turn they
+    /// were written at, trailers before log records, then file order. They only ever set an
+    /// event's display line; no state, text or provenance is read or written.
+    fn apply_anchors(&mut self, mut pending: Vec<PendingAnchor>) {
+        pending.sort_by_key(|anchor| (anchor.point, anchor.from_log));
+        for anchor in pending {
+            let n = anchor.n.unwrap_or(anchor.point.0);
+            let Some(index) = n
+                .checked_sub(1)
+                .filter(|index| *index < self.exchanges.len())
+            else {
+                self.exchanges[anchor.point.0 - 1].anomalies.push(Anomaly {
+                    n: anchor.point.0,
+                    kind: "anchor-not-found".into(),
+                    id: Some(anchor.id.clone()),
+                    detail: format!(
+                        "Anchor for item {:?} names missing exchange #{n}.",
+                        anchor.id
+                    ),
+                });
+                continue;
+            };
+            let exchange = &mut self.exchanges[index];
+            let k = anchor.k.unwrap_or(exchange.turns.len());
+            let outcome = match exchange.turns.get(k.wrapping_sub(1)) {
+                None => Err(format!("turn #{n}·{k} does not exist")),
+                Some(turn) => resolve_anchor(&turn.visible, &anchor.how),
+            };
+            let outcome = outcome.and_then(|resolved| {
+                let mut found = false;
+                for event in exchange
+                    .annotation
+                    .items
+                    .iter_mut()
+                    .filter(|event| event.id == anchor.id && event.k.unwrap_or(1) == k)
+                {
+                    found = true;
+                    match &resolved {
+                        Some((line, line_id)) => {
+                            event.original.get_or_insert((
+                                event.line,
+                                event.line_id.clone(),
+                                event.anchor,
+                            ));
+                            event.line = Some(*line);
+                            event.line_id = Some(line_id.clone());
+                            event.anchor = Some("corrected");
+                            event.anchor_by = Some(anchor.by.clone());
+                        }
+                        None => {
+                            if let Some((line, line_id, kind)) = event.original.take() {
+                                event.line = line;
+                                event.line_id = line_id;
+                                event.anchor = kind;
+                            } else if event.anchor == Some("corrected") {
+                                event.line = None;
+                                event.line_id = None;
+                                event.anchor = None;
+                            }
+                            event.anchor_by = None;
+                        }
+                    }
+                }
+                if found {
+                    Ok(resolved)
+                } else {
+                    Err(format!("item has no event at #{n}·{k}"))
+                }
+            });
+            match outcome {
+                Ok(resolved) => {
+                    let text = resolved
+                        .as_ref()
+                        .map(|(line, _)| exchange.turns[k - 1].visible[*line].0.trim().to_owned());
+                    self.anchor_corrections.push(json!({
+                        "by":anchor.by,"id":anchor.id,"n":n,"k":k,"text":text,
+                    }));
+                }
+                Err(reason) => self.exchanges[anchor.point.0 - 1].anomalies.push(Anomaly {
+                    n: anchor.point.0,
+                    kind: "anchor-not-found".into(),
+                    id: Some(anchor.id.clone()),
+                    detail: format!(
+                        "Anchor correction for item {:?} ignored: {reason}.",
+                        anchor.id
+                    ),
+                }),
+            }
+        }
+    }
+
+    /// Check an anchor correction before the CLI appends it; same resolution as replay.
+    pub fn validate_anchor(
+        &self,
+        id: &str,
+        n: usize,
+        k: Option<usize>,
+        at: Option<&str>,
+        line: Option<usize>,
+        clear: bool,
+    ) -> Result<(usize, usize), String> {
+        let exchange = n
+            .checked_sub(1)
+            .and_then(|index| self.exchanges.get(index))
+            .ok_or("--event exchange is out of range")?;
+        let k = k.unwrap_or(exchange.turns.len());
+        let turn = exchange
+            .turns
+            .get(k.wrapping_sub(1))
+            .ok_or("--event turn is out of range")?;
+        if !exchange
+            .annotation
+            .items
+            .iter()
+            .any(|event| event.id == id && event.k.unwrap_or(1) == k)
+        {
+            return Err(format!("item {id:?} has no event at #{n}·{k}"));
+        }
+        let how = match (at, line, clear) {
+            (Some(at), None, false) => AnchorHow::At(at.to_owned()),
+            (None, Some(line), false) => AnchorHow::Line(line),
+            (None, None, true) => AnchorHow::Clear,
+            _ => return Err("give exactly one of --at, --line or --clear".into()),
+        };
+        resolve_anchor(&turn.visible, &how)?;
+        Ok((n, k))
+    }
+
+    /// Applied anchor corrections, for receipts.
+    pub fn anchor_corrections(&self) -> &[Value] {
+        &self.anchor_corrections
     }
 
     /// Attach the filesystem lineage discovered by the CLI loader.
@@ -2784,6 +3127,17 @@ impl Ledger {
                 }));
             }
         }
+        let placements: Vec<_> = turn_events
+            .iter()
+            .filter_map(|event| {
+                let (line, kind) = (event.line?, event.anchor?);
+                let mut placement = json!({"id":event.id,"line":line,"anchor":kind});
+                if kind == "corrected" {
+                    placement["by"] = json!(event.anchor_by);
+                }
+                Some(placement)
+            })
+            .collect();
         let mut value = json!({
             "n": n,
             "prompt": format!("{prompt}\n"),
@@ -2791,6 +3145,7 @@ impl Ledger {
             "inputs": turn.inputs.iter().map(|input| json!({"kind":input.kind,"uuid":input.uuid,"text":input.text})).collect::<Vec<_>>(),
             "anchors": anchors,
             "guesses": guesses,
+            "placements": placements,
             "replyBlocks": turn
                 .reply_blocks
                 .iter()
