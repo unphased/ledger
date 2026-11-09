@@ -1290,10 +1290,11 @@ export const register: Register = on => {
     if (e.plugin === 'ledger' && e.component === 'Pane') {
       // Keep a content toggle where it was pressed; fetching or rendering never scrolls.
       const pivot = e.element.startsWith('pivot:') ? pivotTarget : null
-      const footer = /^(thread|exchange)-collapse:(\d+)$/.exec(e.element)
+      const footer = /^exchange-collapse:(\d+)$/.exec(e.element)
       let key = pivot ?? (e.element === 'archived-section-collapse' ? 'archived-section-toggle'
         : e.element === 'open-section-collapse' ? 'open-items-header'
-        : footer ? `${footer[1] === 'thread' ? 'thread' : 'x'}:${footer[2]}`
+        : e.element === 'threads-section-collapse' ? 'threads-header'
+        : footer ? `x:${footer[1]}`
         : /^(x:|thread:|turn:|turn-text:|ask:|closed:|item-event:|item-insert:|item-expand-all:|item-archive-(done|drop|confirm|cancel):|anchor-(above|below):)/.test(e.element) ||
           ['expand-all', 'collapse-all', 'open-collapse-all', 'archived-section-toggle', 'archived-older'].includes(e.element) ? e.element : null)
       // Disappearing controls anchor real headers, not blank Text (whose keys the native renderer drops).
@@ -1634,8 +1635,8 @@ export const register: Register = on => {
         if (exchangeNs.includes(exchange.n)) estimatedRows++ // Footer collapse.
         estimatedRows += l.compactions.filter(c => c.n === exchange.n).length + l.titles.filter(t => t.n === exchange.n).length
       }
-      estimatedRows++ // Footer collapse.
     }
+    if (!query && searched.threads.some(threadOpen)) estimatedRows++ // Footer collapse.
     const estimateItem = (id: string) => {
       rowHeaders.push({ key: l.open.some(item => item.id === id) ? `ask:${id}` : `closed:${id}:raised`, row: estimatedRows })
       estimatedRows++
@@ -1739,6 +1740,16 @@ export const register: Register = on => {
             ? <Svg key={`turn-image:${n}:${k}:${role}:${index}`} source={image.svgSource} alt="image" width={Math.min(image.svg.width, 480)} />
             : null)}
       </Box>
+    }
+    const collapseThreads = async () => {
+      // A full collapse: expanded exchanges and turn panels would otherwise hold their threads open.
+      await update($, openExchanges, () => [])
+      await update($, openTurns, () => [])
+      await refreshAgeTimer($)
+      await update($, threadStates, states => ({
+        ...states,
+        ...Object.fromEntries(l.threads.map(thread => [String(thread.exchanges[0]!.n), false])),
+      }))
     }
     const followLabel = (label: JSX.Element | string | (JSX.Element | string)[], subscriptions: Follow[]) => subscriptions.reduce<JSX.Element | string | (JSX.Element | string)[]>(
       (child, hover) => <Text hover={hover}>{child}</Text>, label)
@@ -2699,16 +2710,7 @@ export const register: Register = on => {
             key="collapse-all"
             label="▶"
             hotkey="c"
-            onPress={async () => {
-              // A full collapse: expanded exchanges and turn panels would otherwise hold their threads open.
-              await update($, openExchanges, () => [])
-              await update($, openTurns, () => [])
-              await refreshAgeTimer($)
-              await update($, threadStates, states => ({
-                ...states,
-                ...Object.fromEntries(l.threads.map(thread => [String(thread.exchanges[0]!.n), false])),
-              }))
-            }}
+            onPress={collapseThreads}
           />
         </Box>
         {l.compactions.flatMap((compact, index) => compact.n === 0 ? [<Text key={`compact:${index}`} dimColor>{compactLabel(compact)}</Text>] : [])}
@@ -2845,19 +2847,10 @@ export const register: Register = on => {
                 ...l.titles.flatMap((change, index) => change.n === exchange.n ? [<Text key={`title:${index}`} dimColor wrap="truncate-end">{titleLabel(change).replace(/[\r\n\t]+/g, ' ')}</Text>] : []),
               ]
             }),
-            <Box key={`thread-footer:${first}`} flexDirection="row" paddingLeft={terminal ? 3 : 2}>
-              <Button key={`thread-collapse:${first}`} plain label={`▲ collapse ${thread.label}`}
-                hover={rowHover(`thread-collapse:${first}`)} onPress={async () => {
-                  // Like collapse-all, for one thread: its open exchanges and turn panels shut with it.
-                  const ns = new Set(thread.exchanges.map(exchange => exchange.n))
-                  await update($, openExchanges, list => list.filter(n => !ns.has(n)))
-                  await update($, openTurns, list => list.filter(key => !ns.has(Number(key.split(':')[0]))))
-                  await refreshAgeTimer($)
-                  await update($, threadStates, states => ({ ...states, [String(first)]: false }))
-                }} />
-            </Box>,
           ]
         })}
+        {!query && searched.threads.some(threadOpen) && <Button key="threads-section-collapse" plain label="▲ collapse Threads"
+          hover={rowHover('threads-section-collapse')} onPress={collapseThreads} />}
         {searched.closed.length > 0 && <Text> </Text>}
         {searched.closed.length > 0 && (
           <Box key="archived-header" flexDirection="row" flexWrap="nowrap" columnGap={1}>

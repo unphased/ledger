@@ -3353,9 +3353,9 @@ test(`open threads, exchanges and items collapse from their bottoms on ${surface
   await start($, on, {}, { binary: itemBinary })
   const ui = await $.ui.mount({ ...PANE, surface })
 
-  // The open thread ends with its own collapse row; closed threads have none.
-  expect(String((await ui.find({ type: 'Button', key: 'thread-collapse:6' }))?.props.label)).toBe('▲ collapse Now')
-  expect(await ui.find({ type: 'Button', key: 'thread-collapse:1' })).toBeUndefined()
+  // One collapse row ends the Threads section while any thread is open; threads have none of their own.
+  expect(await ui.find({ type: 'Button', key: 'thread-collapse:6' })).toBeUndefined()
+  expect(String((await ui.find({ type: 'Button', key: 'threads-section-collapse' }))?.props.label)).toBe('▲ collapse Threads')
 
   // An open exchange ends with one too, inside its frame, and it closes only that exchange.
   expect(await ui.find({ type: 'Button', key: 'exchange-collapse:7' })).toBeUndefined()
@@ -3363,13 +3363,16 @@ test(`open threads, exchanges and items collapse from their bottoms on ${surface
   expect(String((await ui.find({ type: 'Button', key: 'exchange-collapse:7' }))?.props.label)).toBe('▲ collapse #7')
   await ui.press({ key: 'exchange-collapse:7' })
   expect(await ui.find({ type: 'Box', key: 'exchange-block:7' })).toBeUndefined()
-  expect(String((await ui.find({ type: 'Button', key: 'thread-collapse:6' }))?.props.label)).toBe('▲ collapse Now')
+  expect((await texts(ui)).some(label => label.startsWith('▼ Now'))).toBe(true)
 
-  // Collapsing a thread from its bottom also shuts the exchanges it holds open.
+  // The Threads footer is collapse-all: every thread, exchange and turn panel shuts.
+  await ui.press({ key: 'thread:1' })
   await ui.press({ key: 'x:7' })
-  await ui.press({ key: 'thread-collapse:6' })
-  expect((await texts(ui)).some(label => label.startsWith('▶ Now'))).toBe(true)
-  expect(await ui.find({ type: 'Button', key: 'thread-collapse:6' })).toBeUndefined()
+  await ui.press({ key: 'threads-section-collapse' })
+  const labels = await texts(ui)
+  expect(labels.some(label => label.startsWith('▶ Now'))).toBe(true)
+  expect(labels.some(label => label.startsWith('▶ Old'))).toBe(true)
+  expect(await ui.find({ type: 'Button', key: 'threads-section-collapse' })).toBeUndefined()
   await ui.press({ key: 'thread:6' })
   expect(await ui.find({ type: 'Box', key: 'exchange-block:7' })).toBeUndefined()
 
