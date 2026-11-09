@@ -865,15 +865,15 @@ test('terminal provenance rows inline roll-ups, reserve the disclosure gutter, a
   await pane.unmount()
 })
 
-test('terminal item inspector pivots share one row', async ($, on) => {
+test('terminal item inspector pivots sit in the action row after expand-all', async ($, on) => {
   await start($, on, {}, { snapshot: provenanceSnapshot(), view: 'provenance' })
   const pane = await $.ui.mount(PANE)
   await pane.press({ key: 'provenance:item:root' })
-  const pivots = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'item-pivots:root')!
-  expect(pivots.props?.flexDirection).toBe('row')
-  expect((pivots.children ?? []).filter(child => typeof child !== 'string').map(child =>
-    child.type === 'Button' ? child.props?.key : child.props?.key)).toEqual([
-    'pivot:provenance:root:semantic', 'pivot:provenance:root:chrono',
+  const tree = visitTree(await serializedTree(pane))
+  expect(tree.find(node => node.props?.key === 'item-pivots:root')).toBeUndefined()
+  const actions = tree.find(node => node.props?.key === 'item-actions:root')!
+  expect(visitTree(actions).filter(node => node.type === 'Button').map(node => node.props?.key).slice(0, 3)).toEqual([
+    'item-expand-all:root', 'pivot:provenance:root:semantic', 'pivot:provenance:root:chrono',
   ])
   await pane.unmount()
 })
@@ -3641,7 +3641,7 @@ test('item inspectors expose prompt insertion and open items expose archive cont
   expect((await pane.find({ type: 'Button', key: 'item-insert:open' }))?.props.label).toBe('↙ p')
   const actions = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'item-actions:open')!
   expect(visitTree(actions).filter(node => node.type === 'Button').map(node => node.props?.key))
-    .toEqual(['item-expand-all:open', 'item-archive-done:open', 'item-archive-drop:open']) // least to most dangerous
+    .toEqual(['item-expand-all:open', 'pivot:item:open', 'pivot:provenance:item:open', 'item-archive-done:open', 'item-archive-drop:open']) // least to most dangerous
   await pane.press({ key: 'open-collapse-all' })
   expect(await pane.find({ key: 'item-archive-done:open' })).toBeUndefined()
   expect(await pane.find({ key: 'item-archive-drop:open' })).toBeUndefined()
@@ -3652,7 +3652,7 @@ test('item inspectors expose prompt insertion and open items expose archive cont
   expect((await pane.find({ type: 'Button', key: 'item-insert:closed' }))?.props.label).toBe('↙ p')
   const archivedActions = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'item-actions:closed')
   expect(archivedActions && visitTree(archivedActions).filter(node => node.type === 'Button').map(node => node.props?.key))
-    .toEqual(['item-expand-all:closed'])
+    .toEqual(['item-expand-all:closed', 'pivot:item:closed', 'pivot:provenance:item:closed'])
   await pane.press({ key: 'item-insert:closed' })
   expect(started.promptFills).toEqual([{ text: 'ledger item closed (#1: Closed task) ', mode: 'insert' }])
   await pane.unmount()
@@ -3688,7 +3688,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect((await pane.find({ type: 'Button', key: 'item-expand-all:open' }))?.props.label).toBe('▼ all')
     const openActions = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'item-actions:open')
     expect(openActions && visitTree(openActions).filter(node => node.type === 'Button').map(node => node.props?.key))
-      .toEqual(['item-expand-all:open', 'item-archive-done:open', 'item-archive-drop:open']) // least to most dangerous
+      .toEqual(['item-expand-all:open', 'pivot:item:open', 'pivot:provenance:item:open', 'item-archive-done:open', 'item-archive-drop:open']) // least to most dangerous
     await pane.press({ key: 'item-expand-all:open' })
     for (const n of [1, 2, 6, 7]) expect(await pane.find({ type: 'Box', key: `item-event:open:${n}:preview` })).toBeUndefined()
     expect((await pane.find({ type: 'Button', key: 'item-expand-all:open' }))?.props.label).toBe('▶ all')
@@ -3697,7 +3697,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await pane.press({ key: 'closed:archived:text' })
     const archivedActions = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'item-actions:archived')
     expect(archivedActions && visitTree(archivedActions).filter(node => node.type === 'Button').map(node => node.props?.key))
-      .toEqual(['item-expand-all:archived'])
+      .toEqual(['item-expand-all:archived', 'pivot:item:archived', 'pivot:provenance:item:archived'])
     expect((await pane.find({ type: 'Button', key: 'item-expand-all:archived' }))?.props.label).toBe('▽ all') // one auto-expanded of several
     await pane.unmount()
   })

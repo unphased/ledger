@@ -2020,14 +2020,15 @@ export const register: Register = on => {
           onPress={() => pivotTo('provenance', `provenance:item:${id}`, undefined, id)} />,
       ] : []
       const controls = <Box key={`item-actions:${id}`} flexDirection="row" columnGap={1}>
-        {/* Least to most dangerous: view, archive. A chrono header carries the prompt button; other views keep it here. */}
+        {/* Least to most dangerous: view, pivot, archive. A chrono header carries the prompt button; other views keep it here. */}
         {expandAllButton}
+        {pivotButtons}
         {typeof header !== 'function' && insertButton(id)}
         {archiveButtons}
       </Box>
       const promptText = pending && `${pending === 'done' ? 'done' : 'drop'} ${id}?${item.on === 'working' ? ' ◐ working, a job may still be running' : ''}`
       const buttonWidth = (label: string) => [...label].length + 4
-      const expandAllWidth = buttonWidth('▼ all')
+      const expandAllWidth = buttonWidth('▼ all') + pivotButtons.length * 2 // each plain pivot glyph plus its gap
       const actionsWidth = open
         ? pending
           ? promptText!.length + buttonWidth('confirm') + buttonWidth('cancel') + expandAllWidth + 3
@@ -2039,7 +2040,6 @@ export const register: Register = on => {
         <Box key={`item-inline:${id}`} flexDirection="column" borderStyle="double" borderDimColor hover={{ backgroundColor: ITEM_BLOCK_HOVER }}>
           {headerNode}
           {relations}
-          {pivotButtons.length > 0 && <Box key={`item-pivots:${id}`} flexDirection="row" columnGap={1}>{pivotButtons}</Box>}
           {controls && !inline && controls}
           {lines.map((line, index) => {
             const key = `item-event:${id}:${line.n}${line.k > 1 ? `:${line.k}` : ''}`
