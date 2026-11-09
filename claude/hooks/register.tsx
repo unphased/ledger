@@ -2856,7 +2856,8 @@ export const register: Register = on => {
             }),
           ]
         })}
-        {!query && searched.threads.some(threadOpen) && <Button key="threads-section-collapse" plain label="▲ collapse Threads"
+        {!query && searched.threads.some(threadOpen) && <Button key="threads-section-collapse" plain
+          label={`▲ collapse Threads (${searched.threads.filter(threadOpen).length} of ${searched.threads.length} expanded)`}
           hover={rowHover('threads-section-collapse')} onPress={collapseThreads} />}
         {searched.closed.length > 0 && <Text> </Text>}
         {searched.closed.length > 0 && (
@@ -2908,7 +2909,7 @@ export const register: Register = on => {
         {closedOpen && searched.closed.length > 0 && <Button
           key="archived-section-collapse"
           plain
-          label={`▲ collapse Archived (${searched.closed.length})`}
+          label={`▲ collapse Archived (${searched.closed.filter(item => inspectedIds.includes(item.id)).length} of ${searched.closed.length} expanded)`}
           hover={rowHover('archived-section-collapse')}
           onPress={async () => {
             closedLimit = ARCHIVED_PAGE
@@ -2969,7 +2970,7 @@ export const register: Register = on => {
         {inspectedIds.some(id => searched.open.some(item => item.id === id)) && <Button
           key="open-section-collapse"
           plain
-          label={`▲ collapse Open items (${searched.open.length})`}
+          label={`▲ collapse Open items (${searched.open.filter(item => inspectedIds.includes(item.id)).length} of ${searched.open.length} expanded)`}
           hover={rowHover('open-section-collapse')}
           onPress={async () => {
             itemPreviews.clear()

@@ -3389,7 +3389,7 @@ test(`open threads, exchanges and items collapse from their bottoms on ${surface
 
   // One collapse row ends the Threads section while any thread is open; threads have none of their own.
   expect(await ui.find({ type: 'Button', key: 'thread-collapse:6' })).toBeUndefined()
-  expect(String((await ui.find({ type: 'Button', key: 'threads-section-collapse' }))?.props.label)).toBe('▲ collapse Threads')
+  expect(String((await ui.find({ type: 'Button', key: 'threads-section-collapse' }))?.props.label)).toBe('▲ collapse Threads (1 of 2 expanded)')
 
   // An open exchange ends with one too, inside its frame, and it closes only that exchange.
   expect(await ui.find({ type: 'Button', key: 'exchange-collapse:7' })).toBeUndefined()
@@ -3413,7 +3413,9 @@ test(`open threads, exchanges and items collapse from their bottoms on ${surface
   // Open items: the section ends with a collapse row while any item is open.
   expect(await ui.find({ type: 'Button', key: 'open-section-collapse' })).toBeUndefined()
   await ui.press({ key: 'ask:open' })
-  expect(String((await ui.find({ type: 'Button', key: 'open-section-collapse' }))?.props.label)).toContain('▲ collapse')
+  expect(String((await ui.find({ type: 'Button', key: 'open-section-collapse' }))?.props.label)).toMatch(/^▲ collapse Open items \(1 of \d+ expanded\)$/)
+  await ui.press({ key: 'archived-section-toggle' })
+  expect(String((await ui.find({ type: 'Button', key: 'archived-section-collapse' }))?.props.label)).toMatch(/^▲ collapse Archived \(0 of \d+ expanded\)$/)
   await ui.press({ key: 'open-section-collapse' })
   expect(await ui.find({ type: 'Box', key: 'item-inline:open' })).toBeUndefined()
   expect(await ui.find({ type: 'Button', key: 'open-section-collapse' })).toBeUndefined()
