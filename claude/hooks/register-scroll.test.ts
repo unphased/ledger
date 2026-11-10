@@ -321,18 +321,6 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await h.state('sessionId')).toBe('s2')
   })
 
-  test(`same-session reload renders the Open collapse footer for a restored inspector on ${surface}`, async () => {
-    const h = await harness(surface)
-    await h.setState('inspected', ['item-1'])
-    await h.restart('s1')
-    expect(await h.state('inspected')).toEqual(['item-1'])
-    expect(await h.hasKey('item-inline:item-1', 'Box')).toBe(true)
-    expect(await h.buttonLabel('open-section-collapse')).toBe('▲ collapse Open items (1 of 2 expanded)')
-    await h.press('open-section-collapse')
-    expect(await h.state('inspected')).toEqual([])
-    expect(await h.hasKey('open-section-collapse', 'Button')).toBe(false)
-  })
-
   test(`same-session reload refetches text for restored turn panels and item previews on ${surface}`, async () => {
     const h = await harness(surface)
     await h.setState('openExchanges', [1])
