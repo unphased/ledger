@@ -1480,6 +1480,37 @@ test('terminal item event rows wrap with a hanging indent and preserve the event
   await pane.unmount()
 })
 
+test('terminal item events wrap text edits alongside state changes', async ($, on) => {
+  const snapshot = snapshotCopy()
+  const text = 'Alpha bravo charlie delta echo foxtrot golf hotel'
+  snapshot.items = [{ id: 'wrap', on: 'user', text, n: 1, changedN: 7, history: [
+    { n: 1, k: 1, on: 'agent', text: 'Original' }, { n: 7, k: 1, on: 'user', text },
+  ] }]
+  await start($, on, {}, { snapshot })
+  const pane = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 40 } })
+  await pane.press({ key: 'ask:wrap' })
+  const label = await itemRowText(pane, 'item-event:wrap:7')
+  const lines = label.split('\n')
+  expect(lines.length).toBeGreaterThan(1)
+  expect(lines[0]!.length).toBeLessThanOrEqual(25)
+  expect(lines.slice(1).every(line => line.length <= 27)).toBe(true)
+  expect(lines.join(' ').replace(/\s+/g, ' ')).toContain(`✎ "Original" → "${text}"`)
+  expect(label).toContain('user')
+  await pane.unmount()
+})
+
+test('terminal item header metadata wider than the row wraps without clipping', async ($, on) => {
+  const snapshot = snapshotCopy()
+  const id = 'an-item-identifier-longer-than-the-available-row'
+  snapshot.items = [{ id, on: 'agent', text: 'Description', n: 1, changedN: 1, history: [{ n: 1, k: 1, on: 'agent', text: 'Description' }] }]
+  await start($, on, {}, { snapshot })
+  const pane = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 32 } })
+  const lines = (await itemRowText(pane, `ask:${id}`, true)).split('\n')
+  expect(lines.every(line => line.length <= 27)).toBe(true)
+  expect(lines.join('').replace(/\s+/g, '')).toContain(`${id}#1×1Description`)
+  await pane.unmount()
+})
+
 test('terminal item labels that exactly fit do not gain a blank continuation line', async ($, on) => {
   const snapshot = snapshotCopy()
   const text = '1234567890123456' // 27 columns including "wrap #1 ×1 "
