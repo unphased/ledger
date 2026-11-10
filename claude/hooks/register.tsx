@@ -1890,6 +1890,7 @@ export const register: Register = on => {
     // The card opens ABOVE its row: later rows paint over an absolute Box, earlier ones never do (no z-index).
     // It spans the row's full width with a background fill and no border; its height is fixed from our own wrap
     // of the text (less the one-column side padding), so it ends exactly on the row above.
+    // `text` is the whole row (decides whether it was clipped); `fullText` is only the clipped part shown in full.
     // A top-level row's card may bleed into the pane's own side margins (`bleed` columns each side).
     const hoverCard = (text: string, columns: number, _left: number, parentWidth: number, fullText = text, bleed = 0) => {
       if (!terminal || text.replace(/[\r\n\t]+/g, ' ').length <= columns) return null
@@ -2222,7 +2223,8 @@ export const register: Register = on => {
                   eventColumns, !!preview,
                   terminal ? undefined : 'truncate-end')}
                 {line.anchors.length > 0 && <Text key={`${key}:anchor-marker`} dimColor>¶</Text>}
-                {hoverCard(eventLabel.map(part => part.text).join(''), eventColumns, innerWidth - eventColumns - (line.anchors.length ? 2 : 0) - 1, innerWidth)}
+                {hoverCard(eventLabel.map(part => part.text).join(''), eventColumns, innerWidth - eventColumns - (line.anchors.length ? 2 : 0) - 1, innerWidth,
+                  eventLabel.slice(1).map(part => part.text).join(''))}
               </Box>
               {preview && <Box key={`${key}:preview`} flexDirection="column">
                 {parts ? <>
@@ -2647,7 +2649,7 @@ export const register: Register = on => {
           {coloredMember('exchange', key, exchange.nodes, label, () => pivotTo('chrono', target, exchange.n), exchange.pending === true,
             { scope: key }, [], Math.max(1, width - indent - memberControlsWidth('exchange')))}
           {memberControls('exchange', String(exchange.n), () => pivotTo('chrono', target, exchange.n))}
-          {hoverCard(rawLabel.map(part => part.text).join(''), columns, 0, Math.max(1, width - indent))}
+          {hoverCard(rawLabel.map(part => part.text).join(''), columns, 0, Math.max(1, width - indent), rawLabel.slice(1).map(part => part.text).join('').trim())}
         </Box>
         {memberMoveInput('exchange', String(exchange.n), exchange.nodes ?? [])}
       </Box>
@@ -3101,13 +3103,13 @@ export const register: Register = on => {
                   })
                 }) : []
               const block = exchangeOpen ? <Box key={`exchange-block:${exchange.n}`} flexDirection="column" borderStyle="round" borderDimColor hover={{ backgroundColor: ITEM_BLOCK_HOVER }}>
-                <Box key={`exchange-header:${exchange.n}`} flexDirection="row" columnGap={1}>{highlighted}{pivotButton}{hoverCard(exchangeLabel, columns - 1, 0, innerWidth)}</Box>
+                <Box key={`exchange-header:${exchange.n}`} flexDirection="row" columnGap={1}>{highlighted}{pivotButton}{hoverCard(exchangeLabel, columns - 1, 0, innerWidth, label)}</Box>
                 <Box key={`exchange-children:${exchange.n}`} flexDirection="column" paddingLeft={1}>{children}</Box>
                 <Button key={`exchange-collapse:${exchange.n}`} plain label={`▲ collapse #${exchange.n}`}
                   hover={rowHover(`exchange-collapse:${exchange.n}`)} onPress={onPress} />
               </Box> : highlighted
               return [
-                <Box key={`exchange-row:${exchange.n}`} flexDirection="row">{block}{!exchangeOpen && hoverCard(exchangeLabel, columns - 1, indent, width, undefined, PANE_MARGIN)}</Box>,
+                <Box key={`exchange-row:${exchange.n}`} flexDirection="row">{block}{!exchangeOpen && hoverCard(exchangeLabel, columns - 1, indent, width, label, PANE_MARGIN)}</Box>,
                 ...l.compactions.flatMap((compact, index) => compact.n === exchange.n ? [<Text key={`compact:${index}`} dimColor>{compactLabel(compact)}</Text>] : []),
                 ...l.titles.flatMap((change, index) => change.n === exchange.n ? [<Text key={`title:${index}`} dimColor wrap="truncate-end">{titleLabel(change).replace(/[\r\n\t]+/g, ' ')}</Text>] : []),
               ]
@@ -3169,7 +3171,7 @@ export const register: Register = on => {
           return <Box key={`closed:${ask.id}`} flexDirection="column">
             {itemInspector(ask.id, actions => <Box key={`closed-row:${ask.id}`} flexDirection="row" flexWrap="wrap" columnGap={1}>
               {item}{actions}{backButton(ask.id)}{insertButton(ask.id)}
-              {hoverCard(rawLabel.map(part => part.text).join(''), rowColumns, 0, columns, undefined, inspectedIds.includes(ask.id) ? 0 : PANE_MARGIN)}
+              {hoverCard(rawLabel.map(part => part.text).join(''), rowColumns, 0, columns, ask.text, inspectedIds.includes(ask.id) ? 0 : PANE_MARGIN)}
             </Box>, { width: headerWidth + backWidth + insertColumns, columns })}
           </Box>
         })}
@@ -3231,7 +3233,7 @@ export const register: Register = on => {
             {insertButton(ask.id)}
             {/* On the full row box: a narrower parent would clamp the card's width. */}
             {hoverCard(rawLabel.map(part => part.text).join(''), Math.max(1, columns - [...prefix].length - insertColumns), 0, columns,
-              undefined, inspectedIds.includes(ask.id) ? 0 : PANE_MARGIN)}
+              ask.text, inspectedIds.includes(ask.id) ? 0 : PANE_MARGIN)}
           </Box>
           const headerWidth = [...prefix].length + label.reduce((sum, part) => sum + [...part.text].length, 0)
           const back = landingFor(ask.id) ? landing : null
