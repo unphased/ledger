@@ -2724,7 +2724,7 @@ export const register: Register = on => {
       return <Box flexDirection="column">
         {l.title && <Text weight="bold">{rowLabel(l.title)}</Text>}
         {viewSwitch}
-        <Text key="priority-header" weight="bold">{`${points.length} open · x: events (sqrt) · y: exchanges since touched (stale ↓) · half-life 20`}</Text>
+        <Text key="priority-header" weight="bold">{`${points.length} open · across: events · down: exchanges since touched · half-life 20`}</Text>
         {plot}
         {points.map(point => {
           const item = l.items!.find(item => item.id === point.id)!
