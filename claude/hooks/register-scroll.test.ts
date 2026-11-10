@@ -751,7 +751,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await h.state('view')).toBe('chrono')
     expect(await h.state('inspected')).toEqual(['item-1'])
     expect(h.scrolls).toEqual([
-      ...Array.from({ length: 4 }, () => ({ to: { key: 'ask:item-1' }, in: 'ledger', block })),
+      ...Array.from({ length: 4 }, () => ({ to: { key: block === 'center' ? 'item-inline:item-1' : 'ask:item-1' }, in: 'ledger', block })),
     ])
   })
 
@@ -791,7 +791,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await h.press('priority:item:item-1')
     expect(await h.state('inspected')).toEqual(['item-1'])
     expect(h.scrolls).toEqual(['center', 'center', 'start', 'start'].map(block => ({
-      to: { key: 'ask:item-1' }, in: 'ledger', block,
+      to: { key: block === 'center' ? 'item-inline:item-1' : 'ask:item-1' }, in: 'ledger', block,
     })))
   })
 

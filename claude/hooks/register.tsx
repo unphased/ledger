@@ -77,6 +77,8 @@ let paneLayout: PaneLayout | null = null
 let priorityItemRows = new Map<string, number>()
 const priorityBlock = (key: string): 'center' | 'start' =>
   (priorityItemRows.get(key) ?? Infinity) <= (paneLayout?.bodyRows ?? 0) ? 'center' : 'start'
+const priorityScrollKey = (key: string, block: 'center' | 'start' | 'nearest') =>
+  block === 'center' ? key.replace(/^(?:ask|closed):/, 'item-inline:') : key
 
 export function formatAgo(timestamp: string, now: number): string {
   const elapsed = Date.parse(timestamp)
@@ -1352,7 +1354,8 @@ export const register: Register = on => {
       for (const ms of [0, ...REANCHOR_SCHEDULE]) {
         if (ms) await $.clock.sleep(ms)
         if (press !== panePressVersion) break
-        try { await $.ui.scroll({ to: { key: target }, in: PANE, block: priorityBlock(target) }) } catch { /* Frame may not be ready yet. */ }
+        const block = priorityBlock(target)
+        try { await $.ui.scroll({ to: { key: priorityScrollKey(target, block) }, in: PANE, block }) } catch { /* Frame may not be ready yet. */ }
       }
       if (pivotTarget === target) pivotTarget = null
     }
@@ -1417,7 +1420,8 @@ export const register: Register = on => {
           if (ms) await $.clock.sleep(ms)
           if (press !== panePressVersion) break // a newer press owns the scroll now
           if (e.element.startsWith('priority:item:')) {
-            try { await $.ui.scroll({ to: { key }, in: PANE, block: block() }) } catch { /* Frame may not be ready yet. */ }
+            const alignment = block()
+            try { await $.ui.scroll({ to: { key: priorityScrollKey(key, alignment) }, in: PANE, block: alignment }) } catch { /* Frame may not be ready yet. */ }
           } else await $.ui.scroll({ to: { key }, in: PANE, block: block() })
         }
       } catch { /* Pane no longer placed. */ }
@@ -1754,34 +1758,39 @@ export const register: Register = on => {
     }
     if (!query && searched.threads.some(threadOpen)) estimatedRows++ // Footer collapse.
     const itemRows = new Map<string, number>()
-    const estimateItem = (id: string, forceOpen = false) => {
-      const start = estimatedRows
-      rowHeaders.push({ key: l.open.some(item => item.id === id) ? `ask:${id}` : `closed:${id}:raised`, row: estimatedRows })
-      estimatedRows = 1 // Each item header occupies exactly one row.
+    const itemEstimatedRows = (id: string, forceOpen = false) => {
+      let rows = 1 // Each item header occupies exactly one row.
+      if (!inspectedIds.includes(id) && !forceOpen) return rows
       const item = l.items?.find(item => item.id === id)
-      if (!inspectedIds.includes(id) && !forceOpen) { estimatedRows += start; return }
       const lines = item ? itemEventRows(item) : []
-      const relationRows = item ? (item.parents?.length ?? 0) + (item.children?.length ? 1 : 0) +
+      const relationRows = item ? (item.parents?.length ?? 0) +
+        (item.children?.some(child => child.rel !== 'followup') ? 1 : 0) + (item.children?.some(child => child.rel === 'followup') ? 1 : 0) +
         ((item.on === 'done' || item.on === 'dropped') && item.into ? 1 : 0) + (item.absorbed?.length ? 1 : 0) : 0
-      estimatedRows += 2 + relationRows + lines.length + (l.open.some(item => item.id === id) ? 1 : 0) // Border, timeline, relation links, archive controls.
+      rows += 2 + relationRows + lines.length + (l.open.some(item => item.id === id) ? 1 : 0) // Border, timeline, relation links, archive controls.
       for (const preview of itemPreviews.get(id)?.values() ?? []) {
-        if (!preview.data) estimatedRows = Infinity
+        if (!preview.data) rows = Infinity
         else {
           const prompt = itemPreviewPrompt(preview.data, preview.k)
           if (prompt) {
-            if (prompt.text) estimatedRows += panelRows(prompt.text, true)
+            if (prompt.text) rows += panelRows(prompt.text, true)
             for (const input of prompt.inputs) {
               const ts = turnAt(preview.n, preview.k)?.inputs?.find(item => item.uuid === input.uuid)?.ts
               const ago = ts ? formatAgo(ts, now) : ''
-              estimatedRows += wrapped(`#${preview.n}·${preview.k} you (mid-turn)${ago ? ` · ${ago}` : ''}`, Math.max(1, innerWidth - 2))
-              estimatedRows += panelRows(input.text.trimEnd(), true)
+              rows += wrapped(`#${preview.n}·${preview.k} you (mid-turn)${ago ? ` · ${ago}` : ''}`, Math.max(1, innerWidth - 2))
+              rows += panelRows(input.text.trimEnd(), true)
             }
           }
-          estimatedRows += panelRows(preview.data.reply, false)
+          rows += panelRows(preview.data.reply, false)
         }
       }
-      itemRows.set(l.open.some(item => item.id === id) ? `ask:${id}` : `closed:${id}`, estimatedRows)
-      estimatedRows += start
+      return rows
+    }
+    const estimateItem = (id: string) => {
+      const open = l.open.some(item => item.id === id)
+      rowHeaders.push({ key: open ? `ask:${id}` : `closed:${id}:raised`, row: estimatedRows })
+      const rows = itemEstimatedRows(id)
+      if (inspectedIds.includes(id)) itemRows.set(open ? `ask:${id}` : `closed:${id}`, rows)
+      estimatedRows += rows
     }
     if (searched.closed.length) {
       estimatedRows += 2
@@ -1796,10 +1805,7 @@ export const register: Register = on => {
     if (sortedOpen.some(item => inspectedIds.includes(item.id))) estimatedRows++ // Footer collapse.
     if (paneView === 'priority') {
       // Estimate the inspector before switching views, then remeasure on each chrono render.
-      const total = estimatedRows, headers = rowHeaders.length
-      for (const item of l.open) if (!itemRows.has(`ask:${item.id}`)) estimateItem(item.id, true)
-      estimatedRows = total
-      rowHeaders.length = headers
+      for (const item of l.open) if (!itemRows.has(`ask:${item.id}`)) itemRows.set(`ask:${item.id}`, itemEstimatedRows(item.id, true))
     }
     if (paneView === 'chrono' || paneView === 'priority') priorityItemRows = itemRows
     paneLayout = {
