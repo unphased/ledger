@@ -2412,17 +2412,20 @@ export const register: Register = on => {
           hover={{ scope: nodeScope(node.id), backgroundColor: node.color.bg }}>{child}</Text>, content)
         return <Button key={id} plain label={text} dimColor={dim || undefined} hover={cue} onPress={onPress}>{scoped}</Button>
       }
-      if (terminal && kind === 'exchange' && typeof label === 'string') {
+      if (terminal && kind === 'exchange') {
         // Keep a single hit target and never pad into the reserved terminal column.
         // Each physical line retains node and branch hover scopes without adding width.
-        const lines = label.split('\n')
+        const parts = typeof label === 'string' ? [{ text: label }] : label
+        const text = parts.map(part => part.text).join('')
+        const lines = text.split('\n')
         const cue = nodes.length ? { ...hover, backgroundColor: nodes[0]!.color.bg } : { ...hover, underline: true }
-        return <Button key={id} plain label={label} dimColor={dim || undefined} hover={cue} onPress={onPress}>
+        return <Button key={id} plain label={text} dimColor={dim || undefined} hover={cue} onPress={onPress}>
           {lines.map((line, lineIndex) => {
             const first = /\S+/.exec(line)
             const tokenStart = first?.index ?? line.length
             const tokenEnd = first ? tokenStart + first[0].length : tokenStart
-            const parts = [{ text: line }]
+            const offset = lines.slice(0, lineIndex).reduce((sum, previous) => sum + previous.length + 1, 0)
+            const lineParts = sliceParts(parts, offset, offset + line.length)
             const stripeText = nodes.length ? nodes.map((node, index) => {
               const chars = [...line]
               const start = chars.slice(0, Math.floor(chars.length * index / nodes.length)).join('').length
@@ -2430,10 +2433,10 @@ export const register: Register = on => {
               return <Text key={`${stripeKey(node.id)}${lineIndex ? `:${lineIndex}` : ''}`}
                 hover={{ scope: nodeScope(node.id), backgroundColor: node.color.bg }}>
                 <Text hover={{ scope: hover.scope, backgroundColor: node.color.bg }}>
-                  {followedParts(sliceParts(parts, start, end), subscriptions, tokenStart, tokenEnd, start, dim)}
+                  {followedParts(sliceParts(lineParts, start, end), subscriptions, tokenStart, tokenEnd, start, dim)}
                 </Text>
               </Text>
-            }) : followedParts(parts, subscriptions, tokenStart, tokenEnd, 0, dim)
+            }) : followedParts(lineParts, subscriptions, tokenStart, tokenEnd, 0, dim)
             const scoped = branchNodes.reduceRight<JSX.Element | JSX.Element[]>((child, branch) => <Text
               key={`node-branch-member:${branch.id}:${kind}:${encodeURIComponent(memberId)}:${lineIndex}`}
               hover={{ scope: nodeScope(branch.id), backgroundColor: branch.color.bg }}>{child}</Text>, <Text>{stripeText}</Text>)
