@@ -1130,6 +1130,27 @@ test('priority metric controls indicate the selection and persist it across remo
   await pane.unmount()
 })
 
+test('priority metric changes the rank, effort labels, caption, and plot', async ($, on) => {
+  const snapshot = provenanceSnapshot()
+  const normalized = fixtureSnapshot(snapshot)
+  const currentN = Math.max(0, ...normalized.exchanges.map(exchange => exchange.n))
+  await start($, on, {}, { snapshot, view: 'priority' })
+  const pane = await $.ui.mount(PANE)
+  const originalPlot = (await pane.find({ key: 'priority-plot' }))?.props.source
+  await pane.press({ key: 'priority-metric:lifetime' })
+  const points = priorityPoints(normalized.items, currentN, 20, 'lifetime')
+  const tree = await serializedTree(pane)
+  const rows = visitTree(tree).filter(node => String(node.props?.key).startsWith('priority:item:'))
+  expect(rows.map(node => node.props?.key)).toEqual(points.map(point => `priority:item:${point.id}`))
+  for (const [index, point] of points.entries()) expect(textContent(rows[index]!)).toContain(`${point.id} ×${point.effort}`)
+  expect((await pane.find({ key: 'priority-plot' }))?.props.source).not.toEqual(originalPlot)
+  const location = plotLayout(points, 480, 240)[0]!
+  await pane.post(pointMessage('move', location.x, location.y), { in: 'plot-overlay' })
+  expect(textContent(await pane.find({ key: 'priority-caption' }) as RenderNode)).toContain(`${points[0]!.id} ×${points[0]!.effort}`)
+  expect(await pane.find({ key: 'priority-rule' })).not.toBeUndefined()
+  await pane.unmount()
+})
+
 test('priority list pivot opens the item inspector', async ($, on) => {
   await start($, on, {}, { snapshot: provenanceSnapshot(), view: 'priority' })
   const pane = await $.ui.mount(PANE)

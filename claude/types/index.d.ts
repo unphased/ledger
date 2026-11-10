@@ -226,6 +226,8 @@ declare module 'claude-code' {
       search: string
       /** Semantic, chronological, or provenance pane topology, persisted per session. */
       view: 'semantic' | 'chrono' | 'provenance' | 'priority'
+      /** Effort metric used for the priority plot and ranking. */
+      priorityMetric: 'events' | 'exchanges' | 'family' | 'lifetime'
       /** Explicit per-node expansion overrides for the provenance forest. */
       provenanceStates: Record<string, boolean>
       /** Shared all/open/closed item-state filter for semantic and provenance views. */

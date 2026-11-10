@@ -115,6 +115,7 @@ async function harness(surface: 'terminal' | 'desktop', bodyRows = 30, bodyColum
   let exchangeText: string | Promise<string> = ''
   let placed = false
   let failScroll = false
+  let onScroll: (() => Promise<void>) | undefined
   let scrollOffset = 0
   let paneBodyRows = bodyRows
   let now = Date.parse('2025-01-01T00:00:00Z')
@@ -172,7 +173,7 @@ async function harness(surface: 'terminal' | 'desktop', bodyRows = 30, bodyColum
     ui: {
       invalidate: () => { invalidations++ },
       resolve: () => ({ Box: 'Box', Button: 'Button', Text: 'Text', Markdown: 'Markdown', Input: 'Input' }),
-      scroll: async (args: unknown) => { scrolls.push(args); placedAtScroll.push(placed); if (failScroll) throw new Error('pane unavailable'); return {} },
+      scroll: async (args: unknown) => { scrolls.push(args); placedAtScroll.push(placed); await onScroll?.(); if (failScroll) throw new Error('pane unavailable'); return {} },
       panes: async () => placed ? [{ id: 'ledger', isShown: true, isFocused: true, isPlaced: true }] : [],
     },
   } as unknown as EngineInterface
@@ -228,7 +229,7 @@ async function harness(surface: 'terminal' | 'desktop', bodyRows = 30, bodyColum
     processCalls,
     promptFills,
     invoke,
-    press: async (key: string) => {
+    press: async (key: string, beforePress?: () => void) => {
       const tree = await render()
       const find = (node: any): any => {
         if (!node || typeof node !== 'object') return undefined
@@ -241,6 +242,7 @@ async function harness(surface: 'terminal' | 'desktop', bodyRows = 30, bodyColum
       }
       const button = find(tree)
       if (!button) throw new Error(`Missing button ${key}: ${JSON.stringify(tree)}`)
+      beforePress?.()
       await hooks.get('ui.press')!(engine, { plugin: 'ledger', component: 'Pane', requestId: 'ledger', element: key, surface }, async () => {
         await button.onPress()
         return { element: key }
@@ -276,6 +278,7 @@ async function harness(surface: 'terminal' | 'desktop', bodyRows = 30, bodyColum
       return value && typeof value === 'object' && 'shape' in value && 'value' in value ? value.value : value
     },
     failScroll: (value: boolean) => { failScroll = value },
+    onScroll: (callback: (() => Promise<void>) | undefined) => { onScroll = callback },
     holdRead: (key: string) => {
       let release!: () => void
       let notify!: () => void
@@ -737,6 +740,59 @@ for (const surface of ['terminal', 'desktop'] as const) {
     h.setSnapshot(JSON.stringify(value))
     await h.invoke('turn.complete', turn('answer'))
     expect(h.scrolls).toEqual([{ to: { key: 'ask:item-1' }, in: 'ledger', block: 'start' }])
+  })
+
+  for (const [rows, block] of [[1, 'start'], [30, 'center']] as const) test(`priority list pivot adapts to ${rows} viewport rows on ${surface}`, async () => {
+    const h = await harness(surface, rows)
+    await h.press('view-priority')
+    h.scrolls.length = 0
+    h.onScroll(async () => { await h.render() })
+    await h.press('priority:item:item-1')
+    expect(await h.state('view')).toBe('chrono')
+    expect(await h.state('inspected')).toEqual(['item-1'])
+    expect(h.scrolls).toEqual([
+      ...Array.from({ length: 4 }, () => ({ to: { key: 'ask:item-1' }, in: 'ledger', block })),
+    ])
+  })
+
+  test(`newer view press supersedes a priority pivot held on inspected read on ${surface}`, async () => {
+    const h = await harness(surface)
+    await h.press('view-priority')
+    await h.setState('inspected', ['item-2'])
+    h.scrolls.length = 0
+    let notifyHeld!: (hold: ReturnType<typeof h.holdRead>) => void
+    const holdReady = new Promise<ReturnType<typeof h.holdRead>>(resolve => { notifyHeld = resolve })
+    const oldPress = h.press('priority:item:item-1', () => { notifyHeld(h.holdRead('inspected')) })
+    const held = await holdReady
+    await held.reached
+    try {
+      await h.press('view-semantic')
+    } finally {
+      held.release()
+    }
+    await oldPress
+    expect(await h.state('view')).toBe('semantic')
+    expect(await h.state('inspected')).toEqual(['item-2'])
+    expect(h.scrolls).toEqual([])
+  })
+
+  test(`priority pivot retries a failed scroll and remeasures after viewport changes on ${surface}`, async () => {
+    const h = await harness(surface, 30)
+    await h.press('view-priority')
+    h.scrolls.length = 0
+    h.onScroll(async () => {
+      if (h.scrolls.length === 1) {
+        await h.render()
+        throw new Error('pane unavailable')
+      }
+      if (h.scrolls.length === 2) h.viewport(0, 1)
+      await h.render()
+    })
+    await h.press('priority:item:item-1')
+    expect(await h.state('inspected')).toEqual(['item-1'])
+    expect(h.scrolls).toEqual(['center', 'center', 'start', 'start'].map(block => ({
+      to: { key: 'ask:item-1' }, in: 'ledger', block,
+    })))
   })
 
   test(`item inspector open and close keep its header at the top on ${surface}`, async () => {

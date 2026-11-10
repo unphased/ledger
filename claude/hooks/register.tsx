@@ -4,7 +4,7 @@ import type { EngineInterface, Register, RenderNode, TextHoverProps } from 'clau
 import type { Annotation, ClosedAsk, Exchange, ExchangeJson, Item, ItemChange, Ledger, ProvenanceRow, Snapshot, SnapshotItem, Thread, Turn, TreeNode } from '../types'
 import { buildBackfillPrompt, filterLedger, fromSnapshot, ledgerPath, stripLedgerTrailer, transcriptPath, validateBackfillOutput } from './ledger'
 import { nearestPoint, plotLayout, priorityPoints, rasterPlot } from './plot'
-import type { PlotLocation } from './plot'
+import type { EffortMetric, PlotLocation } from './plot'
 export { stripLedgerTrailer } from './ledger'
 
 const PANE = 'ledger'
@@ -17,6 +17,7 @@ const appliedTitle = atom({ plugin: 'ledger', key: 'appliedTitle' } as const, nu
 const interactive = atom({ plugin: 'ledger', key: 'interactive' } as const, false)
 const search = atom({ plugin: 'ledger', key: 'search' } as const, '')
 const view = atom({ plugin: 'ledger', key: 'view' } as const, 'chrono')
+const priorityMetric = atom({ plugin: 'ledger', key: 'priorityMetric' } as const, 'events')
 const semanticMembers = atom({ plugin: 'ledger', key: 'semanticMembers' } as const, 'exchanges')
 const itemStateFilter = atom({ plugin: 'ledger', key: 'itemStateFilter' } as const, 'all')
 const collapsedNodes = atom({ plugin: 'ledger', key: 'collapsedNodes' } as const, [])
@@ -73,6 +74,9 @@ let ageTimer: { cancel: () => void } | null = null
 let ageTimerPeriod = 0
 type PaneLayout = { offset: number; bodyRows: number; totalRows: number; headers: { key: string; row: number }[] }
 let paneLayout: PaneLayout | null = null
+let priorityItemRows = new Map<string, number>()
+const priorityBlock = (key: string): 'center' | 'start' =>
+  (priorityItemRows.get(key) ?? Infinity) <= (paneLayout?.bodyRows ?? 0) ? 'center' : 'start'
 
 export function formatAgo(timestamp: string, now: number): string {
   const elapsed = Date.parse(timestamp)
@@ -406,6 +410,7 @@ function resetModuleState() {
   plotPivot = undefined
   closedLimit = ARCHIVED_PAGE
   paneLayout = null
+  priorityItemRows.clear()
 }
 
 /** The view state a pane keeps across reloads; cleared for a new session or `/ledger reload`. */
@@ -1343,15 +1348,12 @@ export const register: Register = on => {
       const press = ++panePressVersion
       await plotPivot(id, () => press === panePressVersion)
       if (press !== panePressVersion) return {}
-      const target = `ask:${id}`
-      try {
-        await $.ui.scroll({ to: { key: target }, in: PANE, block: 'start' })
-        for (const ms of REANCHOR_SCHEDULE) {
-          await $.clock.sleep(ms)
-          if (press !== panePressVersion) break
-          await $.ui.scroll({ to: { key: target }, in: PANE, block: 'start' })
-        }
-      } catch { /* Pane no longer placed. */ }
+      const target = pivotTarget ?? `ask:${id}`
+      for (const ms of [0, ...REANCHOR_SCHEDULE]) {
+        if (ms) await $.clock.sleep(ms)
+        if (press !== panePressVersion) break
+        try { await $.ui.scroll({ to: { key: target }, in: PANE, block: priorityBlock(target) }) } catch { /* Frame may not be ready yet. */ }
+      }
       if (pivotTarget === target) pivotTarget = null
     }
     return {}
@@ -1373,6 +1375,7 @@ export const register: Register = on => {
       }
       if (canceled) $.ui.invalidate('ui.render')
     }
+    const pressVersion = panePressVersion
     let result: Awaited<ReturnType<typeof next>>
     try {
       result = await next(e)
@@ -1386,6 +1389,7 @@ export const register: Register = on => {
       return { element: e.element }
     }
     if (e.plugin === 'ledger' && e.component === 'Pane') {
+      if (e.element.startsWith('priority:item:') && pressVersion !== panePressVersion) return result
       // Keep a content toggle where it was pressed; fetching or rendering never scrolls.
       const pivot = pressPivotTarget(e.element, pivotTarget)
       const footer = /^exchange-collapse:(\d+)$/.exec(e.element)
@@ -1405,14 +1409,16 @@ export const register: Register = on => {
       }
       // Anchor again once the host has redrawn: the first scroll meets the stale frame, where the
       // row is still visible, so rows inserted above it (an inspector closing) would push it off.
-      const block = pivot || /^(ask:|closed:|item-expand-all:)/.test(e.element) ? 'start' : 'nearest'
+      const block = () => e.element.startsWith('priority:item:') && pivot ? priorityBlock(pivot)
+        : pivot || /^(ask:|closed:|item-expand-all:)/.test(e.element) ? 'start' : 'nearest'
       if (key) try {
         const press = panePressVersion
-        await $.ui.scroll({ to: { key }, in: PANE, block })
-        for (const ms of REANCHOR_SCHEDULE) {
-          await $.clock.sleep(ms)
+        for (const ms of [0, ...REANCHOR_SCHEDULE]) {
+          if (ms) await $.clock.sleep(ms)
           if (press !== panePressVersion) break // a newer press owns the scroll now
-          await $.ui.scroll({ to: { key }, in: PANE, block })
+          if (e.element.startsWith('priority:item:')) {
+            try { await $.ui.scroll({ to: { key }, in: PANE, block: block() }) } catch { /* Frame may not be ready yet. */ }
+          } else await $.ui.scroll({ to: { key }, in: PANE, block: block() })
         }
       } catch { /* Pane no longer placed. */ }
       if (pivot && pivotTarget === pivot) pivotTarget = null
@@ -1747,11 +1753,13 @@ export const register: Register = on => {
       }
     }
     if (!query && searched.threads.some(threadOpen)) estimatedRows++ // Footer collapse.
-    const estimateItem = (id: string) => {
+    const itemRows = new Map<string, number>()
+    const estimateItem = (id: string, forceOpen = false) => {
+      const start = estimatedRows
       rowHeaders.push({ key: l.open.some(item => item.id === id) ? `ask:${id}` : `closed:${id}:raised`, row: estimatedRows })
+      estimatedRows = 1 // Each item header occupies exactly one row.
       const item = l.items?.find(item => item.id === id)
-      estimatedRows++
-      if (!inspectedIds.includes(id)) return
+      if (!inspectedIds.includes(id) && !forceOpen) { estimatedRows += start; return }
       const lines = item ? itemEventRows(item) : []
       const relationRows = item ? (item.parents?.length ?? 0) + (item.children?.length ? 1 : 0) +
         ((item.on === 'done' || item.on === 'dropped') && item.into ? 1 : 0) + (item.absorbed?.length ? 1 : 0) : 0
@@ -1772,6 +1780,8 @@ export const register: Register = on => {
           estimatedRows += panelRows(preview.data.reply, false)
         }
       }
+      itemRows.set(l.open.some(item => item.id === id) ? `ask:${id}` : `closed:${id}`, estimatedRows)
+      estimatedRows += start
     }
     if (searched.closed.length) {
       estimatedRows += 2
@@ -1784,6 +1794,14 @@ export const register: Register = on => {
     if (searched.open.length) estimatedRows += 2
     for (const item of sortedOpen) estimateItem(item.id)
     if (sortedOpen.some(item => inspectedIds.includes(item.id))) estimatedRows++ // Footer collapse.
+    if (paneView === 'priority') {
+      // Estimate the inspector before switching views, then remeasure on each chrono render.
+      const total = estimatedRows, headers = rowHeaders.length
+      for (const item of l.open) if (!itemRows.has(`ask:${item.id}`)) estimateItem(item.id, true)
+      estimatedRows = total
+      rowHeaders.length = headers
+    }
+    if (paneView === 'chrono' || paneView === 'priority') priorityItemRows = itemRows
     paneLayout = {
       offset: e.props.scroll.offset,
       bodyRows: e.props.scroll.bodyRows,
@@ -2515,8 +2533,9 @@ export const register: Register = on => {
         }
         await update($, search, () => '')
       }
-      if (targetView === 'chrono' && itemId && l.closed.some(item => item.id === itemId)) {
-        const sorted = [...l.closed].sort((a, b) => a.closedN - b.closedN || a.n - b.n)
+      const pivotLedger = currentLedger ?? l
+      if (targetView === 'chrono' && itemId && pivotLedger.closed.some(item => item.id === itemId)) {
+        const sorted = [...pivotLedger.closed].sort((a, b) => a.closedN - b.closedN || a.n - b.n)
         const index = sorted.findIndex(item => item.id === itemId)
         if (index >= 0) closedLimit = Math.max(closedLimit, Math.ceil((sorted.length - index) / ARCHIVED_PAGE) * ARCHIVED_PAGE)
         await update($, toggled, list => [...new Set([...list, 0])])
@@ -2835,17 +2854,25 @@ export const register: Register = on => {
     }
 
     if (paneView === 'priority') {
-      const points = priorityPoints(l.items ?? [], Math.max(0, ...allExchanges.map(exchange => exchange.n)))
+      const metric = await read($, priorityMetric)
+      const points = priorityPoints(l.items ?? [], Math.max(0, ...allExchanges.map(exchange => exchange.n)), 20, metric)
+      const openPriorityItem = async (id: string, owns: () => boolean) => {
+        const ledger = currentLedger ?? l
+        const item = ledger.items?.find(item => item.id === id)
+        if (!item || !owns()) return
+        const target = ledger.closed.some(closed => closed.id === id) ? `closed:${id}` : `ask:${id}`
+        if (!(await read($, inspected)).includes(id) && owns())
+          await update($, inspected, ids => owns() && !ids.includes(id) ? [...ids, id] : ids)
+        if (!owns()) return
+        await pivotTo('chrono', target, item.n, id, owns)
+      }
       // One Image: the host caps it at 255 columns, and a wider pane just gets a plot that stops there.
       const columns = Math.max(1, Math.min(255, width))
       const rows = Math.max(12, Math.min(40, Math.round(e.props.scroll.bodyRows * 0.5)))
       const pixelWidth = columns * 8, pixelHeight = rows * 16
       plotLocations = plotLayout(points, pixelWidth, pixelHeight)
       if (!points.some(point => point.id === plotHover)) plotHover = undefined
-      plotPivot = async (id, owns) => {
-        const item = l.items?.find(item => item.id === id)
-        if (item) await pivotTo('chrono', `ask:${id}`, item.n, id, owns)
-      }
+      plotPivot = openPriorityItem
       const hovered = points.find(point => point.id === plotHover)
       const hoveredItem = l.items?.find(item => item.id === plotHover)
       const rgba = (hex: string) => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)).concat(255) as unknown as readonly [number, number, number, number]
@@ -2855,7 +2882,12 @@ export const register: Register = on => {
       return <Box flexDirection="column">
         {l.title && <Text weight="bold">{rowLabel(l.title)}</Text>}
         {viewSwitch}
-        <Text key="priority-header" weight="bold">{`${points.length} open · across: events · down: exchanges since touched · half-life 20`}</Text>
+        <Box key="priority-metrics" flexDirection="row" columnGap={1}>
+          {(['events', 'exchanges', 'family', 'lifetime'] as EffortMetric[]).map(choice =>
+            <Button key={`priority-metric:${choice}`} label={`${choice === metric ? '● ' : ''}${choice}`}
+              onPress={() => update($, priorityMetric, () => choice)} />)}
+        </Box>
+        <Text key="priority-header" dimColor>{`${points.length} open · across: ${metric} · down: exchanges since touched · half-life 20`}</Text>
 
         <Box key="priority-plot-frame" position="relative" flexDirection="column">
           {plot}
@@ -2868,13 +2900,17 @@ export const register: Register = on => {
           {hovered && hoveredItem && <Text color={STATE_COLORS[hoveredItem.on]}>{STATE_GLYPHS[hoveredItem.on]}</Text>}
           {hovered && hoveredItem && clip(` ${hoveredItem.id} ×${hovered.effort} · ${hovered.age} ago · ${hovered.score.toFixed(2)} — ${hoveredItem.text.replace(/[\r\n]+/g, ' ')}`, Math.max(0, width - `${hovered.rank}. `.length - 1))}
         </Text></Box>
+        <Box key="priority-rule" flexDirection="row"><Text dimColor>── </Text>{ruleFiller()}</Box>
         {points.map(point => {
           const item = l.items!.find(item => item.id === point.id)!
           return row(`priority:item:${item.id}`, [
             { text: `${point.rank}. ` },
             { text: `${STATE_GLYPHS[item.on]} `, color: STATE_COLORS[item.on], bold: item.on === 'user' },
             { text: `${item.id} ×${point.effort} · ${point.age} ago · ${point.score.toFixed(2)}` },
-          ], () => pivotTo('chrono', `ask:${item.id}`, item.n, item.id), false, { scope: `item:${item.id}` }, [], width, point.id === plotHover)
+          ], () => {
+            const press = panePressVersion
+            return openPriorityItem(item.id, () => press === panePressVersion)
+          }, false, { scope: `item:${item.id}` }, [], width, point.id === plotHover)
         })}
         {points.length === 0 && <Text dimColor>No open items.</Text>}
       </Box>
