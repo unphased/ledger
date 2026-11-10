@@ -839,9 +839,61 @@ const inlinePromptText = (text: string, firstWidth: number, lineWidth: number, t
 const wrapItemParts = (parts: LabelPart[], textStart: number, columns: number, continuationColumns = columns): LabelPart[] => {
   const prefix = parts.slice(0, textStart).map(part => part.text).join('')
   const text = parts.slice(textStart).map(part => part.text).join('').replace(/[\r\n\t]+/g, ' ')
+  if (prefix.length >= columns) {
+    // An overlong metadata prefix cannot have a useful hanging indent. Wrap all parts,
+    // retaining their styles and allowing the description to share the last row.
+    let used = 0
+    let width = columns
+    return parts.map(part => {
+      let wrapped = ''
+      for (const char of part.text.replace(/[\r\n\t]+/g, ' ')) {
+        if (used && used + char.length > width) { wrapped += '\n'; used = 0; width = continuationColumns }
+        const visible = char.length > width ? '�' : char
+        wrapped += visible
+        used += visible.length
+      }
+      return { ...part, text: wrapped }
+    })
+  }
   const indent = Math.min(prefix.length, Math.max(0, columns - 1))
   const { first, rest } = inlinePromptText(text, Math.max(1, columns - prefix.length), Math.max(1, continuationColumns - indent), true)
-  return [...parts.slice(0, textStart), { text: first + rest.map(line => `\n${' '.repeat(indent)}${line}`).join('') }]
+  const wrapped = first + rest.map(line => `\n${' '.repeat(indent)}${line}`).join('')
+  // Map visible characters back to their source parts so later state changes retain their color.
+  const source = parts.slice(textStart).flatMap(part => [...part.text.replace(/[\r\n\t]+/g, ' ')].map(char => ({ char, part })))
+  const result = [...parts.slice(0, textStart)]
+  let pos = 0
+  let previous: LabelPart | undefined
+  for (const char of wrapped) {
+    let part: LabelPart | undefined
+    if (!/\s/.test(char)) {
+      while (pos < source.length && /\s/.test(source[pos]!.char)) pos++
+      part = source[pos++]?.part
+    }
+    if (part === previous && result.length > textStart) result[result.length - 1]!.text += char
+    else { result.push({ ...part, text: char }); previous = part }
+  }
+  return result
+}
+
+const itemEventLabel = (line: ReturnType<typeof itemEventRows>[number], columns?: number): LabelPart[] => {
+  const parts: LabelPart[] = [{ text: `#${line.n}${line.k > 1 ? `·${line.k}` : ''} ` }]
+  let textStart = -1
+  line.changes.forEach((change, changeIndex) => {
+    if (changeIndex) parts.push({ text: ', ' })
+    const raised = change.segments[1]?.text === 'raised'
+    const index = raised ? change.segments.findIndex((segment, i) => i > 1 && segment.text.startsWith(' ') && !segment.color)
+      : change.segments[0]?.text.startsWith('✎ ') ? 0 : -1
+    change.segments.forEach((segment, i) => {
+      const part = { text: segment.text.replace(/[\r\n\t]+/g, ' '), color: segment.color, bold: segment.bold, force: true }
+      if (textStart < 0 && i === index) {
+        const lead = raised ? 1 : 2
+        parts.push({ ...part, text: part.text.slice(0, lead) })
+        textStart = parts.length
+        parts.push({ ...part, text: part.text.slice(lead) })
+      } else parts.push(part)
+    })
+  })
+  return columns !== undefined && textStart >= 0 ? wrapItemParts(parts, textStart, columns, columns + 2) : parts
 }
 
 const span = (thread: Thread) => {
@@ -1700,6 +1752,20 @@ export const register: Register = on => {
         if (exchangeNs.includes(exchange.n)) for (const turn of turnsOf(exchange)) {
           const parts = turnParts(exchange.n, turn)
           estimatedRows += parts.length + turnItems(exchange.n, turn.k).length
+          if (terminal) for (const part of parts) {
+            const key = `${exchange.n}:${turn.k}:${part}`
+            const input = part.startsWith('input:') ? turn.inputs?.[Number(part.split(':')[1])] : undefined
+            const prompt = part === 'prompt' || !!input
+            if (prompt && turnKeys.includes(key) && (input?.text ?? turnText.get(key)) != null) continue
+            const field = input ? '↪ you' : part === 'prompt' ? 'you' : turn.k === 1 ? 'reply' : `turn ${turn.k} · ${turn.trigger}`
+            const preview = input ? input.text.split(/\r?\n/)[0] ?? '' : part === 'prompt' ? exchange.prompt.split(/\r?\n/)[0] ?? '' : turn.gist ?? '(items only)'
+            const timestamp = turnKeys.includes(key) ? timestampForPart(turn, part) : undefined
+            const age = timestamp ? formatAgo(timestamp, now) : ''
+            const ageLength = age ? ` · ${age}`.length : 0
+            const label = rowLabel(`├ ${field}`, Math.max(1, childWidth - 8 - ageLength))
+            const bodyWidth = Math.max(0, childWidth - label.length - ageLength - 8)
+            estimatedRows += inlinePromptText(preview, bodyWidth, Math.max(1, childWidth - 2), true).rest.length
+          }
           for (const part of parts) if (turnKeys.includes(`${exchange.n}:${turn.k}:${part}`)) {
             const input = part.startsWith('input:') ? turn.inputs?.[Number(part.split(':')[1])] : undefined
             estimatedRows += panelRows(input?.text ?? turnText.get(`${exchange.n}:${turn.k}:${part}`), part === 'prompt' || !!input)
@@ -1726,17 +1792,8 @@ export const register: Register = on => {
         ((item.on === 'done' || item.on === 'dropped') && item.into ? 1 : 0) + (item.absorbed?.length ? 1 : 0) : 0
       estimatedRows += 2 + relationRows + lines.length + (l.open.some(item => item.id === id) ? 1 : 0) // Border, timeline, relation links, archive controls.
       if (terminal) for (const line of lines) {
-        const segments = line.changes.length === 1 ? line.changes[0]!.segments : []
-        const index = segments[1]?.text === 'raised' ? segments.findIndex((segment, i) => i > 1 && segment.text.startsWith(' ') && !segment.color)
-          : segments[0]?.text.startsWith('✎ ') ? 0 : -1
-        if (index >= 0) {
-          const parts: LabelPart[] = [{ text: `#${line.n}${line.k > 1 ? `·${line.k}` : ''} ` }, ...segments.map(segment => ({ text: segment.text }))]
-          const part = parts[index + 1]!
-          const lead = index === 0 ? 2 : 1
-          parts.splice(index + 1, 1, { text: part.text.slice(0, lead) }, { text: part.text.slice(lead) })
-          const cols = Math.max(1, innerWidth - 13 - (line.anchors.length ? 2 : 0))
-          estimatedRows += wrapItemParts(parts, index + 2, cols, cols + 2).map(part => part.text).join('').split('\n').length - 1
-        }
+        const cols = Math.max(1, innerWidth - 13 - (line.anchors.length ? 2 : 0))
+        estimatedRows += itemEventLabel(line, cols).map(part => part.text).join('').split('\n').length - 1
       }
       for (const preview of itemPreviews.get(id)?.values() ?? []) {
         if (!preview.data) estimatedRows = Infinity
@@ -2150,24 +2207,8 @@ export const register: Register = on => {
               ...(guess ? [{ id, on: preview?.state ?? item.on, line: guess.line, start: guess.start, end: guess.end, guessed: true }] : []),
             ]
             const isCurrent = () => itemPreviews.get(id)?.get(eventKey(line.n, line.k)) === preview && preview?.data === data
-            const eventLabel: LabelPart[] = [{ text: `#${line.n}${line.k > 1 ? `·${line.k}` : ''} ` }]
-            line.changes.forEach((change, changeIndex) => {
-              if (changeIndex) eventLabel.push({ text: ', ' })
-              eventLabel.push(...change.segments.map(segment => ({
-                text: segment.text.replace(/[\r\n\t]+/g, ' '), color: segment.color, bold: segment.bold, force: true,
-              })))
-            })
             const eventColumns = Math.max(1, innerWidth - (terminal ? 12 : 14) - (line.anchors.length > 0 ? 2 : 0) - (terminal ? 1 : 0))
-            const raised = line.changes.length === 1 && line.changes[0]?.segments[1]?.text === 'raised'
-            const raisedText = raised ? line.changes[0]!.segments.findIndex((segment, i) => i > 1 && segment.text.startsWith(' ') && !segment.color)
-              : line.changes.length === 1 && line.changes[0]?.segments[0]?.text.startsWith('✎ ') ? 0 : -1
-            if (raisedText >= 0) {
-              const part = eventLabel[1 + raisedText]!
-              const lead = raisedText === 0 ? 2 : 1
-              eventLabel.splice(1 + raisedText, 1, { ...part, text: part.text.slice(0, lead) }, { ...part, text: part.text.slice(lead) })
-            }
-            const wrappedEvent = terminal && raisedText >= 0
-              ? wrapItemParts(eventLabel, 2 + raisedText, eventColumns, eventColumns + 2) : eventLabel
+            const wrappedEvent = itemEventLabel(line, terminal ? eventColumns : undefined)
             const related = itemRelated(id).map(other => `item:${other}`)
             const subscriptions = follows([`x:${line.n}`, `t:${line.n}:${line.k}`], related)
             return <Box key={`${key}:block`} flexDirection="column">
@@ -2589,10 +2630,11 @@ export const register: Register = on => {
       const key = semanticKey('exchange', String(exchange.n), nodeId)
       // Members wear their node's colour on their leading token (the node they are listed under).
       const nodeText = l.tree.find(node => node.id === nodeId)?.color.text
-      const label: LabelPart[] = [
+      const rawLabel: LabelPart[] = [
         { text: `#${exchange.n}`, color: nodeText, bold: nodeText ? true : undefined },
         { text: ` ${exchange.pending ? exchange.promptText ?? '' : exchange.gist}` },
       ]
+      const label = terminal ? wrapItemParts(rawLabel, 1, Math.max(1, width - indent - memberControlsWidth('exchange') - 1)) : rawLabel
       const target = `x:${exchange.n}`
       return <Box key={key} flexDirection="column" paddingLeft={indent}>
         <Box flexDirection="row" columnGap={1}>
@@ -2971,7 +3013,9 @@ export const register: Register = on => {
                     const request = turnRequests.get(key)
                     const inlineText = prompt && expanded && text != null
                       ? inlinePromptText(text, bodyWidth, childWidth, terminal) : null
-                    const body = inlineText ? inlineText.first : rowLabel(preview, bodyWidth)
+                    const wrappedPreview = terminal && !inlineText
+                      ? inlinePromptText(preview, bodyWidth, Math.max(1, childWidth - 2), true) : null
+                    const body = inlineText ? inlineText.first : wrappedPreview ? wrappedPreview.first : rowLabel(preview, bodyWidth)
                     return <Box key={`turn-row:${key}`} flexDirection="column">
                       <Box key={`turn-fields:${key}`} flexDirection="row" columnGap={1}>
                         <Button key={`turn:${key}`} plain label={label} onPress={toggle}>
@@ -2988,6 +3032,7 @@ export const register: Register = on => {
                         </Button>
                       </Box>
                       {inlineText && inlineText.rest.length > 0 && <Text color={USER_TURN_FG}>{inlineText.rest.join('\n')}</Text>}
+                      {wrappedPreview && wrappedPreview.rest.length > 0 && <Text color={prompt ? USER_TURN_FG : undefined}>{wrappedPreview.rest.map(line => `  ${line}`).join('\n')}</Text>}
                       {part === 'prompt' && expanded && imagePreviews(exchange.n, turn.k, 'you')}
                       {prompt && expanded && text === null && <Text dimColor>exchange text unavailable</Text>}
                       {part === parts.at(-1) && items.length > 0 && <Box key={`turn-items:${exchange.n}:${turn.k}`} flexDirection="column">

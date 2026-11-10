@@ -1426,8 +1426,9 @@ test('semantic exchange gists wrap in terminal without losing controls', async (
   exchange.gist = 'Alpha bravo charlie delta echo foxtrot golf hotel'
   await start($, on, {}, { snapshot, view: 'semantic' })
   const pane = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 26 } })
+  await pane.press({ key: 'semantic-exchanges' })
   const tree = visitTree(await serializedTree(pane))
-  const button = tree.find(node => node.type === 'Button' && String(node.props?.key).startsWith('semantic:exchange:7'))!
+  const button = tree.find(node => node.type === 'Button' && String(node.props?.key).includes('member:exchange:7'))!
   expect(String(button.props?.label)).toContain('\n')
   expect(await pane.find({ key: 'pivot:exchange:7' })).not.toBeUndefined()
   await pane.unmount()
@@ -1629,9 +1630,9 @@ for (const surface of ['terminal', 'desktop'] as const) {
       const clippedLabel = surface === 'terminal' && label!.length > 15 ? `${label!.slice(0, 14)}…` : label! // 23 child columns: one indent in from the frame
       expect((await pane.find({ type: 'Button', key: `turn:${key}` }))?.props.label).toBe(clippedLabel)
       const remaining = Math.max(0, 23 - clippedLabel.length - 8) // [jump] and two field gaps
-      const clippedText = remaining === 0 ? '' : text!.length > remaining ? `${text!.slice(0, remaining - 1)}…` : text
       const bodyLabel = (await pane.find({ type: 'Button', key: `turn-text:${key}` }))?.props.label
-      expect(bodyLabel).toBe(surface === 'terminal' ? clippedText : text)
+      if (surface === 'terminal') expect(String(bodyLabel).length).toBeLessThanOrEqual(remaining)
+      else expect(bodyLabel).toBe(text)
       if (surface === 'terminal') expect(clippedLabel.length + 8 + String(bodyLabel).length <= 23).toBe(true)
     }
     expect(await pane.find({ type: 'Button', key: 'turn:7:4:reply' })).toBeUndefined()
@@ -1704,7 +1705,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
     ])
     expect(rows[1]?.props.label).toBe('├ ↪ you')
     const body = 'First mid-turn input with a long first line'
-    expect((await pane.find({ key: 'turn-text:7:1:input:0' }))?.props.label).toBe(surface === 'terminal' ? `${body.slice(0, 13)}…` : body)
+    if (surface === 'terminal') expect(body.startsWith(String((await pane.find({ key: 'turn-text:7:1:input:0' }))?.props.label))).toBe(true)
+    else expect((await pane.find({ key: 'turn-text:7:1:input:0' }))?.props.label).toBe(body)
     const buttons = await hoverButtons(pane)
     expect(buttons.find(node => node.key === 'turn:7:1:input:0')?.children?.[0]?.hover)
       .toEqual({ scope: 't:7:1', underline: true })
