@@ -4,6 +4,7 @@ import type { Engine } from 'claude-code/testing'
 
 import type { Snapshot, SnapshotItem } from '../types'
 import { closedAskRevealTargets, closedAskStatusGlyph, exchangeRevealId, formatAgo, scrollTo } from './register'
+import { priorityPoints } from './plot'
 
 
 test('formatAgo floors all units and switches at every prescribed boundary', () => {
@@ -1015,6 +1016,39 @@ test('priority tab plots the ranked open items and pivots to chrono', async ($, 
   await pane.press({ key: 'priority:item:root' })
   expect(started.viewChoice()).toBe('chrono')
   expect(await pane.find({ key: 'ask:root' })).not.toBeUndefined()
+})
+
+test('priority plot describes its open points and labels their scores', async ($, on) => {
+  const snapshot = provenanceSnapshot()
+  await start($, on, {}, { snapshot, view: 'priority' })
+  const pane = await $.ui.mount(PANE)
+  expect((await pane.find({ key: 'priority-plot' }))?.props?.alt).toBe('priority plot of 2 open items')
+})
+
+test('priority item labels include their scores', async ($, on) => {
+  const snapshot = provenanceSnapshot()
+  await start($, on, {}, { snapshot, view: 'priority' })
+  const pane = await $.ui.mount(PANE)
+  const normalized = fixtureSnapshot(snapshot)
+  const points = priorityPoints(normalized.items, Math.max(0, ...normalized.exchanges.map(exchange => exchange.n)))
+  for (const point of points) {
+    expect((await pane.find({ key: `priority:item:${point.id}` }))?.props?.label).toContain(point.score.toFixed(2))
+  }
+})
+
+test('priority plot uses the full wide body', async ($, on) => {
+  await start($, on, {}, { snapshot: provenanceSnapshot(), view: 'priority' })
+  const pane = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 300 } })
+  expect((await pane.find({ key: 'priority-plot' }))?.props).toMatchObject({ columns: 255, source: { width: 2040 } })
+  expect((await pane.find({ key: 'priority-plot:255' }))?.props).toMatchObject({ columns: 45, source: { width: 360 } })
+})
+
+test('priority item pivot scrolls to its chrono row', async ($, on) => {
+  const scrolls = itemScrollSpy(on)
+  await start($, on, {}, { snapshot: provenanceSnapshot(), view: 'priority' })
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'priority:item:root' })
+  expect(scrolls).toContainEqual(expect.objectContaining({ to: { key: 'ask:root' }, block: 'start' }))
 })
 
 test('priority remains usable on desktop without an image', async ($, on) => {
