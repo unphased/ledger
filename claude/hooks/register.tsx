@@ -2425,7 +2425,7 @@ export const register: Register = on => {
         const text = parts.map(part => part.text).join('')
         const lines = text.split('\n')
         const cue = nodes.length ? { ...hover, backgroundColor: nodes[0]!.color.bg } : { ...hover, underline: true }
-        return <Button key={id} plain label={text} dimColor={dim || undefined} hover={cue} onPress={onPress}>
+        return branchHover(<Button key={id} plain label={text} dimColor={dim || undefined} hover={cue} onPress={onPress}>
           {lines.map((line, lineIndex) => {
             const first = /\S+/.exec(line)
             const tokenStart = first?.index ?? line.length
@@ -2448,7 +2448,7 @@ export const register: Register = on => {
               hover={{ scope: nodeScope(branch.id), backgroundColor: branch.color.bg }}>{child}</Text>, <Text>{stripeText}</Text>)
             return <Text key={String(lineIndex)} hover={cue}>{lineIndex > 0 ? '\n' : ''}{scoped}</Text>
           })}
-        </Button>
+        </Button>)
       }
       const fallback = row(id, label, onPress, dim, hover, subscriptions, columns)
       if (nodes.length === 0) return fallback
