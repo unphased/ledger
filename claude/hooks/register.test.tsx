@@ -1438,7 +1438,7 @@ test('a failed snapshot load shows one unavailable pane row and never falls back
 })
 
 for (const surface of ['terminal', 'desktop'] as const) {
-  test(`${surface} exchange rows reveal turn children without fetching text and clip only on terminal`, async ($, on) => {
+  test(`${surface} exchange rows reveal turn children without fetching text`, async ($, on) => {
     const snapshot = binarySnapshot()
     snapshot.exchanges.at(-1)!.prompt = 'First prompt line\nsecond line'
     snapshot.exchanges.at(-1)!.turns = [
@@ -1459,8 +1459,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const labels = [
       ['7:1:prompt', '├ you', 'First prompt line'],
       ['7:1:reply', '├ reply', 'First reply gist'],
-      ['7:2:reply', '├ ·2 notification', 'A very long later-turn gist that should clip on terminal'],
-      ['7:3:reply', '├ ·3 you', '(items only)']
+      ['7:2:reply', '├ turn 2 · notification', 'A very long later-turn gist that should clip on terminal'],
+      ['7:3:reply', '├ turn 3 · you', '(items only)']
     ]
     for (const [key, label, text] of labels) {
       const clippedLabel = surface === 'terminal' && label!.length > 15 ? `${label!.slice(0, 14)}…` : label! // 23 child columns: one indent in from the frame
@@ -1487,6 +1487,47 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(started.processCalls.filter(call => call.argv[1] === 'exchange')).toHaveLength(0)
     await pane.unmount()
   })
+
+  for (const [k, trigger, expected] of [[2, 'notification', 'turn 2 · notification'], [3, 'you', 'turn 3 · you']] as const) {
+    test(`${surface} later ${trigger} reply uses the turn ${k} label`, async ($, on) => {
+      const snapshot = binarySnapshot()
+      snapshot.exchanges.at(-1)!.turns!.push({ k, trigger, startId: `p7-${k}`, finalId: `f7-${k}`, gist: 'Later reply' })
+      await start($, on, {}, { binary: () => ({ stdout: JSON.stringify(snapshot) }) })
+      const pane = await $.ui.mount({ ...PANE, surface, props: { ...PANE.props, bodyColumns: 80 } })
+      await pane.press({ key: 'x:7' })
+      expect((await pane.find({ type: 'Button', key: `turn:7:${k}:reply` }))?.props.label).toMatch(new RegExp(`^[├└] ${expected}$`))
+      await pane.unmount()
+    })
+  }
+
+  for (const [name, gist] of [
+    ['word boundaries', 'alpha beta gamma delta epsilon zeta'],
+    ['hard breaks', 'abcdefghijklmnopqrstuvwxyz0123456789'],
+    ['exact fit', '1234567890123456789'],
+  ] as const) {
+    test(`${surface} exchange gist ${name} preserves text in one button`, async ($, on) => {
+      const snapshot = binarySnapshot()
+      snapshot.exchanges.at(-1)!.gist = gist
+      await start($, on, {}, { binary: () => ({ stdout: JSON.stringify(snapshot) }) })
+      const pane = await $.ui.mount({ ...PANE, surface, props: { ...PANE.props, bodyColumns: 26 } })
+      const buttons = (await pane.findAll({ type: 'Button' })).filter(button => button.key === 'x:7')
+      expect(buttons).toHaveLength(1)
+      const label = String(buttons[0]?.props.label ?? '')
+      if (surface === 'desktop') expect(label).toContain(gist)
+      else {
+        const lines = label.split('\n')
+        expect(lines.join('').replace(/\s+/g, '')).toBe(`#7${gist}`.replace(/\s+/g, ''))
+        expect(lines.every(line => line.length <= 25)).toBe(true)
+        expect(lines.slice(1).every(line => line.startsWith('   '))).toBe(true)
+        if (name === 'exact fit') expect(lines).toHaveLength(1)
+        if (name === 'word boundaries') expect(lines[0]).toBe('   #7 alpha beta gamma')
+        if (name !== 'exact fit') expect(lines.length).toBeGreaterThan(1)
+      }
+      await pane.press({ key: 'x:7' })
+      expect(await pane.find({ key: 'turn:7:1:prompt' })).not.toBeUndefined()
+      await pane.unmount()
+    })
+  }
 
   test(`${surface} human input rows retain arrival order, skip notifications, and clip only on terminal`, async ($, on) => {
     const started = await start($, on, {}, { binary: () => ({ stdout: JSON.stringify(inputSnapshot()) }) })
@@ -1552,7 +1593,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const visit = (node: Node): Node[] => [node, ...(node.children ?? []).flatMap(visit)]
     for (const [key, field, color] of [
       ['7:1:prompt', 'you', '#d8b4fe'], ['7:1:reply', 'reply', '#67e8f9'],
-      ['7:2:reply', '·2 notification', '#99c9d4'], ['7:1:input:0', '↪ you', '#d8b4fe'],
+      ['7:2:reply', 'turn 2 · notification', '#99c9d4'], ['7:1:input:0', '↪ you', '#d8b4fe'],
     ]) {
       const tree = (await pane.findAll({ type: 'Box' }))[0] as Node
       const row = visit(tree).find(node => node.props?.key === `turn-fields:${key}`)!

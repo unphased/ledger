@@ -668,6 +668,29 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(h.scrolls).toEqual([{ to: 'end', in: 'ledger' }])
   })
 
+  for (const [kind, gist, offset] of [
+    // Fits in two 19-column rows by character count, but word wrapping takes three.
+    ['word boundaries', 'aaaaaaa bbbbbbb ccccccc ddddddd', 9],
+    ['hard breaks in a long word', 'abcdefghijklmnopqrstuvwxyzabcdefghijklmn', 9],
+    ['the reserved last column', 'abcdefghijklmn', 8],
+  ] as const) test(`exchange gist ${kind} affects the next scroll anchor only on terminal (${surface})`, async () => {
+    const h = await harness(surface, 1, 20)
+    const value = JSON.parse(snapshot('First', { exchanges: 2, items: 2 }))
+    // The first line has a six-column "   #1 " prefix; terminal rows have
+    // only 19 usable columns, and continuation lines retain the indent.
+    value.exchanges[0].gist = gist
+    h.setSnapshot(JSON.stringify(value))
+    await h.invoke('turn.complete', turn('answer'))
+    await h.invoke('ui.open', { id: 'ledger' })
+    h.scrolls.length = 0
+    h.viewport(offset, 1)
+    await h.render()
+    value.exchanges[1].gist = 'Changed after layout'
+    h.setSnapshot(JSON.stringify(value))
+    await h.invoke('turn.complete', turn('answer'))
+    expect(h.scrolls).toEqual([{ to: { key: surface === 'terminal' ? 'x:2' : 'ask:item-1' }, in: 'ledger', block: 'start' }])
+  })
+
   test(`scroll estimation places the bottom search row after Open items on ${surface}`, async () => {
     const h = await harness(surface, 1)
     await h.invoke('ui.open', { id: 'ledger' })
