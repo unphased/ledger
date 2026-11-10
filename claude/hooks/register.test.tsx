@@ -3269,6 +3269,22 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await pane.unmount()
   })
 
+  if (surface === 'terminal') test('terminal anchored item event rows also leave room for their ¶ marker', async ($, on) => {
+    const snapshot = binarySnapshot()
+    snapshot.items = [{ id: 'open', on: 'agent', text: 'Anchored task', n: 1, changedN: 1, history: [
+      { n: 1, k: 1, on: 'agent', text: 'Raised with a long enough text to clip', line: 0, lineId: 'raised-line' },
+    ] as never }]
+    await start($, on, {}, { binary: command => command === 'show'
+      ? { stdout: JSON.stringify(snapshot) } : { stdout: 'Item context' } })
+    const pane = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 40 } })
+    await pane.press({ key: 'ask:open' })
+    expect(visitTree(await serializedTree(pane)).some(node => node.type === 'Text' && textContent(node) === '¶')).toBe(true)
+    const label = String((await pane.find({ type: 'Button', key: 'item-event:open:1' }))?.props.label)
+    // The marker and its gap take two more columns.
+    expect([...label].length).toBe(40 - 2 - 14 - 2 - 1)
+    await pane.unmount()
+  })
+
   test(`open and archived item rows share an id-first layout with a bold id and dim numbers on ${surface}`, async ($, on) => {
     await start($, on, {}, { binary: command => command === 'show'
       ? { stdout: JSON.stringify(itemSnapshot()) } : { stdout: 'Item context' } })
