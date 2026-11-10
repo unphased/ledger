@@ -1165,7 +1165,9 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const pane = await $.ui.mount({ ...PANE, surface })
     await pane.press({ key: 'archived-section-toggle' })
     const nodes = visitTree(await serializedTree(pane))
-    const exchangeStripe = nodes.find(node => node.props?.key === 'node-member:engine:exchange:6')
+    const exchangeStripe = surface === 'terminal'
+      ? visitTree(nodes.find(node => node.props?.key === 'x:6')!).find(node => node.hover?.scope === 'node:engine')
+      : nodes.find(node => node.props?.key === 'node-member:engine:exchange:6')
     const itemStripe = nodes.find(node => node.props?.key === 'node-member:topic:item:a')
     expect(exchangeStripe?.hover?.scope).toBe('node:engine')
     expect(exchangeStripe?.hover?.backgroundColor).toBe('#43627a')
@@ -1405,6 +1407,34 @@ test('the pane has no legacy tag controls, tag document writes, or tag stripes',
   await band.unmount()
 })
 
+test('terminal colored wrapped exchanges keep one target and node scopes without padding', async ($, on) => {
+  const snapshot = ontologySnapshot()
+  const exchange = snapshot.exchanges.find(exchange => exchange.n === 7)!
+  exchange.nodes = ['pane', 'engine']
+  exchange.gist = 'A long exchange label that wraps across several rows'
+  await start($, on, {}, { snapshot })
+  const pane = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 26 } })
+  const tree = visitTree(await serializedTree(pane))
+  const buttons = tree.filter(node => node.type === 'Button' && String(node.props?.key).startsWith('x:7'))
+  expect(buttons).toHaveLength(1)
+  const label = String(buttons[0]!.props?.label)
+  expect(label.includes('\n')).toBe(true)
+  expect(label.split('\n').every(line => line.length <= 25)).toBe(true)
+  const scopes = visitTree(buttons[0]!).map(node => node.hover?.scope)
+  expect(scopes).toContain('node:pane')
+  expect(scopes).toContain('node:engine')
+  await pane.unmount()
+})
+
+test('terminal narrow exchange wrapping terminates on surrogate pairs', async ($, on) => {
+  const snapshot = binarySnapshot()
+  snapshot.exchanges.at(-1)!.gist = '😀😀'
+  await start($, on, {}, { snapshot })
+  const pane = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 5 } })
+  expect(await pane.find({ type: 'Button', key: `x:${snapshot.exchanges.at(-1)!.n}` })).not.toBeUndefined()
+  await pane.unmount()
+})
+
 test('load prefers the configured binary snapshot and keeps ontology membership from API 3', async ($, on) => {
   engineBand(on)
   const snapshot = ontologySnapshot()
@@ -1416,7 +1446,8 @@ test('load prefers the configured binary snapshot and keeps ontology membership 
   expect(started.processCalls.some(call => call.argv[0] === 'jq')).toBe(false)
   const pane = await $.ui.mount(PANE)
   expect((await texts(pane)).some(text => text.includes('Build the mod'))).toBe(true)
-  expect((await pane.find({ type: 'Box', key: 'node-member:pane:exchange:7' })) !== undefined).toBe(true)
+  const exchange = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'x:7')!
+  expect(visitTree(exchange).some(node => node.hover?.scope === 'node:pane')).toBe(true)
   const band = await $.ui.mount(BAND)
   expect((await band.findAll({ type: 'Text' })).some(item => item.text?.includes('legacy engine'))).toBe(false)
   await pane.unmount()
@@ -1491,6 +1522,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
   for (const [k, trigger, expected] of [[2, 'notification', 'turn 2 · notification'], [3, 'you', 'turn 3 · you']] as const) {
     test(`${surface} later ${trigger} reply uses the turn ${k} label`, async ($, on) => {
       const snapshot = binarySnapshot()
+      if (k === 3) snapshot.exchanges.at(-1)!.turns!.push({ k: 2, trigger: 'notification', startId: 'p7-2', finalId: 'f7-2', gist: 'Earlier reply' })
       snapshot.exchanges.at(-1)!.turns!.push({ k, trigger, startId: `p7-${k}`, finalId: `f7-${k}`, gist: 'Later reply' })
       await start($, on, {}, { binary: () => ({ stdout: JSON.stringify(snapshot) }) })
       const pane = await $.ui.mount({ ...PANE, surface, props: { ...PANE.props, bodyColumns: 80 } })

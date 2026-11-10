@@ -810,8 +810,14 @@ const wrapLine = (line: string, width: number): string[] => {
   let rest = line
   while (width > 0 && rest.length > width) {
     const [row, next] = firstLineChunk(rest, width)
-    rows.push(row)
-    rest = next
+    if (next === rest) {
+      // A surrogate pair cannot fit in a one-unit row; consume it with a visible placeholder.
+      rows.push('�')
+      rest = [...rest].slice(1).join('')
+    } else {
+      rows.push(row)
+      rest = next
+    }
   }
   rows.push(rest)
   return rows
@@ -1662,6 +1668,14 @@ export const register: Register = on => {
     const wrapped = (text: string, columns: number) => text.split(/\r?\n/).reduce((rows, line) => rows + Math.max(1, Math.ceil([...line].length / columns)), 0)
     const panelRows = (text: string | null | undefined, prompt: boolean) => text == null || /[^\x20-\x7e\r\n]/.test(text) ? Infinity
       : !prompt && /```|^\s*\|/m.test(text) ? Infinity : wrapped(text, prompt ? Math.max(1, innerWidth - 2) : contentWidth) + (prompt ? 0 : 2)
+    const exchangeRows = (exchange: Exchange, open: boolean) => {
+      const indent = open ? 0 : 3
+      const columns = open ? Math.max(1, innerWidth - 2) : width
+      const available = Math.max(1, columns - 1)
+      const text = `${' '.repeat(indent)}#${exchange.n} ${exchange.pending ? exchange.promptText ?? '' : exchange.gist}`
+      const { first, rest } = inlinePromptText(text, available, Math.max(1, available - indent), true)
+      return [first, ...rest.map(line => `${' '.repeat(indent)}${line}`)]
+    }
     const pendingAtTop = l.threads.some(thread => thread.exchanges.some(exchange => exchange.pending)) && !backfillRunning
     let estimatedRows = (l.title ? 1 : 0) + 1 + (Input ? 1 : 0) + (query ? 1 : 0) + 1 +
       (pendingAtTop ? 1 : 0) + 1 + 1 + l.compactions.filter(compact => compact.n === 0).length + l.titles.filter(title => title.n === 0).length
@@ -1672,7 +1686,7 @@ export const register: Register = on => {
       if (!threadOpen(thread)) continue
       for (const exchange of thread.exchanges) {
         rowHeaders.push({ key: `x:${exchange.n}`, row: estimatedRows })
-        estimatedRows++
+        estimatedRows += terminal ? exchangeRows(exchange, exchangeNs.includes(exchange.n)).length : 1
         if (exchangeNs.includes(exchange.n)) estimatedRows += 2 // Outer border.
         if (exchangeNs.includes(exchange.n)) for (const turn of turnsOf(exchange)) {
           const parts = turnParts(exchange.n, turn)
@@ -2309,6 +2323,35 @@ export const register: Register = on => {
         key={`node-branch-member:${branch.id}:${kind}:${encodeURIComponent(memberId)}`}
         flexDirection="row" flexShrink={1} minWidth={0}
         hover={{ scope: nodeScope(branch.id), backgroundColor: branch.color.bg }}>{child}</Box>, content)
+      if (terminal && kind === 'exchange' && typeof label === 'string') {
+        // Keep a single hit target and never pad into the reserved terminal column.
+        // Each physical line retains node and branch hover scopes without adding width.
+        const lines = label.split('\n')
+        const cue = nodes.length ? { ...hover, backgroundColor: nodes[0]!.color.bg } : { ...hover, underline: true }
+        return <Button key={id} plain label={label} dimColor={dim || undefined} hover={cue} onPress={onPress}>
+          {lines.map((line, lineIndex) => {
+            const first = /\S+/.exec(line)
+            const tokenStart = first?.index ?? line.length
+            const tokenEnd = first ? tokenStart + first[0].length : tokenStart
+            const parts = [{ text: line }]
+            const stripeText = nodes.length ? nodes.map((node, index) => {
+              const chars = [...line]
+              const start = chars.slice(0, Math.floor(chars.length * index / nodes.length)).join('').length
+              const end = chars.slice(0, Math.floor(chars.length * (index + 1) / nodes.length)).join('').length
+              return <Text key={`${stripeKey(node.id)}${lineIndex ? `:${lineIndex}` : ''}`}
+                hover={{ scope: nodeScope(node.id), backgroundColor: node.color.bg }}>
+                <Text hover={{ scope: hover.scope, backgroundColor: node.color.bg }}>
+                  {followedParts(sliceParts(parts, start, end), subscriptions, tokenStart, tokenEnd, start, dim)}
+                </Text>
+              </Text>
+            }) : followedParts(parts, subscriptions, tokenStart, tokenEnd, 0, dim)
+            const scoped = branchNodes.reduceRight<JSX.Element | JSX.Element[]>((child, branch) => <Text
+              key={`node-branch-member:${branch.id}:${kind}:${encodeURIComponent(memberId)}:${lineIndex}`}
+              hover={{ scope: nodeScope(branch.id), backgroundColor: branch.color.bg }}>{child}</Text>, <Text>{stripeText}</Text>)
+            return <Text key={String(lineIndex)} hover={cue}>{lineIndex > 0 ? '\n' : ''}{scoped}</Text>
+          })}
+        </Button>
+      }
       const fallback = row(id, label, onPress, dim, hover, subscriptions, columns)
       if (nodes.length === 0) return fallback
       const rowScope: TextHoverProps = { scope: hover.scope ?? `row:${encodeURI(id)}` }
@@ -2842,9 +2885,10 @@ export const register: Register = on => {
                 await refreshAgeTimer($)
               }
               const subscriptions = exchangeFollow(exchange.n)
-              const highlighted = coloredMember('exchange', key, exchange.nodes, exchangeLabel, onPress, exchange.pending === true,
-                { scope: key }, subscriptions, columns,
-                [{ key, start: 0, end: columns, onPress, hover: { scope: key } }])
+              const wrappedLabel = terminal ? exchangeRows(exchange, exchangeOpen).join('\n') : exchangeLabel
+              const highlighted = coloredMember('exchange', key, exchange.nodes, wrappedLabel, onPress, exchange.pending === true,
+                  { scope: key }, subscriptions, columns,
+                  [{ key, start: 0, end: columns, onPress, hover: { scope: key } }])
               const semanticTarget = semanticKey('exchange', String(exchange.n), exchange.nodes?.[0])
               const pivotButton = <Button key={`pivot:exchange:${exchange.n}`} plain dimColor label={VIEW_GLYPHS.semantic}
                 onPress={() => pivotTo('semantic', semanticTarget, exchange.n)} />
@@ -2857,7 +2901,7 @@ export const register: Register = on => {
                     const input = part.startsWith('input:') ? turn.inputs?.[Number(part.split(':')[1])] : undefined
                     const prompt = part === 'prompt' || !!input
                     const field = input ? '↪ you' : part === 'prompt' ? 'you'
-                      : turn.k === 1 ? 'reply' : `·${turn.k} ${turn.trigger}`
+                      : turn.k === 1 ? 'reply' : `turn ${turn.k} · ${turn.trigger}`
                     const preview = input ? input.text.split(/\r?\n/)[0] ?? ''
                       : part === 'prompt' ? exchange.prompt.split(/\r?\n/)[0] ?? '' : turn.gist ?? (exchange.pending ? '(no gist)' : '(items only)')
                     // Reserve [jump] (six terminal columns, eight on desktop) and two inter-field gaps.
