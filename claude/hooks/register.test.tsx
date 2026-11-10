@@ -569,6 +569,22 @@ const expectHoverCard = (root: RenderNode, text: string) => {
   expect(card?.props?.backgroundColor).toBeDefined()
 }
 
+test('clipped terminal exchange has a scoped inverse continuation and one-cell ellipsis cover', async ($, on) => {
+  const snapshot = ontologySnapshot()
+  snapshot.exchanges[6]!.gist = 'Long exchange gist with full details '.repeat(5).trim()
+  await start($, on, {}, { snapshot })
+  const pane = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const nodes = visitTree(await serializedTree(pane))
+  const followers = nodes.filter(node => {
+    const hover = node.hover as { scope?: string; display?: string } | undefined
+    return node.type === 'Box' && node.props?.position === 'absolute' &&
+      node.props?.display === 'none' && hover?.scope && hover.display === 'flex'
+  })
+  expect(followers.some(node => node.props?.width === 1)).toBe(true)
+  expect(followers.some(node => visitTree(node).some(child => child.type === 'Text' && child.props?.inverse === true))).toBe(true)
+  await pane.unmount()
+})
+
 for (const surface of ['terminal', 'desktop'] as const) {
   test(`exchange and semantic gist hover cards only appear for clipped terminal rows on ${surface}`, async ($, on) => {
     const snapshot = ontologySnapshot()
