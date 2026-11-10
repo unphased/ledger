@@ -5399,6 +5399,24 @@ test('clicking a plotted point pivots to its chrono item', async ($, on) => {
   await pane.unmount()
 })
 
+test('priority caption stays on one clipped line in a narrow pane even with a newline', async ($, on) => {
+  const snapshot = provenanceSnapshot()
+  const item = snapshot.items.find(item => item.id === 'root')!
+  item.text = 'First line\nSecond line that must not wrap or overflow'
+  item.history[0]!.text = item.text
+  await start($, on, {}, { snapshot, view: 'priority' })
+  const pane = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 50 } })
+  const normalized = fixtureSnapshot(snapshot)
+  const points = priorityPoints(normalized.items, Math.max(0, ...normalized.exchanges.map(exchange => exchange.n)))
+  const point = plotLayout(points, 400, 240).find(location => location.id === 'root')!
+  await pane.post(pointMessage('move', point.x, point.y), { in: 'plot-overlay' })
+  const caption = textContent(await pane.find({ key: 'priority-caption' }) as RenderNode)
+  expect(caption).toContain('root')
+  expect(caption).not.toMatch(/[\r\n]/)
+  expect([...caption].length).toBeLessThanOrEqual(50)
+  await pane.unmount()
+})
+
 test('an empty priority plot ignores pointer events', async ($, on) => {
   const snapshot = provenanceSnapshot()
   snapshot.items = []
