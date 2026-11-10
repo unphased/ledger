@@ -54,7 +54,7 @@ test('backfill prompts remove trailers and output accepts only valid batch annot
   expect(prompt).not.toContain('<!-- ledger')
   expect(validateBackfillOutput(JSON.stringify([
     { n: 2, gist: 'Summarized release notes', thread: 'Release' },
-    { n: 3, gist: 'one two three four five six seven eight nine ten eleven twelve thirteen', thread: 'Too long' },
+    { n: 3, gist: Array.from({ length: 21 }, (_, i) => `w${i}`).join(' '), thread: 'Too long' },
     { n: 99, gist: 'Out of batch', thread: 'Other' },
   ]), [2, 3])).toEqual([{ n: 2, gist: 'Summarized release notes', thread: 'Release' }])
   expect(validateBackfillOutput('not JSON', [1])).toEqual([])

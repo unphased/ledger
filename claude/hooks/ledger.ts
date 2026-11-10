@@ -18,7 +18,7 @@ export function stripLedgerTrailer(text: string) {
 
 export function buildBackfillPrompt(exchanges: readonly BackfillInput[], previousThread: string) {
   const input = exchanges.map(({ n, prompt, finalText }) => ({ n, prompt, final: stripLedgerTrailer(finalText) }))
-  return `Summarize each conversation exchange. For each, write a gist of at most 12 words and a short thread topic label; reuse the previous thread label while the topic continues. Return only a strict JSON array of objects with exactly n, gist, and thread.\nPrevious thread label: ${previousThread || '(none)'}\nExchanges: ${JSON.stringify(input)}`
+  return `Summarize each conversation exchange. For each, write a gist of at most 20 words and a short thread topic label; reuse the previous thread label while the topic continues. Return only a strict JSON array of objects with exactly n, gist, and thread.\nPrevious thread label: ${previousThread || '(none)'}\nExchanges: ${JSON.stringify(input)}`
 }
 
 function parseModelOutput(text: string): unknown {
@@ -91,7 +91,7 @@ export function validateBackfillOutput(text: string, batchNs: readonly number[])
     if (typeof row.gist !== 'string' || typeof row.thread !== 'string') continue
     const gist = row.gist.trim()
     const thread = row.thread.trim()
-    if (!gist || gist.split(/\s+/).length > 12 || !thread || thread.length > 80) continue
+    if (!gist || gist.split(/\s+/).length > 20 || !thread || thread.length > 80) continue
     seen.add(row.n)
     annotations.push({ n: row.n, gist, thread })
   }
