@@ -1912,7 +1912,6 @@ for (const surface of ['terminal', 'desktop'] as const) {
       expect(row?.props?.flexDirection).toBe('row')
       expect(row?.children?.slice(0, 3).map(node => node.props?.key)).toEqual([`turn:${key}`, `turn-jump:${key}`, `turn-text:${key}`])
       const [label, jump, text] = row.children!
-      expect(label?.hover).toBeUndefined()
       expect(label?.children?.[0]?.props?.bold).toBe(true)
       expect((await pane.find({ type: 'Button', key: `turn:${key}` }))?.text).toBe(`├ ${field}`)
       expect(text?.children?.[0]?.props?.bold).not.toBe(true)
@@ -1922,6 +1921,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
         expect(toggle?.props?.plain).toBe(true)
         expect(toggle?.children?.[0]?.type).toBe('Text')
         expect(toggle?.children?.[0]?.hover).toEqual({ scope: `t:${key!.split(':')[0]}:${key!.split(':')[1]}`, underline: true })
+        // The host styles a Button's label from the Button's own hover; hover on Text inside it alone did nothing live.
+        expect(toggle?.hover ?? toggle?.props?.hover).toEqual({ scope: `t:${key!.split(':')[0]}:${key!.split(':')[1]}`, underline: true })
       }
       expect(jump?.type).toBe('Button')
       expectChip(await pane.find({ type: 'Button', key: `turn-jump:${key}` }), surface)

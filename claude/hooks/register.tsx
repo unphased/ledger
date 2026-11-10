@@ -3052,7 +3052,7 @@ export const register: Register = on => {
                     const body = inlineText ? inlineText.first : rowLabel(terminal ? preview.replace(/[\r\n\t]+/g, ' ') : preview, bodyWidth)
                     return <Box key={`turn-row:${key}`} flexDirection="column">
                       <Box key={`turn-fields:${key}`} flexDirection="row" columnGap={1}>
-                        <Button key={`turn:${key}`} plain label={label} onPress={toggle}>
+                        <Button key={`turn:${key}`} plain label={label} hover={hover} onPress={toggle}>
                           <Text bold hover={hover}>
                             {followLabel(label, subscriptions)}{ageLabel ? <Text dimColor>{ageLabel}</Text> : null}
                           </Text>
@@ -3061,7 +3061,7 @@ export const register: Register = on => {
                           const target = input ? input.uuid : part === 'prompt' ? turn.startId : turn.finalId
                           if (!target || !await scrollTo($, exchange.n, target)) await openHistoryFallback($, exchange.n, target ?? '')
                         }} />
-                        <Button key={`turn-text:${key}`} plain label={body} onPress={toggle}>
+                        <Button key={`turn-text:${key}`} plain label={body} hover={hover} onPress={toggle}>
                           <Text color={prompt ? USER_TURN_FG : undefined} hover={hover}>{followLabel(body, subscriptions)}</Text>
                         </Button>
                         {!inlineText && hoverCard(preview, bodyWidth, label.length + ageLabel.length + 8, childWidth,
