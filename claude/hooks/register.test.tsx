@@ -559,8 +559,12 @@ const expectHoverCard = (root: RenderNode, text: string) => {
   // Opens above its row: later rows paint over an absolute Box, earlier ones never do.
   const top = Number(card?.props?.top), height = Number(card?.props?.height)
   expect(top).toBeLessThan(0)
-  expect(height).toBeGreaterThanOrEqual(3)
+  expect(height).toBeGreaterThanOrEqual(1)
   expect(top).toBe(-height)
+  // Full row width, a background fill and no border.
+  expect(card?.props?.left).toBe(0)
+  expect(card?.props?.borderStyle).toBeUndefined()
+  expect(card?.props?.backgroundColor).toBeDefined()
 }
 
 for (const surface of ['terminal', 'desktop'] as const) {

@@ -1886,15 +1886,14 @@ export const register: Register = on => {
       }))
     }
     // The card opens ABOVE its row: later rows paint over an absolute Box, earlier ones never do (no z-index).
-    // Its height is fixed from our own wrap of the text, so it ends exactly on the row above.
-    const hoverCard = (text: string, columns: number, left: number, parentWidth: number, fullText = text) => {
+    // It spans the row's full width with a background fill and no border; its height is fixed from our own wrap
+    // of the text (less the one-column side padding), so it ends exactly on the row above.
+    const hoverCard = (text: string, columns: number, _left: number, parentWidth: number, fullText = text) => {
       if (!terminal || text.replace(/[\r\n\t]+/g, ' ').length <= columns) return null
-      const cardLeft = parentWidth - left < 6 ? 0 : left
-      const cardWidth = Math.max(1, parentWidth - cardLeft)
-      const lines = fullText.split(/\r?\n/).reduce((sum, line) => sum + wrapLine(line, Math.max(1, cardWidth - 4)).length, 0)
-      const height = lines + 2 // round border
-      return <Box position="absolute" top={-height} left={cardLeft} width={cardWidth} height={height} display="none"
-        hover={{ display: 'flex' }} borderStyle="round" backgroundColor={ITEM_BLOCK_HOVER} paddingX={1}>
+      const width = Math.max(1, parentWidth)
+      const height = fullText.split(/\r?\n/).reduce((sum, line) => sum + wrapLine(line, Math.max(1, width - 2)).length, 0)
+      return <Box position="absolute" top={-height} left={0} width={width} height={height} display="none"
+        hover={{ display: 'flex' }} backgroundColor={ITEM_BLOCK_HOVER} paddingX={1}>
         <Text>{fullText}</Text>
       </Box>
     }
@@ -3162,7 +3161,7 @@ export const register: Register = on => {
               {coloredMember('item', rowKey, l.items?.find(item => item.id === ask.id)?.nodes, label,
                 onPress, true, itemHover, subscriptions, rowColumns,
                 [{ key: rowKey, start: 0, end: labelWidth, onPress, hover: itemHover }])}
-              {hoverCard(rawLabel.map(part => part.text).join(''), rowColumns, [...prefix].length, Math.min(columns, [...prefix].length + rowColumns))}
+              {hoverCard(rawLabel.map(part => part.text).join(''), rowColumns, 0, columns)}
             </Box>
           )
           return <Box key={`closed:${ask.id}`} flexDirection="column">
@@ -3223,7 +3222,7 @@ export const register: Register = on => {
               {coloredMember('item', key, l.items?.find(item => item.id === ask.id)?.nodes, label,
                 onPress, false, itemHover, subscriptions, Math.max(1, columns - [...prefix].length - insertColumns),
                 [{ key, start: 0, end: label.reduce((sum, part) => sum + part.text.length, 0), onPress, hover: itemHover }])}
-              {hoverCard(rawLabel.map(part => part.text).join(''), Math.max(1, columns - [...prefix].length - insertColumns), [...prefix].length, Math.max(1, columns - insertColumns))}
+              {hoverCard(rawLabel.map(part => part.text).join(''), Math.max(1, columns - [...prefix].length - insertColumns), 0, columns)}
             </Box>
             {actions}
             {backButton(ask.id)}
