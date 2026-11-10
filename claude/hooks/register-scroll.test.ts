@@ -691,6 +691,41 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(h.scrolls).toEqual([{ to: { key: surface === 'terminal' ? 'x:2' : 'ask:item-1' }, in: 'ledger', block: 'start' }])
   })
 
+  if (surface === 'terminal') {
+    test('clipped exchange gist occupies one row when preserving the next exchange anchor', async () => {
+      const h = await harness(surface, 1, 20)
+      const value = JSON.parse(snapshot())
+      value.exchanges[0].gist = 'A very long gist that is clipped rather than adding terminal rows'
+      h.setSnapshot(JSON.stringify(value))
+      await h.invoke('turn.complete', turn('answer'))
+      await h.invoke('ui.open', { id: 'ledger' })
+      h.scrolls.length = 0
+      h.viewport(6, 1)
+      await h.render()
+      value.exchanges[1].gist = 'Changed'
+      h.setSnapshot(JSON.stringify(value))
+      await h.invoke('turn.complete', turn('answer'))
+      expect(h.scrolls).toEqual([{ to: { key: 'x:2' }, in: 'ledger', block: 'start' }])
+    })
+
+    test('clipped item header occupies one row when preserving the next item anchor', async () => {
+      const h = await harness(surface, 1, 20)
+      const value = JSON.parse(snapshot())
+      value.items[0].text = 'A very long item header that is clipped to one terminal row'
+      h.setSnapshot(JSON.stringify(value))
+      await h.invoke('turn.complete', turn('answer'))
+      await h.invoke('ui.open', { id: 'ledger' })
+      h.scrolls.length = 0
+      h.viewport(10, 1)
+      await h.render()
+      value.exchanges[1].gist = 'Changed'
+      h.setSnapshot(JSON.stringify(value))
+      await h.invoke('turn.complete', turn('answer'))
+      expect(h.scrolls).toEqual([{ to: { key: 'ask:item-2' }, in: 'ledger', block: 'start' }])
+    })
+
+  }
+
   test(`scroll estimation places the bottom search row after Open items on ${surface}`, async () => {
     const h = await harness(surface, 1)
     await h.invoke('ui.open', { id: 'ledger' })

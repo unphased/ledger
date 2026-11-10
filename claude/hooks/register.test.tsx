@@ -547,6 +547,89 @@ const openReply = async (pane: { press: (input: { key: string }) => Promise<unkn
   await pane.press({ key: `turn:${n}:${k}:reply` })
 }
 
+// Cards are out of flow and hidden until hovered; they contain the unabridged label.
+const cardsContaining = (root: RenderNode, text: string) => visitTree(root).filter(node =>
+  node.type === 'Box' && node.props?.position === 'absolute' && textContent(node).includes(text))
+const expectHoverCard = (root: RenderNode, text: string) => {
+  const card = cardsContaining(root, text)[0]
+  expect(card).not.toBeUndefined()
+  expect(card?.props?.display).toBe('none')
+  expect(card?.hover?.display).toBe('flex')
+  expect(textContent(card)).toContain(text)
+}
+
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`exchange and semantic gist hover cards only appear for clipped terminal rows on ${surface}`, async ($, on) => {
+    const snapshot = ontologySnapshot()
+    const long = 'Long exchange gist with full details '.repeat(5)
+    snapshot.exchanges[6]!.gist = long
+    snapshot.exchanges[6]!.turns![0]!.gist = long
+    await start($, on, {}, { snapshot })
+    const pane = await $.ui.mount({ ...PANE, surface })
+    let root = await serializedTree(pane)
+    const label = String((await pane.find({ key: 'x:7' }))?.props.label)
+    if (surface === 'terminal') {
+      expect(label).toContain('…')
+      expect(label).not.toContain('\n')
+      expect(label).toContain('#7')
+      expectHoverCard(root, long)
+    } else expect(cardsContaining(root, long)).toHaveLength(0)
+    expect(cardsContaining(root, 'Design the ledger')).toHaveLength(0)
+    await pane.press({ key: 'view-semantic' })
+    root = await serializedTree(pane)
+    if (surface === 'terminal') expectHoverCard(root, long)
+    else expect(cardsContaining(root, long)).toHaveLength(0)
+    await pane.unmount()
+  })
+
+  test(`turn gist clips beside its reply label with a terminal-only full-text card on ${surface}`, async ($, on) => {
+    const snapshot = snapshotCopy()
+    const gist = 'A detailed turn reply gist '.repeat(7)
+    snapshot.exchanges[6]!.turns![0]!.gist = gist
+    await start($, on, {}, { snapshot })
+    const pane = await $.ui.mount({ ...PANE, surface })
+    await pane.press({ key: 'x:7' })
+    const root = await serializedTree(pane)
+    const fields = visitTree(root).find(node => node.props?.key === 'turn-fields:7:1:reply')!
+    expect(textContent(fields)).toContain('reply')
+    if (surface === 'terminal') {
+      expect(textContent(fields)).toContain('…')
+      expectHoverCard(fields, gist)
+    } else expect(cardsContaining(fields, gist)).toHaveLength(0)
+    await pane.unmount()
+  })
+
+  test(`open and archived item headers and event rows expose full clipped text on ${surface}`, async ($, on) => {
+    const snapshot = snapshotCopy()
+    const openText = 'Open task details '.repeat(8)
+    const closedText = 'Archived task details '.repeat(8)
+    const eventText = 'Original event details '.repeat(8)
+    snapshot.items = [
+      { id: 'long-open', on: 'agent', text: openText, n: 1, changedN: 7, history: [
+        { n: 1, k: 1, on: 'agent', text: eventText }, { n: 7, k: 1, on: 'agent', text: openText },
+      ] },
+      { id: 'long-closed', on: 'done', text: closedText, n: 1, changedN: 7, history: [
+        { n: 1, k: 1, on: 'agent', text: closedText }, { n: 7, k: 1, on: 'done' },
+      ] },
+    ]
+    await start($, on, {}, { snapshot })
+    const pane = await $.ui.mount({ ...PANE, surface })
+    await pane.press({ key: 'ask:long-open' })
+    // Archived rows live behind the archive disclosure.
+    await pane.press({ key: 'archived-section-toggle' })
+    const root = await serializedTree(pane)
+    if (surface === 'terminal') {
+      for (const text of [openText, closedText, eventText]) expectHoverCard(root, text)
+      for (const key of ['ask:long-open', 'closed:long-closed:text', 'item-event:long-open:1']) {
+        const label = String((await pane.find({ key }))?.props.label)
+        expect(label).toContain('…')
+        expect(label).not.toContain('\n')
+      }
+    } else for (const text of [openText, closedText, eventText]) expect(cardsContaining(root, text)).toHaveLength(0)
+    await pane.unmount()
+  })
+}
+
 test('chrono is home: the pane opens on chrono at every load, whatever view was picked before', async ($, on) => {
   await start($, on, {}, { snapshot: ontologySnapshot(), view: null })
   let pane = await $.ui.mount(PANE)
