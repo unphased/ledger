@@ -598,9 +598,13 @@ test('clipped open item continues below its row on terminal only', async ($, on)
       const prefix = label.slice(0, -1).split('#1 ×1 ')[1]!
       expect((prefix + textContent(cover) + textContent(continuation)).replace(/\s+/g, '')).toBe(full.replace(/\s+/g, ''))
       expect(cover?.props?.left).toBe([...`● long-open #1 ×1 ${prefix}`].length)
-      expect(continuation?.props?.left).toBe([...'● long-open #1 ×1 '].length)
+      expect(continuation?.props?.left).toBe(-2)
+      expect(continuation?.props?.width).toBe(PANE.props.bodyColumns + 4)
       const scope = (row.hover as { scope?: string })?.scope
       expect(scope).toMatch(/^cont:/)
+      const button = visitTree(row).find(node => node.type === 'Button' && node.props?.key === 'ask:long-open')!
+      expect(button.hover).toMatchObject({ scope, inverse: true })
+      expect(visitTree(row).filter(node => node.type === 'Text').some(node => (node.hover as any)?.scope === scope && (node.hover as any)?.inverse === true)).toBe(true)
       for (const overlay of [cover, continuation]) {
         expect(overlay?.hover).toMatchObject({ scope, display: 'flex' })
         expect(overlay?.props?.display).toBe('none')
