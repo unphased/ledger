@@ -17,6 +17,37 @@ test('priority ranks open items by decayed event effort, using latest event', ()
   expect(priorityPoints([item('unordered', 'agent', [9, 2])], 10)[0]!.age).toBe(1)
 })
 
+test('effort metrics select event count, distinct exchanges, family events, or open lifetime', () => {
+  const root = { ...item('root', 'agent', [1, 1, 3]), children: [{ id: 'child', rel: 'split' as const, n: 3 }] }
+  const child = { ...item('child', 'done', [3, 4]), parents: [{ id: 'root', rel: 'split' as const, n: 3 }] }
+  const other = item('other', 'user', [5, 6])
+  const items = [root, child, other]
+  const effort = (metric: 'events' | 'exchanges' | 'family' | 'lifetime') => priorityPoints(items, 6, 20, metric).find(p => p.id === 'root')!
+  expect(effort('events').effort).toBe(3)
+  expect(effort('exchanges').effort).toBe(2)
+  expect(effort('family').effort).toBe(5)
+  expect(effort('lifetime').effort).toBe(6)
+  expect(effort('family').score).toBe(5 * 2 ** (-3 / 20))
+})
+
+test('axes use observed effort range and square root age', () => {
+  const points = [1, 4, 9].map((effort, i) => ({ id: String(i), state: 'agent' as const, effort, age: [0, 25, 100][i]!, score: 0, rank: i }))
+  const layout = plotLayout(points, 101, 101)
+  expect(layout.find(p => p.id === '0')).toEqual({ id: '0', x: 8, y: 8 })
+  expect(layout.find(p => p.id === '1')).toEqual({ id: '1', x: 50, y: 50 })
+  expect(layout.find(p => p.id === '2')).toEqual({ id: '2', x: 92, y: 92 })
+})
+
+test('crowded coincident points remain within ring-safe bounds', () => {
+  const points = Array.from({ length: 50 }, (_, i) => ({ id: String(i), state: 'agent' as const, effort: 1, age: 0, score: 1, rank: i }))
+  for (const p of plotLayout(points, 30, 30)) {
+    expect(p.x).toBeGreaterThan(4)
+    expect(p.x).toBeLessThan(25)
+    expect(p.y).toBeGreaterThan(4)
+    expect(p.y).toBeLessThan(25)
+  }
+})
+
 test('priority uses a 20-exchange half-life', () => {
   const points = priorityPoints([item('half', 'agent', [1, 1]), item('quarter', 'user', [1, 1])], 41)
   expect(points[0]!.score).toBe(0.5)
