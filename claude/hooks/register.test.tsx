@@ -1453,7 +1453,7 @@ test('terminal colored wrapped exchanges keep one target and node scopes without
   await pane.unmount()
 })
 
-test('terminal item headers wrap with a hanging indent without losing text or controls', async ($, on) => {
+test('terminal item headers wrap with a short indent without losing text or controls', async ($, on) => {
   const snapshot = snapshotCopy()
   const text = 'Alpha bravo charlie delta echo foxtrot golf hotel'
   snapshot.items = [{ id: 'wrap', on: 'agent', text, n: 1, changedN: 1, history: [{ n: 1, k: 1, on: 'agent', text }] }]
@@ -1462,7 +1462,8 @@ test('terminal item headers wrap with a hanging indent without losing text or co
   const label = await itemRowText(pane, 'ask:wrap', true)
   const lines = label.split('\n')
   expect(lines.length).toBeGreaterThan(1)
-  expect(lines.slice(1).every(line => /^\s+\S/.test(line))).toBe(true)
+  // A short fixed indent, not a hanging one aligned under the text: that left a ragged column of gaps.
+  expect(lines.slice(1).every(line => /^ {2}\S/.test(line))).toBe(true)
   expect(lines.join(' ').replace(/\s+/g, ' ')).toContain(text)
   expect((await pane.findAll({ type: 'Button' })).filter(button => button.key === 'ask:wrap')).toHaveLength(1)
   await pane.press({ key: 'ask:wrap' })
@@ -1489,7 +1490,7 @@ test('terminal archived item headers wrap without losing their text or inspectio
   await pane.unmount()
 })
 
-test('terminal item event rows wrap with a hanging indent and preserve the event and target', async ($, on) => {
+test('terminal item event rows wrap with a short indent and preserve the event and target', async ($, on) => {
   const snapshot = snapshotCopy()
   const text = 'Alpha bravo charlie delta echo foxtrot golf hotel'
   snapshot.items = [{ id: 'wrap', on: 'agent', text, n: 1, changedN: 1, history: [{ n: 1, k: 1, on: 'agent', text }] }]
@@ -1499,7 +1500,7 @@ test('terminal item event rows wrap with a hanging indent and preserve the event
   const label = await itemRowText(pane, 'item-event:wrap:1')
   const lines = label.split('\n')
   expect(lines.length).toBeGreaterThan(1)
-  expect(lines.slice(1).every(line => /^\s+\S/.test(line))).toBe(true)
+  expect(lines.slice(1).every(line => /^ {2}\S/.test(line))).toBe(true)
   expect(lines.join(' ').replace(/\s+/g, ' ')).toBe(`#1 ○ raised [agent] ${text}`)
   expect((await pane.findAll({ type: 'Button' })).filter(button => button.key === 'item-event:wrap:1')).toHaveLength(1)
   await pane.press({ key: 'item-event:wrap:1' })
@@ -2934,7 +2935,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
       'item-event:multi:1', 'item-event:multi:1:2', 'item-event:multi:7:2',
     ])
     expect(await Promise.all(events.map(button => itemRowText(pane, String(button.key))))).toEqual([
-      '#1 ○ raised [agent] Raised', surface === 'terminal' ? '#1·2 ↩ user, ✎ "Raised" → "Asked again", ✎\n               "Asked again" → "Edited in same\n               turn"' : '#1·2 ↩ user, ✎ "Raised" → "Asked again", ✎ "Asked again" → "Edited in same turn"', '#7·2 ✓ done',
+      '#1 ○ raised [agent] Raised', surface === 'terminal' ? '#1·2 ↩ user, ✎ "Raised" → "Asked again", ✎\n  "Asked again" → "Edited in same turn"' : '#1·2 ↩ user, ✎ "Raised" → "Asked again", ✎ "Asked again" → "Edited in same turn"', '#7·2 ✓ done',
     ])
     expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual(['Reply 7-2'])
     const latestReply = visitTree(await serializedTree(pane)).find(node => node.type === 'Box' && node.props?.borderColor === '#67e8f9')
@@ -2974,7 +2975,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const lines = (await pane.findAll({ type: 'Button' })).filter(button => button.key?.startsWith('item-event:timeline:'))
     expect(lines.map(button => button.key)).toEqual(['item-event:timeline:1', 'item-event:timeline:6', 'item-event:timeline:7'])
     expect(await Promise.all(lines.map(button => itemRowText(pane, String(button.key))))).toEqual(surface === 'terminal'
-      ? ['#1 ○ raised [agent] Original, ✎ "Original" →\n                    "First edit"', '#6 ↩ user, ✎ "First edit" → "Edited", ✗\n             dropped', '#7 ○ agent, ✓ done']
+      ? ['#1 ○ raised [agent] Original, ✎ "Original" →\n  "First edit"', '#6 ↩ user, ✎ "First edit" → "Edited", ✗\n  dropped', '#7 ○ agent, ✓ done']
       : ['#1 ○ raised [agent] Original, ✎ "Original" → "First edit"', '#6 ↩ user, ✎ "First edit" → "Edited", ✗ dropped', '#7 ○ agent, ✓ done'])
     const selectedRowIsBold = async (key: string) => {
       const selected = visitTree(await serializedTree(pane)).find(node => node.props?.key === key)
@@ -3725,11 +3726,17 @@ test(`open threads, exchanges and items collapse from their bottoms on ${surface
 
   // One collapse row ends the Threads section while any thread is open; threads have none of their own.
   expect(await ui.find({ type: 'Button', key: 'thread-collapse:6' })).toBeUndefined()
-  expect(String((await ui.find({ type: 'Button', key: 'threads-section-collapse' }))?.props.label)).toBe('▲ collapse Threads (1 of 2 expanded)')
+  const threadsCollapse = async () => String((await ui.find({ type: 'Button', key: 'threads-section-collapse' }))?.props.label)
+  expect(await threadsCollapse()).toBe('▲ collapse Threads (1 of 2 threads · 0 exchanges · 0 turns expanded)')
 
   // An open exchange ends with one too, inside its frame, and it closes only that exchange.
   expect(await ui.find({ type: 'Button', key: 'exchange-collapse:7' })).toBeUndefined()
   await ui.press({ key: 'x:7' })
+  // The Threads footer counts every open level: threads, exchanges and turn panels.
+  expect(await threadsCollapse()).toBe('▲ collapse Threads (1 of 2 threads · 1 exchange · 0 turns expanded)')
+  await ui.press({ key: 'turn:7:1:prompt' })
+  expect(await threadsCollapse()).toBe('▲ collapse Threads (1 of 2 threads · 1 exchange · 1 turn expanded)')
+  await ui.press({ key: 'turn:7:1:prompt' })
   expect(String((await ui.find({ type: 'Button', key: 'exchange-collapse:7' }))?.props.label)).toBe('▲ collapse #7')
   await ui.press({ key: 'exchange-collapse:7' })
   expect(await ui.find({ type: 'Box', key: 'exchange-block:7' })).toBeUndefined()

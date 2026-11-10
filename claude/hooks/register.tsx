@@ -835,7 +835,8 @@ const inlinePromptText = (text: string, firstWidth: number, lineWidth: number, t
   }
 }
 
-// Keep the metadata on the first line and indent continuations to the start of the description.
+const WRAP_INDENT = 2
+// Keep the metadata on the first line; continuations indent WRAP_INDENT columns.
 const wrapItemParts = (parts: LabelPart[], textStart: number, columns: number, continuationColumns = columns): LabelPart[] => {
   const prefix = parts.slice(0, textStart).map(part => part.text).join('')
   const text = parts.slice(textStart).map(part => part.text).join('').replace(/[\r\n\t]+/g, ' ')
@@ -855,7 +856,8 @@ const wrapItemParts = (parts: LabelPart[], textStart: number, columns: number, c
       return { ...part, text: wrapped }
     })
   }
-  const indent = Math.min(prefix.length, Math.max(0, columns - 1))
+  // Continuations take a short fixed indent: aligning them under the text left a ragged column of gaps.
+  const indent = Math.min(WRAP_INDENT, prefix.length, Math.max(0, columns - 1))
   const { first, rest } = inlinePromptText(text, Math.max(1, columns - prefix.length), Math.max(1, continuationColumns - indent), true)
   const wrapped = first + rest.map(line => `\n${' '.repeat(indent)}${line}`).join('')
   // Map visible characters back to their source parts so later state changes retain their color.
@@ -3091,7 +3093,14 @@ export const register: Register = on => {
           ]
         })}
         {!query && searched.threads.some(threadOpen) && <Button key="threads-section-collapse" plain
-          label={`▲ collapse Threads (${searched.threads.filter(threadOpen).length} of ${searched.threads.length} expanded)`}
+          label={(() => {
+            // Count every open level under open threads: threads, exchanges, and turn panels in open exchanges.
+            const shown = searched.threads.filter(threadOpen).flatMap(thread => thread.exchanges.map(exchange => exchange.n))
+            const exchanges = shown.filter(n => exchangeNs.includes(n))
+            const turns = turnKeys.filter(key => exchanges.includes(Number(key.split(':')[0])))
+            const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`
+            return `▲ collapse Threads (${searched.threads.filter(threadOpen).length} of ${count(searched.threads.length, 'thread')} · ${count(exchanges.length, 'exchange')} · ${count(turns.length, 'turn')} expanded)`
+          })()}
           hover={rowHover('threads-section-collapse')} onPress={collapseThreads} />}
         {searched.closed.length > 0 && <Text> </Text>}
         {searched.closed.length > 0 && (
