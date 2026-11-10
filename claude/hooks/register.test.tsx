@@ -3592,9 +3592,10 @@ test('open rows sort agent, working, user with ascending raising exchanges in ea
   // State glyphs now render beside, rather than inside, each row button label.
   expect((await pane.findAll({ type: 'Button' })).filter(button => button.key?.startsWith('ask:')).map(button => button.props.label))
     .toEqual(['agent-1 #1 ×1 agent 1', 'agent-7 #7 ×1 agent 7', 'working-1 #1 ×1 working 1', 'working-7 #7 ×1 working 7', 'user-1 #1 ×1 user 1', 'user-7 #7 ×1 user 7'])
-  expect((await pane.findAll({ type: 'Text' })).some(node => node.text?.includes('○ 2 agent · ◐ 2 working · ↩ 2 waits on you'))).toBe(true)
+  expect((await pane.findAll({ type: 'Text' })).some(node => node.text?.includes('○ 2 agent · ◐ 2 working · ↩ 2 on you'))).toBe(true)
   await pane.unmount()
 })
+
 
 test('a later turn does not repeat earlier working transitions from the same exchange', async ($, on) => {
   engineBand(on)

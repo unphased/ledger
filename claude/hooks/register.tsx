@@ -1537,7 +1537,7 @@ export const register: Register = on => {
       ...statuses.filter(status => !Object.hasOwn(CLOSED_STATUS_GLYPHS, status)),
     ]
     // Counted per state so the header answers "how many wait on me" at a glance.
-    const openLegend = ([['agent', 'agent'], ['working', 'working'], ['user', 'waits on you']] as const)
+    const openLegend = ([['agent', 'agent'], ['working', 'working'], ['user', 'on you']] as const)
       .flatMap(([state, label]) => {
         const count = searched.open.filter(ask => ask.on === state).length
         return count > 0 ? [{ state, segment: `${STATE_GLYPHS[state]} ${count} ${label}` }] : []
