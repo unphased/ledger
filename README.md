@@ -80,6 +80,10 @@ claude --append-system-prompt-file claude/INSTRUCTION.md
 
 Run `agent-ledger --help` for command options. Transcript commands accept `--log PATH` to select the session log.
 
+## Priority view
+
+Select **◎ priority** in the pane to rank open items by their recorded activity and recency. The terminal plot shows effort vertically and recency horizontally (newer on the right); item colors indicate state. Select a ranked item to jump to it in the chronological view. The ranked list also works on desktop.
+
 ## Optional integrations
 
 When a transcript reply is no longer scrollable, the pane's `jump` action can open the exact turn through `agent-history`. If installed, it tries the Herdr agent-history opener first, then opens a new Ghostty window when Ghostty is frontmost. These are optional; the pane still works without them.

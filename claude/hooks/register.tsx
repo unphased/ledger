@@ -1,8 +1,9 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register, TextHoverProps } from 'claude-code'
+import type { EngineInterface, Register, RenderNode, TextHoverProps } from 'claude-code'
 
 import type { Annotation, ClosedAsk, Exchange, ExchangeJson, Item, ItemChange, Ledger, ProvenanceRow, Snapshot, SnapshotItem, Thread, Turn, TreeNode } from '../types'
 import { buildBackfillPrompt, filterLedger, fromSnapshot, ledgerPath, stripLedgerTrailer, transcriptPath, validateBackfillOutput } from './ledger'
+import { priorityPoints, rasterPlot } from './plot'
 export { stripLedgerTrailer } from './ledger'
 
 const PANE = 'ledger'
@@ -119,7 +120,7 @@ let pivotTarget: string | null = null
 /** Members whose "move to node" input is open (semantic view). */
 const movingMembers = new Set<string>()
 /** One glyph per view: the view switch spells them out, pivot buttons use them alone. */
-const VIEW_GLYPHS = { semantic: '◇', chrono: '◷', provenance: '↖' } as const
+const VIEW_GLYPHS = { semantic: '◇', chrono: '◷', provenance: '↖', priority: '◎' } as const
 let panePressVersion = 0
 
 // Older snapshots have just one turn.
@@ -2406,6 +2407,8 @@ export const register: Register = on => {
         onPress={() => update($, view, () => 'chrono')} />
       <Button key="view-provenance" label={paneView === 'provenance' ? `● ${VIEW_GLYPHS.provenance} provenance` : `${VIEW_GLYPHS.provenance} provenance`}
         onPress={() => update($, view, () => 'provenance')} />
+      <Button key="view-priority" label={paneView === 'priority' ? `● ${VIEW_GLYPHS.priority} priority` : `${VIEW_GLYPHS.priority} priority`}
+        onPress={() => update($, view, () => 'priority')} />
     </Box>
     const miniMap = <Box key="chrono-minimap" flexDirection="column">
       {l.tree.filter(node => node.parent === null).map(branch => {
@@ -2704,6 +2707,27 @@ export const register: Register = on => {
       </Box>
     }
 
+    if (paneView === 'priority') {
+      const points = priorityPoints(l.items ?? [], Math.max(0, ...allExchanges.map(exchange => exchange.n)))
+      const columns = Math.max(1, Math.min(256, width))
+      const pixelWidth = columns * 8, pixelHeight = 14 * 16
+      const colors = { agent: [147, 197, 253, 255], working: [252, 211, 77, 255], user: [251, 146, 60, 255] } as const
+      const pixels = Image ? rasterPlot(points, pixelWidth, pixelHeight, colors) : null
+      let bytes = ''
+      if (pixels) for (let i = 0; i < pixels.length; i += 8192) bytes += String.fromCharCode(...pixels.subarray(i, i + 8192))
+      return <Box flexDirection="column">
+        {l.title && <Text weight="bold">{rowLabel(l.title)}</Text>}
+        {viewSwitch}
+        <Text key="priority-header" weight="bold">Priority · effort vs recency</Text>
+        {Image && pixels && <Image key="priority-plot" source={{ rgba: btoa(bytes), width: pixelWidth, height: pixelHeight }} columns={columns} rows={14} alt="Priority plot" />}
+        {points.map(point => {
+          const item = l.items!.find(item => item.id === point.id)!
+          return <Button key={`priority:item:${item.id}`} label={`${point.rank}. ${STATE_GLYPHS[item.on]} ${item.id} ${item.text}`}
+            onPress={() => pivotTo('chrono', `ask:${item.id}`, item.n, item.id)} />
+        })}
+        {points.length === 0 && <Text dimColor>No open items.</Text>}
+      </Box>
+    }
     if (paneView === 'semantic') return renderSemantic()
     if (paneView === 'provenance') return renderProvenance()
 

@@ -225,7 +225,7 @@ declare module 'claude-code' {
       /** The pane's search text; empty shows everything. */
       search: string
       /** Semantic, chronological, or provenance pane topology, persisted per session. */
-      view: 'semantic' | 'chrono' | 'provenance'
+      view: 'semantic' | 'chrono' | 'provenance' | 'priority'
       /** Explicit per-node expansion overrides for the provenance forest. */
       provenanceStates: Record<string, boolean>
       /** Shared all/open/closed item-state filter for semantic and provenance views. */

@@ -1007,14 +1007,21 @@ test('priority tab plots the ranked open items and pivots to chrono', async ($, 
   const pane = await $.ui.mount(PANE)
   await pane.press({ key: 'view-priority' })
   expect(started.viewChoice()).toBe('priority')
-  expect(await pane.find({ key: 'priority-header' })).not.toBeUndefined()
-  expect((await pane.find({ type: 'Image', key: 'priority-plot' }))?.props).toMatchObject({ columns: 60, rows: 14 })
+  expect((await serializedTree(pane)).text).toContain('Priority · effort vs recency')
+  expect((await pane.find({ type: 'Image', key: 'priority-plot' }))?.props).toMatchObject({ columns: 60, rows: 14, source: { width: 480, height: 224 } })
   const nodes = visitTree(await serializedTree(pane))
   expect(nodes.filter(node => String(node.props?.key).startsWith('priority:item:')).map(node => node.props?.key))
-    .toEqual(['priority:item:root', 'priority:item:child'])
+    .toEqual(['priority:item:child', 'priority:item:root'])
   await pane.press({ key: 'priority:item:root' })
   expect(started.viewChoice()).toBe('chrono')
   expect(await pane.find({ key: 'ask:root' })).not.toBeUndefined()
+})
+
+test('priority remains usable on desktop without an image', async ($, on) => {
+  await start($, on, {}, { snapshot: provenanceSnapshot(), view: 'priority' })
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await pane.find({ key: 'priority:item:child' })).not.toBeUndefined()
+  expect(await pane.findAll({ type: 'Image' })).toHaveLength(0)
 })
 
 test('view choice persists through reload and member pivots switch to the other layout', async ($, on) => {
