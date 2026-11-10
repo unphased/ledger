@@ -262,7 +262,7 @@ const fixtureAnchorBlock = (lines: string[], line: number): [number, number] => 
 const exchangeJsonFixture = (source: string, argv: readonly string[], snapshots: Record<string, Snapshot>, fallback?: Snapshot) => {
   try {
     const value = JSON.parse(source)
-    if (typeof value.prompt === 'string' && typeof value.reply === 'string') return source
+    if (Array.isArray(value) || (typeof value.prompt === 'string' && typeof value.reply === 'string')) return source
   } catch { /* Convert legacy text fixtures to the structured CLI response. */ }
   const n = Number(argv[3])
   const k = Number(argv[argv.indexOf('--turn') + 1] ?? 1)
@@ -3706,6 +3706,28 @@ test('item inspectors expose prompt insertion and open items expose archive cont
   await pane.unmount()
 })
 
+test('item expand-all fetches every missing preview in one exchange call', async ($, on) => {
+  const snapshot = binarySnapshot()
+  snapshot.items = [{ id: 'open', on: 'agent', text: 'Latest', n: 1, changedN: 7, history: [
+    { n: 1, k: 1, on: 'agent', text: 'Raised' }, { n: 2, k: 1, text: 'Second' },
+    { n: 6, k: 1, text: 'Third' }, { n: 7, k: 1, text: 'Latest' },
+  ] }]
+  const json = (ref: string) => ({ n: Number(ref.split('·')[0]), k: 1, prompt: 'Q', inputs: [], reply: `Reply ${ref.split('·')[0]}`, anchors: [] })
+  const started = await start($, on, {}, { binary: (command, argv) => {
+    if (command === 'show') return { stdout: JSON.stringify(snapshot) }
+    const refs = argv.slice(3).filter(arg => arg.includes('·'))
+    return { stdout: JSON.stringify(refs.length > 0 ? refs.map(json) : json(`${argv[3]}·1`)) }
+  } })
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'ask:open' }) // opens the latest event's preview by itself
+  await pane.press({ key: 'item-expand-all:open' })
+  const calls = started.processCalls.filter(call => call.argv[1] === 'exchange').map(call => call.argv.slice(3).filter(arg => arg !== '--log' && !arg.endsWith('.jsonl')))
+  expect(calls).toEqual([['7', '--turn', '1', '--json'], ['1·1', '2·1', '6·1', '--json']])
+  for (const n of [1, 2, 6, 7]) expect(await pane.find({ type: 'Box', key: `item-event:open:${n}:preview` })).not.toBeUndefined()
+  expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text).sort()).toEqual(['Reply 1', 'Reply 2', 'Reply 6', 'Reply 7'])
+  await pane.unmount()
+})
+
 for (const surface of ['terminal', 'desktop'] as const) {
   test(`${surface} item expand-all toggles every timeline preview once and keeps archived actions minimal`, async ($, on) => {
     const snapshot = binarySnapshot()
@@ -3721,14 +3743,26 @@ for (const surface of ['terminal', 'desktop'] as const) {
         { n: 6, k: 1, on: 'done', text: 'Closed' },
       ] },
     ]
-    const started = await start($, on, {}, { binary: (command, argv) => ({ stdout: command === 'show' ? JSON.stringify(snapshot)
-      : `## #${argv[3]} prompt\nQuestion\n\n## reply\n${argv[3] === '6' ? 'Above\nTarget paragraph\nAfter' : `Reply ${argv[3]}`}` }) })
+    const replyFor = (n: string) => n === '6' ? 'Above\nTarget paragraph\nAfter' : `Reply ${n}`
+    const started = await start($, on, {}, { binary: (command, argv) => {
+      if (command === 'show') return { stdout: JSON.stringify(snapshot) }
+      const refs = argv.slice(3).filter(arg => arg.includes('·'))
+      // Several N·K refs answer one array, as the CLI does.
+      if (refs.length > 0) return { stdout: `[${refs.map(ref => {
+        const [n, k] = ref.split('·') as [string, string]
+        return exchangeJsonFixture(`## #${n} prompt\nQuestion\n\n## reply\n${replyFor(n)}`,
+          [argv[0]!, 'exchange', argv[2]!, n, '--turn', k, '--json'], {}, snapshot)
+      }).join(',')}]` }
+      return { stdout: `## #${argv[3]} prompt\nQuestion\n\n## reply\n${replyFor(argv[3]!)}` }
+    } })
     const pane = await $.ui.mount({ ...PANE, surface })
     await pane.press({ key: 'ask:open' })
     // The glyph shows the children's state: ▶ none open, ▽ some (opening auto-expands one), ▼ all.
     expect((await pane.find({ type: 'Button', key: 'item-expand-all:open' }))?.props.label).toBe('▽ all')
     await pane.press({ key: 'item-expand-all:open' })
-    const exchangeCalls = () => started.processCalls.filter(call => call.argv[1] === 'exchange').map(call => call.argv[3])
+    const exchangeCalls = () => started.processCalls.filter(call => call.argv[1] === 'exchange')
+      .flatMap(call => call.argv[3]!.includes('·')
+        ? call.argv.slice(3).filter(arg => arg.includes('·')).map(arg => arg.split('·')[0]!) : [call.argv[3]!])
     expect(exchangeCalls().sort()).toEqual(['1', '2', '6', '7'])
     for (const n of [1, 2, 6, 7]) expect(await pane.find({ type: 'Box', key: `item-event:open:${n}:preview` })).not.toBeUndefined()
     const tree = visitTree(await serializedTree(pane))

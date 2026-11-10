@@ -16,7 +16,7 @@ mod receipt;
 mod table;
 mod tree_cli;
 
-const USAGE: &str = "usage: agent-ledger tree <session> [--json] [--log PATH]\n       agent-ledger tree <session> op <add|rename|move|merge|remove|place|unplace|link|focus> [--field VALUE]… [--by you|agent|model]\n       agent-ledger tree <session> auto [--command CMD] [--axis TEXT] [--dry-run]\n       agent-ledger show <transcript> [--json] [--log PATH]\n       agent-ledger exchange <transcript> <n> [--turn k] [--part prompt|reply] [--json] [--log PATH]\n       agent-ledger images <transcript> <n> [--turn k] [--log PATH]\n       agent-ledger brief <transcript> [--log PATH]\n       agent-ledger delta <transcript> [--log PATH] [--state PATH] [--dry-run]\n       agent-ledger amend <transcript> [--log PATH] [--by you|agent] [--at N[·K]] [--item id=on[:text]]… [--from id] [--rel split|followup] [--into id] [--gist TEXT] [--thread TEXT] [--title TEXT]\n       agent-ledger anchor <transcript> --item ID --event N[·K] (--at TEXT | --line L | --clear) [--by you|agent] [--log PATH]\n       agent-ledger hook claude-prompt\n       agent-ledger table --width N < table.md\n       agent-ledger diagram [--background CSS] [--theme THEME]";
+const USAGE: &str = "usage: agent-ledger tree <session> [--json] [--log PATH]\n       agent-ledger tree <session> op <add|rename|move|merge|remove|place|unplace|link|focus> [--field VALUE]… [--by you|agent|model]\n       agent-ledger tree <session> auto [--command CMD] [--axis TEXT] [--dry-run]\n       agent-ledger show <transcript> [--json] [--log PATH]\n       agent-ledger exchange <transcript> <n> [--turn k] [--part prompt|reply] [--json] [--log PATH]\n       agent-ledger exchange <transcript> N·K [N·K]… --json [--log PATH]\n       agent-ledger images <transcript> <n> [--turn k] [--log PATH]\n       agent-ledger brief <transcript> [--log PATH]\n       agent-ledger delta <transcript> [--log PATH] [--state PATH] [--dry-run]\n       agent-ledger amend <transcript> [--log PATH] [--by you|agent] [--at N[·K]] [--item id=on[:text]]… [--from id] [--rel split|followup] [--into id] [--gist TEXT] [--thread TEXT] [--title TEXT]\n       agent-ledger anchor <transcript> --item ID --event N[·K] (--at TEXT | --line L | --clear) [--by you|agent] [--log PATH]\n       agent-ledger hook claude-prompt\n       agent-ledger table --width N < table.md\n       agent-ledger diagram [--background CSS] [--theme THEME]";
 
 fn run() -> Result<(), String> {
     let mut args = env::args_os().skip(1);
@@ -79,7 +79,16 @@ fn run() -> Result<(), String> {
     } else {
         1
     };
-    if positional.len() != expected {
+    // `exchange <t> N·K N·K … --json` answers several turns from one replay.
+    let many = command == "exchange"
+        && (positional.len() > 2
+            || positional
+                .get(1)
+                .is_some_and(|ref_| ref_.to_string_lossy().contains('·')));
+    if many && (!json || turn.is_some()) {
+        return Err("several N·K refs need --json and no --turn".into());
+    }
+    if positional.len() != expected && !(many && positional.len() > 2) {
         return Err(USAGE.into());
     }
     let transcript = lineage::resolve(&PathBuf::from(&positional[0]))?;
@@ -119,6 +128,21 @@ fn run() -> Result<(), String> {
         }
     } else if command == "brief" {
         ledger.brief(&path)
+    } else if many {
+        let mut selected = vec![];
+        for ref_ in &positional[1..] {
+            let ref_ = ref_.to_string_lossy();
+            let bad = || format!("{ref_}: expected N·K");
+            let (n, k) = ref_.split_once('·').ok_or_else(bad)?;
+            let n: usize = n.parse().map_err(|_| bad())?;
+            let k: usize = k.parse().ok().filter(|&k| k > 0).ok_or_else(bad)?;
+            selected.push(
+                ledger
+                    .exchange_json(n, Some(k))
+                    .ok_or_else(|| format!("exchange #{n} or turn #{n}·{k} is out of range"))?,
+            );
+        }
+        serde_json::to_string(&selected).map_err(|error| error.to_string())?
     } else {
         let n: usize = positional[1]
             .to_str()

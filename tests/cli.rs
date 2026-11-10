@@ -1178,3 +1178,27 @@ fn every_25_exchanges_a_receipt_lists_open_items_untouched_that_long() {
         "digest repeats only every 25"
     );
 }
+
+#[test]
+fn exchange_json_takes_several_n_k_refs_in_one_replay() {
+    let s = Session::new(vec![
+        prompt("p1", "Question"),
+        reply("a1", "Answer\n<!-- ledger {\"gist\":\"One\"} -->"),
+        prompt("p2", "Second"),
+        reply("a2", "Again\n<!-- ledger {\"gist\":\"Two\"} -->"),
+    ]);
+    let one: Value =
+        serde_json::from_str(&stdout(s.run("exchange", &["1", "--turn", "1", "--json"]))).unwrap();
+    let two: Value =
+        serde_json::from_str(&stdout(s.run("exchange", &["2", "--turn", "1", "--json"]))).unwrap();
+    // Several refs answer one array, in the order asked, each exactly what a single call returns.
+    let many: Value =
+        serde_json::from_str(&stdout(s.run("exchange", &["2·1", "1·1", "--json"]))).unwrap();
+    assert_eq!(many, json!([two, one]));
+    // A ref that misses fails the whole call, and refs need --json.
+    assert_eq!(
+        s.run("exchange", &["1·1", "9·1", "--json"]).status.code(),
+        Some(1)
+    );
+    assert_eq!(s.run("exchange", &["1·1", "2·1"]).status.code(), Some(1));
+}

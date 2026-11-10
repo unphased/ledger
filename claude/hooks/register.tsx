@@ -325,7 +325,26 @@ async function exchangeText($: EngineInterface, n: number, k?: number, part?: Pa
     ...(k === undefined ? [] : ['--turn', String(k)]), ...(part ? ['--part', part] : [])])
 }
 
+// Turns fetched together by prefetchExchanges, each taken by the next exchangeJson that asks for it.
+const prefetchedExchanges = new Map<string, ExchangeJson>()
+
+/** One replay for several turns (the CLI's `N·K …` form); a failure leaves each to its own call. */
+async function prefetchExchanges($: EngineInterface, refs: { n: number; k: number }[]) {
+  if (refs.length < 2) return
+  try {
+    const [transcript, path] = await Promise.all([transcriptFile($), pathFor($)])
+    const data = JSON.parse(await runLedger($, ['exchange', transcript, ...refs.map(ref => `${ref.n}·${ref.k}`), '--json', '--log', path])) as ExchangeJson[]
+    if (!Array.isArray(data) || data.length !== refs.length) return
+    refs.forEach((ref, index) => prefetchedExchanges.set(`${ref.n}:${ref.k}`, data[index]!))
+  } catch { /* Each preview fetches alone. */ }
+}
+
 async function exchangeJson($: EngineInterface, n: number, k: number): Promise<ExchangeJson> {
+  const prefetched = prefetchedExchanges.get(`${n}:${k}`)
+  if (prefetched) {
+    prefetchedExchanges.delete(`${n}:${k}`)
+    return prefetched
+  }
   const [transcript, path] = await Promise.all([transcriptFile($), pathFor($)])
   return JSON.parse(await runLedger($, ['exchange', transcript, String(n), '--turn', String(k), '--json', '--log', path])) as ExchangeJson
 }
@@ -1978,9 +1997,9 @@ export const register: Register = on => {
           $.ui.invalidate('ui.render')
           return
         }
-        for (const line of lines) {
-          if (!itemPreviews.get(id)?.has(eventKey(line.n, line.k))) await inspectItem($, id, line.n, line.k)
-        }
+        const missing = lines.filter(line => !itemPreviews.get(id)?.has(eventKey(line.n, line.k)))
+        await prefetchExchanges($, missing.map(line => ({ n: line.n, k: line.k })))
+        for (const line of missing) await inspectItem($, id, line.n, line.k)
       }} />
       const archiveButtons = open && (pending
         ? <>
