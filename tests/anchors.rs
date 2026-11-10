@@ -435,3 +435,32 @@ fn receipt_adds_one_anchor_line_and_nothing_else() {
     assert_eq!(receipt.matches('⚓').count(), 1, "{receipt}");
     assert!(!receipt.contains("+ rust"), "{receipt}");
 }
+
+#[test]
+fn side_log_records_matching_no_exchange_are_orphan_anomalies() {
+    // An amend for exchange #9 (only #1 exists), an amend for a turn #1·4 that does not exist,
+    // and an anchor record whose promptId and number both miss: each is ignored and reported once.
+    let log = [
+        json!({"v":2,"kind":"amend","by":"you","at":{"n":9,"k":1,"promptId":"gone"},"items":[{"id":"rust","on":"done"}]}),
+        json!({"v":2,"kind":"amend","by":"you","at":{"n":1,"k":4},"items":[{"id":"rust","on":"done"}]}),
+        json!({"v":2,"kind":"anchor","by":"you","target":{"id":"rust","n":7,"k":1,"promptId":"gone"},"at":"On a Rust engine"}),
+    ];
+    let s = snapshot(&batched(), &log);
+    assert_eq!(s["items"][0]["on"], "agent");
+    let orphans: Vec<_> = s["anomalies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|a| a["kind"] == "orphan-record")
+        .collect();
+    assert_eq!(orphans.len(), 3, "{orphans:?}");
+    let detail = |needle: &str| {
+        orphans
+            .iter()
+            .any(|a| a["detail"].as_str().unwrap().contains(needle))
+    };
+    assert!(detail("amend record at #9·1"));
+    assert!(detail("amend record at #1·4"));
+    assert!(detail("anchor record at #7·1"));
+    assert!(orphans.iter().all(|a| a["n"] == 0));
+}

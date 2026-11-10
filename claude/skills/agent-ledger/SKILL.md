@@ -70,6 +70,7 @@ Don't guess from the inserted one-line text alone. It is a handle, not the conte
 | `closed-unknown-id` | You closed an id that never existed, but one close to it is open. Use the suggested id. |
 | `answer-without-trailer` | A reply to the user had no trailer. Add the missed items or gist in the next one. |
 | `anchor-not-found` | An `at` quote (or a trailer `anchors` entry) matched nothing. The event still counts but isn't anchored; fix it with `agent-ledger anchor <s> --item ID --event N[·K] --at TEXT` or a later trailer `{"anchors":[{"id":"…","n":N,"k":K,"at":"…"}]}`. |
+| `orphan-record` | A side-log record (a pane archive, an anchor fix) names an exchange or turn this transcript doesn't have, so it is ignored. Usually a copied or forked log; re-apply the change against the right exchange if it still matters. |
 | `unknown-relation` / `misplaced-relation` | A `from`/`into` names a missing id, or sits on the wrong kind of event. |
 
 ## Auditing and reorganising (only when the user asks)

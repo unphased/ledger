@@ -325,6 +325,8 @@ pub struct Ledger {
     tree_events: Vec<Value>,
     /// Applied anchor corrections in application order, for receipts.
     anchor_corrections: Vec<Value>,
+    /// Side-log records that matched no exchange or turn: ignored, and reported (n 0, session-wide).
+    orphan_anomalies: Vec<Anomaly>,
     parents: Vec<Parent>,
     lineage_ids: Vec<String>,
     earlier_exchanges: usize,
@@ -959,6 +961,24 @@ fn guess_score(block: &str, id: &str, distinctive: &HashSet<String>) -> f64 {
 
 fn amendment_exchange_index(value: &Value, prompt_ids: &[String]) -> Option<usize> {
     point_exchange_index(&value["at"], prompt_ids)
+}
+
+/// A side-log record whose point names no exchange or turn of this transcript.
+fn orphan_anomaly(kind: &str, at: &Value, id: Option<&str>) -> Anomaly {
+    let n = at["n"].as_u64().map_or("?".to_owned(), |n| n.to_string());
+    let k = at["k"].as_u64().map_or("?".to_owned(), |k| k.to_string());
+    let prompt = at["promptId"]
+        .as_str()
+        .map(|p| format!(" (promptId {p})"))
+        .unwrap_or_default();
+    Anomaly {
+        n: 0,
+        kind: "orphan-record".into(),
+        id: id.map(str::to_owned),
+        detail: format!(
+            "Side-log {kind} record at #{n}·{k}{prompt} matches no exchange or turn; ignored."
+        ),
+    }
 }
 
 fn point_exchange_index(at: &Value, prompt_ids: &[String]) -> Option<usize> {
@@ -1887,6 +1907,7 @@ impl Ledger {
             amends,
             tree_events,
             anchor_corrections: vec![],
+            orphan_anomalies: vec![],
             parents: vec![],
             lineage_ids: vec![],
             earlier_exchanges: 0,
@@ -2152,6 +2173,9 @@ impl Ledger {
                 continue;
             };
             let Some(index) = point_exchange_index(&record["target"], &prompt_ids) else {
+                result
+                    .orphan_anomalies
+                    .push(orphan_anomaly("anchor", &record["target"], Some(id)));
                 continue;
             };
             let how = if record["clear"] == true {
@@ -2180,13 +2204,19 @@ impl Ledger {
             .iter()
             .map(|exchange| exchange.turns.len())
             .collect();
+        let mut orphans = vec![];
         result.amends.retain(|value| {
-            amendment_exchange_index(value, &prompt_ids).is_some_and(|index| {
+            let kept = amendment_exchange_index(value, &prompt_ids).is_some_and(|index| {
                 value["at"]["k"]
                     .as_u64()
                     .is_some_and(|k| k > 0 && k <= turn_counts[index] as u64)
-            })
+            });
+            if !kept {
+                orphans.push(orphan_anomaly("amend", &value["at"], None));
+            }
+            kept
         });
+        result.orphan_anomalies.extend(orphans);
         let amend_titles = std::mem::take(&mut result.titles);
         let (mut n, mut custom, mut auto) = (0, None, None);
         for row in &rows {
@@ -2803,6 +2833,7 @@ impl Ledger {
             .exchanges
             .iter()
             .flat_map(|e| &e.anomalies)
+            .chain(&self.orphan_anomalies)
             .map(|anomaly| json!(anomaly))
             .collect();
         anomalies.extend(tree_view["anomalies"].as_array().unwrap().iter().cloned());
