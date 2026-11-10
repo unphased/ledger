@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { priorityPoints, rasterPlot } from './plot'
+import { nearestPoint, plotLayout, priorityPoints, rasterPlot } from './plot'
 import type { SnapshotItem } from '../types'
 
 const item = (id: string, on: SnapshotItem['on'], ns: number[]): SnapshotItem => ({
@@ -68,6 +68,44 @@ test('duplicate coordinates are separated sideways deterministically', () => {
   expect(a.length).toBe(13)
   expect(b.length).toBe(13)
   expect(Math.floor(a[0]! / 100)).toBe(Math.floor(b[0]! / 100))
+})
+
+test('layout gives the painted centers, including sorted same-spot offsets', () => {
+  const colors = { agent: [255, 0, 0, 255], working: [0, 255, 0, 255], user: [0, 0, 255, 255] } as const
+  const points = [{ id: 'b', state: 'user' as const, effort: 1, age: 0, score: 1, rank: 1 },
+    { id: 'a', state: 'agent' as const, effort: 1, age: 0, score: 1, rank: 2 },
+    { id: 'c', state: 'working' as const, effort: 0, age: 2, score: 0, rank: 3 }]
+  const layout = plotLayout(points, 100, 80)
+  const image = rasterPlot(points, 100, 80, colors)
+  expect(layout.length).toBe(3)
+  for (const point of points) {
+    const center = layout.find(p => p.id === point.id)!
+    const offset = (center.y * 100 + center.x) * 4
+    expect(Array.from(image.slice(offset, offset + 4))).toEqual(colors[point.state])
+  }
+  expect(layout.find(p => p.id === 'b')!.x - layout.find(p => p.id === 'a')!.x).toBe(5)
+})
+
+test('highlight adds a bright ring without changing the dot center', () => {
+  const colors = { agent: [255, 0, 0, 255], working: [0, 255, 0, 255], user: [0, 0, 255, 255] } as const
+  const points = [{ id: 'a', state: 'agent' as const, effort: 1, age: 0, score: 1, rank: 1 }]
+  const center = plotLayout(points, 100, 80)[0]!
+  const normal = rasterPlot(points, 100, 80, colors)
+  const highlighted = rasterPlot(points, 100, 80, colors, 'a')
+  const pixel = (image: Uint8Array, x: number, y: number) => Array.from(image.slice((y * 100 + x) * 4, (y * 100 + x) * 4 + 4))
+  expect(pixel(highlighted, center.x, center.y)).toEqual(colors.agent)
+  expect(pixel(highlighted, center.x - 5, center.y)).not.toEqual(pixel(normal, center.x - 5, center.y))
+  expect(pixel(highlighted, center.x - 5, center.y)).toEqual([255, 255, 255, 255])
+  expect(rasterPlot(points, 100, 80, colors, 'missing')).toEqual(normal)
+})
+
+test('nearest point respects the distance threshold', () => {
+  const layout = [{ id: 'a', x: 10, y: 10 }, { id: 'b', x: 30, y: 10 }]
+  expect(nearestPoint(layout, 27, 10)).toBe('b')
+  expect(nearestPoint(layout, 10, 24)).toBe('a')
+  expect(nearestPoint(layout, 10, 25)).toBe(undefined)
+  expect(nearestPoint(layout, 27, 10, 2)).toBe(undefined)
+  expect(nearestPoint([], 0, 0)).toBe(undefined)
 })
 
 test('empty and tiny plots are well-defined', () => {
