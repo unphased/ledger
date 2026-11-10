@@ -5313,11 +5313,10 @@ for (const surface of ['terminal', 'desktop'] as const) {
   })
 }
 
-// The overlay protocol is JSON in cell units. Fine coordinates take precedence; the
-// host's integer cell coordinates remain usable when fine positions are unavailable.
+// The overlay protocol preserves cell coordinates and optional fine coordinates.
 test('plot pointer helper emits structured events without losing fine coordinates', () => {
   expect(JSON.parse(serializePlotPointer({ type: 'move', x: 3, y: 2, fine: { x: 3.5, y: 2.25 } })!))
-    .toEqual({ type: 'move', x: 3.5, y: 2.25 })
+    .toEqual({ type: 'move', x: 3, y: 2, fx: 3.5, fy: 2.25 })
   expect(JSON.parse(serializePlotPointer({ type: 'down', button: 'left', x: 4, y: 2 })!))
     .toEqual({ type: 'down', button: 'left', x: 4, y: 2 })
   expect(serializePlotPointer({ type: 'move', x: NaN, y: 2 })).toBeNull()
@@ -5351,23 +5350,42 @@ test('priority plot hover selects a point and clears on empty space', async ($, 
 })
 
 test('repeated moves over the same point do not invalidate again', async ($, on) => {
+  let invalidations = 0
+  on('ui.invalidate', async (_, e, next) => { invalidations++; return next(e) })
   const snapshot = provenanceSnapshot()
   await start($, on, {}, { snapshot, view: 'priority' })
   const pane = await $.ui.mount(PANE)
   const point = priorityLocations(snapshot).find(location => location.id === 'child')!
-  const invalidate = $.ui.invalidate
-  let invalidations = 0
-  $.ui.invalidate = (...args) => { invalidations++; return invalidate(...args) }
-  try {
-    await pane.post(pointMessage('move', point.x, point.y), { in: 'plot-overlay' })
-    expect(invalidations).toBeGreaterThan(0)
-    const afterFirst = invalidations
-    await pane.post(pointMessage('move', point.x + 1, point.y), { in: 'plot-overlay' })
-    expect(invalidations).toBe(afterFirst)
-  } finally {
-    $.ui.invalidate = invalidate
-    await pane.unmount()
-  }
+  await pane.post(pointMessage('move', point.x, point.y), { in: 'plot-overlay' })
+  expect(invalidations).toBeGreaterThan(0)
+  const afterFirst = invalidations
+  await pane.post(pointMessage('move', point.x + 1, point.y), { in: 'plot-overlay' })
+  expect(invalidations).toBe(afterFirst)
+  await pane.unmount()
+})
+
+test('cell-only pointer coordinates select a point and leave clears it', async ($, on) => {
+  const snapshot = provenanceSnapshot()
+  await start($, on, {}, { snapshot, view: 'priority' })
+  const pane = await $.ui.mount(PANE)
+  const point = priorityLocations(snapshot).find(location => location.id === 'root')!
+  await pane.post(JSON.stringify({ type: 'move', x: Math.floor(point.x / 8), y: Math.floor(point.y / 16) }), { in: 'plot-overlay' })
+  expect(textContent(await pane.find({ key: 'priority-caption' }) as RenderNode)).toContain('root')
+  await pane.post(JSON.stringify({ type: 'leave' }), { in: 'plot-overlay' })
+  expect(textContent(await pane.find({ key: 'priority-caption' }) as RenderNode)).not.toContain('root')
+  await pane.unmount()
+})
+
+test('plot hover is cleared when switching away and back', async ($, on) => {
+  const snapshot = provenanceSnapshot()
+  await start($, on, {}, { snapshot, view: 'priority' })
+  const pane = await $.ui.mount(PANE)
+  const point = priorityLocations(snapshot).find(location => location.id === 'root')!
+  await pane.post(pointMessage('move', point.x, point.y), { in: 'plot-overlay' })
+  await pane.press({ key: 'view-chrono' })
+  await pane.press({ key: 'view-priority' })
+  expect(textContent(await pane.find({ key: 'priority-caption' }) as RenderNode)).not.toContain('root')
+  await pane.unmount()
 })
 
 test('clicking a plotted point pivots to its chrono item', async ($, on) => {
@@ -5383,7 +5401,7 @@ test('clicking a plotted point pivots to its chrono item', async ($, on) => {
 
 test('an empty priority plot ignores pointer events', async ($, on) => {
   const snapshot = provenanceSnapshot()
-  snapshot.items = snapshot.items.map(item => ({ ...item, on: 'done' as const }))
+  snapshot.items = []
   const started = await start($, on, {}, { snapshot, view: 'priority' })
   const pane = await $.ui.mount(PANE)
   await pane.post(pointMessage('move', 20, 20), { in: 'plot-overlay' })

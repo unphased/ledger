@@ -3,7 +3,8 @@ import type { EngineInterface, Register, RenderNode, TextHoverProps } from 'clau
 
 import type { Annotation, ClosedAsk, Exchange, ExchangeJson, Item, ItemChange, Ledger, ProvenanceRow, Snapshot, SnapshotItem, Thread, Turn, TreeNode } from '../types'
 import { buildBackfillPrompt, filterLedger, fromSnapshot, ledgerPath, stripLedgerTrailer, transcriptPath, validateBackfillOutput } from './ledger'
-import { priorityPoints, rasterPlot } from './plot'
+import { nearestPoint, plotLayout, priorityPoints, rasterPlot } from './plot'
+import type { PlotLocation } from './plot'
 export { stripLedgerTrailer } from './ledger'
 
 const PANE = 'ledger'
@@ -117,8 +118,9 @@ const itemSelections = new Map<string, { n: number; k: number }>()
 const itemArchiveConfirmations = new Map<string, 'done' | 'dropped'>()
 let landing: { target: string; origin: string; n: number; k: number } | null = null
 let pivotTarget: string | null = null
-/** Spike: the newest pointer event the plot overlay posted. */
-let plotOverlayEvent: string | null = null
+let plotHover: string | undefined
+let plotLocations: PlotLocation[] = []
+let plotPivot: ((id: string) => Promise<void>) | undefined
 
 export function pressPivotTarget(element: string, target: string | null): string | null {
   return element.startsWith('pivot:') || element.startsWith('priority:item:') ? target : null
@@ -1366,10 +1368,34 @@ export const register: Register = on => {
 
   // Pane presses own their content anchor; hover never changes view state.
   // The press handler runs first: a transcript scroll is honoured only while it answers the person's input.
-  on('ui.message', ($, e, next) => {
+  on('ui.message', async ($, e, next) => {
     if (e.element !== 'plot-overlay') return next(e)
-    plotOverlayEvent = String(e.data)
-    $.ui.invalidate('ui.render')
+    let event: { type?: string; x?: number; y?: number; fx?: number; fy?: number; button?: string }
+    try { event = JSON.parse(String(e.data)) } catch { return {} }
+    if (!event || typeof event !== 'object') return {}
+    if (event.type === 'leave') {
+      if (plotHover !== undefined) { plotHover = undefined; $.ui.invalidate('ui.render') }
+      return {}
+    }
+    if ((event.type !== 'move' && event.type !== 'down') || !Number.isFinite(event.x) || !Number.isFinite(event.y)) return {}
+    const x = event.fx ?? (event.x! + 0.5), y = event.fy ?? (event.y! + 0.5)
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return {}
+    const id = nearestPoint(plotLocations, x * 8, y * 16)
+    if (event.type === 'move' && id !== plotHover) { plotHover = id; $.ui.invalidate('ui.render') }
+    if (event.type === 'down' && event.button === 'left' && id && plotPivot) {
+      const press = ++panePressVersion
+      await plotPivot(id)
+      const target = `ask:${id}`
+      try {
+        await $.ui.scroll({ to: { key: target }, in: PANE, block: 'start' })
+        for (const ms of REANCHOR_SCHEDULE) {
+          await $.clock.sleep(ms)
+          if (press !== panePressVersion) break
+          await $.ui.scroll({ to: { key: target }, in: PANE, block: 'start' })
+        }
+      } catch { /* Pane no longer placed. */ }
+      if (pivotTarget === target) pivotTarget = null
+    }
     return {}
   })
   on('ui.press', async ($, e, next) => {
@@ -1601,6 +1627,7 @@ export const register: Register = on => {
     const threadOpenValue = (await read($, threadStates)) ?? {}
     const query = (await read($, search)).trim()
     const paneView = await read($, view)
+    if (paneView !== 'priority') { plotHover = undefined; plotLocations = []; plotPivot = undefined }
     const memberKind = await read($, semanticMembers)
     const stateFilter = await read($, itemStateFilter)
     const collapsed = await read($, collapsedNodes)
@@ -2871,31 +2898,41 @@ export const register: Register = on => {
       const columns = Math.max(1, Math.min(255, width))
       const rows = Math.max(12, Math.min(40, Math.round(e.props.scroll.bodyRows * 0.5)))
       const pixelWidth = columns * 8, pixelHeight = rows * 16
+      plotLocations = plotLayout(points, pixelWidth, pixelHeight)
+      if (!points.some(point => point.id === plotHover)) plotHover = undefined
+      plotPivot = async id => {
+        const item = l.items?.find(item => item.id === id)
+        if (item) await pivotTo('chrono', `ask:${id}`, item.n, id)
+      }
+      const hovered = points.find(point => point.id === plotHover)
+      const hoveredItem = l.items?.find(item => item.id === plotHover)
       const rgba = (hex: string) => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)).concat(255) as unknown as readonly [number, number, number, number]
       const colors = { agent: rgba(STATE_COLORS.agent!), working: rgba(STATE_COLORS.working!), user: rgba(STATE_COLORS.user!) }
       const plot = Image && <Image key="priority-plot" columns={columns} rows={rows} alt={`priority plot of ${points.length} open items`}
-        source={{ rgba: (rasterPlot(points, pixelWidth, pixelHeight, colors) as Uint8Array & { toBase64(): string }).toBase64(), width: pixelWidth, height: pixelHeight }} />
+        source={{ rgba: (rasterPlot(points, pixelWidth, pixelHeight, colors, plotHover) as Uint8Array & { toBase64(): string }).toBase64(), width: pixelWidth, height: pixelHeight }} />
       return <Box flexDirection="column">
         {l.title && <Text weight="bold">{rowLabel(l.title)}</Text>}
         {viewSwitch}
         <Text key="priority-header" weight="bold">{`${points.length} open · across: events · down: exchanges since touched · half-life 20`}</Text>
-        {/* Spike: a pointer-event lister, to see whether this pane gets sub-cell mouse positions. */}
-        {Client && <Client key="pointer-probe" module="./pointer-probe.tsx" height={8} />}
-        {/* Spike: an empty Client laid over the plot. Does the picture survive under it, and do its events arrive? */}
+
         <Box key="priority-plot-frame" position="relative" flexDirection="column">
           {plot}
           {plot && Client && <Box position="absolute" top={0} left={0}>
-            <Client key="plot-overlay" module="./pointer-probe.tsx" props={{ overlay: true }} width={columns} height={rows} />
+            <Client key="plot-overlay" module="./plot-pointer.tsx" width={columns} height={rows} />
           </Box>}
         </Box>
-        {plot && Client && <Text key="plot-overlay-event" dimColor>{`overlay: ${plotOverlayEvent ?? '(no events yet)'}`}</Text>}
+        <Box key="priority-caption"><Text dimColor={!hovered}>
+          {hovered && hoveredItem ? `${hovered.rank}. ` : 'Hover over a dot to inspect · click to open'}
+          {hovered && hoveredItem && <Text color={STATE_COLORS[hoveredItem.on]}>{STATE_GLYPHS[hoveredItem.on]}</Text>}
+          {hovered && hoveredItem && clip(` ${hoveredItem.id} ×${hovered.effort} · ${hovered.age} ago · ${hovered.score.toFixed(2)} — ${hoveredItem.text}`, Math.max(0, width - `${hovered.rank}. `.length - 1))}
+        </Text></Box>
         {points.map(point => {
           const item = l.items!.find(item => item.id === point.id)!
           return row(`priority:item:${item.id}`, [
             { text: `${point.rank}. ` },
             { text: `${STATE_GLYPHS[item.on]} `, color: STATE_COLORS[item.on], bold: item.on === 'user' },
             { text: `${item.id} ×${point.effort} · ${point.age} ago · ${point.score.toFixed(2)}` },
-          ], () => pivotTo('chrono', `ask:${item.id}`, item.n, item.id), false, { scope: `item:${item.id}` })
+          ], () => pivotTo('chrono', `ask:${item.id}`, item.n, item.id), false, { scope: `item:${item.id}` }, [], width, point.id === plotHover)
         })}
         {points.length === 0 && <Text dimColor>No open items.</Text>}
       </Box>
