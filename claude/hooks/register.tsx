@@ -117,6 +117,8 @@ const itemSelections = new Map<string, { n: number; k: number }>()
 const itemArchiveConfirmations = new Map<string, 'done' | 'dropped'>()
 let landing: { target: string; origin: string; n: number; k: number } | null = null
 let pivotTarget: string | null = null
+/** Spike: the newest pointer event the plot overlay posted. */
+let plotOverlayEvent: string | null = null
 
 export function pressPivotTarget(element: string, target: string | null): string | null {
   return element.startsWith('pivot:') || element.startsWith('priority:item:') ? target : null
@@ -1295,6 +1297,12 @@ export const register: Register = on => {
 
   // Pane presses own their content anchor; hover never changes view state.
   // The press handler runs first: a transcript scroll is honoured only while it answers the person's input.
+  on('ui.message', ($, e, next) => {
+    if (e.element !== 'plot-overlay') return next(e)
+    plotOverlayEvent = String(e.data)
+    $.ui.invalidate('ui.render')
+    return {}
+  })
   on('ui.press', async ($, e, next) => {
     // Clear before the button runs, so a link can establish a fresh landing.
     if (e.plugin === 'ledger' && e.component === 'Pane') {
@@ -1516,6 +1524,7 @@ export const register: Register = on => {
     const Svg = !terminal && 'Svg' in elements ? elements.Svg : undefined
     const diagramFormat = terminal ? 'png' : 'svg'
     const Input = 'Input' in elements ? elements.Input : undefined
+    const Client = 'Client' in elements ? elements.Client : undefined
     const l = currentLedger
     if (unavailableReason !== null) return <Text dimColor wrap="truncate-end">{`agent-ledger unavailable: ${unavailableReason.replace(/\s+/g, ' ').trim()} (make install)`}</Text>
     if (!l) return <Text dimColor>No ledger yet for this session.</Text>
@@ -2725,7 +2734,16 @@ export const register: Register = on => {
         {l.title && <Text weight="bold">{rowLabel(l.title)}</Text>}
         {viewSwitch}
         <Text key="priority-header" weight="bold">{`${points.length} open · across: events · down: exchanges since touched · half-life 20`}</Text>
-        {plot}
+        {/* Spike: a pointer-event lister, to see whether this pane gets sub-cell mouse positions. */}
+        {Client && <Client key="pointer-probe" module="./pointer-probe.tsx" height={8} />}
+        {/* Spike: an empty Client laid over the plot. Does the picture survive under it, and do its events arrive? */}
+        <Box key="priority-plot-frame" position="relative" flexDirection="column">
+          {plot}
+          {plot && Client && <Box position="absolute" top={0} left={0}>
+            <Client key="plot-overlay" module="./pointer-probe.tsx" props={{ overlay: true }} width={columns} height={rows} />
+          </Box>}
+        </Box>
+        {plot && Client && <Text key="plot-overlay-event" dimColor>{`overlay: ${plotOverlayEvent ?? '(no events yet)'}`}</Text>}
         {points.map(point => {
           const item = l.items!.find(item => item.id === point.id)!
           return row(`priority:item:${item.id}`, [

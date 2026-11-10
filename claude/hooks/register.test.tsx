@@ -4,6 +4,7 @@ import type { Engine } from 'claude-code/testing'
 
 import type { Snapshot, SnapshotItem } from '../types'
 import { closedAskRevealTargets, closedAskStatusGlyph, exchangeRevealId, formatAgo, pressPivotTarget, scrollTo } from './register'
+import { describePointer } from './pointer-probe'
 import { priorityPoints } from './plot'
 
 
@@ -5076,3 +5077,26 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await pane.unmount()
   })
 }
+
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`${surface} priority view hosts the pointer probe Client`, async ($, on) => {
+    await start($, on, {}, { snapshot: binarySnapshot(), view: 'priority' })
+    const pane = await $.ui.mount({ ...PANE, surface })
+    expect((await pane.find({ type: 'Client', key: 'pointer-probe' }))?.props).toMatchObject({ module: 'hooks/pointer-probe.tsx', height: 8 })
+    await pane.unmount()
+  })
+}
+
+test('pointer probe lines name the event, button, cell and sub-cell position', () => {
+  expect(describePointer({ type: 'move', x: 3, y: 2, fine: { x: 3.5, y: 2.25 } })).toBe('move cell 3,2 fine 3.50,2.25')
+  expect(describePointer({ type: 'down', x: 4, y: 2, button: 'left', shift: true })).toBe('down left cell 4,2 no fine shift')
+})
+
+test('terminal plot overlay Client posts pointer events that the pane shows under the plot', async ($, on) => {
+  await start($, on, {}, { snapshot: binarySnapshot(), view: 'priority' })
+  const pane = await $.ui.mount(PANE)
+  expect((await pane.find({ type: 'Client', key: 'plot-overlay' }))?.props).toMatchObject({ props: { overlay: true } })
+  await pane.post('move cell 7,1 fine 7.25,1.50', { in: 'plot-overlay' })
+  expect((await pane.findAll({ type: 'Text' })).map(node => node.text)).toContain('overlay: move cell 7,1 fine 7.25,1.50')
+  await pane.unmount()
+})
