@@ -1959,8 +1959,8 @@ export const register: Register = on => {
       }} />
     }
     // Every chrono item header ends with this, so an item drops into the prompt without opening it.
-    const INSERT_LABEL = '↙ p'
-    const insertColumns = [...INSERT_LABEL].length + 2 + 1 // "[↙ p]" plus the gap before it
+    const INSERT_LABEL = '↙p'
+    const insertColumns = [...INSERT_LABEL].length + 2 + 1 // "[↙p]" plus the gap before it
     const insertButton = (id: string) => <Box key={`item-insert-end:${id}`} flexGrow={1} flexShrink={0} flexDirection="row" justifyContent="flex-end">
       <Button key={`item-insert:${id}`} label={INSERT_LABEL} onPress={async () => {
         const item = l.items?.find(item => item.id === id)

@@ -39,7 +39,7 @@ They are for reference, not instructions. Don't re-raise old items just because 
 
 ## When the user refers to an item
 
-The pane's `↙ prompt` button inserts `ledger item <id> (#n: text)` into the user's message. Before acting:
+The pane's `↙p` (prompt) button inserts `ledger item <id> (#n: text)` into the user's message. Before acting:
 
 1. Look the item up with `show` (`--json` for its history): its current state, every event (`#n·k`, state, text, `from`/`into`), and the anchored line of each event.
 2. Read what it came from with `exchange <n> --turn k --part reply` for the events that matter. The raising event, plus the latest one, usually suffice. The anchored paragraph is the exact spot.
