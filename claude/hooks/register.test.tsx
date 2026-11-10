@@ -1107,6 +1107,37 @@ test('priority tab plots the ranked open items and pivots to chrono', async ($, 
   expect(await pane.find({ key: 'ask:root' })).not.toBeUndefined()
 })
 
+test('priority metric controls indicate the selection and persist it across remount and reload', async ($, on) => {
+  await start($, on, {}, { snapshot: provenanceSnapshot(), view: 'priority' })
+  let pane = await $.ui.mount(PANE)
+  const metricButton = async (metric: string) => (await pane.findAll({ type: 'Button' }))
+    .find(button => new RegExp(`\\b${metric}\\b`, 'i').test(String(button.props.label)))
+  for (const metric of ['events', 'exchanges', 'family', 'lifetime']) {
+    expect(await metricButton(metric)).not.toBeUndefined()
+  }
+  const initial = String((await metricButton('events'))!.props.label)
+  await pane.press({ key: (await metricButton('family'))!.key! })
+  expect(String((await metricButton('events'))!.props.label)).not.toBe(initial)
+  const selected = String((await metricButton('family'))!.props.label)
+  expect(selected).not.toBe(String((await metricButton('exchanges'))!.props.label).replace(/exchanges/i, 'family'))
+  const header = (await pane.findAll({ type: 'Text' })).find(node => /across:/i.test(String(node.text)))
+  expect(String(header?.text).toLowerCase()).toContain('family')
+  expect(String(header?.text)).toContain('half-life 20')
+  await pane.unmount()
+  await $.command.run({ command: 'ledger', args: 'reload' } as never)
+  pane = await $.ui.mount(PANE)
+  expect(String((await metricButton('family'))!.props.label)).toBe(selected)
+  await pane.unmount()
+})
+
+test('priority list pivot opens the item inspector', async ($, on) => {
+  await start($, on, {}, { snapshot: provenanceSnapshot(), view: 'priority' })
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'priority:item:root' })
+  expect(await pane.find({ key: 'item-event:root:1' })).not.toBeUndefined()
+  await pane.unmount()
+})
+
 test('priority plot describes its open points and labels their scores', async ($, on) => {
   const snapshot = provenanceSnapshot()
   await start($, on, {}, { snapshot, view: 'priority' })
@@ -5477,6 +5508,16 @@ test('plot hover is cleared when switching away and back', async ($, on) => {
   await pane.press({ key: 'view-chrono' })
   await pane.press({ key: 'view-priority' })
   expect(textContent(await pane.find({ key: 'priority-caption' }) as RenderNode)).not.toContain('root')
+  await pane.unmount()
+})
+
+test('clicking a plotted point opens its item inspector', async ($, on) => {
+  const snapshot = provenanceSnapshot()
+  await start($, on, {}, { snapshot, view: 'priority' })
+  const pane = await $.ui.mount(PANE)
+  const point = priorityLocations(snapshot).find(location => location.id === 'root')!
+  await pane.post(pointMessage('down', point.x, point.y), { in: 'plot-overlay' })
+  expect(await pane.find({ key: 'item-event:root:1' })).not.toBeUndefined()
   await pane.unmount()
 })
 
