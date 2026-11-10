@@ -24,7 +24,7 @@ test('priority uses a 20-exchange half-life', () => {
   expect(priorityPoints([item('half', 'agent', [1, 1])], 11, 10)[0]!.score).toBe(1)
 })
 
-test('raster is RGBA, places stale on left and higher effort above, and draws rank and state colours', () => {
+test('raster is RGBA, places stale below and higher effort right, with dot colours', () => {
   const points = priorityPoints([item('stale', 'agent', [1]), item('fresh', 'user', [8, 9, 10, 10])], 10)
   const colors = { agent: [255, 0, 0, 255], working: [0, 255, 0, 255], user: [0, 0, 255, 255] } as const
   const image = rasterPlot(points, 100, 80, colors)
@@ -40,7 +40,9 @@ test('raster is RGBA, places stale on left and higher effort above, and draws ra
   expect(stale.length).toBeGreaterThan(1)
   expect(fresh.length).toBeGreaterThan(1)
   expect(Math.max(...stale.map(p => p[0]))).toBeLessThan(Math.min(...fresh.map(p => p[0])))
-  expect(Math.min(...fresh.map(p => p[1]))).toBeLessThan(Math.min(...stale.map(p => p[1])))
+  expect(Math.max(...fresh.map(p => p[1]))).toBeLessThan(Math.min(...stale.map(p => p[1])))
+  expect(stale.length).toBe(13)
+  expect(fresh.length).toBe(13)
   expect(new Set(Array.from(image)).size).toBeGreaterThan(2)
 })
 
@@ -53,26 +55,18 @@ test('background is translucent and the top-left quadrant is tinted', () => {
   expect(pixel(10, 10)).not.toEqual(pixel(10, 70))
 })
 
-test('rank glyphs use 2x2 pixels', () => {
+test('duplicate coordinates are separated sideways deterministically', () => {
   const colors = { agent: [255, 0, 0, 255], working: [0, 255, 0, 255], user: [0, 0, 255, 255] } as const
-  const image = rasterPlot([{ id: 'a', state: 'agent', effort: 1, age: 0, score: 1, rank: 1 }], 100, 80, colors)
-  const pixel = (x: number, y: number) => Array.from(image.slice((y * 100 + x) * 4, (y * 100 + x) * 4 + 4))
-  // Point stays at (91, 8); the complete label fits to its left.
-  expect(pixel(91, 8)).toEqual(colors.agent)
-  expect(pixel(83, 6)).toEqual(colors.agent)
-  expect(pixel(84, 7)).toEqual(colors.agent)
-  expect(pixel(81, 14)).toEqual(colors.agent)
-  expect(pixel(86, 15)).toEqual(colors.agent)
-})
-
-test('multi-digit ranks fit left of a right-edge point', () => {
-  const colors = { agent: [255, 0, 0, 255], working: [0, 255, 0, 255], user: [0, 0, 255, 255] } as const
-  const image = rasterPlot([{ id: 'a', state: 'agent', effort: 1, age: 0, score: 1, rank: 12 }], 100, 80, colors)
-  const pixel = (x: number, y: number) => Array.from(image.slice((y * 100 + x) * 4, (y * 100 + x) * 4 + 4))
-  expect(pixel(91, 8)).toEqual(colors.agent)
-  expect(pixel(75, 6)).toEqual(colors.agent) // first digit
-  expect(pixel(81, 6)).toEqual(colors.agent) // second digit
-  expect(pixel(86, 15)).toEqual(colors.agent) // last glyph's bottom right
+  const points = [{ id: 'a', state: 'agent' as const, effort: 1, age: 0, score: 1, rank: 1 },
+    { id: 'b', state: 'user' as const, effort: 1, age: 0, score: 1, rank: 2 }]
+  const image = rasterPlot(points, 100, 80, colors)
+  expect(image).toEqual(rasterPlot(points, 100, 80, colors))
+  const locations = (color: readonly number[]) => Array.from({ length: 8000 }, (_, i) => i)
+    .filter(i => color.every((v, j) => image[i * 4 + j] === v))
+  const a = locations(colors.agent), b = locations(colors.user)
+  expect(a.length).toBe(13)
+  expect(b.length).toBe(13)
+  expect(Math.floor(a[0]! / 100)).toBe(Math.floor(b[0]! / 100))
 })
 
 test('empty and tiny plots are well-defined', () => {

@@ -1008,8 +1008,8 @@ test('priority tab plots the ranked open items and pivots to chrono', async ($, 
   const pane = await $.ui.mount(PANE)
   await pane.press({ key: 'view-priority' })
   expect(started.viewChoice()).toBe('priority')
-  expect((await serializedTree(pane)).text).toContain('2 open · x: exchanges since touched (stale ←) · y: events · half-life 20')
-  expect((await pane.find({ type: 'Image', key: 'priority-plot' }))?.props).toMatchObject({ columns: 60, rows: 14, source: { width: 480, height: 224 } })
+  expect((await serializedTree(pane)).text).toContain('2 open · x: events (sqrt) · y: exchanges since touched (stale ↓) · half-life 20')
+  expect((await pane.find({ type: 'Image', key: 'priority-plot' }))?.props).toMatchObject({ columns: 60, rows: 15, source: { width: 480, height: 240 } })
   const nodes = visitTree(await serializedTree(pane))
   expect(nodes.filter(node => String(node.props?.key).startsWith('priority:item:')).map(node => node.props?.key))
     .toEqual(['priority:item:child', 'priority:item:root'])
@@ -1023,7 +1023,7 @@ test('priority plot describes its open points and labels their scores', async ($
   await start($, on, {}, { snapshot, view: 'priority' })
   const pane = await $.ui.mount(PANE)
   expect((await pane.find({ key: 'priority-plot' }))?.props?.alt).toBe('priority plot of 2 open items')
-  expect((await pane.findAll({ type: 'Text' })).some(node => node.text === '2 open · x: exchanges since touched (stale ←) · y: events · half-life 20')).toBe(true)
+  expect((await pane.findAll({ type: 'Text' })).some(node => node.text === '2 open · x: events (sqrt) · y: exchanges since touched (stale ↓) · half-life 20')).toBe(true)
 })
 
 test('priority item labels include their scores', async ($, on) => {
@@ -1051,6 +1051,15 @@ test('priority plot stops at the host\'s 255-column Image cap on a wide body', a
   await start($, on, {}, { snapshot: provenanceSnapshot(), view: 'priority' })
   const pane = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 300 } })
   expect((await pane.find({ key: 'priority-plot' }))?.props).toMatchObject({ columns: 255, source: { width: 255 * 8 } })
+})
+
+test('priority plot height clamps to 12–40 rows', async ($, on) => {
+  await start($, on, {}, { snapshot: provenanceSnapshot(), view: 'priority' })
+  for (const [bodyRows, rows] of [[2, 12], [31, 16], [100, 40]]) {
+    const pane = await $.ui.mount({ ...PANE, props: { ...PANE.props, scroll: { offset: 0, bodyRows } } })
+    expect((await pane.find({ key: 'priority-plot' }))?.props).toMatchObject({ rows, source: { height: rows * 16 } })
+    await pane.unmount()
+  }
 })
 
 test('priority item presses consume their pivot scroll target', () => {
