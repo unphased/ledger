@@ -1729,11 +1729,17 @@ export const register: Register = on => {
     const wrapped = (text: string, columns: number) => text.split(/\r?\n/).reduce((rows, line) => rows + Math.max(1, Math.ceil([...line].length / columns)), 0)
     const panelRows = (text: string | null | undefined, prompt: boolean) => text == null || /[^\x20-\x7e\r\n]/.test(text) ? Infinity
       : !prompt && /```|^\s*\|/m.test(text) ? Infinity : wrapped(text, prompt ? Math.max(1, innerWidth - 2) : contentWidth) + (prompt ? 0 : 2)
+    const exchangeText = (exchange: Exchange) => {
+      const reason = exchange as Exchange & { pendingReason?: 'interrupted' | 'no-trailer'; interruptedBy?: number }
+      const pendingLabel = reason.pendingReason === 'interrupted' && reason.interruptedBy != null
+        ? ` (interrupted → #${reason.interruptedBy})` : reason.pendingReason === 'no-trailer' ? ' (no trailer)' : ''
+      return exchange.pending ? `${exchange.promptText ?? ''}${pendingLabel}` : exchange.gist
+    }
     const exchangeRows = (exchange: Exchange, open: boolean) => {
       const indent = open ? 0 : 3
       const columns = open ? Math.max(1, innerWidth - 2) : width
       const available = Math.max(1, columns - 1)
-      const text = `${' '.repeat(indent)}#${exchange.n} ${exchange.pending ? exchange.promptText ?? '' : exchange.gist}`
+      const text = `${' '.repeat(indent)}#${exchange.n} ${exchangeText(exchange)}`
       const { first, rest } = inlinePromptText(text, available, Math.max(1, available - indent), true)
       return [first, ...rest.map(line => `${' '.repeat(indent)}${line}`)]
     }
