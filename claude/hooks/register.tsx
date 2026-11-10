@@ -2715,15 +2715,16 @@ export const register: Register = on => {
       const points = priorityPoints(l.items ?? [], Math.max(0, ...allExchanges.map(exchange => exchange.n)))
       // One Image: the host caps it at 255 columns, and a wider pane just gets a plot that stops there.
       const columns = Math.max(1, Math.min(255, width))
-      const pixelWidth = columns * 8, pixelHeight = 14 * 16
+      const rows = Math.max(12, Math.min(40, Math.round(e.props.scroll.bodyRows * 0.5)))
+      const pixelWidth = columns * 8, pixelHeight = rows * 16
       const rgba = (hex: string) => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)).concat(255) as unknown as readonly [number, number, number, number]
       const colors = { agent: rgba(STATE_COLORS.agent!), working: rgba(STATE_COLORS.working!), user: rgba(STATE_COLORS.user!) }
-      const plot = Image && <Image key="priority-plot" columns={columns} rows={14} alt={`priority plot of ${points.length} open items`}
+      const plot = Image && <Image key="priority-plot" columns={columns} rows={rows} alt={`priority plot of ${points.length} open items`}
         source={{ rgba: (rasterPlot(points, pixelWidth, pixelHeight, colors) as Uint8Array & { toBase64(): string }).toBase64(), width: pixelWidth, height: pixelHeight }} />
       return <Box flexDirection="column">
         {l.title && <Text weight="bold">{rowLabel(l.title)}</Text>}
         {viewSwitch}
-        <Text key="priority-header" weight="bold">{`${points.length} open · x: exchanges since touched (stale ←) · y: events · half-life 20`}</Text>
+        <Text key="priority-header" weight="bold">{`${points.length} open · x: events (sqrt) · y: exchanges since touched (stale ↓) · half-life 20`}</Text>
         {plot}
         {points.map(point => {
           const item = l.items!.find(item => item.id === point.id)!

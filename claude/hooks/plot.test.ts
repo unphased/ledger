@@ -46,13 +46,14 @@ test('raster is RGBA, places stale below and higher effort right, with dot colou
   expect(new Set(Array.from(image)).size).toBeGreaterThan(2)
 })
 
-test('background is translucent and the top-left quadrant is tinted', () => {
+test('background is translucent and the bottom-right quadrant is tinted', () => {
   const colors = { agent: [255, 0, 0, 255], working: [0, 255, 0, 255], user: [0, 0, 255, 255] } as const
   const image = rasterPlot([], 100, 80, colors)
   const pixel = (x: number, y: number) => Array.from(image.slice((y * 100 + x) * 4, (y * 100 + x) * 4 + 4))
   expect(pixel(10, 10)[3]!).toBeLessThan(255)
-  expect(pixel(10, 10)).not.toEqual(pixel(90, 10))
-  expect(pixel(10, 10)).not.toEqual(pixel(10, 70))
+  expect(pixel(90, 70)).toEqual([34, 35, 32, 160])
+  expect(pixel(90, 70)).not.toEqual(pixel(90, 10))
+  expect(pixel(90, 70)).not.toEqual(pixel(10, 70))
 })
 
 test('duplicate coordinates are separated sideways deterministically', () => {

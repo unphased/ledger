@@ -1055,7 +1055,7 @@ test('priority plot stops at the host\'s 255-column Image cap on a wide body', a
 
 test('priority plot height clamps to 12–40 rows', async ($, on) => {
   await start($, on, {}, { snapshot: provenanceSnapshot(), view: 'priority' })
-  for (const [bodyRows, rows] of [[2, 12], [31, 16], [100, 40]]) {
+  for (const [bodyRows, rows] of [[2, 12], [31, 16], [100, 40]] as const) {
     const pane = await $.ui.mount({ ...PANE, props: { ...PANE.props, scroll: { offset: 0, bodyRows } } })
     expect((await pane.find({ key: 'priority-plot' }))?.props).toMatchObject({ rows, source: { height: rows * 16 } })
     await pane.unmount()
