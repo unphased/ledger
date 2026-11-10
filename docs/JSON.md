@@ -165,7 +165,8 @@ every ID as a UUID.
   text reply does not imply completion: it can precede tool use and an interrupt.
   Conversely a malformed trailer is not an interruption. These are transcript
   signals, not a guarantee about completion when an interrupt marker is absent.
-  Non-pending exchanges omit both fields.
+  Non-pending exchanges omit both fields, as does the newest exchange unless
+  interrupted (it may still be mid-answer).
 - **`threads`** groups consecutive exchanges by label, listing each exchange
   number exactly once. Interrupted pending exchanges join the next exchange's
   group when available; other pending exchanges join the previous group, or

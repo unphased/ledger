@@ -2822,7 +2822,8 @@ impl Ledger {
                     })
                     .collect();
                 let mut value = json!({"n":e.n,"promptId":e.prompt_id,"finalId":first.final_id,"prompt":e.label,"gist":e.annotation.gist.as_deref().unwrap_or(""),"thread":e.thread,"pending":e.pending,"turns":turns});
-                if e.pending {
+                // The newest exchange may still be mid-answer, so only an interrupt classifies it.
+                if e.pending && (e.interrupted || e.n < self.exchanges.len()) {
                     value["pendingReason"] = json!(if e.interrupted { "interrupted" } else { "no-trailer" });
                     if e.interrupted && e.n < self.exchanges.len() {
                         value["interruptedBy"] = json!(e.n + 1);

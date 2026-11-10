@@ -143,6 +143,7 @@ fn pending_reasons_and_threads_follow_interrupt_markers() {
             reply("a5", r#"Done\n<!-- ledger {"thread":"bad\$escape"} -->"#),
             prompt("p6", "Different thread"),
             reply("a6", "Done\n<!-- ledger {\"thread\":\"Gamma\"} -->"),
+            prompt("p7", "Still being answered"),
         ]),
         "",
         "session",
@@ -156,12 +157,14 @@ fn pending_reasons_and_threads_follow_interrupt_markers() {
     assert_eq!(e[4]["pendingReason"], "no-trailer");
     assert!(e[4].get("interruptedBy").is_none());
     assert!(e[0].get("pendingReason").is_none());
+    // The newest exchange may still be mid-answer: no reason yet.
+    assert!(e[6].get("pendingReason").is_none());
     assert_eq!(
         result["threads"],
         json!([
             {"label":"Alpha","exchanges":[1]},
             {"label":"Beta","exchanges":[2,3,4,5]},
-            {"label":"Gamma","exchanges":[6]}
+            {"label":"Gamma","exchanges":[6,7]}
         ])
     );
 }
