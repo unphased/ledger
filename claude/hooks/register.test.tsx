@@ -1407,6 +1407,32 @@ test('the pane has no legacy tag controls, tag document writes, or tag stripes',
   await band.unmount()
 })
 
+test('terminal turn gists retain their continuation and jump control', async ($, on) => {
+  const snapshot = binarySnapshot()
+  const gist = 'Alpha bravo charlie delta echo foxtrot golf hotel'
+  snapshot.exchanges.at(-1)!.turns![0]!.gist = gist
+  await start($, on, {}, { snapshot })
+  const pane = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 32 } })
+  await pane.press({ key: 'x:7' })
+  const row = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'turn-row:7:1:reply')!
+  expect(JSON.stringify(row)).toContain('foxtrot')
+  expect(await pane.find({ key: 'turn-jump:7:1:reply' })).not.toBeUndefined()
+  await pane.unmount()
+})
+
+test('semantic exchange gists wrap in terminal without losing controls', async ($, on) => {
+  const snapshot = ontologySnapshot()
+  const exchange = snapshot.exchanges.find(exchange => exchange.n === 7)!
+  exchange.gist = 'Alpha bravo charlie delta echo foxtrot golf hotel'
+  await start($, on, {}, { snapshot, view: 'semantic' })
+  const pane = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 26 } })
+  const tree = visitTree(await serializedTree(pane))
+  const button = tree.find(node => node.type === 'Button' && String(node.props?.key).startsWith('semantic:exchange:7'))!
+  expect(String(button.props?.label)).toContain('\n')
+  expect(await pane.find({ key: 'pivot:exchange:7' })).not.toBeUndefined()
+  await pane.unmount()
+})
+
 test('terminal colored wrapped exchanges keep one target and node scopes without padding', async ($, on) => {
   const snapshot = ontologySnapshot()
   const exchange = snapshot.exchanges.find(exchange => exchange.n === 7)!
@@ -2906,7 +2932,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
       'item-event:multi:1', 'item-event:multi:1:2', 'item-event:multi:7:2',
     ])
     expect(await Promise.all(events.map(button => itemRowText(pane, String(button.key))))).toEqual([
-      '#1 ○ raised [agent] Raised', surface === 'terminal' ? '#1·2 ↩ user, ✎ "Raised" → "Asked again", ✎ "…' : '#1·2 ↩ user, ✎ "Raised" → "Asked again", ✎ "Asked again" → "Edited in same turn"', '#7·2 ✓ done',
+      '#1 ○ raised [agent] Raised', surface === 'terminal' ? '#1·2 ↩ user, ✎ "Raised" → "Asked again", ✎\n               "Asked again" → "Edited in same\n               turn"' : '#1·2 ↩ user, ✎ "Raised" → "Asked again", ✎ "Asked again" → "Edited in same turn"', '#7·2 ✓ done',
     ])
     expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual(['Reply 7-2'])
     const latestReply = visitTree(await serializedTree(pane)).find(node => node.type === 'Box' && node.props?.borderColor === '#67e8f9')
@@ -2946,7 +2972,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const lines = (await pane.findAll({ type: 'Button' })).filter(button => button.key?.startsWith('item-event:timeline:'))
     expect(lines.map(button => button.key)).toEqual(['item-event:timeline:1', 'item-event:timeline:6', 'item-event:timeline:7'])
     expect(await Promise.all(lines.map(button => itemRowText(pane, String(button.key))))).toEqual(surface === 'terminal'
-      ? ['#1 ○ raised [agent] Original, ✎ "Original" →…', '#6 ↩ user, ✎ "First edit" → "Edited", ✗ drop…', '#7 ○ agent, ✓ done']
+      ? ['#1 ○ raised [agent] Original, ✎ "Original" →\n                    "First edit"', '#6 ↩ user, ✎ "First edit" → "Edited", ✗\n             dropped', '#7 ○ agent, ✓ done']
       : ['#1 ○ raised [agent] Original, ✎ "Original" → "First edit"', '#6 ↩ user, ✎ "First edit" → "Edited", ✗ dropped', '#7 ○ agent, ✓ done'])
     const selectedRowIsBold = async (key: string) => {
       const selected = visitTree(await serializedTree(pane)).find(node => node.props?.key === key)
