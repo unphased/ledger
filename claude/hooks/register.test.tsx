@@ -1938,6 +1938,27 @@ for (const surface of ['terminal', 'desktop'] as const) {
   })
 }
 
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`${surface} shows pending reasons and opens an unannotated reply`, async ($, on) => {
+    const snapshot = pendingSnapshot(['Interrupted prompt', 'Missing trailer', 'Legacy prompt'])
+    Object.assign(snapshot.exchanges[0]!, { pendingReason: 'interrupted', interruptedBy: 108 })
+    Object.assign(snapshot.exchanges[1]!, { pendingReason: 'no-trailer' })
+    const started = await start($, on, { snapshot }, { binary: async (command) => command === 'show'
+      ? { stdout: snapshotJson(snapshot) } : { stdout: 'Fetched pending reply' } })
+    const pane = await $.ui.mount({ ...PANE, surface })
+    expect((await pane.find({ type: 'Button', key: 'x:1' }))?.text).toContain('(interrupted → #108)')
+    expect((await pane.find({ type: 'Button', key: 'x:2' }))?.text).toContain('(no trailer)')
+    expect((await pane.find({ type: 'Button', key: 'x:3' }))?.text).not.toContain('(no trailer)')
+    expect(await texts(pane)).toContain('[Backfill 3 pending]')
+    await pane.press({ key: 'x:1' })
+    expect((await pane.find({ type: 'Button', key: 'turn-text:1:1:reply' }))?.text).toContain('(no gist)')
+    await pane.press({ key: 'turn:1:1:reply' })
+    expect(await pane.find({ type: 'Box', key: 'turn-panel:1:1:reply' })).toBeDefined()
+    expect(started.processCalls.filter(call => call.argv[1] === 'exchange')).toHaveLength(1)
+    await pane.unmount()
+  })
+}
+
 const mountMissingJump = async ($: Engine) => {
   const pane = await $.ui.mount(PANE)
   await pane.press({ key: 'x:7' })
