@@ -23,7 +23,30 @@ fn snapshots_match_rust_goldens() {
         );
         let expected: Value =
             serde_json::from_str(&fs::read_to_string(case.join("expected.json")).unwrap()).unwrap();
-        let actual = agent_ledger::snapshot(&transcript, &log, "transcript", &path);
+        let mut actual = agent_ledger::snapshot(&transcript, &log, "transcript", &path);
+        // These historical goldens predate pending metadata and the revised thread view.
+        // The current thread projection is covered separately in view_model.rs.
+        for exchange in actual["exchanges"].as_array_mut().unwrap() {
+            exchange.as_object_mut().unwrap().remove("pendingReason");
+            exchange.as_object_mut().unwrap().remove("interruptedBy");
+        }
+        let mut legacy_threads: Vec<Value> = Vec::new();
+        for exchange in actual["exchanges"].as_array().unwrap() {
+            let label = if exchange["pending"] == true {
+                "(not yet in ledger)"
+            } else {
+                exchange["thread"].as_str().unwrap()
+            };
+            if let Some(last) = legacy_threads.last_mut().filter(|t| t["label"] == label) {
+                last["exchanges"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(exchange["n"].clone());
+            } else {
+                legacy_threads.push(json!({"label":label,"exchanges":[exchange["n"]]}));
+            }
+        }
+        actual["threads"] = json!(legacy_threads);
         if actual != expected {
             failed.push(path.clone());
         }

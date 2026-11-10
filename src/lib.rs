@@ -200,6 +200,7 @@ struct Exchange {
     annotation: Annotation,
     anomalies: Vec<Anomaly>,
     pending: bool,
+    interrupted: bool,
 }
 
 #[derive(Serialize)]
@@ -2160,6 +2161,15 @@ impl Ledger {
                         annotation: a,
                         anomalies,
                         pending,
+                        interrupted: rows[i + 1..end].iter().any(|row| {
+                            matches!(
+                                row,
+                                Row::Prompt {
+                                    trigger: "interrupt",
+                                    ..
+                                }
+                            )
+                        }),
                     };
                     result.exchanges.push(e);
                 }
@@ -2812,6 +2822,12 @@ impl Ledger {
                     })
                     .collect();
                 let mut value = json!({"n":e.n,"promptId":e.prompt_id,"finalId":first.final_id,"prompt":e.label,"gist":e.annotation.gist.as_deref().unwrap_or(""),"thread":e.thread,"pending":e.pending,"turns":turns});
+                if e.pending {
+                    value["pendingReason"] = json!(if e.interrupted { "interrupted" } else { "no-trailer" });
+                    if e.interrupted && e.n < self.exchanges.len() {
+                        value["interruptedBy"] = json!(e.n + 1);
+                    }
+                }
                 let member = format!("x:{}", e.prompt_id);
                 value["nodes"] = json!(tree_state.nodes_for_member(&member));
                 if let Some(last) = &first.final_last {
@@ -2843,13 +2859,25 @@ impl Ledger {
                 .map(|anomaly| json!(anomaly)),
         );
         if view_models {
-            let mut threads: Vec<Value> = Vec::new();
+            let mut labels: Vec<&str> = Vec::with_capacity(self.exchanges.len());
             for exchange in &self.exchanges {
-                let label = if exchange.pending {
-                    "(not yet in ledger)"
+                let label = if exchange.pending && !exchange.interrupted {
+                    labels.last().copied().unwrap_or("(not yet in ledger)")
                 } else {
-                    &exchange.thread
+                    exchange.thread.as_str()
                 };
+                labels.push(label);
+            }
+            for i in (0..self.exchanges.len()).rev() {
+                if self.exchanges[i].pending
+                    && self.exchanges[i].interrupted
+                    && i + 1 < labels.len()
+                {
+                    labels[i] = labels[i + 1];
+                }
+            }
+            let mut threads: Vec<Value> = Vec::new();
+            for (exchange, label) in self.exchanges.iter().zip(labels) {
                 if let Some(last) = threads.last_mut().filter(|thread| thread["label"] == label) {
                     last["exchanges"]
                         .as_array_mut()

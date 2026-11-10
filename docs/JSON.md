@@ -158,9 +158,19 @@ every ID as a UUID.
   for an item absorbed by another. They refer to item ids across continued
   sessions without session qualification.
 - **Provenance projection (API 4).** Full snapshots include `provenance`; lean snapshots used for receipts do not. It is a preorder forest of `{id, parent, rel, depth, children, absorbed, size, rollup}` rows. Roots are ordered by raising exchange, then children by relation (`split` before `followup`) and raising exchange; absorbed items follow normal children as closed leaves. `parent` and `rel` are null for roots, and `rel` is null for absorbed edges. `depth` is zero-based. `children` and `absorbed` list accepted direct child ids in display order. `size` is the number of grouped entries in that item's `events` array. `rollup` counts the item and its descendants: `open` is `agent`, `working` is `working`, `waiting` is `user`, and `closed` is `done`/`dropped` (absorbed items count as closed); `lastActive` is the greatest `changedN` in the subtree. An `into` cycle is broken at the back edge, each item is emitted once, and a `provenance-cycle` anomaly identifies the skipped edge.
-- **`threads`** groups consecutive exchanges that share a thread label. Each
-  `{label, exchanges}` entry lists one-based exchange numbers in order; pending
-  exchanges use `"(not yet in ledger)"`.
+- **Pending exchanges** retain `pending: true` and add `pendingReason`: `"interrupted"`
+  when an explicit `[Request interrupted` user marker occurs before the next
+  human exchange, otherwise `"no-trailer"`. An interrupted exchange also has
+  `interruptedBy` with the next exchange number when one exists. An assistant
+  text reply does not imply completion: it can precede tool use and an interrupt.
+  Conversely a malformed trailer is not an interruption. These are transcript
+  signals, not a guarantee about completion when an interrupt marker is absent.
+  Non-pending exchanges omit both fields.
+- **`threads`** groups consecutive exchanges by label, listing each exchange
+  number exactly once. Interrupted pending exchanges join the next exchange's
+  group when available; other pending exchanges join the previous group, or
+  `"(not yet in ledger)"` if there is no previous exchange. Exchange `thread`
+  fields remain unchanged.
 - **`anomalies`** is omitted when replay found none. Each entry has the one-based
   exchange number `n`, a `kind`, a human-readable `detail`, and an optional item
   `id`. Kinds are `malformed-trailer` (own-line, outside fences, invalid JSON),

@@ -128,21 +128,26 @@ fn snapshot_exposes_deduped_item_events_and_turn_projections() {
 
 #[test]
 fn pending_reasons_and_threads_follow_interrupt_markers() {
-    let result = snapshot(&transcript(vec![
-        prompt("p1", "Previous"),
-        reply("a1", "Done <!-- ledger {\"thread\":\"Alpha\"} -->"),
-        prompt("p2", "Interrupted before text"),
-        prompt("i2", "[Request interrupted by user]"),
-        prompt("p3", "Interrupted after text"),
-        reply("a3", "Working on it"),
-        prompt("i3", "[Request interrupted by user for tool use]"),
-        prompt("p4", "Next"),
-        reply("a4", "Done <!-- ledger {\"thread\":\"Beta\"} -->"),
-        prompt("p5", "Malformed trailer"),
-        reply("a5", r#"Done <!-- ledger {"thread":"bad\$escape"} -->"#),
-        prompt("p6", "Different thread"),
-        reply("a6", "Done <!-- ledger {\"thread\":\"Gamma\"} -->"),
-    ]), "", "session", "session.jsonl");
+    let result = snapshot(
+        &transcript(vec![
+            prompt("p1", "Previous"),
+            reply("a1", "Done\n<!-- ledger {\"thread\":\"Alpha\"} -->"),
+            prompt("p2", "Interrupted before text"),
+            prompt("i2", "[Request interrupted by user]"),
+            prompt("p3", "Interrupted after text"),
+            reply("a3", "Working on it"),
+            prompt("i3", "[Request interrupted by user for tool use]"),
+            prompt("p4", "Next"),
+            reply("a4", "Done\n<!-- ledger {\"thread\":\"Beta\"} -->"),
+            prompt("p5", "Malformed trailer"),
+            reply("a5", r#"Done\n<!-- ledger {"thread":"bad\$escape"} -->"#),
+            prompt("p6", "Different thread"),
+            reply("a6", "Done\n<!-- ledger {\"thread\":\"Gamma\"} -->"),
+        ]),
+        "",
+        "session",
+        "session.jsonl",
+    );
     let e = result["exchanges"].as_array().unwrap();
     assert_eq!(e[1]["pendingReason"], "interrupted");
     assert_eq!(e[1]["interruptedBy"], 3);
@@ -151,11 +156,14 @@ fn pending_reasons_and_threads_follow_interrupt_markers() {
     assert_eq!(e[4]["pendingReason"], "no-trailer");
     assert!(e[4].get("interruptedBy").is_none());
     assert!(e[0].get("pendingReason").is_none());
-    assert_eq!(result["threads"], json!([
-        {"label":"Alpha","exchanges":[1]},
-        {"label":"Beta","exchanges":[2,3,4,5]},
-        {"label":"Gamma","exchanges":[6]}
-    ]));
+    assert_eq!(
+        result["threads"],
+        json!([
+            {"label":"Alpha","exchanges":[1]},
+            {"label":"Beta","exchanges":[2,3,4,5]},
+            {"label":"Gamma","exchanges":[6]}
+        ])
+    );
 }
 
 #[test]
