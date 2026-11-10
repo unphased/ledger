@@ -3092,8 +3092,8 @@ export const register: Register = on => {
                         <Button key={`turn-text:${key}`} plain label={body} hover={hover} onPress={toggle}>
                           <Text color={prompt ? USER_TURN_FG : undefined} hover={hover}>{followLabel(body, subscriptions)}</Text>
                         </Button>
-                        {!inlineText && hoverCard(preview, bodyWidth, label.length + ageLabel.length + 8, childWidth,
-                          input ? input.text : part === 'prompt' ? exchange.prompt : preview)}
+                        {/* No card above turn rows: it covered the exchange header and sibling turns. They clip until the
+                            below-the-row continuation reaches them; pressing the row still opens the full text. */}
                       </Box>
                       {inlineText && inlineText.rest.length > 0 && <Text color={USER_TURN_FG}>{inlineText.rest.join('\n')}</Text>}
                       {part === 'prompt' && expanded && imagePreviews(exchange.n, turn.k, 'you')}

@@ -662,7 +662,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await pane.unmount()
   })
 
-  test(`turn gist clips beside its reply label with a terminal-only full-text card on ${surface}`, async ($, on) => {
+  test(`turn gist clips beside its reply label with no card above it on ${surface}`, async ($, on) => {
     const snapshot = snapshotCopy()
     const gist = 'A detailed turn reply gist '.repeat(7)
     snapshot.exchanges[6]!.turns![0]!.gist = gist
@@ -674,8 +674,9 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(textContent(fields)).toContain('reply')
     if (surface === 'terminal') {
       expect(textContent(fields)).toContain('…')
-      expectHoverCard(fields, gist)
-    } else expect(cardsContaining(fields, gist)).toHaveLength(0)
+    }
+    // A card above covered the exchange header and sibling turns; turn rows wait for the below-the-row continuation.
+    expect(cardsContaining(fields, gist)).toHaveLength(0)
     await pane.unmount()
   })
 
