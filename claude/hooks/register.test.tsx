@@ -1003,6 +1003,22 @@ test('chrono item pivots reopen provenance ancestors and the selected view persi
   await pane.unmount()
 })
 
+test('priority plot pointer hover shows a caption and click pivots to chrono', async ($, on) => {
+  const snapshot = provenanceSnapshot()
+  snapshot.items = snapshot.items.filter(item => item.id === 'child')
+  const started = await start($, on, {}, { snapshot, view: 'priority' })
+  const pane = await $.ui.mount(PANE)
+  expect((await serializedTree(pane)).text).toContain('1 open · across: events · down: exchanges since touched · half-life 20')
+  await pane.resize({ in: 'priority-plot', columns: 60, rows: 15 })
+  await pane.pointer({ in: 'priority-plot', type: 'move', x: 59, y: 13 })
+  expect((await serializedTree(pane)).text).toContain('1. ◯ child ×')
+  await pane.pointer({ in: 'priority-plot', type: 'down', x: 59, y: 13, button: 'left' })
+  await pane.pointer({ in: 'priority-plot', type: 'up', x: 59, y: 13, button: 'left' })
+  expect(started.viewChoice()).toBe('chrono')
+  expect(await pane.find({ key: 'ask:child' })).not.toBeUndefined()
+  await pane.unmount()
+})
+
 test('priority tab plots the ranked open items and pivots to chrono', async ($, on) => {
   const started = await start($, on, {}, { snapshot: provenanceSnapshot(), view: 'chrono' })
   const pane = await $.ui.mount(PANE)
