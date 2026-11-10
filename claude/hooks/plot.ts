@@ -58,13 +58,14 @@ export function rasterPlot(points: readonly PriorityPoint[], width: number, heig
   for (const point of points) {
     const px = Math.round(x(point.age)), py = Math.round(y(point.effort)), color = colors[point.state]
     for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) if (dx * dx + dy * dy <= 4) set(px + dx, py + dy, color)
-    const label = String(point.rank)
+    const label = String(point.rank), labelWidth = label.length * 8 - 2
+    const labelX = px + 4 + labelWidth <= width ? px + 4 : px - 4 - labelWidth
     for (let i = 0; i < label.length; i++) {
       const glyph = digits[Number(label[i])]!
       for (let row = 0; row < 5; row++) for (let col = 0; col < 3; col++) {
         if (glyph[row * 3 + col] === '1') {
           for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++)
-            set(px + 4 + i * 8 + col * 2 + dx, py - 2 + row * 2 + dy, color)
+            set(labelX + i * 8 + col * 2 + dx, py - 2 + row * 2 + dy, color)
         }
       }
     }
