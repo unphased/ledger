@@ -4,14 +4,38 @@ type OpenState = 'agent' | 'working' | 'user'
 type Color = readonly [number, number, number, number]
 export type PriorityPoint = { id: string; state: OpenState; effort: number; age: number; score: number; rank: number }
 
-/** Effort is timeline event count, exponentially decayed by exchanges since activity. */
-export function priorityPoints(items: readonly SnapshotItem[], currentN: number, halfLife = 20): PriorityPoint[] {
+export type EffortMetric = 'events' | 'exchanges' | 'family' | 'lifetime'
+
+/** Rank open items by selected effort, exponentially decayed since their latest event. */
+export function priorityPoints(items: readonly SnapshotItem[], currentN: number, halfLife = 20, metric: EffortMetric = 'events'): PriorityPoint[] {
+  const byId = new Map(items.map(item => [item.id, item]))
+  const links = new Map<string, Set<string>>()
+  for (const item of items) for (const relation of [...(item.parents ?? []), ...(item.children ?? [])]) {
+    if (!byId.has(relation.id)) continue
+    if (!links.has(item.id)) links.set(item.id, new Set())
+    if (!links.has(relation.id)) links.set(relation.id, new Set())
+    links.get(item.id)!.add(relation.id); links.get(relation.id)!.add(item.id)
+  }
+  const familyEffort = (id: string) => {
+    const seen = new Set<string>(), pending = [id]
+    let count = 0
+    while (pending.length) {
+      const next = pending.pop()!
+      if (seen.has(next)) continue
+      seen.add(next); count += byId.get(next)?.events?.length ?? 0
+      for (const linked of links.get(next) ?? []) pending.push(linked)
+    }
+    return count
+  }
   const points: PriorityPoint[] = []
   for (const item of items) {
     if (item.on === 'done' || item.on === 'dropped') continue
     const events = item.events ?? []
     const lastN = events.reduce((latest, event) => Math.max(latest, event.n), item.n)
-    const effort = events.length
+    const effort = metric === 'events' ? events.length
+      : metric === 'exchanges' ? new Set(events.map(event => event.n)).size
+      : metric === 'family' ? familyEffort(item.id)
+      : Math.max(0, currentN - item.n + 1)
     const age = Math.max(0, currentN - lastN)
     points.push({ id: item.id, state: item.on, effort, age, score: effort * 2 ** (-age / halfLife), rank: 0 })
   }
@@ -22,17 +46,25 @@ export function priorityPoints(items: readonly SnapshotItem[], currentN: number,
 
 export type PlotLocation = { id: string; x: number; y: number }
 
+function plotAxes(points: readonly PriorityPoint[], width: number, height: number) {
+  const left = Math.min(8, Math.max(0, width - 1)), right = Math.max(left, width - 9)
+  const top = Math.min(8, Math.max(0, height - 1)), bottom = Math.max(top, height - 9)
+  const efforts = points.map(p => Math.sqrt(Math.max(0, p.effort)))
+  const min = Math.min(...efforts), max = Math.max(...efforts)
+  const maxAge = Math.max(0, ...points.map(p => Math.sqrt(Math.max(0, p.age))))
+  return { left, right, top, bottom,
+    x: (effort: number) => max > min ? left + (Math.sqrt(Math.max(0, effort)) - min) / (max - min) * (right - left) : (left + right) / 2,
+    y: (age: number) => top + (maxAge ? Math.sqrt(Math.max(0, age)) / maxAge : 0) * (bottom - top) }
+}
+
 /** Dot centers, including deterministic horizontal offsets for coincident points. */
 export function plotLayout(points: readonly PriorityPoint[], width: number, height: number): PlotLocation[] {
   width = Math.max(0, Math.floor(width)); height = Math.max(0, Math.floor(height))
-  const left = Math.min(8, Math.max(0, width - 1)), right = Math.max(left, width - 9)
-  const top = Math.min(8, Math.max(0, height - 1)), bottom = Math.max(top, height - 9)
-  const maxAge = Math.max(1, ...points.map(p => p.age))
-  const maxEffort = Math.max(1, ...points.map(p => Math.sqrt(p.effort)))
+  const { left, right, x: scaleX, y: scaleY } = plotAxes(points, width, height)
   const groups = new Map<string, PriorityPoint[]>()
   for (const point of points) {
-    const x = Math.round(left + Math.sqrt(point.effort) / maxEffort * (right - left))
-    const y = Math.round(top + point.age / maxAge * (bottom - top))
+    const x = Math.round(scaleX(point.effort))
+    const y = Math.round(scaleY(point.age))
     const key = `${x},${y}`
     const group = groups.get(key) ?? []
     group.push(point); groups.set(key, group)
@@ -41,8 +73,10 @@ export function plotLayout(points: readonly PriorityPoint[], width: number, heig
   for (const [key, group] of groups) {
     const [baseX, y] = key.split(',').map(Number) as [number, number]
     group.sort((a, b) => a.id.localeCompare(b.id))
-    const start = Math.max(left, Math.min(right - (group.length - 1) * 5, baseX - (group.length - 1) * 2.5))
-    group.forEach((point, index) => layout.push({ id: point.id, x: Math.round(start + index * 5), y }))
+    const spacing = group.length > 1 ? Math.min(5, (right - left) / (group.length - 1)) : 0
+    const span = (group.length - 1) * spacing
+    const start = Math.max(left, Math.min(right - span, baseX - span / 2))
+    group.forEach((point, index) => layout.push({ id: point.id, x: Math.round(start + index * spacing), y }))
   }
   return layout
 }
@@ -68,12 +102,7 @@ export function rasterPlot(points: readonly PriorityPoint[], width: number, heig
     if (x < 0 || y < 0 || x >= width || y >= height) return
     pixels.set(color, (y * width + x) * 4)
   }
-  const left = Math.min(8, Math.max(0, width - 1)), right = Math.max(left, width - 9)
-  const top = Math.min(8, Math.max(0, height - 1)), bottom = Math.max(top, height - 9)
-  const maxAge = Math.max(1, ...points.map(p => p.age))
-  const maxEffort = Math.max(1, ...points.map(p => Math.sqrt(p.effort)))
-  const x = (effort: number) => left + Math.sqrt(effort) / maxEffort * (right - left)
-  const y = (age: number) => top + age / maxAge * (bottom - top)
+  const { left, right, top, bottom, x, y } = plotAxes(points, width, height)
   const median = (values: number[]) => {
     values.sort((a, b) => a - b)
     const middle = Math.floor(values.length / 2)
