@@ -117,6 +117,10 @@ const itemSelections = new Map<string, { n: number; k: number }>()
 const itemArchiveConfirmations = new Map<string, 'done' | 'dropped'>()
 let landing: { target: string; origin: string; n: number; k: number } | null = null
 let pivotTarget: string | null = null
+
+export function pressPivotTarget(element: string, target: string | null): string | null {
+  return element.startsWith('pivot:') || element.startsWith('priority:item:') ? target : null
+}
 /** Members whose "move to node" input is open (semantic view). */
 const movingMembers = new Set<string>()
 /** One glyph per view: the view switch spells them out, pivot buttons use them alone. */
@@ -1322,7 +1326,7 @@ export const register: Register = on => {
     }
     if (e.plugin === 'ledger' && e.component === 'Pane') {
       // Keep a content toggle where it was pressed; fetching or rendering never scrolls.
-      const pivot = e.element.startsWith('pivot:') ? pivotTarget : null
+      const pivot = pressPivotTarget(e.element, pivotTarget)
       const footer = /^exchange-collapse:(\d+)$/.exec(e.element)
       let key = pivot ?? (e.element === 'archived-section-collapse' ? 'archived-section-toggle'
         : e.element === 'open-section-collapse' ? 'open-items-header'
@@ -2709,20 +2713,35 @@ export const register: Register = on => {
 
     if (paneView === 'priority') {
       const points = priorityPoints(l.items ?? [], Math.max(0, ...allExchanges.map(exchange => exchange.n)))
-      const columns = Math.max(1, Math.min(256, width))
-      const pixelWidth = columns * 8, pixelHeight = 14 * 16
+      const columns = Math.max(1, width)
+      // Stay within the host's per-tree image source limit, including base64 overhead.
+      const pixelHeight = 14 * 16
+      const pixelWidth = Math.min(columns * 8, Math.floor(1_400_000 / (pixelHeight * 4)))
       const colors = { agent: [147, 197, 253, 255], working: [252, 211, 77, 255], user: [251, 146, 60, 255] } as const
       const pixels = Image ? rasterPlot(points, pixelWidth, pixelHeight, colors) : null
-      let bytes = ''
-      if (pixels) for (let i = 0; i < pixels.length; i += 8192) bytes += String.fromCharCode(...pixels.subarray(i, i + 8192))
+      // The host limits each Image to 255 columns; tile the single raster without rescaling it.
+      const tiles = []
+      if (Image && pixels) for (let column = 0; column < columns; column += 255) {
+        const tileColumns = Math.min(255, columns - column)
+        const pixelStart = Math.floor(column * pixelWidth / columns)
+        const tileWidth = Math.floor((column + tileColumns) * pixelWidth / columns) - pixelStart
+        const tile = new Uint8Array(tileWidth * pixelHeight * 4)
+        for (let y = 0; y < pixelHeight; y++) {
+          const start = (y * pixelWidth + pixelStart) * 4
+          tile.set(pixels.subarray(start, start + tileWidth * 4), y * tileWidth * 4)
+        }
+        let bytes = ''
+        for (let i = 0; i < tile.length; i += 8192) bytes += String.fromCharCode(...tile.subarray(i, i + 8192))
+        tiles.push(<Image key={column ? `priority-plot:${column}` : 'priority-plot'} source={{ rgba: btoa(bytes), width: tileWidth, height: pixelHeight }} columns={tileColumns} rows={14} alt={`priority plot of ${points.length} open items`} />)
+      }
       return <Box flexDirection="column">
         {l.title && <Text weight="bold">{rowLabel(l.title)}</Text>}
         {viewSwitch}
         <Text key="priority-header" weight="bold">Priority · effort vs recency</Text>
-        {Image && pixels && <Image key="priority-plot" source={{ rgba: btoa(bytes), width: pixelWidth, height: pixelHeight }} columns={columns} rows={14} alt="Priority plot" />}
+        {tiles.length > 0 && <Box flexDirection="row">{tiles}</Box>}
         {points.map(point => {
           const item = l.items!.find(item => item.id === point.id)!
-          return <Button key={`priority:item:${item.id}`} label={`${point.rank}. ${STATE_GLYPHS[item.on]} ${item.id} ${item.text}`}
+          return <Button key={`priority:item:${item.id}`} label={`${point.rank}. ${point.score.toFixed(2)} ${STATE_GLYPHS[item.on]} ${item.id} ${item.text}`}
             onPress={() => pivotTo('chrono', `ask:${item.id}`, item.n, item.id)} />
         })}
         {points.length === 0 && <Text dimColor>No open items.</Text>}

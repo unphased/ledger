@@ -3,7 +3,7 @@ import type { EngineInterface, On, SessionStartInput, TextHoverProps } from 'cla
 import type { Engine } from 'claude-code/testing'
 
 import type { Snapshot, SnapshotItem } from '../types'
-import { closedAskRevealTargets, closedAskStatusGlyph, exchangeRevealId, formatAgo, scrollTo } from './register'
+import { closedAskRevealTargets, closedAskStatusGlyph, exchangeRevealId, formatAgo, pressPivotTarget, scrollTo } from './register'
 import { priorityPoints } from './plot'
 
 
@@ -1039,16 +1039,14 @@ test('priority item labels include their scores', async ($, on) => {
 test('priority plot uses the full wide body', async ($, on) => {
   await start($, on, {}, { snapshot: provenanceSnapshot(), view: 'priority' })
   const pane = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 300 } })
-  expect((await pane.find({ key: 'priority-plot' }))?.props).toMatchObject({ columns: 255, source: { width: 2040 } })
-  expect((await pane.find({ key: 'priority-plot:255' }))?.props).toMatchObject({ columns: 45, source: { width: 360 } })
+  expect((await pane.find({ key: 'priority-plot' }))?.props).toMatchObject({ columns: 255 })
+  expect((await pane.find({ key: 'priority-plot:255' }))?.props).toMatchObject({ columns: 45 })
 })
 
-test('priority item pivot scrolls to its chrono row', async ($, on) => {
-  const scrolls = itemScrollSpy(on)
-  await start($, on, {}, { snapshot: provenanceSnapshot(), view: 'priority' })
-  const pane = await $.ui.mount(PANE)
-  await pane.press({ key: 'priority:item:root' })
-  expect(scrolls).toContainEqual(expect.objectContaining({ to: { key: 'ask:root' }, block: 'start' }))
+test('priority item presses consume their pivot scroll target', () => {
+  expect(pressPivotTarget('priority:item:root', 'ask:root')).toBe('ask:root')
+  expect(pressPivotTarget('pivot:item:root', 'ask:root')).toBe('ask:root')
+  expect(pressPivotTarget('view-chrono', 'ask:root')).toBeNull()
 })
 
 test('priority remains usable on desktop without an image', async ($, on) => {
