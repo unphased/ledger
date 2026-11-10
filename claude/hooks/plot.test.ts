@@ -30,6 +30,25 @@ test('effort metrics select event count, distinct exchanges, family events, or o
   expect(effort('family').score).toBe(5 * 2 ** (-3 / 20))
 })
 
+test('family effort follows descendants and absorbed items, not ancestors or siblings', () => {
+  const items: SnapshotItem[] = [
+    { ...item('parent', 'agent', [1]), children: [{ id: 'target', rel: 'split', n: 2 }, { id: 'sibling', rel: 'split', n: 2 }] },
+    { ...item('target', 'agent', [2, 3]), parents: [{ id: 'parent', rel: 'split', n: 2 }],
+      children: [{ id: 'child', rel: 'followup', n: 3 }], absorbed: [{ id: 'merged', n: 4 }] },
+    item('sibling', 'agent', [2, 3, 4]),
+    { ...item('child', 'agent', [3]), parents: [{ id: 'target', rel: 'followup', n: 3 }],
+      absorbed: [{ id: 'merged', n: 4 }] },
+    { ...item('grandchild', 'done', [4, 5]), parents: [{ id: 'child', rel: 'split', n: 4 }] },
+    { ...item('merged', 'dropped', [4, 5, 6]), into: 'target' },
+    { ...item('merged-via-into', 'dropped', [5, 6]), into: 'child' },
+  ]
+  const effort = (id: string) => priorityPoints(items, 6, 20, 'family').find(p => p.id === id)!.effort
+  expect(effort('target')).toBe(10)
+  expect(effort('child')).toBe(8)
+  expect(effort('sibling')).toBe(3)
+  expect(effort('parent')).toBe(14)
+})
+
 test('axes use observed effort range and square root age', () => {
   const points = [1, 4, 9].map((effort, i) => ({ id: String(i), state: 'agent' as const, effort, age: [0, 25, 100][i]!, score: 0, rank: i }))
   const layout = plotLayout(points, 101, 101)
