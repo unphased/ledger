@@ -4972,3 +4972,24 @@ test('desktop exchange rows share one split structure, a plain space after the n
   expect(members.every(node => !node.props?.paddingLeft)).toBe(true)
   await pane.unmount()
 })
+
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`${surface} buttons ${surface === 'terminal' ? 'draw as slim [label] chips without host chrome or hotkeys' : 'stay native'}`, async ($, on) => {
+    await start($, on, {}, { binary: command => command === 'show'
+      ? { stdout: JSON.stringify(itemSnapshot()) } : { stdout: 'Item context' } })
+    const pane = await $.ui.mount({ ...PANE, surface })
+    await pane.press({ key: 'ask:open' })
+    const buttons = visitTree(await serializedTree(pane)).filter(node => node.type === 'Button')
+    const jump = buttons.find(node => String(node.props?.key).startsWith('item-jump:open'))!
+    expect(jump.props?.label).toBe('jump')
+    expect(buttons.some(node => node.props?.hotkey)).toBe(false)
+    if (surface === 'terminal') {
+      expect(buttons.filter(node => !node.props?.plain).map(node => node.props?.key)).toEqual([])
+      expect(textContent(jump)).toBe('[jump]')
+      expect(textContent(buttons.find(node => node.props?.key === 'item-insert:open'))).toBe('[↙ p]')
+    } else {
+      expect(jump.props?.plain).toBeUndefined()
+    }
+    await pane.unmount()
+  })
+}
