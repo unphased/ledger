@@ -1861,11 +1861,19 @@ export const register: Register = on => {
         ...Object.fromEntries(l.threads.map(thread => [String(thread.exchanges[0]!.n), false])),
       }))
     }
-    const hoverCard = (text: string, columns: number, left: number, parentWidth: number, fullText = text) => terminal && text.replace(/[\r\n\t]+/g, ' ').length > columns
-      ? <Box position="absolute" top={1} left={parentWidth - left < 6 ? 0 : left} width={Math.max(1, parentWidth - left < 6 ? parentWidth : parentWidth - left)} display="none"
-          hover={{ display: 'flex' }} borderStyle="round" backgroundColor={ITEM_BLOCK_HOVER} paddingX={1}>
-          <Text>{fullText}</Text>
-        </Box> : null
+    // The card opens ABOVE its row: later rows paint over an absolute Box, earlier ones never do (no z-index).
+    // Its height is fixed from our own wrap of the text, so it ends exactly on the row above.
+    const hoverCard = (text: string, columns: number, left: number, parentWidth: number, fullText = text) => {
+      if (!terminal || text.replace(/[\r\n\t]+/g, ' ').length <= columns) return null
+      const cardLeft = parentWidth - left < 6 ? 0 : left
+      const cardWidth = Math.max(1, parentWidth - cardLeft)
+      const lines = fullText.split(/\r?\n/).reduce((sum, line) => sum + wrapLine(line, Math.max(1, cardWidth - 4)).length, 0)
+      const height = lines + 2 // round border
+      return <Box position="absolute" top={-height} left={cardLeft} width={cardWidth} height={height} display="none"
+        hover={{ display: 'flex' }} borderStyle="round" backgroundColor={ITEM_BLOCK_HOVER} paddingX={1}>
+        <Text>{fullText}</Text>
+      </Box>
+    }
     const followLabel = (label: JSX.Element | string | (JSX.Element | string)[], subscriptions: Follow[]) => subscriptions.reduce<JSX.Element | string | (JSX.Element | string)[]>(
       (child, hover) => <Text hover={hover}>{child}</Text>, label)
     const ruleFiller = () => <Box flexGrow={1} width={0} minWidth={0} height={1} overflow="hidden">
