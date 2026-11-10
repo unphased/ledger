@@ -569,20 +569,41 @@ const expectHoverCard = (root: RenderNode, text: string) => {
   expect(card?.props?.backgroundColor).toBeDefined()
 }
 
-test('clipped terminal exchange has a scoped inverse continuation and one-cell ellipsis cover', async ($, on) => {
-  const snapshot = ontologySnapshot()
-  snapshot.exchanges[6]!.gist = 'Long exchange gist with full details '.repeat(5).trim()
+test('clipped open item continues below its row on terminal only', async ($, on) => {
+  const snapshot = snapshotCopy()
+  const full = 'Open task details '.repeat(12).trim()
+  snapshot.items = [{ id: 'long-open', on: 'agent', text: full, n: 1, changedN: 1, history: [
+    { n: 1, k: 1, on: 'agent', text: full },
+  ] }]
   await start($, on, {}, { snapshot })
-  const pane = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  const nodes = visitTree(await serializedTree(pane))
-  const followers = nodes.filter(node => {
-    const hover = node.hover as { scope?: string; display?: string } | undefined
-    return node.type === 'Box' && node.props?.position === 'absolute' &&
-      node.props?.display === 'none' && hover?.scope && hover.display === 'flex'
-  })
-  expect(followers.some(node => node.props?.width === 1)).toBe(true)
-  expect(followers.some(node => visitTree(node).some(child => child.type === 'Text' && child.props?.inverse === true))).toBe(true)
-  await pane.unmount()
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const pane = await $.ui.mount({ ...PANE, surface })
+    const nodes = visitTree(await serializedTree(pane))
+    const cover = nodes.find(node => node.props?.key === 'continuation-cover:ask:long-open')
+    const continuation = nodes.find(node => node.props?.key === 'continuation:ask:long-open')
+    if (surface === 'desktop') {
+      expect(cover).toBeUndefined()
+      expect(continuation).toBeUndefined()
+    } else {
+      const row = nodes.find(node => node.props?.key === 'item-header:long-open')!
+      const list = nodes.find(node => node.props?.key === 'open-items-list')!
+      expect(list.props?.position).toBe('relative')
+      expect(cover?.props?.width).toBe(1)
+      expect(cover?.props?.top).toBe(0)
+      expect(continuation?.props?.top).toBe(1)
+      expect((list.children ?? []).indexOf(continuation!)).toBeGreaterThan((list.children ?? []).indexOf(row))
+      const scope = (row.hover as { scope?: string })?.scope
+      expect(scope).toMatch(/^cont:/)
+      for (const overlay of [cover, continuation]) {
+        expect(overlay?.hover).toMatchObject({ scope, display: 'flex' })
+        expect(overlay?.props?.display).toBe('none')
+        expect(overlay?.props?.backgroundColor).toBeUndefined()
+        expect(visitTree(overlay!).some(node => node.type === 'Text' && node.props?.inverse === true)).toBe(true)
+      }
+      expect(nodes.some(node => node.props?.key === 'continuation-spacer:ask:long-open')).toBe(true)
+    }
+    await pane.unmount()
+  }
 })
 
 for (const surface of ['terminal', 'desktop'] as const) {
