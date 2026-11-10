@@ -120,7 +120,7 @@ let landing: { target: string; origin: string; n: number; k: number } | null = n
 let pivotTarget: string | null = null
 let plotHover: string | undefined
 let plotLocations: PlotLocation[] = []
-let plotPivot: ((id: string) => Promise<void>) | undefined
+let plotPivot: ((id: string, owns: () => boolean) => Promise<void>) | undefined
 
 export function pressPivotTarget(element: string, target: string | null): string | null {
   return element.startsWith('pivot:') || element.startsWith('priority:item:') ? target : null
@@ -401,6 +401,9 @@ function resetModuleState() {
   itemPreviews.clear()
   landing = null
   panePressVersion++
+  plotHover = undefined
+  plotLocations = []
+  plotPivot = undefined
   closedLimit = ARCHIVED_PAGE
   paneLayout = null
 }
@@ -1384,7 +1387,8 @@ export const register: Register = on => {
     if (event.type === 'move' && id !== plotHover) { plotHover = id; $.ui.invalidate('ui.render') }
     if (event.type === 'down' && event.button === 'left' && id && plotPivot) {
       const press = ++panePressVersion
-      await plotPivot(id)
+      await plotPivot(id, () => press === panePressVersion)
+      if (press !== panePressVersion) return {}
       const target = `ask:${id}`
       try {
         await $.ui.scroll({ to: { key: target }, in: PANE, block: 'start' })
@@ -2541,7 +2545,7 @@ export const register: Register = on => {
     const exchanges = allExchanges
     const semanticKey = (kind: 'item' | 'exchange', id: string, nodeId?: string) =>
       nodeId ? `semantic-member:${kind}:${id}:${nodeId}` : `semantic-untagged-member:${kind}:${id}`
-    const pivotTo = async (targetView: 'semantic' | 'chrono' | 'provenance', targetKey: string, n?: number, itemId?: string) => {
+    const pivotTo = async (targetView: 'semantic' | 'chrono' | 'provenance', targetKey: string, n?: number, itemId?: string, owns = () => true) => {
       pivotTarget = targetKey
       if (targetView === 'semantic' && itemId) {
         await update($, semanticMembers, () => 'items')
@@ -2581,7 +2585,7 @@ export const register: Register = on => {
         if (index >= 0) closedLimit = Math.max(closedLimit, Math.ceil((sorted.length - index) / ARCHIVED_PAGE) * ARCHIVED_PAGE)
         await update($, toggled, list => [...new Set([...list, 0])])
       }
-      await update($, view, () => targetView)
+      if (owns()) await update($, view, current => owns() ? targetView : current)
     }
     const viewSwitch = <Box key="view-switch" flexDirection="row" columnGap={1}>
       <Button key="view-semantic" label={paneView === 'semantic' ? `● ${VIEW_GLYPHS.semantic} semantic` : `${VIEW_GLYPHS.semantic} semantic`}
@@ -2900,9 +2904,9 @@ export const register: Register = on => {
       const pixelWidth = columns * 8, pixelHeight = rows * 16
       plotLocations = plotLayout(points, pixelWidth, pixelHeight)
       if (!points.some(point => point.id === plotHover)) plotHover = undefined
-      plotPivot = async id => {
+      plotPivot = async (id, owns) => {
         const item = l.items?.find(item => item.id === id)
-        if (item) await pivotTo('chrono', `ask:${id}`, item.n, id)
+        if (item) await pivotTo('chrono', `ask:${id}`, item.n, id, owns)
       }
       const hovered = points.find(point => point.id === plotHover)
       const hoveredItem = l.items?.find(item => item.id === plotHover)
@@ -2922,9 +2926,9 @@ export const register: Register = on => {
           </Box>}
         </Box>
         <Box key="priority-caption"><Text dimColor={!hovered}>
-          {hovered && hoveredItem ? `${hovered.rank}. ` : 'Hover over a dot to inspect · click to open'}
+          {hovered && hoveredItem ? `${hovered.rank}. ` : clip('Hover over a dot to inspect · click to open', width)}
           {hovered && hoveredItem && <Text color={STATE_COLORS[hoveredItem.on]}>{STATE_GLYPHS[hoveredItem.on]}</Text>}
-          {hovered && hoveredItem && clip(` ${hoveredItem.id} ×${hovered.effort} · ${hovered.age} ago · ${hovered.score.toFixed(2)} — ${hoveredItem.text}`, Math.max(0, width - `${hovered.rank}. `.length - 1))}
+          {hovered && hoveredItem && clip(` ${hoveredItem.id} ×${hovered.effort} · ${hovered.age} ago · ${hovered.score.toFixed(2)} — ${hoveredItem.text.replace(/[\r\n]+/g, ' ')}`, Math.max(0, width - `${hovered.rank}. `.length - 1))}
         </Text></Box>
         {points.map(point => {
           const item = l.items!.find(item => item.id === point.id)!
