@@ -4,8 +4,8 @@ import type { Engine } from 'claude-code/testing'
 
 import type { Snapshot, SnapshotItem } from '../types'
 import { closedAskRevealTargets, closedAskStatusGlyph, exchangeRevealId, formatAgo, pressPivotTarget, scrollTo } from './register'
-import { describePointer } from './pointer-probe'
-import { priorityPoints } from './plot'
+import { serializePlotPointer } from './plot-pointer'
+import { plotLayout, priorityPoints } from './plot'
 
 
 test('formatAgo floors all units and switches at every prescribed boundary', () => {
@@ -5313,25 +5313,82 @@ for (const surface of ['terminal', 'desktop'] as const) {
   })
 }
 
-for (const surface of ['terminal', 'desktop'] as const) {
-  test(`${surface} priority view hosts the pointer probe Client`, async ($, on) => {
-    await start($, on, {}, { snapshot: binarySnapshot(), view: 'priority' })
-    const pane = await $.ui.mount({ ...PANE, surface })
-    expect((await pane.find({ type: 'Client', key: 'pointer-probe' }))?.props).toMatchObject({ module: 'hooks/pointer-probe.tsx', height: 8 })
-    await pane.unmount()
-  })
-}
-
-test('pointer probe lines name the event, button, cell and sub-cell position', () => {
-  expect(describePointer({ type: 'move', x: 3, y: 2, fine: { x: 3.5, y: 2.25 } })).toBe('move cell 3,2 fine 3.50,2.25')
-  expect(describePointer({ type: 'down', x: 4, y: 2, button: 'left', shift: true })).toBe('down left cell 4,2 no fine shift')
+// The overlay protocol is JSON in cell units. Fine coordinates take precedence; the
+// host's integer cell coordinates remain usable when fine positions are unavailable.
+test('plot pointer helper emits structured events without losing fine coordinates', () => {
+  expect(JSON.parse(serializePlotPointer({ type: 'move', x: 3, y: 2, fine: { x: 3.5, y: 2.25 } })!))
+    .toEqual({ type: 'move', x: 3.5, y: 2.25 })
+  expect(JSON.parse(serializePlotPointer({ type: 'down', button: 'left', x: 4, y: 2 })!))
+    .toEqual({ type: 'down', button: 'left', x: 4, y: 2 })
+  expect(serializePlotPointer({ type: 'move', x: NaN, y: 2 })).toBeNull()
 })
 
-test('terminal plot overlay Client posts pointer events that the pane shows under the plot', async ($, on) => {
-  await start($, on, {}, { snapshot: binarySnapshot(), view: 'priority' })
+const pointMessage = (type: 'move' | 'down', x: number, y: number) =>
+  JSON.stringify({ type, x: x / 8, y: y / 16, ...(type === 'down' ? { button: 'left' } : {}) })
+
+const priorityLocations = (snapshot: Snapshot) => {
+  const normalized = fixtureSnapshot(snapshot)
+  const points = priorityPoints(normalized.items, Math.max(0, ...normalized.exchanges.map(exchange => exchange.n)))
+  return plotLayout(points, 480, 240)
+}
+
+test('priority plot hover selects a point and clears on empty space', async ($, on) => {
+  const snapshot = provenanceSnapshot()
+  await start($, on, {}, { snapshot, view: 'priority' })
   const pane = await $.ui.mount(PANE)
-  expect((await pane.find({ type: 'Client', key: 'plot-overlay' }))?.props).toMatchObject({ props: { overlay: true } })
-  await pane.post('move cell 7,1 fine 7.25,1.50', { in: 'plot-overlay' })
-  expect((await pane.findAll({ type: 'Text' })).map(node => node.text)).toContain('overlay: move cell 7,1 fine 7.25,1.50')
+  expect((await pane.find({ type: 'Client', key: 'plot-overlay' }))?.props.module).toBe('hooks/plot-pointer.tsx')
+  const point = priorityLocations(snapshot).find(location => location.id === 'root')!
+  const before = (await pane.find({ key: 'priority-plot' }))?.props?.source
+  await pane.post(pointMessage('move', point.x, point.y), { in: 'plot-overlay' })
+  expect(textContent(await pane.find({ key: 'priority-caption' }) as RenderNode)).toContain('root')
+  expect((await pane.find({ key: 'priority-plot' }))?.props?.source).not.toEqual(before)
+  const row = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'priority:item:root')!
+  expect(visitTree(row).some(node => node.props?.bold === true || node.hover?.inverse === true)).toBe(true)
+  await pane.post(pointMessage('move', 0, 0), { in: 'plot-overlay' })
+  expect(textContent(await pane.find({ key: 'priority-caption' }) as RenderNode)).not.toContain('root')
+  expect((await pane.find({ key: 'priority-plot' }))?.props?.source).toEqual(before)
+  await pane.unmount()
+})
+
+test('repeated moves over the same point do not invalidate again', async ($, on) => {
+  const snapshot = provenanceSnapshot()
+  await start($, on, {}, { snapshot, view: 'priority' })
+  const pane = await $.ui.mount(PANE)
+  const point = priorityLocations(snapshot).find(location => location.id === 'child')!
+  const invalidate = $.ui.invalidate
+  let invalidations = 0
+  $.ui.invalidate = (...args) => { invalidations++; return invalidate(...args) }
+  try {
+    await pane.post(pointMessage('move', point.x, point.y), { in: 'plot-overlay' })
+    expect(invalidations).toBeGreaterThan(0)
+    const afterFirst = invalidations
+    await pane.post(pointMessage('move', point.x + 1, point.y), { in: 'plot-overlay' })
+    expect(invalidations).toBe(afterFirst)
+  } finally {
+    $.ui.invalidate = invalidate
+    await pane.unmount()
+  }
+})
+
+test('clicking a plotted point pivots to its chrono item', async ($, on) => {
+  const snapshot = provenanceSnapshot()
+  const started = await start($, on, {}, { snapshot, view: 'priority' })
+  const pane = await $.ui.mount(PANE)
+  const point = priorityLocations(snapshot).find(location => location.id === 'root')!
+  await pane.post(pointMessage('down', point.x, point.y), { in: 'plot-overlay' })
+  expect(started.viewChoice()).toBe('chrono')
+  expect(await pane.find({ key: 'ask:root' })).not.toBeUndefined()
+  await pane.unmount()
+})
+
+test('an empty priority plot ignores pointer events', async ($, on) => {
+  const snapshot = provenanceSnapshot()
+  snapshot.items = snapshot.items.map(item => ({ ...item, on: 'done' as const }))
+  const started = await start($, on, {}, { snapshot, view: 'priority' })
+  const pane = await $.ui.mount(PANE)
+  await pane.post(pointMessage('move', 20, 20), { in: 'plot-overlay' })
+  await pane.post(pointMessage('down', 20, 20), { in: 'plot-overlay' })
+  expect(started.viewChoice()).toBe('priority')
+  expect((await serializedTree(pane)).text).toContain('No open items.')
   await pane.unmount()
 })
