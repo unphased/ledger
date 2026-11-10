@@ -1119,7 +1119,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await itemRowText(pane, 'ask:edited', true)).toContain('edited #1 ×2')
     await pane.press({ key: 'ask:edited' })
     const edit = await itemRowText(pane, 'item-event:edited:7')
-    expect(edit).toContain('"After perf session ends" → "After per')
+    expect(edit).toContain('"After perf session ends" → "After pe')
     if (surface === 'desktop') expect(edit).toContain('"After perf session ends + Watch WIP"')
     await pane.unmount()
   })
@@ -2628,7 +2628,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
       'item-event:multi:1', 'item-event:multi:1:2', 'item-event:multi:7:2',
     ])
     expect(await Promise.all(events.map(button => itemRowText(pane, String(button.key))))).toEqual([
-      '#1 ○ raised [agent] Raised', surface === 'terminal' ? '#1·2 ↩ user, ✎ "Raised" → "Asked again", ✎ …' : '#1·2 ↩ user, ✎ "Raised" → "Asked again", ✎ "Asked again" → "Edited in same turn"', '#7·2 ✓ done',
+      '#1 ○ raised [agent] Raised', surface === 'terminal' ? '#1·2 ↩ user, ✎ "Raised" → "Asked again", ✎…' : '#1·2 ↩ user, ✎ "Raised" → "Asked again", ✎ "Asked again" → "Edited in same turn"', '#7·2 ✓ done',
     ])
     expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual(['Reply 7-2'])
     const latestReply = visitTree(await serializedTree(pane)).find(node => node.type === 'Box' && node.props?.borderColor === '#67e8f9')
@@ -2668,7 +2668,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const lines = (await pane.findAll({ type: 'Button' })).filter(button => button.key?.startsWith('item-event:timeline:'))
     expect(lines.map(button => button.key)).toEqual(['item-event:timeline:1', 'item-event:timeline:6', 'item-event:timeline:7'])
     expect(await Promise.all(lines.map(button => itemRowText(pane, String(button.key))))).toEqual(surface === 'terminal'
-      ? ['#1 ○ raised [agent] Original, ✎ "Original" …', '#6 ↩ user, ✎ "First edit" → "Edited", ✗ dro…', '#7 ○ agent, ✓ done']
+      ? ['#1 ○ raised [agent] Original, ✎ "Original"…', '#6 ↩ user, ✎ "First edit" → "Edited", ✗ dr…', '#7 ○ agent, ✓ done']
       : ['#1 ○ raised [agent] Original, ✎ "Original" → "First edit"', '#6 ↩ user, ✎ "First edit" → "Edited", ✗ dropped', '#7 ○ agent, ✓ done'])
     const selectedRowIsBold = async (key: string) => {
       const selected = visitTree(await serializedTree(pane)).find(node => node.props?.key === key)
@@ -3253,6 +3253,19 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(button?.hover?.underline).toBe(true)
     expect((button?.children?.[0] as { props?: { wrap?: string } } | undefined)?.props?.wrap)
       .toBe(surface === 'terminal' ? undefined : 'truncate-end')
+    await pane.unmount()
+  })
+
+  if (surface === 'terminal') test('terminal item event rows clip one column short of their room, so an exact fit never wraps a blank row', async ($, on) => {
+    // The host wraps a label that fills its room exactly onto an empty second line.
+    await start($, on, {}, { binary: command => command === 'show'
+      ? { stdout: JSON.stringify(itemSnapshot()) } : { stdout: 'Item context' } })
+    const pane = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 40 } })
+    await pane.press({ key: 'ask:open' })
+    const label = String((await pane.find({ type: 'Button', key: 'item-event:open:1' }))?.props.label)
+    expect(label.endsWith('…')).toBe(true)
+    // 40 body columns, less the item frame (2), indent, branch, [ jump ] and gaps (14), less the spare column.
+    expect([...label].length).toBe(40 - 2 - 14 - 1)
     await pane.unmount()
   })
 

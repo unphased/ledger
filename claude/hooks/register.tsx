@@ -2076,8 +2076,9 @@ export const register: Register = on => {
                 <Text>{index === lines.length - 1 ? '└ ' : '├ '}</Text>
                 {itemJump(id, line.n, line.k)}
                 {row(key, eventLabel, () => inspectItem($, id, line.n, line.k), false, rowHover(key), subscriptions,
-                  // The terminal row clips itself; a wrap prop there cost it the pointer underline.
-                  Math.max(1, innerWidth - 14), !!preview, terminal ? undefined : 'truncate-end')}
+                  // The terminal row clips itself; a wrap prop there cost it the pointer underline. Without one the
+                  // host wraps a label that fills its room exactly onto a blank second line, so leave a column spare.
+                  Math.max(1, innerWidth - 14 - (terminal ? 1 : 0)), !!preview, terminal ? undefined : 'truncate-end')}
                 {line.anchors.length > 0 && <Text key={`${key}:anchor-marker`} dimColor>¶</Text>}
               </Box>
               {preview && <Box key={`${key}:preview`} flexDirection="column">
