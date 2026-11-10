@@ -1943,7 +1943,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const snapshot = pendingSnapshot(['Interrupted prompt', 'Missing trailer', 'Legacy prompt'])
     Object.assign(snapshot.exchanges[0]!, { pendingReason: 'interrupted', interruptedBy: 108 })
     Object.assign(snapshot.exchanges[1]!, { pendingReason: 'no-trailer' })
-    const started = await start($, on, { snapshot }, { binary: async (command) => command === 'show'
+    const started = await start($, on, {}, { snapshot, binary: async (command) => command === 'show'
       ? { stdout: snapshotJson(snapshot) } : { stdout: 'Fetched pending reply' } })
     const pane = await $.ui.mount({ ...PANE, surface })
     expect((await pane.find({ type: 'Button', key: 'x:1' }))?.text).toContain('(interrupted → #108)')
