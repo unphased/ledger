@@ -10,11 +10,16 @@ export type EffortMetric = 'events' | 'exchanges' | 'family' | 'lifetime'
 export function priorityPoints(items: readonly SnapshotItem[], currentN: number, halfLife = 20, metric: EffortMetric = 'events'): PriorityPoint[] {
   const byId = new Map(items.map(item => [item.id, item]))
   const links = new Map<string, Set<string>>()
-  for (const item of items) for (const relation of [...(item.parents ?? []), ...(item.children ?? [])]) {
-    if (!byId.has(relation.id)) continue
-    if (!links.has(item.id)) links.set(item.id, new Set())
-    if (!links.has(relation.id)) links.set(relation.id, new Set())
-    links.get(item.id)!.add(relation.id); links.get(relation.id)!.add(item.id)
+  const link = (parent: string, child: string) => {
+    if (!byId.has(parent) || !byId.has(child)) return
+    if (!links.has(parent)) links.set(parent, new Set())
+    links.get(parent)!.add(child)
+  }
+  for (const item of items) {
+    for (const parent of item.parents ?? []) link(parent.id, item.id)
+    for (const child of item.children ?? []) link(item.id, child.id)
+    for (const absorbed of item.absorbed ?? []) link(item.id, absorbed.id)
+    if (item.into) link(item.into, item.id)
   }
   const familyEffort = (id: string) => {
     const seen = new Set<string>(), pending = [id]
