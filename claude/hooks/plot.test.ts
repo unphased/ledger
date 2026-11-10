@@ -21,6 +21,7 @@ test('priority uses a 20-exchange half-life', () => {
   const points = priorityPoints([item('half', 'agent', [1, 1]), item('quarter', 'user', [1, 1])], 41)
   expect(points[0]!.score).toBe(0.5)
   expect(priorityPoints([item('half', 'agent', [1, 1])], 21)[0]!.score).toBe(1)
+  expect(priorityPoints([item('half', 'agent', [1, 1])], 11, 10)[0]!.score).toBe(1)
 })
 
 test('raster is RGBA, places stale on left and higher effort above, and draws rank and state colours', () => {
