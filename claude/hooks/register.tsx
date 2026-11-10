@@ -1527,7 +1527,9 @@ export const register: Register = on => {
     }
     const visibleClosed = query ? sortedClosed : sortedClosed.slice(-closedLimit)
     const openOrder = { agent: 0, working: 1, user: 2 }
-    const sortedOpen = [...searched.open].sort((a, b) => openOrder[a.on] - openOrder[b.on] || a.n - b.n)
+    // Most worked-on first: events stand in for priority (sunk refinement worth finishing), then state, then age.
+    const sortedOpen = [...searched.open].sort((a, b) => itemEventCount(b.id) - itemEventCount(a.id) ||
+      openOrder[a.on] - openOrder[b.on] || a.n - b.n)
     const knownStatuses = Object.keys(CLOSED_STATUS_GLYPHS) as ClosedAsk['status'][]
     const statuses = [...new Set(l.closed.map(ask => ask.status))]
     const legendStatuses = [

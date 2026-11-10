@@ -3452,6 +3452,22 @@ test(`open threads, exchanges and items collapse from their bottoms on ${surface
 })
 }
 
+test('open items sort by event count, most worked-on first, then state and age', async ($, on) => {
+  const snapshot = binarySnapshot()
+  const events = (n: number) => Array.from({ length: n }, (_, index) => ({ n: index + 1, k: 1, on: 'agent' as const, text: `Step ${index}` }))
+  snapshot.items = [
+    { id: 'one', on: 'agent', text: 'One', n: 1, changedN: 1, history: events(1) },
+    { id: 'three', on: 'user', text: 'Three', n: 2, changedN: 3, history: events(3) },
+    { id: 'two-user', on: 'user', text: 'Two user', n: 3, changedN: 2, history: events(2) },
+    { id: 'two-agent', on: 'agent', text: 'Two agent', n: 4, changedN: 2, history: events(2) },
+  ] as never
+  await start($, on, {}, { binary: command => ({ stdout: command === 'show' ? JSON.stringify(snapshot) : 'context' }) })
+  const ui = await $.ui.mount(PANE)
+  const keys = visitTree(await serializedTree(ui)).flatMap(node => node.type === 'Button' && /^ask:[^:]+$/.test(String(node.props?.key)) ? [node.props?.key] : [])
+  expect(keys).toEqual(['ask:three', 'ask:two-agent', 'ask:two-user', 'ask:one'])
+  await ui.unmount()
+})
+
 test('pressing a collapsed thread expands it', async ($, on) => {
   await start($, on, {})
   const ui = await $.ui.mount(PANE)
