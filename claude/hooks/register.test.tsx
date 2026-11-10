@@ -562,7 +562,7 @@ const expectHoverCard = (root: RenderNode, text: string) => {
   expect(height).toBeGreaterThanOrEqual(1)
   expect(top).toBe(-height)
   // Full row width, a background fill and no border.
-  expect(card?.props?.left).toBe(0)
+  expect([0, -2]).toContain(card?.props?.left) // top-level rows bleed into the pane's 2-column margins
   expect(card?.props?.borderStyle).toBeUndefined()
   expect(card?.props?.backgroundColor).toBeDefined()
 }
