@@ -524,6 +524,10 @@ const openPane = ($: Engine) => $.command.run({ command: 'ledger', args: '' } as
 type RenderNode = { type: string; props?: Record<string, unknown>; hover?: TextHoverProps; children?: RenderNode[]; text?: string }
 const serializedTree = async (pane: { findAll: (query: { type: string }) => Promise<unknown[]> }) =>
   (await pane.findAll({ type: 'Box' }))[0] as RenderNode
+// A chrome button: native on desktop, a slim "[label]" chip on terminal.
+const expectChip = (button: { props?: Record<string, unknown>; text?: string } | undefined, surface = 'terminal') => surface === 'terminal'
+  ? expect(button?.text ?? textContent(button as RenderNode)).toBe(`[${button?.props?.label}]`)
+  : expect(button?.props?.plain).not.toBe(true)
 const visitTree = (node: RenderNode): RenderNode[] => [node, ...(node.children ?? []).flatMap(child => typeof child === 'string' ? [] : visitTree(child))]
 const textContent = (node: RenderNode | string | undefined): string => typeof node === 'string' ? node
   : node ? (node.children ?? []).map(textContent).join('') || node.text || '' : ''
@@ -1385,13 +1389,13 @@ for (const surface of ['terminal', 'desktop'] as const) {
       ['7:3:reply', '├ ·3 you', '(items only)']
     ]
     for (const [key, label, text] of labels) {
-      const clippedLabel = surface === 'terminal' && label!.length > 13 ? `${label!.slice(0, 12)}…` : label! // 23 child columns: one indent in from the frame
+      const clippedLabel = surface === 'terminal' && label!.length > 15 ? `${label!.slice(0, 14)}…` : label! // 23 child columns: one indent in from the frame
       expect((await pane.find({ type: 'Button', key: `turn:${key}` }))?.props.label).toBe(clippedLabel)
-      const remaining = Math.max(0, 23 - clippedLabel.length - 10) // [ jump ] and two field gaps
+      const remaining = Math.max(0, 23 - clippedLabel.length - 8) // [jump] and two field gaps
       const clippedText = remaining === 0 ? '' : text!.length > remaining ? `${text!.slice(0, remaining - 1)}…` : text
       const bodyLabel = (await pane.find({ type: 'Button', key: `turn-text:${key}` }))?.props.label
       expect(bodyLabel).toBe(surface === 'terminal' ? clippedText : text)
-      if (surface === 'terminal') expect(clippedLabel.length + 10 + String(bodyLabel).length <= 23).toBe(true)
+      if (surface === 'terminal') expect(clippedLabel.length + 8 + String(bodyLabel).length <= 23).toBe(true)
     }
     expect(await pane.find({ type: 'Button', key: 'turn:7:4:reply' })).toBeUndefined()
     expect(await pane.find({ type: 'Button', key: 'turn:7:2:prompt' })).toBeUndefined()
@@ -1421,7 +1425,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     ])
     expect(rows[1]?.props.label).toBe('├ ↪ you')
     const body = 'First mid-turn input with a long first line'
-    expect((await pane.find({ key: 'turn-text:7:1:input:0' }))?.props.label).toBe(surface === 'terminal' ? `${body.slice(0, 11)}…` : body)
+    expect((await pane.find({ key: 'turn-text:7:1:input:0' }))?.props.label).toBe(surface === 'terminal' ? `${body.slice(0, 13)}…` : body)
     const buttons = await hoverButtons(pane)
     expect(buttons.find(node => node.key === 'turn:7:1:input:0')?.children?.[0]?.hover)
       .toEqual({ scope: 't:7:1', underline: true })
@@ -1493,7 +1497,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
         expect(toggle?.children?.[0]?.hover).toEqual({ scope: `t:${key!.split(':')[0]}:${key!.split(':')[1]}`, underline: true })
       }
       expect(jump?.type).toBe('Button')
-      expect(jump?.props?.plain).not.toBe(true)
+      expectChip(await pane.find({ type: 'Button', key: `turn-jump:${key}` }), surface)
       await pane.press({ key: `turn-jump:${key}` })
       expect(await pane.find({ key: `turn-panel:${key}` })).toBeUndefined()
       await pane.press({ key: `turn:${key}` })
@@ -1514,7 +1518,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     }
     expect(started.toasts).toHaveLength(8)
     await pane.press({ key: 'ask:b' })
-    expect((await pane.find({ key: 'item-jump:b' }))?.props.plain).not.toBe(true)
+    expectChip(visitTree(await serializedTree(pane)).find(node => String(node.props?.key).startsWith('item-jump:b:')), surface)
     await pane.unmount()
   })
 
@@ -2484,7 +2488,7 @@ test(`item timeline events preview independently and collapse from the item head
   expect((await pane.find({ type: 'Button', key: 'open-collapse-all' }))?.props.plain).toBe(true)
   expect(String((await pane.find({ type: 'Button', key: 'open-collapse-all' }))?.props.label)).toContain('collapse all')
   expect(await pane.find({ type: 'Button', key: 'item-jump:open' })).toBeUndefined()
-  expect((await pane.find({ type: 'Button', key: 'item-jump:open:1' }))?.props.plain).not.toBe(true)
+  expectChip(await pane.find({ type: 'Button', key: 'item-jump:open:1' }), surface)
   await pane.press({ key: 'open-collapse-all' })
   expect(await pane.find({ type: 'Box', key: 'item-inline:open' })).toBeUndefined()
   expect(await pane.findAll({ type: 'Markdown' })).toHaveLength(0)
@@ -2628,7 +2632,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
       'item-event:multi:1', 'item-event:multi:1:2', 'item-event:multi:7:2',
     ])
     expect(await Promise.all(events.map(button => itemRowText(pane, String(button.key))))).toEqual([
-      '#1 ○ raised [agent] Raised', surface === 'terminal' ? '#1·2 ↩ user, ✎ "Raised" → "Asked again", ✎…' : '#1·2 ↩ user, ✎ "Raised" → "Asked again", ✎ "Asked again" → "Edited in same turn"', '#7·2 ✓ done',
+      '#1 ○ raised [agent] Raised', surface === 'terminal' ? '#1·2 ↩ user, ✎ "Raised" → "Asked again", ✎ "…' : '#1·2 ↩ user, ✎ "Raised" → "Asked again", ✎ "Asked again" → "Edited in same turn"', '#7·2 ✓ done',
     ])
     expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual(['Reply 7-2'])
     const latestReply = visitTree(await serializedTree(pane)).find(node => node.type === 'Box' && node.props?.borderColor === '#67e8f9')
@@ -2668,7 +2672,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const lines = (await pane.findAll({ type: 'Button' })).filter(button => button.key?.startsWith('item-event:timeline:'))
     expect(lines.map(button => button.key)).toEqual(['item-event:timeline:1', 'item-event:timeline:6', 'item-event:timeline:7'])
     expect(await Promise.all(lines.map(button => itemRowText(pane, String(button.key))))).toEqual(surface === 'terminal'
-      ? ['#1 ○ raised [agent] Original, ✎ "Original"…', '#6 ↩ user, ✎ "First edit" → "Edited", ✗ dr…', '#7 ○ agent, ✓ done']
+      ? ['#1 ○ raised [agent] Original, ✎ "Original" →…', '#6 ↩ user, ✎ "First edit" → "Edited", ✗ drop…', '#7 ○ agent, ✓ done']
       : ['#1 ○ raised [agent] Original, ✎ "Original" → "First edit"', '#6 ↩ user, ✎ "First edit" → "Edited", ✗ dropped', '#7 ○ agent, ✓ done'])
     const selectedRowIsBold = async (key: string) => {
       const selected = visitTree(await serializedTree(pane)).find(node => node.props?.key === key)
@@ -3264,8 +3268,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await pane.press({ key: 'ask:open' })
     const label = String((await pane.find({ type: 'Button', key: 'item-event:open:1' }))?.props.label)
     expect(label.endsWith('…')).toBe(true)
-    // 40 body columns, less the item frame (2), indent, branch, [ jump ] and gaps (14), less the spare column.
-    expect([...label].length).toBe(40 - 2 - 14 - 1)
+    // 40 body columns, less the item frame (2), indent, branch, [jump] and gaps (12), less the spare column.
+    expect([...label].length).toBe(40 - 2 - 12 - 1)
     await pane.unmount()
   })
 
@@ -3281,7 +3285,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(visitTree(await serializedTree(pane)).some(node => node.type === 'Text' && textContent(node) === '¶')).toBe(true)
     const label = String((await pane.find({ type: 'Button', key: 'item-event:open:1' }))?.props.label)
     // The marker and its gap take two more columns.
-    expect([...label].length).toBe(40 - 2 - 14 - 2 - 1)
+    expect([...label].length).toBe(40 - 2 - 12 - 2 - 1)
     await pane.unmount()
   })
 
@@ -3392,8 +3396,9 @@ test('expand-all and collapse-all control every thread without changing Archived
   await start($, on, {}, { binary: itemBinary })
   const ui = await $.ui.mount(PANE)
 
-  expect((await ui.find({ type: 'Button', key: 'expand-all' }))?.props.hotkey).toBe('e')
-  expect((await ui.find({ type: 'Button', key: 'collapse-all' }))?.props.hotkey).toBe('c')
+  // No hotkeys: the pane rarely holds the focus, so typing reaches the prompt.
+  expect((await ui.find({ type: 'Button', key: 'expand-all' }))?.props.hotkey).toBeUndefined()
+  expect((await ui.find({ type: 'Button', key: 'collapse-all' }))?.props.hotkey).toBeUndefined()
   await ui.press({ key: 'archived-section-toggle' })
   await ui.press({ key: 'expand-all' })
   let labels = await texts(ui)
@@ -3494,18 +3499,18 @@ test('the pane lists closed asks dimmed oldest first under a collapsed header', 
   const ui = await $.ui.mount(PANE)
 
   const header = await ui.find({ type: 'Button', key: 'archived-section-toggle' })
-  expect(header?.text).toBe('▶')
+  expect(header?.text).toBe('[▶]')
   expect((await ui.findAll({ type: 'Text' })).some(node => node.text?.includes('Archived (2) · ✓ done'))).toBe(true)
   expect(await ui.find({ type: 'Button', key: 'closed:older:text' })).toBeUndefined()
   await ui.press({ key: 'archived-section-toggle' })
   const expandedHeader = await ui.find({ type: 'Button', key: 'archived-section-toggle' })
-  expect(expandedHeader?.text).toBe('▼')
+  expect(expandedHeader?.text).toBe('[▼]')
   const closedButtons = (await ui.findAll({ type: 'Button' })).filter(button =>
     typeof button.props.key === 'string' && (button.props.key.startsWith('closed:newer:') || button.props.key.startsWith('closed:older:')),
   )
   // One row per item, read as open rows are: id, raising→closing exchange, then text.
   expect(closedButtons.map(button => button.text)).toEqual([
-    `${`older #1→#3 ×2 ${longText}`.slice(0, 57 - 8)}…`, // 8 columns go to ↙ p
+    `${`older #1→#3 ×2 ${longText}`.slice(0, 57 - 6)}…`, // 6 columns go to [↙ p] and its gap
     'newer #2→#3 ×2 Newer ask',
   ])
   expect(closedButtons.every(button => button.props.dimColor === true)).toBe(true)
@@ -3684,7 +3689,7 @@ test('item inspectors expose prompt insertion and open items expose archive cont
   for (const [key, label] of [['item-archive-done:open', '✓ done'], ['item-archive-drop:open', '✗ drop']]) {
     const button = await pane.find({ type: 'Button', key })
     expect(button?.props.label).toBe(label)
-    expect(button?.props.plain).not.toBe(true)
+    expectChip(button)
   }
   expect((await pane.find({ type: 'Button', key: 'item-insert:open' }))?.props.label).toBe('↙ p')
   const actions = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'item-actions:open')!
@@ -3786,7 +3791,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
 }
 
 for (const layout of [
-  { surface: 'terminal' as const, width: 80, text: 'Short', inline: true },
+  { surface: 'terminal' as const, width: 90, text: 'Short', inline: true }, // labelled pivots widen the action row
   { surface: 'terminal' as const, width: 56, text: 'Short', inline: false },
   { surface: 'terminal' as const, width: 40, text: 'A deliberately long task header', inline: false },
   { surface: 'desktop' as const, width: 28, text: 'A deliberately long task header', inline: true },
@@ -3816,7 +3821,7 @@ for (const layout of [
 }
 
 for (const layout of [
-  { surface: 'terminal' as const, width: 80, inline: true },
+  { surface: 'terminal' as const, width: 90, inline: true }, // labelled pivots widen the action row
   { surface: 'terminal' as const, width: 40, inline: false },
   { surface: 'desktop' as const, width: 28, inline: true },
 ]) {
@@ -3858,8 +3863,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
       expect(buttons.at(-1)?.props?.key).toBe(`item-insert:${id}`)
       expect(buttons.at(-1)?.props?.label).toBe('↙ p')
     }
-    // The title gives up the button's columns ("[ ↙ p ]" and its gap) so the row never overflows.
-    if (surface === 'terminal') expect(String((await pane.find({ key: 'ask:header' }))?.props.label).length).toBeLessThanOrEqual(40 - 2 - 8)
+    // The title gives up the button's columns ("[↙ p]" and its gap) so the row never overflows.
+    if (surface === 'terminal') expect(String((await pane.find({ key: 'ask:header' }))?.props.label).length).toBeLessThanOrEqual(40 - 2 - 6)
     await pane.press({ key: 'item-insert:header' })
     expect(started.promptFills).toEqual([{ text: `ledger item header (#7: ${text}) `, mode: 'insert' }])
     expect(await pane.find({ key: 'item-actions:header' })).toBeUndefined() // pressing it does not open the item
@@ -4089,7 +4094,7 @@ test('manual backfill batches pending CLI exchanges and uses fetched exchange te
     },
   })
   const ui = await $.ui.mount(PANE)
-  expect(await texts(ui)).toContain('Backfill 6 pending')
+  expect(await texts(ui)).toContain('[Backfill 6 pending]')
   await ui.press({ key: 'backfill' })
   expect(started.modelCalls.map(call => call.model)).toEqual(['haiku', 'haiku'])
   expect(started.modelCalls[0]!.prompt).toContain('Previous thread label: Existing topic')
@@ -4417,7 +4422,7 @@ test(`the ${surface} band button toggles the pane: open when hidden, hide when s
   engineBand(on)
   const started = await start($, on, {})
   const band = await $.ui.mount({ ...BAND, surface })
-  const label = async () => (await band.find({ type: 'Button', key: 'open' }))?.text
+  const label = async () => (await band.find({ type: 'Button', key: 'open' }))?.props.label
   expect(await label()).toBe('open')
   await band.press({ key: 'open' })
   expect([...started.panes.keys()]).toEqual(['ledger'])
@@ -4591,7 +4596,7 @@ test(`timeline jumps precede clipped text and one-event items keep row jumps on 
     await pane.press({ key: 'closed:A:text' })
     for (const event of ['item-jump:A:6', 'item-jump:A:6·2', 'item-jump:A:7·2']) {
       const jump = await pane.find({ type: 'Button', key: event })
-      expect(jump?.props.plain).not.toBe(true)
+      expectChip(jump, surface)
     }
     const tree = visitTree(await serializedTree(pane))
     const row = tree.find(node => node.props?.key === 'item-event:A:6:2:fields')
@@ -4983,6 +4988,9 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const jump = buttons.find(node => String(node.props?.key).startsWith('item-jump:open'))!
     expect(jump.props?.label).toBe('jump')
     expect(buttons.some(node => node.props?.hotkey)).toBe(false)
+    // Item pivots say where they go.
+    expect(buttons.find(node => node.props?.key === 'pivot:item:open')?.props?.label).toBe('◇ semantic')
+    expect(buttons.find(node => node.props?.key === 'pivot:provenance:item:open')?.props?.label).toBe('↖ provenance')
     if (surface === 'terminal') {
       expect(buttons.filter(node => !node.props?.plain).map(node => node.props?.key)).toEqual([])
       expect(textContent(jump)).toBe('[jump]')

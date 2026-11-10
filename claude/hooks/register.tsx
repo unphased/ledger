@@ -242,6 +242,16 @@ async function pathsFor($: EngineInterface) {
 // $.fs has no append, so the ring is rewritten whole.
 const MOD_LOG_LINES = 400
 let modLogPending: string[] = []
+// Terminal buttons draw as slim "[label]" chips: the host's "[ label ]" chrome costs two columns a button.
+// A plain Button still inverts under the focus and the pointer; desktop keeps its native buttons.
+function slimButton<B>(Button: B, terminal: boolean): B {
+  if (!terminal) return Button
+  const Host = Button as (props: never) => RenderNode
+  return (({ children, ...props }: Record<string, unknown> & { label?: string; plain?: true }) => props.plain || props.label === undefined
+    ? h(Host, props, ...(children === undefined ? [] : Array.isArray(children) ? children : [children]))
+    : h(Host, { ...props, plain: true }, `[${props.label}]`)) as B
+}
+
 function modLog(event: string) {
   modLogPending.push(`${new Date().toISOString()} ${event.replace(/\s+/g, ' ').slice(0, 2000)}`)
   if (modLogPending.length > MOD_LOG_LINES) modLogPending = modLogPending.slice(-MOD_LOG_LINES)
@@ -1408,7 +1418,8 @@ export const register: Register = on => {
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const l = currentLedger
     if (e.props.hasSurvey || !l) return next(e)
-    const { Box, Button, Text } = $.ui.resolve(e)
+    const { Box, Text } = $.ui.resolve(e)
+    const Button = slimButton($.ui.resolve(e).Button, e.surface === 'terminal')
     // Other mods (image-view's paste thumbnails) draw here too: keep theirs below ours.
     const below = await next(e)
     const threadCount = `${l.threads.length} ${l.threads.length === 1 ? 'thread' : 'threads'}`
@@ -1493,8 +1504,9 @@ export const register: Register = on => {
     // The pane's whole drawing; kept at the handler's indentation to keep this diff small.
     async function drawPane() {
     const elements = $.ui.resolve(e)
-    const { Box, Button, Markdown, Text } = elements
+    const { Box, Markdown, Text } = elements
     const terminal = e.surface === 'terminal'
+    const Button = slimButton(elements.Button, terminal)
     const Image = terminal && 'Image' in elements ? elements.Image : undefined
     const Svg = !terminal && 'Svg' in elements ? elements.Svg : undefined
     const diagramFormat = terminal ? 'png' : 'svg'
@@ -1935,7 +1947,7 @@ export const register: Register = on => {
     const landingFor = (id: string) => landing?.target === `ask:${id}` || landing?.target === `closed:${id}`
     const backButton = (id: string) => {
       const link = landingFor(id) ? landing : null
-      return link && <Button key="link-back" plain label={`[ ← back to #${link.n}·${link.k} ]`} onPress={async () => {
+      return link && <Button key="link-back" plain label={`[← back to #${link.n}·${link.k}]`} onPress={async () => {
         landing = null
         $.ui.invalidate('ui.render')
         try { await $.ui.scroll({ to: { key: link.origin }, in: PANE, block: 'center' }) } catch { /* Pane no longer placed. */ }
@@ -1943,7 +1955,7 @@ export const register: Register = on => {
     }
     // Every chrono item header ends with this, so an item drops into the prompt without opening it.
     const INSERT_LABEL = '↙ p'
-    const insertColumns = [...INSERT_LABEL].length + 4 + 1 // "[ ↙ p ]" plus the gap before it
+    const insertColumns = [...INSERT_LABEL].length + 2 + 1 // "[↙ p]" plus the gap before it
     const insertButton = (id: string) => <Box key={`item-insert-end:${id}`} flexGrow={1} flexShrink={0} flexDirection="row" justifyContent="flex-end">
       <Button key={`item-insert:${id}`} label={INSERT_LABEL} onPress={async () => {
         const item = l.items?.find(item => item.id === id)
@@ -2029,17 +2041,16 @@ export const register: Register = on => {
               $.ui.invalidate('ui.render')
             }} />))
       const chronoTarget = item.on === 'done' || item.on === 'dropped' ? `closed:${id}:text` : `ask:${id}`
-      const pivotButtons: JSX.Element[] = paneView === 'provenance' ? [
-        <Button key={`pivot:provenance:${id}:semantic`} plain dimColor label={VIEW_GLYPHS.semantic}
-          onPress={() => pivotTo('semantic', semanticKey('item', id, item.nodes?.[0]), item.n, id)} />,
-        <Button key={`pivot:provenance:${id}:chrono`} plain dimColor label={VIEW_GLYPHS.chrono}
-          onPress={() => pivotTo('chrono', chronoTarget, item.n, id)} />,
+      // Labelled, not bare glyphs: the action row has room, and a lone ◇ or ↖ did not say where it goes.
+      const pivots: [key: string, view: 'semantic' | 'chrono' | 'provenance', go: () => void][] = paneView === 'provenance' ? [
+        [`pivot:provenance:${id}:semantic`, 'semantic', () => pivotTo('semantic', semanticKey('item', id, item.nodes?.[0]), item.n, id)],
+        [`pivot:provenance:${id}:chrono`, 'chrono', () => pivotTo('chrono', chronoTarget, item.n, id)],
       ] : paneView === 'chrono' ? [
-        <Button key={`pivot:item:${id}`} plain dimColor label={VIEW_GLYPHS.semantic}
-          onPress={() => pivotTo('semantic', semanticKey('item', id, item.nodes?.[0]), item.n, id)} />,
-        <Button key={`pivot:provenance:item:${id}`} plain dimColor label={VIEW_GLYPHS.provenance}
-          onPress={() => pivotTo('provenance', `provenance:item:${id}`, undefined, id)} />,
+        [`pivot:item:${id}`, 'semantic', () => pivotTo('semantic', semanticKey('item', id, item.nodes?.[0]), item.n, id)],
+        [`pivot:provenance:item:${id}`, 'provenance', () => pivotTo('provenance', `provenance:item:${id}`, undefined, id)],
       ] : []
+      const pivotLabel = (view: keyof typeof VIEW_GLYPHS) => `${VIEW_GLYPHS[view]} ${view}`
+      const pivotButtons = pivots.map(([key, view, go]) => <Button key={key} dimColor label={pivotLabel(view)} onPress={go} />)
       const controls = <Box key={`item-actions:${id}`} flexDirection="row" columnGap={1}>
         {/* Least to most dangerous: view, pivot, archive. A chrono header carries the prompt button; other views keep it here. */}
         {expandAllButton}
@@ -2048,8 +2059,8 @@ export const register: Register = on => {
         {archiveButtons}
       </Box>
       const promptText = pending && `${pending === 'done' ? 'done' : 'drop'} ${id}?${item.on === 'working' ? ' ◐ working, a job may still be running' : ''}`
-      const buttonWidth = (label: string) => [...label].length + 4
-      const expandAllWidth = buttonWidth('▼ all') + pivotButtons.length * 2 // each plain pivot glyph plus its gap
+      const buttonWidth = (label: string) => [...label].length + (terminal ? 2 : 4)
+      const expandAllWidth = buttonWidth('▼ all') + pivots.reduce((sum, [, view]) => sum + buttonWidth(pivotLabel(view)) + 1, 0)
       const actionsWidth = open
         ? pending
           ? promptText!.length + buttonWidth('confirm') + buttonWidth('cancel') + expandAllWidth + 3
@@ -2100,7 +2111,7 @@ export const register: Register = on => {
                   // The terminal row clips itself; a wrap prop there cost it the pointer underline. Without one the
                   // host wraps a label that fills its room exactly onto a blank second line, so leave a column spare.
                   // An anchored row also gives its ¶ marker and gap two columns.
-                  Math.max(1, innerWidth - 14 - (line.anchors.length > 0 ? 2 : 0) - (terminal ? 1 : 0)), !!preview,
+                  Math.max(1, innerWidth - (terminal ? 12 : 14) - (line.anchors.length > 0 ? 2 : 0) - (terminal ? 1 : 0)), !!preview,
                   terminal ? undefined : 'truncate-end')}
                 {line.anchors.length > 0 && <Text key={`${key}:anchor-marker`} dimColor>¶</Text>}
               </Box>
@@ -2731,7 +2742,6 @@ export const register: Register = on => {
           <Button
             key="expand-all"
             label="▼"
-            hotkey="e"
             onPress={() => void update($, threadStates, states => ({
               ...states,
               ...Object.fromEntries(l.threads.map(thread => [String(thread.exchanges[0]!.n), true])),
@@ -2740,7 +2750,6 @@ export const register: Register = on => {
           <Button
             key="collapse-all"
             label="▶"
-            hotkey="c"
             onPress={collapseThreads}
           />
         </Box>
@@ -2797,16 +2806,16 @@ export const register: Register = on => {
                       : turn.k === 1 ? 'reply' : `·${turn.k} ${turn.trigger}`
                     const preview = input ? input.text.split(/\r?\n/)[0] ?? ''
                       : part === 'prompt' ? exchange.prompt.split(/\r?\n/)[0] ?? '' : turn.gist ?? '(items only)'
-                    // Reserve eight columns for [ jump ] and two inter-field gaps.
+                    // Reserve [jump] (six terminal columns, eight on desktop) and two inter-field gaps.
                     const items = turnItems(exchange.n, turn.k)
                     const last = childKeys.at(-1) === `turn:${key}`
                     const expanded = turnKeys.includes(key)
                     const timestamp = expanded ? timestampForPart(turn, part) : undefined
                     const ago = timestamp ? formatAgo(timestamp, now) : ''
                     const ageLabel = ago ? ` · ${ago}` : ''
-                    const labelWidth = Math.max(1, childWidth - 10 - (terminal ? ageLabel.length : 0))
+                    const labelWidth = Math.max(1, childWidth - (terminal ? 8 : 10) - (terminal ? ageLabel.length : 0))
                     const label = rowLabel(`${last ? '└' : '├'} ${field}`, labelWidth)
-                    const bodyWidth = Math.max(0, childWidth - label.length - ageLabel.length - 10)
+                    const bodyWidth = Math.max(0, childWidth - label.length - ageLabel.length - (terminal ? 8 : 10))
                     const hover = { scope: `t:${exchange.n}:${turn.k}`, underline: true as const }
                     const subscriptions = turnFollow(exchange.n, turn.k)
                     const toggle = () => toggleTurn($, exchange.n, turn.k, part)
@@ -2909,7 +2918,7 @@ export const register: Register = on => {
           const label = itemLabel(ask.id, `#${ask.n}→#${ask.closedN} ×${itemEventCount(ask.id)}`, ask.text, ask.status === 'done' ? STATE_COLORS.done : undefined)
           const headerWidth = [...prefix].length + label.reduce((sum, part) => sum + [...part.text].length, 0)
           const back = marked ? landing : null
-          const backWidth = back ? 1 + [...`[ ← back to #${back.n}·${back.k} ]`].length : 0
+          const backWidth = back ? 1 + [...`[← back to #${back.n}·${back.k}]`].length : 0
           const subscriptions = itemFollow(ask.id)
           const itemHover = { scope: `item:${ask.id}` }
           const rowKey = `closed:${ask.id}:text`
@@ -2952,7 +2961,7 @@ export const register: Register = on => {
             {' '}
           </Text>
           {ruleFiller()}
-          {inspectedIds.length > 0 && <Button key="open-collapse-all" plain label="[ collapse all ]" onPress={async () => {
+          {inspectedIds.length > 0 && <Button key="open-collapse-all" plain label="[collapse all]" onPress={async () => {
             itemPreviews.clear()
             await update($, inspected, () => [])
           }} />}
@@ -2988,7 +2997,7 @@ export const register: Register = on => {
           </Box>
           const headerWidth = [...prefix].length + label.reduce((sum, part) => sum + [...part.text].length, 0)
           const back = landingFor(ask.id) ? landing : null
-          const backWidth = back ? 1 + [...`[ ← back to #${back.n}·${back.k} ]`].length : 0
+          const backWidth = back ? 1 + [...`[← back to #${back.n}·${back.k}]`].length : 0
           return itemInspector(ask.id, item, { width: headerWidth + backWidth + insertColumns, columns })
         })}
         {inspectedIds.some(id => searched.open.some(item => item.id === id)) && <Button
