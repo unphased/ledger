@@ -2713,32 +2713,18 @@ export const register: Register = on => {
 
     if (paneView === 'priority') {
       const points = priorityPoints(l.items ?? [], Math.max(0, ...allExchanges.map(exchange => exchange.n)))
-      const columns = Math.max(1, width)
-      // Stay within the host's per-tree image source limit, including base64 overhead.
-      const pixelHeight = 14 * 16
-      const pixelWidth = Math.min(columns * 8, Math.floor(1_400_000 / (pixelHeight * 4)))
-      const colors = { agent: [147, 197, 253, 255], working: [252, 211, 77, 255], user: [251, 146, 60, 255] } as const
-      const pixels = Image ? rasterPlot(points, pixelWidth, pixelHeight, colors) : null
-      // The host limits each Image to 255 columns; tile the single raster without rescaling it.
-      const tiles = []
-      if (Image && pixels) for (let column = 0; column < columns; column += 255) {
-        const tileColumns = Math.min(255, columns - column)
-        const pixelStart = Math.floor(column * pixelWidth / columns)
-        const tileWidth = Math.floor((column + tileColumns) * pixelWidth / columns) - pixelStart
-        const tile = new Uint8Array(tileWidth * pixelHeight * 4)
-        for (let y = 0; y < pixelHeight; y++) {
-          const start = (y * pixelWidth + pixelStart) * 4
-          tile.set(pixels.subarray(start, start + tileWidth * 4), y * tileWidth * 4)
-        }
-        let bytes = ''
-        for (let i = 0; i < tile.length; i += 8192) bytes += String.fromCharCode(...tile.subarray(i, i + 8192))
-        tiles.push(<Image key={column ? `priority-plot:${column}` : 'priority-plot'} source={{ rgba: btoa(bytes), width: tileWidth, height: pixelHeight }} columns={tileColumns} rows={14} alt={`priority plot of ${points.length} open items`} />)
-      }
+      // One Image: the host caps it at 255 columns, and a wider pane just gets a plot that stops there.
+      const columns = Math.max(1, Math.min(255, width))
+      const pixelWidth = columns * 8, pixelHeight = 14 * 16
+      const rgba = (hex: string) => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)).concat(255) as unknown as readonly [number, number, number, number]
+      const colors = { agent: rgba(STATE_COLORS.agent!), working: rgba(STATE_COLORS.working!), user: rgba(STATE_COLORS.user!) }
+      const plot = Image && <Image key="priority-plot" columns={columns} rows={14} alt={`priority plot of ${points.length} open items`}
+        source={{ rgba: rasterPlot(points, pixelWidth, pixelHeight, colors).toBase64(), width: pixelWidth, height: pixelHeight }} />
       return <Box flexDirection="column">
         {l.title && <Text weight="bold">{rowLabel(l.title)}</Text>}
         {viewSwitch}
         <Text key="priority-header" weight="bold">{`${points.length} open · x: exchanges since touched (stale ←) · y: events · half-life 20`}</Text>
-        {tiles.length > 0 && <Box flexDirection="row">{tiles}</Box>}
+        {plot}
         {points.map(point => {
           const item = l.items!.find(item => item.id === point.id)!
           return row(`priority:item:${item.id}`, [

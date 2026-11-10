@@ -1047,11 +1047,10 @@ test('priority rows clip to the terminal body width', async ($, on) => {
   expect([...String(button.props?.label)].length).toBeLessThanOrEqual(18)
 })
 
-test('priority plot uses the full wide body', async ($, on) => {
+test('priority plot stops at the host\'s 255-column Image cap on a wide body', async ($, on) => {
   await start($, on, {}, { snapshot: provenanceSnapshot(), view: 'priority' })
   const pane = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 300 } })
-  expect((await pane.find({ key: 'priority-plot' }))?.props).toMatchObject({ columns: 255 })
-  expect((await pane.find({ key: 'priority-plot:255' }))?.props).toMatchObject({ columns: 45 })
+  expect((await pane.find({ key: 'priority-plot' }))?.props).toMatchObject({ columns: 255, source: { width: 255 * 8 } })
 })
 
 test('priority item presses consume their pivot scroll target', () => {

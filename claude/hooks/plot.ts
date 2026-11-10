@@ -47,10 +47,9 @@ export function rasterPlot(points: readonly PriorityPoint[], width: number, heig
   }
   const mx = points.length ? x(median(points.map(p => p.age))) : (left + right) / 2
   const my = points.length ? y(median(points.map(p => p.effort))) : (top + bottom) / 2
+  const backgrounds: Color[] = [[24, 28, 35, 160], [31, 29, 35, 160], [25, 35, 34, 160], [34, 35, 32, 160]]
   for (let py = 0; py < height; py++) for (let px = 0; px < width; px++) {
-    const tint = (px < mx ? 1 : 0) + (py < my ? 2 : 0)
-    const backgrounds: Color[] = [[24, 28, 35, 160], [31, 29, 35, 160], [25, 35, 34, 160], [34, 35, 32, 160]]
-    set(px, py, backgrounds[tint]!)
+    set(px, py, backgrounds[(px < mx ? 1 : 0) + (py < my ? 2 : 0)]!)
   }
   const axis: Color = [100, 105, 110, 255]
   for (let px = left; px <= right; px++) set(px, bottom, axis)
