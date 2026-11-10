@@ -668,27 +668,25 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(h.scrolls).toEqual([{ to: 'end', in: 'ledger' }])
   })
 
-  for (const [kind, gist, offset] of [
-    // Fits in two 19-column rows by character count, but word wrapping takes three.
-    ['word boundaries', 'aaaaaaa bbbbbbb ccccccc ddddddd', 9],
-    ['hard breaks in a long word', 'abcdefghijklmnopqrstuvwxyzabcdefghijklmn', 9],
-    ['the reserved last column', 'abcdefghijklmn', 8],
-  ] as const) test(`exchange gist ${kind} affects the next scroll anchor only on terminal (${surface})`, async () => {
+  for (const [kind, gist] of [
+    ['word boundaries', 'aaaaaaa bbbbbbb ccccccc ddddddd'],
+    ['a long word', 'abcdefghijklmnopqrstuvwxyzabcdefghijklmn'],
+    ['the reserved last column', 'abcdefghijklmn'],
+  ] as const) test(`exchange gist with ${kind} leaves the next anchor on one row (${surface})`, async () => {
     const h = await harness(surface, 1, 20)
     const value = JSON.parse(snapshot('First', { exchanges: 2, items: 2 }))
-    // The first line has a six-column "   #1 " prefix; terminal rows have
-    // only 19 usable columns, and continuation lines retain the indent.
+    // Row 6 is the first exchange; clipped terminal text must not push row 7 down.
     value.exchanges[0].gist = gist
     h.setSnapshot(JSON.stringify(value))
     await h.invoke('turn.complete', turn('answer'))
     await h.invoke('ui.open', { id: 'ledger' })
     h.scrolls.length = 0
-    h.viewport(offset, 1)
+    h.viewport(7, 1)
     await h.render()
     value.exchanges[1].gist = 'Changed after layout'
     h.setSnapshot(JSON.stringify(value))
     await h.invoke('turn.complete', turn('answer'))
-    expect(h.scrolls).toEqual([{ to: { key: surface === 'terminal' ? 'x:2' : 'ask:item-1' }, in: 'ledger', block: 'start' }])
+    expect(h.scrolls).toEqual([{ to: { key: 'x:2' }, in: 'ledger', block: 'start' }])
   })
 
   if (surface === 'terminal') {
@@ -700,7 +698,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
       await h.invoke('turn.complete', turn('answer'))
       await h.invoke('ui.open', { id: 'ledger' })
       h.scrolls.length = 0
-      h.viewport(6, 1)
+      h.viewport(7, 1)
       await h.render()
       value.exchanges[1].gist = 'Changed'
       h.setSnapshot(JSON.stringify(value))
@@ -710,13 +708,15 @@ for (const surface of ['terminal', 'desktop'] as const) {
 
     test('clipped item header occupies one row when preserving the next item anchor', async () => {
       const h = await harness(surface, 1, 20)
-      const value = JSON.parse(snapshot())
+      // Extra items keep item 2 away from the bottom, where end-following takes precedence.
+      const value = JSON.parse(snapshot('First', { exchanges: 3, items: 3 }))
+      value.items.push({ ...value.items[2], id: 'item-4' })
       value.items[0].text = 'A very long item header that is clipped to one terminal row'
       h.setSnapshot(JSON.stringify(value))
       await h.invoke('turn.complete', turn('answer'))
       await h.invoke('ui.open', { id: 'ledger' })
       h.scrolls.length = 0
-      h.viewport(10, 1)
+      h.viewport(13, 1)
       await h.render()
       value.exchanges[1].gist = 'Changed'
       h.setSnapshot(JSON.stringify(value))
