@@ -1008,7 +1008,7 @@ test('priority tab plots the ranked open items and pivots to chrono', async ($, 
   const pane = await $.ui.mount(PANE)
   await pane.press({ key: 'view-priority' })
   expect(started.viewChoice()).toBe('priority')
-  expect((await serializedTree(pane)).text).toContain('2 open · x: events (sqrt) · y: exchanges since touched (stale ↓) · half-life 20')
+  expect((await serializedTree(pane)).text).toContain('2 open · across: events · down: exchanges since touched · half-life 20')
   expect((await pane.find({ type: 'Image', key: 'priority-plot' }))?.props).toMatchObject({ columns: 60, rows: 15, source: { width: 480, height: 240 } })
   const nodes = visitTree(await serializedTree(pane))
   expect(nodes.filter(node => String(node.props?.key).startsWith('priority:item:')).map(node => node.props?.key))
@@ -1023,7 +1023,7 @@ test('priority plot describes its open points and labels their scores', async ($
   await start($, on, {}, { snapshot, view: 'priority' })
   const pane = await $.ui.mount(PANE)
   expect((await pane.find({ key: 'priority-plot' }))?.props?.alt).toBe('priority plot of 2 open items')
-  expect((await pane.findAll({ type: 'Text' })).some(node => node.text === '2 open · x: events (sqrt) · y: exchanges since touched (stale ↓) · half-life 20')).toBe(true)
+  expect((await pane.findAll({ type: 'Text' })).some(node => node.text === '2 open · across: events · down: exchanges since touched · half-life 20')).toBe(true)
 })
 
 test('priority item labels include their scores', async ($, on) => {
