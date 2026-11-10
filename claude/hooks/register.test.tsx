@@ -1008,7 +1008,7 @@ test('priority tab plots the ranked open items and pivots to chrono', async ($, 
   const pane = await $.ui.mount(PANE)
   await pane.press({ key: 'view-priority' })
   expect(started.viewChoice()).toBe('priority')
-  expect((await serializedTree(pane)).text).toContain('Priority · effort vs recency')
+  expect((await serializedTree(pane)).text).toContain('2 open · x: exchanges since touched (stale ←) · y: events · half-life 20')
   expect((await pane.find({ type: 'Image', key: 'priority-plot' }))?.props).toMatchObject({ columns: 60, rows: 14, source: { width: 480, height: 224 } })
   const nodes = visitTree(await serializedTree(pane))
   expect(nodes.filter(node => String(node.props?.key).startsWith('priority:item:')).map(node => node.props?.key))
@@ -1023,7 +1023,7 @@ test('priority plot describes its open points and labels their scores', async ($
   await start($, on, {}, { snapshot, view: 'priority' })
   const pane = await $.ui.mount(PANE)
   expect((await pane.find({ key: 'priority-plot' }))?.props?.alt).toBe('priority plot of 2 open items')
-  expect(textContent(await pane.find({ key: 'priority-header' }))).toBe('2 open · x: exchanges since touched (stale ←) · y: events · half-life 20')
+  expect((await pane.findAll({ type: 'Text' })).some(node => node.text === '2 open · x: exchanges since touched (stale ←) · y: events · half-life 20')).toBe(true)
 })
 
 test('priority item labels include their scores', async ($, on) => {
@@ -1036,7 +1036,7 @@ test('priority item labels include their scores', async ($, on) => {
     const button = (await pane.find({ key: `priority:item:${point.id}` }))!
     const glyph = point.state === 'user' ? '↩' : '○'
     expect(button.props?.label).toBe(`${point.rank}. ${glyph} ${point.id} ×${point.effort} · ${point.age} ago · ${point.score.toFixed(2)}`)
-    expect(visitTree(button).some(node => node.props?.color === (point.state === 'user' ? '#fb923c' : '#93c5fd') && textContent(node) === `${glyph} `)).toBe(true)
+    expect(visitTree(button as RenderNode).some(node => node.props?.color === (point.state === 'user' ? '#fb923c' : '#93c5fd') && textContent(node) === `${glyph} `)).toBe(true)
   }
 })
 

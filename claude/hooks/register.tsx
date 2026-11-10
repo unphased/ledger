@@ -2737,12 +2737,15 @@ export const register: Register = on => {
       return <Box flexDirection="column">
         {l.title && <Text weight="bold">{rowLabel(l.title)}</Text>}
         {viewSwitch}
-        <Text key="priority-header" weight="bold">Priority · effort vs recency</Text>
+        <Text key="priority-header" weight="bold">{`${points.length} open · x: exchanges since touched (stale ←) · y: events · half-life 20`}</Text>
         {tiles.length > 0 && <Box flexDirection="row">{tiles}</Box>}
         {points.map(point => {
           const item = l.items!.find(item => item.id === point.id)!
-          return <Button key={`priority:item:${item.id}`} label={`${point.rank}. ${point.score.toFixed(2)} ${STATE_GLYPHS[item.on]} ${item.id} ${item.text}`}
-            onPress={() => pivotTo('chrono', `ask:${item.id}`, item.n, item.id)} />
+          return row(`priority:item:${item.id}`, [
+            { text: `${point.rank}. ` },
+            { text: `${STATE_GLYPHS[item.on]} `, color: STATE_COLORS[item.on], bold: item.on === 'user' },
+            { text: `${item.id} ×${point.effort} · ${point.age} ago · ${point.score.toFixed(2)}` },
+          ], () => pivotTo('chrono', `ask:${item.id}`, item.n, item.id), false, { scope: `item:${item.id}` })
         })}
         {points.length === 0 && <Text dimColor>No open items.</Text>}
       </Box>
