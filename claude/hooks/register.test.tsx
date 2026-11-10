@@ -3574,7 +3574,7 @@ test('the pane lists closed asks dimmed oldest first under a collapsed header', 
   )
   // One row per item, read as open rows are: id, raising→closing exchange, then text.
   expect(closedButtons.map(button => button.text)).toEqual([
-    `${`older #1→#3 ×2 ${longText}`.slice(0, 57 - 5)}…`, // 5 columns go to [↙p] and its gap
+    `${`older #1→#3 ×2 ${longText}`.slice(0, 57 - 3)}…`, // 3 columns go to ↙p and its gap
     'newer #2→#3 ×2 Newer ask',
   ])
   expect(closedButtons.every(button => button.props.dimColor === true)).toBe(true)
@@ -3927,8 +3927,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
       expect(buttons.at(-1)?.props?.key).toBe(`item-insert:${id}`)
       expect(buttons.at(-1)?.props?.label).toBe('↙p')
     }
-    // The title gives up the button's columns ("[↙p]" and its gap) so the row never overflows.
-    if (surface === 'terminal') expect(String((await pane.find({ key: 'ask:header' }))?.props.label).length).toBeLessThanOrEqual(40 - 2 - 5)
+    // The title gives up the button's columns ("↙p" and its gap) so the row never overflows.
+    if (surface === 'terminal') expect(String((await pane.find({ key: 'ask:header' }))?.props.label).length).toBeLessThanOrEqual(40 - 2 - 3)
     await pane.press({ key: 'item-insert:header' })
     expect(started.promptFills).toEqual([{ text: `ledger item header (#7: ${text}) `, mode: 'insert' }])
     expect(await pane.find({ key: 'item-actions:header' })).toBeUndefined() // pressing it does not open the item
@@ -5058,7 +5058,9 @@ for (const surface of ['terminal', 'desktop'] as const) {
     if (surface === 'terminal') {
       expect(buttons.filter(node => !node.props?.plain).map(node => node.props?.key)).toEqual([])
       expect(textContent(jump)).toBe('[jump]')
-      expect(textContent(buttons.find(node => node.props?.key === 'item-insert:open'))).toBe('[↙p]')
+      // The prompt-fill button is a bare glyph pair: brackets made it look like a stray citation.
+      const insert = buttons.find(node => node.props?.key === 'item-insert:open')
+      expect([insert?.props?.label, textContent(insert)]).toEqual(['↙p', ''])
     } else {
       expect(jump.props?.plain).toBeUndefined()
     }
