@@ -57,9 +57,22 @@ test('rank glyphs use 2x2 pixels', () => {
   const colors = { agent: [255, 0, 0, 255], working: [0, 255, 0, 255], user: [0, 0, 255, 255] } as const
   const image = rasterPlot([{ id: 'a', state: 'agent', effort: 1, age: 0, score: 1, rank: 1 }], 100, 80, colors)
   const pixel = (x: number, y: number) => Array.from(image.slice((y * 100 + x) * 4, (y * 100 + x) * 4 + 4))
-  // Point is at (91, 8), and the top middle cell of the 3x5 "1" starts at (97, 6).
-  expect(pixel(97, 6)).toEqual(colors.agent)
-  expect(pixel(98, 7)).toEqual(colors.agent)
+  // Point stays at (91, 8); the complete label fits to its left.
+  expect(pixel(91, 8)).toEqual(colors.agent)
+  expect(pixel(83, 6)).toEqual(colors.agent)
+  expect(pixel(84, 7)).toEqual(colors.agent)
+  expect(pixel(81, 14)).toEqual(colors.agent)
+  expect(pixel(86, 15)).toEqual(colors.agent)
+})
+
+test('multi-digit ranks fit left of a right-edge point', () => {
+  const colors = { agent: [255, 0, 0, 255], working: [0, 255, 0, 255], user: [0, 0, 255, 255] } as const
+  const image = rasterPlot([{ id: 'a', state: 'agent', effort: 1, age: 0, score: 1, rank: 12 }], 100, 80, colors)
+  const pixel = (x: number, y: number) => Array.from(image.slice((y * 100 + x) * 4, (y * 100 + x) * 4 + 4))
+  expect(pixel(91, 8)).toEqual(colors.agent)
+  expect(pixel(75, 6)).toEqual(colors.agent) // first digit
+  expect(pixel(81, 6)).toEqual(colors.agent) // second digit
+  expect(pixel(86, 15)).toEqual(colors.agent) // last glyph's bottom right
 })
 
 test('empty and tiny plots are well-defined', () => {
