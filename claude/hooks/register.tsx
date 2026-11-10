@@ -2719,7 +2719,7 @@ export const register: Register = on => {
       const rgba = (hex: string) => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)).concat(255) as unknown as readonly [number, number, number, number]
       const colors = { agent: rgba(STATE_COLORS.agent!), working: rgba(STATE_COLORS.working!), user: rgba(STATE_COLORS.user!) }
       const plot = Image && <Image key="priority-plot" columns={columns} rows={14} alt={`priority plot of ${points.length} open items`}
-        source={{ rgba: rasterPlot(points, pixelWidth, pixelHeight, colors).toBase64(), width: pixelWidth, height: pixelHeight }} />
+        source={{ rgba: (rasterPlot(points, pixelWidth, pixelHeight, colors) as Uint8Array & { toBase64(): string }).toBase64(), width: pixelWidth, height: pixelHeight }} />
       return <Box flexDirection="column">
         {l.title && <Text weight="bold">{rowLabel(l.title)}</Text>}
         {viewSwitch}
