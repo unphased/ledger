@@ -1023,6 +1023,7 @@ test('priority plot describes its open points and labels their scores', async ($
   await start($, on, {}, { snapshot, view: 'priority' })
   const pane = await $.ui.mount(PANE)
   expect((await pane.find({ key: 'priority-plot' }))?.props?.alt).toBe('priority plot of 2 open items')
+  expect(textContent(await pane.find({ key: 'priority-header' }))).toBe('2 open · x: exchanges since touched (stale ←) · y: events · half-life 20')
 })
 
 test('priority item labels include their scores', async ($, on) => {
@@ -1032,8 +1033,18 @@ test('priority item labels include their scores', async ($, on) => {
   const normalized = fixtureSnapshot(snapshot)
   const points = priorityPoints(normalized.items, Math.max(0, ...normalized.exchanges.map(exchange => exchange.n)))
   for (const point of points) {
-    expect((await pane.find({ key: `priority:item:${point.id}` }))?.props?.label).toContain(point.score.toFixed(2))
+    const button = (await pane.find({ key: `priority:item:${point.id}` }))!
+    const glyph = point.state === 'user' ? '↩' : '○'
+    expect(button.props?.label).toBe(`${point.rank}. ${glyph} ${point.id} ×${point.effort} · ${point.age} ago · ${point.score.toFixed(2)}`)
+    expect(visitTree(button).some(node => node.props?.color === (point.state === 'user' ? '#fb923c' : '#93c5fd') && textContent(node) === `${glyph} `)).toBe(true)
   }
+})
+
+test('priority rows clip to the terminal body width', async ($, on) => {
+  await start($, on, {}, { snapshot: provenanceSnapshot(), view: 'priority' })
+  const pane = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 18 } })
+  const button = (await pane.find({ key: 'priority:item:child' }))!
+  expect([...String(button.props?.label)].length).toBeLessThanOrEqual(18)
 })
 
 test('priority plot uses the full wide body', async ($, on) => {
