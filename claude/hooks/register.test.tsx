@@ -357,7 +357,7 @@ type StartOptions = {
   promptFilled?: boolean
   promptFillError?: string
   modelResponse?: (request: { model: string; prompt: string }, call: number) => { text: string } | { error: string } | Promise<{ text: string } | { error: string }>
-  view?: 'semantic' | 'chrono' | 'provenance' | null
+  view?: 'semantic' | 'chrono' | 'provenance' | 'priority' | null
   /** Record the load's view write among the registrations, to check their order. */
   traceLoadOrder?: boolean
 }
@@ -394,7 +394,7 @@ async function start(
     const stored = result.value as { value?: unknown; version?: number } | undefined
     if (!starting) loadVersion ??= stored?.version ?? 0
     if (!starting && (stored?.version ?? 0) > loadVersion!) {
-      if (stored?.value === 'semantic' || stored?.value === 'chrono' || stored?.value === 'provenance') viewChoice = stored.value
+      if (stored?.value === 'semantic' || stored?.value === 'chrono' || stored?.value === 'provenance' || stored?.value === 'priority') viewChoice = stored.value
       return result
     }
     return { value: { value: viewChoice, version: stored?.version ?? 0 } }
@@ -1000,6 +1000,21 @@ test('chrono item pivots reopen provenance ancestors and the selected view persi
   expect(started.viewChoice()).toBe('provenance')
   expect(await pane.find({ key: 'provenance:item:child' })).not.toBeUndefined()
   await pane.unmount()
+})
+
+test('priority tab plots the ranked open items and pivots to chrono', async ($, on) => {
+  const started = await start($, on, {}, { snapshot: provenanceSnapshot(), view: 'chrono' })
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'view-priority' })
+  expect(started.viewChoice()).toBe('priority')
+  expect(await pane.find({ key: 'priority-header' })).not.toBeUndefined()
+  expect((await pane.find({ type: 'Image', key: 'priority-plot' }))?.props).toMatchObject({ columns: 60, rows: 14 })
+  const nodes = visitTree(await serializedTree(pane))
+  expect(nodes.filter(node => String(node.props?.key).startsWith('priority:item:')).map(node => node.props?.key))
+    .toEqual(['priority:item:root', 'priority:item:child'])
+  await pane.press({ key: 'priority:item:root' })
+  expect(started.viewChoice()).toBe('chrono')
+  expect(await pane.find({ key: 'ask:root' })).not.toBeUndefined()
 })
 
 test('view choice persists through reload and member pivots switch to the other layout', async ($, on) => {
