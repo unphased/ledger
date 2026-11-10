@@ -1949,7 +1949,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect((await pane.find({ type: 'Button', key: 'x:1' }))?.text).toContain('(interrupted → #108)')
     expect((await pane.find({ type: 'Button', key: 'x:2' }))?.text).toContain('(no trailer)')
     expect((await pane.find({ type: 'Button', key: 'x:3' }))?.text).not.toContain('(no trailer)')
-    expect(await texts(pane)).toContain('[Backfill 3 pending]')
+    expect((await pane.find({ type: 'Button', key: 'backfill' }))?.text).toContain('Backfill 3 pending')
     await pane.press({ key: 'x:1' })
     expect((await pane.find({ type: 'Button', key: 'turn-text:1:1:reply' }))?.text).toContain('(no gist)')
     await pane.press({ key: 'turn:1:1:reply' })

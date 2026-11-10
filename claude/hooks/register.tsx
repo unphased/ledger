@@ -139,7 +139,7 @@ const turnExists = (key: string) => {
   const exchange = currentLedger?.threads.flatMap(thread => thread.exchanges).find(exchange => exchange.n === Number(n))
   const turn = exchange && turnsOf(exchange).find(turn => turn.k === Number(k))
   return !!(turn && (part === 'input' ? turn.inputs?.[Number(i)]?.kind === 'you'
-    : part === 'prompt' ? turn.k === 1 : part === 'reply' && turn.hasTrailer === true))
+    : part === 'prompt' ? turn.k === 1 : part === 'reply' && (turn.hasTrailer === true || exchange?.pending === true)))
 }
 const timestampForPart = (turn: Turn, part: TurnPart) => part === 'prompt' ? turn.startTs
   : part === 'reply' ? turn.finalTs
@@ -1596,7 +1596,7 @@ export const register: Register = on => {
     const rowLabel = (text: string, columns = width) => terminal ? clip(text, columns) : text
     const turnParts = (n: number, turn: Turn): TurnPart[] => [...(turn.k === 1 ? ['prompt' as const] : []),
       ...(turn.inputs ?? []).flatMap((input, i) => input.kind === 'you' ? [`input:${i}` as const] : []),
-      ...(turn.hasTrailer === true ? ['reply' as const] : [])]
+      ...(turn.hasTrailer === true || l.threads.some(thread => thread.exchanges.some(exchange => exchange.n === n && exchange.pending)) ? ['reply' as const] : [])]
     const visibleExchangeNs = exchangeNs.filter(n => searched.threads.some(thread => thread.exchanges.some(exchange => exchange.n === n)))
     const turnAt = (n: number, k: number) => l.threads.flatMap(thread => thread.exchanges).find(exchange => exchange.n === n)
       ?.turns?.find(turn => turn.k === k)
@@ -2823,7 +2823,10 @@ export const register: Register = on => {
           return [
             header,
             ...thread.exchanges.flatMap(exchange => {
-              const label = exchange.pending ? exchange.promptText ?? '' : exchange.gist
+              const reason = exchange as Exchange & { pendingReason?: 'interrupted' | 'no-trailer'; interruptedBy?: number }
+              const pendingLabel = reason.pendingReason === 'interrupted' && reason.interruptedBy != null
+                ? ` (interrupted → #${reason.interruptedBy})` : reason.pendingReason === 'no-trailer' ? ' (no trailer)' : ''
+              const label = exchange.pending ? `${exchange.promptText ?? ''}${pendingLabel}` : exchange.gist
               const key = `x:${exchange.n}`
               const exchangeOpen = exchangeNs.includes(exchange.n)
               // The open frame's header shares its row with the one-glyph ◇ pivot and its gap.
@@ -2856,7 +2859,7 @@ export const register: Register = on => {
                     const field = input ? '↪ you' : part === 'prompt' ? 'you'
                       : turn.k === 1 ? 'reply' : `·${turn.k} ${turn.trigger}`
                     const preview = input ? input.text.split(/\r?\n/)[0] ?? ''
-                      : part === 'prompt' ? exchange.prompt.split(/\r?\n/)[0] ?? '' : turn.gist ?? '(items only)'
+                      : part === 'prompt' ? exchange.prompt.split(/\r?\n/)[0] ?? '' : turn.gist ?? (exchange.pending ? '(no gist)' : '(items only)')
                     // Reserve [jump] (six terminal columns, eight on desktop) and two inter-field gaps.
                     const items = turnItems(exchange.n, turn.k)
                     const last = childKeys.at(-1) === `turn:${key}`
