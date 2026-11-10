@@ -1426,6 +1426,81 @@ test('terminal colored wrapped exchanges keep one target and node scopes without
   await pane.unmount()
 })
 
+test('terminal item headers wrap with a hanging indent without losing text or controls', async ($, on) => {
+  const snapshot = snapshotCopy()
+  const text = 'Alpha bravo charlie delta echo foxtrot golf hotel'
+  snapshot.items = [{ id: 'wrap', on: 'agent', text, n: 1, changedN: 1, history: [{ n: 1, k: 1, on: 'agent', text }] }]
+  await start($, on, {}, { snapshot })
+  const pane = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 32 } })
+  const label = await itemRowText(pane, 'ask:wrap', true)
+  const lines = label.split('\n')
+  expect(lines.length).toBeGreaterThan(1)
+  expect(lines.slice(1).every(line => /^\s+\S/.test(line))).toBe(true)
+  expect(lines.join(' ').replace(/\s+/g, ' ')).toContain(text)
+  expect((await pane.findAll({ type: 'Button' })).filter(button => button.key === 'ask:wrap')).toHaveLength(1)
+  await pane.press({ key: 'ask:wrap' })
+  expect(await pane.find({ key: 'item-archive-done:wrap' })).not.toBeUndefined()
+  expect(await pane.find({ key: 'item-event:wrap:1' })).not.toBeUndefined()
+  await pane.unmount()
+})
+
+test('terminal archived item headers wrap without losing their text or inspection target', async ($, on) => {
+  const snapshot = snapshotCopy()
+  const text = 'Alpha bravo charlie delta echo foxtrot golf hotel'
+  snapshot.items = [{ id: 'wrap', on: 'done', text, n: 1, changedN: 7, history: [
+    { n: 1, k: 1, on: 'agent', text }, { n: 7, k: 1, on: 'done' },
+  ] }]
+  await start($, on, {}, { snapshot })
+  const pane = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 32 } })
+  await pane.press({ key: 'archived-section-toggle' })
+  const lines = (await itemRowText(pane, 'closed:wrap:text', true)).split('\n')
+  expect(lines.length).toBeGreaterThan(1)
+  expect(lines.slice(1).every(line => /^\s+\S/.test(line))).toBe(true)
+  expect(lines.join(' ').replace(/\s+/g, ' ')).toContain(text)
+  await pane.press({ key: 'closed:wrap:text' })
+  expect(await pane.find({ key: 'item-event:wrap:1' })).not.toBeUndefined()
+  await pane.unmount()
+})
+
+test('terminal item event rows wrap with a hanging indent and preserve the event and target', async ($, on) => {
+  const snapshot = snapshotCopy()
+  const text = 'Alpha bravo charlie delta echo foxtrot golf hotel'
+  snapshot.items = [{ id: 'wrap', on: 'agent', text, n: 1, changedN: 1, history: [{ n: 1, k: 1, on: 'agent', text }] }]
+  await start($, on, {}, { snapshot })
+  const pane = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 40 } })
+  await pane.press({ key: 'ask:wrap' })
+  const label = await itemRowText(pane, 'item-event:wrap:1')
+  const lines = label.split('\n')
+  expect(lines.length).toBeGreaterThan(1)
+  expect(lines.slice(1).every(line => /^\s+\S/.test(line))).toBe(true)
+  expect(lines.join(' ').replace(/\s+/g, ' ')).toBe(`#1 ○ raised [agent] ${text}`)
+  expect((await pane.findAll({ type: 'Button' })).filter(button => button.key === 'item-event:wrap:1')).toHaveLength(1)
+  await pane.press({ key: 'item-event:wrap:1' })
+  expect(await pane.find({ key: 'item-event:wrap:1' })).not.toBeUndefined()
+  await pane.unmount()
+})
+
+test('terminal item labels that exactly fit do not gain a blank continuation line', async ($, on) => {
+  const snapshot = snapshotCopy()
+  const text = '1234567890123456' // 27 columns including "wrap #1 ×1 "
+  snapshot.items = [{ id: 'wrap', on: 'agent', text, n: 1, changedN: 1, history: [{ n: 1, k: 1, on: 'agent', text }] }]
+  await start($, on, {}, { snapshot })
+  const pane = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 32 } })
+  expect(await itemRowText(pane, 'ask:wrap', true)).toBe(`wrap #1 ×1 ${text}`)
+  await pane.unmount()
+})
+
+test('terminal item event labels that exactly fit do not gain a blank continuation line', async ($, on) => {
+  const snapshot = snapshotCopy()
+  const text = 'abcde' // 25 columns including "#1 ○ raised [agent] "
+  snapshot.items = [{ id: 'wrap', on: 'agent', text, n: 1, changedN: 1, history: [{ n: 1, k: 1, on: 'agent', text }] }]
+  await start($, on, {}, { snapshot })
+  const pane = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 40 } })
+  await pane.press({ key: 'ask:wrap' })
+  expect(await itemRowText(pane, 'item-event:wrap:1')).toBe(`#1 ○ raised [agent] ${text}`)
+  await pane.unmount()
+})
+
 test('terminal narrow exchange wrapping terminates on surrogate pairs', async ($, on) => {
   const snapshot = binarySnapshot()
   snapshot.exchanges.at(-1)!.gist = '😀😀'
