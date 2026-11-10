@@ -3510,9 +3510,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const pane = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 40 } })
     await pane.press({ key: 'ask:open' })
     const label = String((await pane.find({ type: 'Button', key: 'item-event:open:1' }))?.props.label)
-    expect(label.endsWith('…')).toBe(true)
-    // 40 body columns, less the item frame (2), indent, branch, [jump] and gaps (12), less the spare column.
-    expect([...label].length).toBe(40 - 2 - 12 - 1)
+    expect(label).not.toContain('…')
+    expect(label.split('\n')[0]!.length).toBeLessThanOrEqual(40 - 2 - 12 - 1)
     await pane.unmount()
   })
 
@@ -3527,8 +3526,9 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await pane.press({ key: 'ask:open' })
     expect(visitTree(await serializedTree(pane)).some(node => node.type === 'Text' && textContent(node) === '¶')).toBe(true)
     const label = String((await pane.find({ type: 'Button', key: 'item-event:open:1' }))?.props.label)
-    // The marker and its gap take two more columns.
-    expect([...label].length).toBe(40 - 2 - 12 - 2 - 1)
+    // The marker and its gap take two more columns on the first line.
+    expect(label.split('\n')[0]!.length).toBeLessThanOrEqual(40 - 2 - 12 - 2 - 1)
+    expect(label).not.toContain('…')
     await pane.unmount()
   })
 
@@ -3752,8 +3752,8 @@ test('the pane lists closed asks dimmed oldest first under a collapsed header', 
     typeof button.props.key === 'string' && (button.props.key.startsWith('closed:newer:') || button.props.key.startsWith('closed:older:')),
   )
   // One row per item, read as open rows are: id, raising→closing exchange, then text.
-  expect(closedButtons.map(button => button.text)).toEqual([
-    `${`older #1→#3 ×2 ${longText}`.slice(0, 57 - 3)}…`, // 3 columns go to ↙p and its gap
+  expect(closedButtons.map(button => button.text?.replace(/\s+/g, ' ').trim())).toEqual([
+    `older #1→#3 ×2 ${longText.trim()}`,
     'newer #2→#3 ×2 Newer ask',
   ])
   expect(closedButtons.every(button => button.props.dimColor === true)).toBe(true)
@@ -4054,7 +4054,7 @@ for (const layout of [
     expect(await pane.find({ key: 'item-archive-done:layout' })).not.toBeUndefined()
     if (!layout.inline && layout.surface === 'terminal') {
       const label = await pane.find({ key: 'ask:layout' })
-      expect(String(label?.props.label).length).toBeLessThanOrEqual(layout.width - 2)
+      expect(String(label?.props.label).split('\n').every(line => line.length <= layout.width - 2)).toBe(true)
     }
     if (layout.surface === 'desktop') expect((await pane.find({ key: 'ask:layout' }))?.props.label).toContain(layout.text)
     // The desktop knows no width: its header row may wrap, so actions drop below a long title instead of crushing it.
@@ -4107,7 +4107,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
       expect(buttons.at(-1)?.props?.label).toBe('↙p')
     }
     // The title gives up the button's columns ("↙p" and its gap) so the row never overflows.
-    if (surface === 'terminal') expect(String((await pane.find({ key: 'ask:header' }))?.props.label).length).toBeLessThanOrEqual(40 - 2 - 3)
+    if (surface === 'terminal') expect(String((await pane.find({ key: 'ask:header' }))?.props.label).split('\n').every(line => line.length <= 40 - 2 - 3)).toBe(true)
     await pane.press({ key: 'item-insert:header' })
     expect(started.promptFills).toEqual([{ text: `ledger item header (#7: ${text}) `, mode: 'insert' }])
     expect(await pane.find({ key: 'item-actions:header' })).toBeUndefined() // pressing it does not open the item

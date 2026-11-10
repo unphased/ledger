@@ -835,6 +835,15 @@ const inlinePromptText = (text: string, firstWidth: number, lineWidth: number, t
   }
 }
 
+// Keep the metadata on the first line and indent continuations to the start of the description.
+const wrapItemParts = (parts: LabelPart[], textStart: number, columns: number, continuationColumns = columns): LabelPart[] => {
+  const prefix = parts.slice(0, textStart).map(part => part.text).join('')
+  const text = parts.slice(textStart).map(part => part.text).join('').replace(/[\r\n\t]+/g, ' ')
+  const indent = Math.min(prefix.length, Math.max(0, columns - 1))
+  const { first, rest } = inlinePromptText(text, Math.max(1, columns - prefix.length), Math.max(1, continuationColumns - indent), true)
+  return [...parts.slice(0, textStart), { text: first + rest.map(line => `\n${' '.repeat(indent)}${line}`).join('') }]
+}
+
 const span = (thread: Thread) => {
   const first = thread.exchanges[0]!.n
   const last = thread.exchanges[thread.exchanges.length - 1]!.n
@@ -1703,13 +1712,32 @@ export const register: Register = on => {
     if (!query && searched.threads.some(threadOpen)) estimatedRows++ // Footer collapse.
     const estimateItem = (id: string) => {
       rowHeaders.push({ key: l.open.some(item => item.id === id) ? `ask:${id}` : `closed:${id}:raised`, row: estimatedRows })
-      estimatedRows++
-      if (!inspectedIds.includes(id)) return
+      const openItem = l.open.find(item => item.id === id)
+      const closedItem = l.closed.find(item => item.id === id)
       const item = l.items?.find(item => item.id === id)
+      const columns = inspectedIds.includes(id) ? innerWidth : width
+      const prefixWidth = 2 + (landing?.target === `ask:${id}` || landing?.target === `closed:${id}` ? 2 : 0)
+      const numbers = openItem ? `#${openItem.n} ×${itemEventCount(id)}` : `#${closedItem?.n}→#${closedItem?.closedN} ×${itemEventCount(id)}`
+      const header = itemLabel(id, numbers, openItem?.text ?? closedItem?.text ?? '')
+      estimatedRows += terminal ? wrapItemParts(header, 2, Math.max(1, columns - prefixWidth - 3)).map(part => part.text).join('').split('\n').length : 1
+      if (!inspectedIds.includes(id)) return
       const lines = item ? itemEventRows(item) : []
       const relationRows = item ? (item.parents?.length ?? 0) + (item.children?.length ? 1 : 0) +
         ((item.on === 'done' || item.on === 'dropped') && item.into ? 1 : 0) + (item.absorbed?.length ? 1 : 0) : 0
-      estimatedRows += 2 + relationRows + (lines.length > 1 ? lines.length : 0) + (l.open.some(item => item.id === id) ? 1 : 0) // Border, timeline, relation links, archive controls.
+      estimatedRows += 2 + relationRows + lines.length + (l.open.some(item => item.id === id) ? 1 : 0) // Border, timeline, relation links, archive controls.
+      if (terminal) for (const line of lines) {
+        const segments = line.changes.length === 1 ? line.changes[0]!.segments : []
+        const index = segments[1]?.text === 'raised' ? segments.findIndex((segment, i) => i > 1 && segment.text.startsWith(' ') && !segment.color)
+          : segments[0]?.text.startsWith('✎ ') ? 0 : -1
+        if (index >= 0) {
+          const parts: LabelPart[] = [{ text: `#${line.n}${line.k > 1 ? `·${line.k}` : ''} ` }, ...segments.map(segment => ({ text: segment.text }))]
+          const part = parts[index + 1]!
+          const lead = index === 0 ? 2 : 1
+          parts.splice(index + 1, 1, { text: part.text.slice(0, lead) }, { text: part.text.slice(lead) })
+          const cols = Math.max(1, innerWidth - 13 - (line.anchors.length ? 2 : 0))
+          estimatedRows += wrapItemParts(parts, index + 2, cols, cols + 2).map(part => part.text).join('').split('\n').length - 1
+        }
+      }
       for (const preview of itemPreviews.get(id)?.values() ?? []) {
         if (!preview.data) estimatedRows = Infinity
         else {
@@ -2129,17 +2157,28 @@ export const register: Register = on => {
                 text: segment.text.replace(/[\r\n\t]+/g, ' '), color: segment.color, bold: segment.bold, force: true,
               })))
             })
+            const eventColumns = Math.max(1, innerWidth - (terminal ? 12 : 14) - (line.anchors.length > 0 ? 2 : 0) - (terminal ? 1 : 0))
+            const raised = line.changes.length === 1 && line.changes[0]?.segments[1]?.text === 'raised'
+            const raisedText = raised ? line.changes[0]!.segments.findIndex((segment, i) => i > 1 && segment.text.startsWith(' ') && !segment.color)
+              : line.changes.length === 1 && line.changes[0]?.segments[0]?.text.startsWith('✎ ') ? 0 : -1
+            if (raisedText >= 0) {
+              const part = eventLabel[1 + raisedText]!
+              const lead = raisedText === 0 ? 2 : 1
+              eventLabel.splice(1 + raisedText, 1, { ...part, text: part.text.slice(0, lead) }, { ...part, text: part.text.slice(lead) })
+            }
+            const wrappedEvent = terminal && raisedText >= 0
+              ? wrapItemParts(eventLabel, 2 + raisedText, eventColumns, eventColumns + 2) : eventLabel
             const related = itemRelated(id).map(other => `item:${other}`)
             const subscriptions = follows([`x:${line.n}`, `t:${line.n}:${line.k}`], related)
             return <Box key={`${key}:block`} flexDirection="column">
               <Box key={`${key}:fields`} flexDirection="row" paddingLeft={2} columnGap={1}>
                 <Text>{index === lines.length - 1 ? '└ ' : '├ '}</Text>
                 {itemJump(id, line.n, line.k)}
-                {row(key, eventLabel, () => inspectItem($, id, line.n, line.k), false, rowHover(key), subscriptions,
+                {row(key, wrappedEvent, () => inspectItem($, id, line.n, line.k), false, rowHover(key), subscriptions,
                   // The terminal row clips itself; a wrap prop there cost it the pointer underline. Without one the
                   // host wraps a label that fills its room exactly onto a blank second line, so leave a column spare.
                   // An anchored row also gives its ¶ marker and gap two columns.
-                  Math.max(1, innerWidth - (terminal ? 12 : 14) - (line.anchors.length > 0 ? 2 : 0) - (terminal ? 1 : 0)), !!preview,
+                  eventColumns, !!preview,
                   terminal ? undefined : 'truncate-end')}
                 {line.anchors.length > 0 && <Text key={`${key}:anchor-marker`} dimColor>¶</Text>}
               </Box>
@@ -2251,7 +2290,7 @@ export const register: Register = on => {
       return followLabel(result, bold)
     }
     const row = (key: string, label: string | LabelPart[], onPress: () => void, dim = false, hover = rowHover(key), subscriptions: Follow[] = [], columns = width, bold = false, wrap?: 'wrap' | 'end' | 'middle' | 'truncate' | 'truncate-start' | 'truncate-middle' | 'truncate-end'): JSX.Element => {
-      const parts = labelParts(label, columns, terminal)
+      const parts = labelParts(label, columns, terminal && !(typeof label === 'string' ? label : label.map(part => part.text).join('')).includes('\n'))
       const text = parts.map(part => part.text).join('')
       const cue = hover.backgroundColor ? hover : { ...hover, underline: true }
       // On graphical surfaces an indent is padding: leading spaces wrap onto their own line or vanish in a native button.
@@ -2323,6 +2362,15 @@ export const register: Register = on => {
         key={`node-branch-member:${branch.id}:${kind}:${encodeURIComponent(memberId)}`}
         flexDirection="row" flexShrink={1} minWidth={0}
         hover={{ scope: nodeScope(branch.id), backgroundColor: branch.color.bg }}>{child}</Box>, content)
+      if (terminal && kind === 'item' && (typeof label === 'string' ? label : label.map(part => part.text).join('')).includes('\n')) {
+        const parts = typeof label === 'string' ? [{ text: label }] : label
+        const text = parts.map(part => part.text).join('')
+        const cue = nodes.length ? { ...hover, backgroundColor: nodes[0]!.color.bg } : { ...hover, underline: true }
+        const content = <Text hover={cue}>{followedParts(parts, subscriptions, 0, text.indexOf(' '), 0, dim)}</Text>
+        const scoped = [...branchNodes, ...nodes].reduceRight<JSX.Element>((child, node) => <Text
+          hover={{ scope: nodeScope(node.id), backgroundColor: node.color.bg }}>{child}</Text>, content)
+        return <Button key={id} plain label={text} dimColor={dim || undefined} hover={cue} onPress={onPress}>{scoped}</Button>
+      }
       if (terminal && kind === 'exchange' && typeof label === 'string') {
         // Keep a single hit target and never pad into the reserved terminal column.
         // Each physical line retains node and branch hover scopes without adding width.
@@ -2561,11 +2609,12 @@ export const register: Register = on => {
       const target = archived ? `closed:${item.id}:text` : `ask:${item.id}`
       const count = item.events?.length ?? 0
       const nodeText = l.tree.find(node => node.id === nodeId)?.color.text
-      const label: LabelPart[] = [
+      const rawLabel: LabelPart[] = [
         { text: `${STATE_GLYPHS[item.on]} `, color: STATE_COLORS[item.on], bold: item.on === 'user' },
         { text: item.id, color: nodeText, bold: nodeText ? true : undefined },
-        { text: ` #${item.n} ×${count} ${item.text}` },
+        { text: ` #${item.n} ×${count} ` }, { text: item.text },
       ]
+      const label = terminal ? wrapItemParts(rawLabel, 3, Math.max(1, width - indent - memberControlsWidth('item') - 1)) : rawLabel
       return <Box key={key} flexDirection="column" paddingLeft={indent}>
         <Box flexDirection="row" columnGap={1}>
           {coloredMember('item', key, item.nodes, label, () => pivotTo('chrono', target, item.n, item.id), archived,
@@ -3013,7 +3062,8 @@ export const register: Register = on => {
           const glyph = `${closedAskStatusGlyph(ask.status)} `
           const prefix = `${marked ? '➜ ' : ''}${glyph}`
           const columns = inspectedIds.includes(ask.id) ? innerWidth : width
-          const label = itemLabel(ask.id, `#${ask.n}→#${ask.closedN} ×${itemEventCount(ask.id)}`, ask.text, ask.status === 'done' ? STATE_COLORS.done : undefined)
+          const rawLabel = itemLabel(ask.id, `#${ask.n}→#${ask.closedN} ×${itemEventCount(ask.id)}`, ask.text, ask.status === 'done' ? STATE_COLORS.done : undefined)
+          const label = terminal ? wrapItemParts(rawLabel, 2, Math.max(1, columns - [...prefix].length - insertColumns)) : rawLabel
           const headerWidth = [...prefix].length + label.reduce((sum, part) => sum + [...part.text].length, 0)
           const back = marked ? landing : null
           const backWidth = back ? 1 + [...`[← back to #${back.n}·${back.k}]`].length : 0
@@ -3069,12 +3119,13 @@ export const register: Register = on => {
           const marked = landingFor(ask.id)
           const stateGlyph = STATE_GLYPHS[ask.on]
           const prefix = `${marked ? '➜ ' : ''}${stateGlyph} `
-          const label = itemLabel(ask.id, `#${ask.n} ×${itemEventCount(ask.id)}`, ask.text, STATE_COLORS[ask.on])
+          const rawLabel = itemLabel(ask.id, `#${ask.n} ×${itemEventCount(ask.id)}`, ask.text, STATE_COLORS[ask.on])
           const onPress = () => inspectItem($, ask.id)
           const itemHover = { scope: `item:${ask.id}` }
           const itemTextHover = { ...itemHover, underline: true as const }
           const subscriptions = itemFollow(ask.id)
           const columns = inspectedIds.includes(ask.id) ? innerWidth : width
+          const label = terminal ? wrapItemParts(rawLabel, 2, Math.max(1, columns - [...prefix].length - insertColumns)) : rawLabel
           const item = (actions: JSX.Element | null) => <Box key={`item-header:${ask.id}`} flexDirection="row"
             // The terminal measured that the actions fit; the desktop cannot, so its row wraps them below a long title.
             flexWrap={actions && terminal ? 'nowrap' : 'wrap'} columnGap={1}>
