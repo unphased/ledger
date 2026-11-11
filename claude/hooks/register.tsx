@@ -1886,11 +1886,18 @@ export const register: Register = on => {
         ...Object.fromEntries(l.threads.map(thread => [String(thread.exchanges[0]!.n), false])),
       }))
     }
-    const hoverCard = (text: string, columns: number, left: number, parentWidth: number, fullText = text) => terminal && text.replace(/[\r\n\t]+/g, ' ').length > columns
-      ? <Box position="absolute" top={1} left={parentWidth - left < 6 ? 0 : left} width={Math.max(1, parentWidth - left < 6 ? parentWidth : parentWidth - left)} display="none"
-          hover={{ display: 'flex' }} borderStyle="round" backgroundColor={ITEM_BLOCK_HOVER} paddingX={1}>
-          <Text>{fullText}</Text>
-        </Box> : null
+    const expansion = (text: string, firstWidth: number, restWidth: number, scope: string, fullText = text) => {
+      const flat = text.replace(/[\r\n\t]+/g, ' ')
+      if (!terminal || firstWidth <= 0 || flat.length <= firstWidth) return { head: terminal ? (firstWidth <= 0 ? '' : flat) : text, rest: null, truncated: false }
+      const [first, remainder] = firstLineChunk(fullText.replace(/[\r\n\t]+/g, ' '), Math.max(0, firstWidth - 1))
+      return { head: `${first}…`, rest: <Box width="100%" flexDirection="column" display="none" hover={{ scope, display: 'flex' }}>
+        <Text inverse>{wrapLine(remainder, Math.max(1, restWidth)).map(line => line.padEnd(Math.max(1, restWidth))).join('\n')}</Text>
+      </Box>, truncated: true }
+    }
+    const expandedParts = (parts: LabelPart[], result: { head: string; truncated: boolean }) => {
+      const normalized = terminal ? parts.map(part => ({ ...part, text: part.text.replace(/[\r\n\t]+/g, ' ') })) : parts
+      return result.truncated ? [...sliceParts(normalized, 0, result.head.length - 1), { text: '…' }] : normalized
+    }
     const followLabel = (label: JSX.Element | string | (JSX.Element | string)[], subscriptions: Follow[]) => subscriptions.reduce<JSX.Element | string | (JSX.Element | string)[]>(
       (child, hover) => <Text hover={hover}>{child}</Text>, label)
     const ruleFiller = () => <Box flexGrow={1} width={0} minWidth={0} height={1} overflow="hidden">
@@ -2200,20 +2207,21 @@ export const register: Register = on => {
             const isCurrent = () => itemPreviews.get(id)?.get(eventKey(line.n, line.k)) === preview && preview?.data === data
             const eventColumns = Math.max(1, innerWidth - (terminal ? 12 : 14) - (line.anchors.length > 0 ? 2 : 0) - (terminal ? 1 : 0))
             const eventLabel = itemEventLabel(line)
+            const eventExpansion = expansion(eventLabel.map(part => part.text).join(''), eventColumns, Math.max(1, innerWidth - 2), rowHover(key).scope!)
             const related = itemRelated(id).map(other => `item:${other}`)
             const subscriptions = follows([`x:${line.n}`, `t:${line.n}:${line.k}`], related)
             return <Box key={`${key}:block`} flexDirection="column">
-              <Box key={`${key}:fields`} flexDirection="row" paddingLeft={2} columnGap={1}>
+              <Box key={`${key}:fields`} flexDirection="row" flexWrap={terminal ? 'wrap' : undefined} paddingLeft={2} columnGap={1}>
                 <Text>{index === lines.length - 1 ? '└ ' : '├ '}</Text>
                 {itemJump(id, line.n, line.k)}
-                {row(key, eventLabel, () => inspectItem($, id, line.n, line.k), false, rowHover(key), subscriptions,
+                {row(key, expandedParts(eventLabel, eventExpansion), () => inspectItem($, id, line.n, line.k), false, rowHover(key), subscriptions,
                   // The terminal row clips itself; a wrap prop there cost it the pointer underline. Without one the
                   // host wraps a label that fills its room exactly onto a blank second line, so leave a column spare.
                   // An anchored row also gives its ¶ marker and gap two columns.
                   eventColumns, !!preview,
                   terminal ? undefined : 'truncate-end')}
                 {line.anchors.length > 0 && <Text key={`${key}:anchor-marker`} dimColor>¶</Text>}
-                {hoverCard(eventLabel.map(part => part.text).join(''), eventColumns, innerWidth - eventColumns - (line.anchors.length ? 2 : 0) - 1, innerWidth)}
+                {eventExpansion.rest}
               </Box>
               {preview && <Box key={`${key}:preview`} flexDirection="column">
                 {parts ? <>
@@ -2631,14 +2639,15 @@ export const register: Register = on => {
         { text: ` ${terminal ? exchangeText(exchange) : exchange.pending ? exchange.promptText ?? '' : exchange.gist}` },
       ]
       const columns = Math.max(1, width - indent - memberControlsWidth('exchange') - 1)
-      const label = terminal ? labelParts(rawLabel, columns, true) : rawLabel
+      const expanded = expansion(rawLabel.map(part => part.text).join(''), columns, Math.max(1, width - indent), key)
+      const label = expandedParts(rawLabel, expanded)
       const target = `x:${exchange.n}`
       return <Box key={key} flexDirection="column" paddingLeft={indent}>
-        <Box key={`${key}:row`} flexDirection="row" columnGap={1}>
+        <Box key={`${key}:row`} flexDirection="row" flexWrap={terminal ? 'wrap' : undefined} columnGap={1}>
           {coloredMember('exchange', key, exchange.nodes, label, () => pivotTo('chrono', target, exchange.n), exchange.pending === true,
             { scope: key }, [], Math.max(1, width - indent - memberControlsWidth('exchange')))}
           {memberControls('exchange', String(exchange.n), () => pivotTo('chrono', target, exchange.n))}
-          {hoverCard(rawLabel.map(part => part.text).join(''), columns, 0, Math.max(1, width - indent))}
+          {expanded.rest}
         </Box>
         {memberMoveInput('exchange', String(exchange.n), exchange.nodes ?? [])}
       </Box>
@@ -3001,7 +3010,8 @@ export const register: Register = on => {
                 await refreshAgeTimer($)
               }
               const subscriptions = exchangeFollow(exchange.n)
-              const clippedLabel = terminal ? clip(exchangeLabel.replace(/[\r\n\t]+/g, ' '), Math.max(1, columns - 1)) : exchangeLabel
+              const expandedLabel = expansion(exchangeLabel, Math.max(1, columns - 1), columns, key)
+              const clippedLabel = expandedLabel.head
               const highlighted = coloredMember('exchange', key, exchange.nodes, clippedLabel, onPress, exchange.pending === true,
                   { scope: key }, subscriptions, columns,
                   [{ key, start: 0, end: columns, onPress, hover: { scope: key } }])
@@ -3038,9 +3048,11 @@ export const register: Register = on => {
                     const request = turnRequests.get(key)
                     const inlineText = prompt && expanded && text != null
                       ? inlinePromptText(text, bodyWidth, childWidth, terminal) : null
-                    const body = inlineText ? inlineText.first : rowLabel(terminal ? preview.replace(/[\r\n\t]+/g, ' ') : preview, bodyWidth)
+                    const expandedPreview = expansion(preview, bodyWidth, childWidth, hover.scope,
+                      input ? input.text : part === 'prompt' ? exchange.prompt : preview)
+                    const body = inlineText ? inlineText.first : terminal ? expandedPreview.head : rowLabel(preview, bodyWidth)
                     return <Box key={`turn-row:${key}`} flexDirection="column">
-                      <Box key={`turn-fields:${key}`} flexDirection="row" columnGap={1}>
+                      <Box key={`turn-fields:${key}`} flexDirection="row" flexWrap={terminal ? 'wrap' : undefined} columnGap={1}>
                         <Button key={`turn:${key}`} plain label={label} hover={hover} onPress={toggle}>
                           <Text bold hover={hover}>
                             {followLabel(label, subscriptions)}{ageLabel ? <Text dimColor>{ageLabel}</Text> : null}
@@ -3053,8 +3065,7 @@ export const register: Register = on => {
                         <Button key={`turn-text:${key}`} plain label={body} hover={hover} onPress={toggle}>
                           <Text color={prompt ? USER_TURN_FG : undefined} hover={hover}>{followLabel(body, subscriptions)}</Text>
                         </Button>
-                        {!inlineText && hoverCard(preview, bodyWidth, label.length + ageLabel.length + 8, childWidth,
-                          input ? input.text : part === 'prompt' ? exchange.prompt : preview)}
+                        {!inlineText && expandedPreview.rest}
                       </Box>
                       {inlineText && inlineText.rest.length > 0 && <Text color={USER_TURN_FG}>{inlineText.rest.join('\n')}</Text>}
                       {part === 'prompt' && expanded && imagePreviews(exchange.n, turn.k, 'you')}
@@ -3092,13 +3103,13 @@ export const register: Register = on => {
                   })
                 }) : []
               const block = exchangeOpen ? <Box key={`exchange-block:${exchange.n}`} flexDirection="column" borderStyle="round" borderDimColor hover={{ backgroundColor: ITEM_BLOCK_HOVER }}>
-                <Box key={`exchange-header:${exchange.n}`} flexDirection="row" columnGap={1}>{highlighted}{pivotButton}{hoverCard(exchangeLabel, columns - 1, 0, innerWidth)}</Box>
+                <Box key={`exchange-header:${exchange.n}`} flexDirection="row" flexWrap={terminal ? 'wrap' : undefined} columnGap={1}>{highlighted}{pivotButton}{expandedLabel.rest}</Box>
                 <Box key={`exchange-children:${exchange.n}`} flexDirection="column" paddingLeft={1}>{children}</Box>
                 <Button key={`exchange-collapse:${exchange.n}`} plain label={`▲ collapse #${exchange.n}`}
                   hover={rowHover(`exchange-collapse:${exchange.n}`)} onPress={onPress} />
               </Box> : highlighted
               return [
-                <Box key={`exchange-row:${exchange.n}`} flexDirection="row">{block}{!exchangeOpen && hoverCard(exchangeLabel, columns - 1, indent, width)}</Box>,
+                <Box key={`exchange-row:${exchange.n}`} flexDirection="row" flexWrap={terminal ? 'wrap' : undefined}>{block}{!exchangeOpen && expandedLabel.rest}</Box>,
                 ...l.compactions.flatMap((compact, index) => compact.n === exchange.n ? [<Text key={`compact:${index}`} dimColor>{compactLabel(compact)}</Text>] : []),
                 ...l.titles.flatMap((change, index) => change.n === exchange.n ? [<Text key={`title:${index}`} dimColor wrap="truncate-end">{titleLabel(change).replace(/[\r\n\t]+/g, ' ')}</Text>] : []),
               ]
@@ -3139,7 +3150,8 @@ export const register: Register = on => {
           const prefix = `${marked ? '➜ ' : ''}${glyph}`
           const columns = inspectedIds.includes(ask.id) ? innerWidth : width
           const rawLabel = itemLabel(ask.id, `#${ask.n}→#${ask.closedN} ×${itemEventCount(ask.id)}`, ask.text, ask.status === 'done' ? STATE_COLORS.done : undefined)
-          const label = terminal ? labelParts(rawLabel, Math.max(1, columns - [...prefix].length - insertColumns), true) : rawLabel
+          const expanded = expansion(rawLabel.map(part => part.text).join(''), Math.max(1, columns - [...prefix].length - insertColumns), Math.max(1, columns - insertColumns), `item:${ask.id}`)
+          const label = expandedParts(rawLabel, expanded)
           const headerWidth = [...prefix].length + label.reduce((sum, part) => sum + [...part.text].length, 0)
           const back = marked ? landing : null
           const backWidth = back ? 1 + [...`[← back to #${back.n}·${back.k}]`].length : 0
@@ -3149,13 +3161,13 @@ export const register: Register = on => {
           const rowColumns = Math.max(1, columns - [...prefix].length - insertColumns)
           const labelWidth = label.reduce((sum, part) => sum + part.text.length, 0)
           const item = (
-            <Box key={`item-header:${ask.id}`} flexDirection="row" flexShrink={terminal ? undefined : 1} minWidth={terminal ? undefined : 0}>
+            <Box key={`item-header:${ask.id}`} flexDirection="row" flexWrap={terminal ? 'wrap' : undefined} flexShrink={terminal ? undefined : 1} minWidth={terminal ? undefined : 0}>
               <Text hover={{ ...itemHover, underline: true }}><Text bold={marked || undefined} dimColor={ask.status === 'done' ? undefined : true}
                 color={ask.status === 'done' ? STATE_COLORS.done : undefined}>{followLabel(prefix, subscriptions.filter(follow => follow.bold))}</Text></Text>
               {coloredMember('item', rowKey, l.items?.find(item => item.id === ask.id)?.nodes, label,
                 onPress, true, itemHover, subscriptions, rowColumns,
                 [{ key: rowKey, start: 0, end: labelWidth, onPress, hover: itemHover }])}
-              {hoverCard(rawLabel.map(part => part.text).join(''), rowColumns, [...prefix].length, Math.min(columns, [...prefix].length + rowColumns))}
+              {expanded.rest}
             </Box>
           )
           return <Box key={`closed:${ask.id}`} flexDirection="column">
@@ -3202,11 +3214,12 @@ export const register: Register = on => {
           const itemTextHover = { ...itemHover, underline: true as const }
           const subscriptions = itemFollow(ask.id)
           const columns = inspectedIds.includes(ask.id) ? innerWidth : width
-          const label = terminal ? labelParts(rawLabel, Math.max(1, columns - [...prefix].length - insertColumns), true) : rawLabel
+          const expanded = expansion(rawLabel.map(part => part.text).join(''), Math.max(1, columns - [...prefix].length - insertColumns), Math.max(1, columns - insertColumns), itemHover.scope)
+          const label = expandedParts(rawLabel, expanded)
           const item = (actions: JSX.Element | null) => <Box key={`item-header:${ask.id}`} flexDirection="row"
             // The terminal measured that the actions fit; the desktop cannot, so its row wraps them below a long title.
             flexWrap={actions && terminal ? 'nowrap' : 'wrap'} columnGap={1}>
-            <Box key={`item-header-label:${ask.id}`} flexDirection="row" flexShrink={terminal ? undefined : 1} minWidth={terminal ? undefined : 0}>
+            <Box key={`item-header-label:${ask.id}`} flexDirection="row" flexWrap={terminal ? 'wrap' : undefined} flexShrink={terminal ? undefined : 1} minWidth={terminal ? undefined : 0}>
               <Box flexDirection="row">
                 {marked && <Text hover={itemTextHover}><Text bold>{followLabel('➜ ', subscriptions.filter(follow => follow.bold))}</Text></Text>}
                 <Text hover={itemTextHover}><Text color={STATE_COLORS[ask.on]} weight={ask.on === 'user' ? 'bold' : undefined}>
@@ -3216,7 +3229,7 @@ export const register: Register = on => {
               {coloredMember('item', key, l.items?.find(item => item.id === ask.id)?.nodes, label,
                 onPress, false, itemHover, subscriptions, Math.max(1, columns - [...prefix].length - insertColumns),
                 [{ key, start: 0, end: label.reduce((sum, part) => sum + part.text.length, 0), onPress, hover: itemHover }])}
-              {hoverCard(rawLabel.map(part => part.text).join(''), Math.max(1, columns - [...prefix].length - insertColumns), [...prefix].length, Math.max(1, columns - insertColumns))}
+              {expanded.rest}
             </Box>
             {actions}
             {backButton(ask.id)}

@@ -561,9 +561,9 @@ const expectInFlowExpansion = (root: RenderNode, rowKey: string, text: string) =
   expect(label).toContain(prefix)
   expect(text.startsWith(`${clipped} `)).toBe(true) // never split a word
   const remaining = text.slice(clipped.length).trimStart()
-  const continuation = nodes.find(node => node.props?.display === 'none' && textContent(node).trim() === remaining)!
+  const continuation = nodes.find(node => node.props?.display === 'none' && textContent(node).trim().replace(/\s+/g, ' ') === remaining.replace(/\s+/g, ' '))!
   expect(continuation).toBeDefined()
-  expect(row.children).toContain(head)
+  expect(row.children?.some(child => visitTree(child).includes(head))).toBe(true)
   expect(row.children).toContain(continuation)
   expect((continuation.hover as { display?: string } | undefined)?.display).toBe('flex')
   expect((continuation.hover as { scope?: string } | undefined)?.scope).toBe((head.hover as { scope?: string } | undefined)?.scope)
@@ -1323,7 +1323,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await itemRowText(pane, 'ask:edited', true)).toContain('edited #1 ×2')
     await pane.press({ key: 'ask:edited' })
     const edit = await itemRowText(pane, 'item-event:edited:7')
-    expect(edit).toContain('"After perf session ends" → "After pe')
+    expect(edit).toContain('"After perf session ends" → "After')
     if (surface === 'desktop') expect(edit).toContain('"After perf session ends + Watch WIP"')
     await pane.unmount()
   })
@@ -1626,7 +1626,7 @@ test('terminal item event rows clip and preserve the event and target', async ($
   const label = await itemRowText(pane, 'item-event:wrap:1')
   expect(label).not.toContain('\n')
   expect(label.length).toBeLessThanOrEqual(25)
-  expect(label).toBe(`#1 ○ raised [agent] ${text}`.slice(0, 24) + '…')
+  expect(label).toBe('#1 ○ raised [agent]…')
   expect((await pane.findAll({ type: 'Button' })).filter(button => button.key === 'item-event:wrap:1')).toHaveLength(1)
   await pane.press({ key: 'item-event:wrap:1' })
   expect(await pane.find({ key: 'item-event:wrap:1' })).not.toBeUndefined()
@@ -1806,7 +1806,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
         const fullLabel = `   #7 ${gist}`
         expect(label).not.toContain('\n')
         expect(label.length).toBeLessThanOrEqual(25)
-        expect(label).toBe(fullLabel.length > 25 ? fullLabel.slice(0, 24) + '…' : fullLabel)
+        expect(label).toBe(fullLabel.length > 25 ? (name === 'word boundaries' ? '   #7 alpha beta gamma…' : '   #7…') : fullLabel)
       }
       await pane.press({ key: 'x:7' })
       expect(await pane.find({ key: 'turn:7:1:prompt' })).not.toBeUndefined()
@@ -1879,7 +1879,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const started = await start($, on, {}, { snapshot, binary: command => ({ stdout: command === 'show' ? JSON.stringify(snapshot) : 'Panel body' }) })
     const pane = await $.ui.mount({ ...PANE, surface, props: { ...PANE.props, bodyColumns: 48 } })
     await pane.press({ key: 'x:7' })
-    type Node = { type: string; props?: { key?: string; bold?: boolean; plain?: boolean; flexDirection?: string; color?: string }; hover?: TextHoverProps; children?: Node[] }
+    type Node = { type: string; props?: { key?: string; bold?: boolean; plain?: boolean; flexDirection?: string; color?: string; hover?: TextHoverProps }; hover?: TextHoverProps; children?: Node[] }
     const visit = (node: Node): Node[] => [node, ...(node.children ?? []).flatMap(visit)]
     for (const [key, field, color] of [
       ['7:1:prompt', 'you', '#d8b4fe'], ['7:1:reply', 'reply', '#67e8f9'],
@@ -3059,7 +3059,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
       'item-event:multi:1', 'item-event:multi:1:2', 'item-event:multi:7:2',
     ])
     expect(await Promise.all(events.map(button => itemRowText(pane, String(button.key))))).toEqual([
-      '#1 ○ raised [agent] Raised', surface === 'terminal' ? '#1·2 ↩ user, ✎ "Raised" → "Asked again", ✎ "…' : '#1·2 ↩ user, ✎ "Raised" → "Asked again", ✎ "Asked again" → "Edited in same turn"', '#7·2 ✓ done',
+      '#1 ○ raised [agent] Raised', surface === 'terminal' ? '#1·2 ↩ user, ✎ "Raised" → "Asked again", ✎…' : '#1·2 ↩ user, ✎ "Raised" → "Asked again", ✎ "Asked again" → "Edited in same turn"', '#7·2 ✓ done',
     ])
     expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual(['Reply 7-2'])
     const latestReply = visitTree(await serializedTree(pane)).find(node => node.type === 'Box' && node.props?.borderColor === '#67e8f9')
@@ -3099,7 +3099,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const lines = (await pane.findAll({ type: 'Button' })).filter(button => button.key?.startsWith('item-event:timeline:'))
     expect(lines.map(button => button.key)).toEqual(['item-event:timeline:1', 'item-event:timeline:6', 'item-event:timeline:7'])
     expect(await Promise.all(lines.map(button => itemRowText(pane, String(button.key))))).toEqual(surface === 'terminal'
-      ? ['#1 ○ raised [agent] Original, ✎ "Original" →…', '#6 ↩ user, ✎ "First edit" → "Edited", ✗ drop…', '#7 ○ agent, ✓ done']
+      ? ['#1 ○ raised [agent] Original, ✎ "Original"…', '#6 ↩ user, ✎ "First edit" → "Edited", ✗…', '#7 ○ agent, ✓ done']
       : ['#1 ○ raised [agent] Original, ✎ "Original" → "First edit"', '#6 ↩ user, ✎ "First edit" → "Edited", ✗ dropped', '#7 ○ agent, ✓ done'])
     const selectedRowIsBold = async (key: string) => {
       const selected = visitTree(await serializedTree(pane)).find(node => node.props?.key === key)
@@ -3948,7 +3948,7 @@ test('the pane lists closed asks dimmed oldest first under a collapsed header', 
   )
   // One row per item, read as open rows are: id, raising→closing exchange, then text.
   expect(closedButtons.map(button => button.text?.replace(/\s+/g, ' ').trim())).toEqual([
-    'older #1→#3 ×2 Older ask Older ask Older ask Older ask…',
+    'older #1→#3 ×2 Older ask Older ask Older ask Older…',
     'newer #2→#3 ×2 Newer ask',
   ])
   expect(closedButtons.every(button => button.props.dimColor === true)).toBe(true)
