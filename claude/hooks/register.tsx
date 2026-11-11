@@ -2337,7 +2337,7 @@ export const register: Register = on => {
     const row = (key: string, label: string | LabelPart[], onPress: () => void, dim = false, hover = rowHover(key), subscriptions: Follow[] = [], columns = width, bold = false, wrap?: 'wrap' | 'end' | 'middle' | 'truncate' | 'truncate-start' | 'truncate-middle' | 'truncate-end'): JSX.Element => {
       const parts = labelParts(label, columns, terminal && !(typeof label === 'string' ? label : label.map(part => part.text).join('')).includes('\n'))
       const text = parts.map(part => part.text).join('')
-      const cue = hover.backgroundColor || hover.inverse ? hover : { ...hover, underline: true }
+      const cue = hover.backgroundColor ? hover : { ...hover, underline: true }
       // On graphical surfaces an indent is padding: leading spaces wrap onto their own line or vanish in a native button.
       const indent = terminal ? 0 : text.length - text.trimStart().length
       if (indent > 0) return <Box key={`${key}:indent`} flexDirection="row" paddingLeft={indent} flexShrink={1} minWidth={0}>
@@ -2450,7 +2450,7 @@ export const register: Register = on => {
       }
       const fallback = row(id, label, onPress, dim, hover, subscriptions, columns)
       if (nodes.length === 0) return fallback
-      const rowScope: TextHoverProps = hover.inverse ? hover : { scope: hover.scope ?? `row:${encodeURI(id)}` }
+      const rowScope: TextHoverProps = { scope: hover.scope ?? `row:${encodeURI(id)}` }
       if (!terminal) {
         const content = row(id, label, onPress, dim, { ...rowScope, backgroundColor: nodes[0]!.color.bg }, subscriptions, columns)
         // No per-node stripe padding on desktop: every node's hover box spans the row from the same edge.
@@ -2938,15 +2938,16 @@ export const register: Register = on => {
       const raw = itemLabel(ask.id, `#${ask.n} ×${itemEventCount(ask.id)}`, ask.text)
       const rowColumns = Math.max(1, width - [...prefix].length - insertColumns)
       const label = labelParts(raw, rowColumns, true).map(part => part.text).join('')
+      const textStart = [...prefix, ...raw[0]!.text, ...raw[1]!.text].length
       if (terminal && !inspectedIds.includes(ask.id) && Number.isFinite(openOffset) && label.endsWith('…') &&
           label.length - 1 >= raw[0]!.text.length + raw[1]!.text.length) {
         const shownText = Math.max(0, label.length - 1 - raw[0]!.text.length - raw[1]!.text.length)
         const remainder = ask.text.replace(/[\r\n\t]+/g, ' ').slice(shownText)
         const [cover, ...rest] = [...remainder]
         if (cover) {
-          const lines = rest.length ? wrapLine(rest.join(''), Math.max(1, width + 2 * PANE_MARGIN)) : []
+          const lines = rest.length ? wrapLine(rest.join(''), Math.max(1, width - textStart + PANE_MARGIN)) : []
           continuations.set(key, { scope: rowHover(key).scope!.replace(/^row:/, 'cont:'), offset: openOffset,
-            left: -PANE_MARGIN, coverLeft: [...prefix].length + [...label].length - 1, cover, lines })
+            left: textStart, coverLeft: [...prefix].length + [...label].length - 1, cover, lines })
         }
       }
       openOffset += itemEstimatedRows(ask.id)
@@ -3237,9 +3238,8 @@ export const register: Register = on => {
           const prefix = `${marked ? '➜ ' : ''}${stateGlyph} `
           const rawLabel = itemLabel(ask.id, `#${ask.n} ×${itemEventCount(ask.id)}`, ask.text, STATE_COLORS[ask.on])
           const onPress = () => inspectItem($, ask.id)
-          // If the host XORs its pointer inverse with this, use a backgroundColor instead.
-          const itemHover = continuations.has(key) ? { scope: continuations.get(key)!.scope, inverse: true as const } : { scope: `item:${ask.id}` }
-          const itemTextHover = continuations.has(key) ? itemHover : { ...itemHover, underline: true as const }
+          const itemHover = { scope: `item:${ask.id}` }
+          const itemTextHover = { ...itemHover, underline: true as const }
           const subscriptions = itemFollow(ask.id)
           const columns = inspectedIds.includes(ask.id) ? innerWidth : width
           const label = terminal ? labelParts(rawLabel, Math.max(1, columns - [...prefix].length - insertColumns), true) : rawLabel
@@ -3274,7 +3274,7 @@ export const register: Register = on => {
           <Box key={`continuation-cover:${key}`} position="absolute" top={c.offset} left={c.coverLeft} width={1} height={1}
             display="none" hover={{ scope: c.scope, display: 'flex' }}><Text inverse>{c.cover}</Text></Box>,
           <Box key={`continuation:${key}`} position="absolute" top={c.offset + 1} left={c.left}
-            width={Math.max(1, width + 2 * PANE_MARGIN)} height={c.lines.length} display="none"
+            width={Math.max(1, width - c.left + PANE_MARGIN)} height={c.lines.length} display="none"
             hover={{ scope: c.scope, display: 'flex' }}><Text inverse>{c.lines.join('\n')}</Text></Box>,
         ])}
         </Box>
