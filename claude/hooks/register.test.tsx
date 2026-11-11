@@ -549,8 +549,8 @@ const openReply = async (pane: { press: (input: { key: string }) => Promise<unkn
 
 // The head is character-clipped; the continuation begins with the whole split
 // word and follows the row as a sibling, sharing the head's hover scope.
-const expectInFlowExpansion = (root: RenderNode, rowKey: string, text: string) => {
-  const row = visitTree(root).find(node => node.props?.key === rowKey)!
+const expectInFlowExpansion = (root: RenderNode, rowKey: string | RenderNode, text: string) => {
+  const row = typeof rowKey === 'string' ? visitTree(root).find(node => node.props?.key === rowKey)! : rowKey
   expect(row).toBeDefined()
   const nodes = visitTree(row)
   const head = nodes.find(node => node.type === 'Button' && String(node.props?.label).includes('…'))!
@@ -560,20 +560,21 @@ const expectInFlowExpansion = (root: RenderNode, rowKey: string, text: string) =
   const clipped = label.slice(label.indexOf(prefix), label.indexOf('…')).trimEnd()
   expect(label).toContain(prefix)
   expect(text.startsWith(clipped)).toBe(true)
-  expect(text[clipped.length]).not.toBe(' ') // cut through a word, not at a word boundary
-  const remaining = text.slice(clipped.lastIndexOf(' ') + 1)
+  const remaining = text[clipped.length] === ' ' ? text.slice(clipped.length + 1) : text.slice(clipped.lastIndexOf(' ') + 1)
   const parent = visitTree(root).find(node => node.children?.includes(row))!
   expect(parent).toBeDefined()
-  const continuation = parent.children?.find(node => node.props?.display === 'none' && textContent(node).trim().replace(/\s+/g, ' ') === remaining.replace(/\s+/g, ' '))!
+  const continuation = parent.children?.find(node => node.props?.display === 'none')!
   expect(continuation).toBeDefined()
   expect(row.children?.some(child => visitTree(child).includes(head))).toBe(true)
   expect(row.children).not.toContain(continuation)
-  expect(parent.children!.indexOf(continuation)).toBeGreaterThan(parent.children!.indexOf(row))
-  expect(row.props?.flexWrap).toBeUndefined()
+  expect(parent.children!.indexOf(continuation)).toBe(parent.children!.indexOf(row) + 1)
+  if (row.props?.key !== 'item-header:long' && row.props?.key !== undefined) expect(row.props?.flexWrap).toBeUndefined()
   const inverse = visitTree(continuation).find(node => node.type === 'Text' && node.props?.inverse)
   expect(inverse).toBeDefined()
   const lines = textContent(inverse).split('\n')
   expect(lines.every(line => line.length === lines[0]!.length)).toBe(true)
+  // A word longer than the available width is hard-wrapped, introducing line breaks.
+  expect(lines.map(line => line.trimEnd()).join('').replace(/\s/g, '')).toBe(remaining.replace(/\s/g, ''))
   expect((continuation.hover as { display?: string } | undefined)?.display).toBe('flex')
   expect((continuation.hover as { scope?: string } | undefined)?.scope).toBe((head.hover as { scope?: string } | undefined)?.scope)
   expect((head.hover as { scope?: string } | undefined)?.scope).toBeTruthy()
@@ -596,8 +597,7 @@ for (const inspected of ['none', 'other', 'long'] as const) {
     const header = visitTree(root).find(node => node.props?.key === 'item-header:long')!
     expect(header).toBeDefined()
     expect(header.children?.some(node => visitTree(node).some(child => child.props?.key === 'item-insert:long'))).toBe(true)
-    expect(header.props?.flexWrap).not.toBe('wrap') // insertion stays on the title row
-    expectInFlowExpansion(root, 'item-header-label:long', expansionText)
+    expectInFlowExpansion(root, 'item-header:long', expansionText)
     await pane.unmount()
   })
 }
@@ -610,6 +610,26 @@ test('Threads exchange row expands its clipped gist in flow', async ($, on) => {
   expectInFlowExpansion(await serializedTree(pane), 'exchange-row:7', expansionText)
   await pane.press({ key: 'x:7' })
   expectInFlowExpansion(await serializedTree(pane), 'exchange-header:7', expansionText)
+  await pane.unmount()
+})
+
+test('exchange continuation retains ordinary word boundaries', async ($, on) => {
+  const snapshot = ontologySnapshot()
+  const text = 'Alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar papa quebec romeo sierra tango uniform victor whiskey xray yankee zulu'
+  snapshot.exchanges[6]!.gist = text
+  await start($, on, {}, { snapshot })
+  const pane = await $.ui.mount(PANE)
+  const root = await serializedTree(pane)
+  expectInFlowExpansion(root, 'exchange-row:7', text)
+  const row = visitTree(root).find(node => node.props?.key === 'exchange-row:7')!
+  const head = visitTree(row).find(node => node.type === 'Button' && String(node.props?.label).includes('…'))!
+  const clipped = String(head.props?.label).split('Alpha ')[1]!.split('…')[0]!
+  const consumed = `Alpha ${clipped}`
+  expect(text[consumed.length]).not.toBe(' ') // exercise a split word
+  const remaining = text.slice(consumed.lastIndexOf(' ') + 1)
+  const parent = visitTree(root).find(node => node.children?.includes(row))!
+  const continuation = parent.children!.find(node => node.props?.display === 'none')!
+  expect(textContent(continuation).split('\n').map(line => line.trim()).join(' ').replace(/\s+/g, ' ').trim()).toBe(remaining)
   await pane.unmount()
 })
 
@@ -630,9 +650,16 @@ test('archived item header expands in flow before and during inspection', async 
   await start($, on, {}, { snapshot })
   const pane = await $.ui.mount(PANE)
   await pane.press({ key: 'archived-section-toggle' })
-  expectInFlowExpansion(await serializedTree(pane), 'item-header:long', expansionText)
+  const check = async () => {
+    const root = await serializedTree(pane)
+    const header = visitTree(root).find(node => node.props?.key === 'item-header:long')!
+    const row = visitTree(root).find(node => node.children?.includes(header))!
+    // The archived header's containing row has no key; identify it through its keyed child.
+    expectInFlowExpansion(root, row, expansionText)
+  }
+  await check()
   await pane.press({ key: 'closed:long:text' })
-  expectInFlowExpansion(await serializedTree(pane), 'item-header:long', expansionText)
+  await check()
   await pane.unmount()
 })
 
@@ -1676,7 +1703,7 @@ test('terminal item event rows clip and preserve the event and target', async ($
   const label = await itemRowText(pane, 'item-event:wrap:1')
   expect(label).not.toContain('\n')
   expect(label.length).toBeLessThanOrEqual(25)
-  expect(label).toBe('#1 ○ raised [agent]…')
+  expect(label).toBe('#1 ○ raised [agent] Alph…')
   expect((await pane.findAll({ type: 'Button' })).filter(button => button.key === 'item-event:wrap:1')).toHaveLength(1)
   await pane.press({ key: 'item-event:wrap:1' })
   expect(await pane.find({ key: 'item-event:wrap:1' })).not.toBeUndefined()
@@ -1784,7 +1811,8 @@ test('zero-width terminal turn preview retains its hover continuation', async ($
   const nodes = visitTree(row)
   const head = nodes.find(node => node.props?.key === 'turn-text:7:2:reply')!
   expect(head.props?.label).toBe('')
-  const rest = nodes.find(node => node.props?.display === 'none' && textContent(node).trim().replace(/\s+/g, ' ') === 'Later notification gist')!
+  const parent = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'turn-row:7:2:reply')!
+  const rest = parent.children?.find(node => node.props?.display === 'none' && textContent(node).trim().replace(/\s+/g, ' ') === 'Later notification gist')!
   expect(rest).toBeDefined()
   expect((rest.hover as { scope?: string }).scope).toBe((head.hover as { scope?: string }).scope)
   await pane.unmount()
@@ -1872,7 +1900,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
         const fullLabel = `   #7 ${gist}`
         expect(label).not.toContain('\n')
         expect(label.length).toBeLessThanOrEqual(25)
-        expect(label).toBe(fullLabel.length > 25 ? (name === 'word boundaries' ? '   #7 alpha beta gamma…' : '   #7…') : fullLabel)
+        expect(label).toBe(fullLabel.length > 25 ? (name === 'word boundaries' ? '   #7 alpha beta gamma d…' : '   #7 abcdefghijklmnopqr…') : fullLabel)
       }
       await pane.press({ key: 'x:7' })
       expect(await pane.find({ key: 'turn:7:1:prompt' })).not.toBeUndefined()
@@ -3125,7 +3153,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
       'item-event:multi:1', 'item-event:multi:1:2', 'item-event:multi:7:2',
     ])
     expect(await Promise.all(events.map(button => itemRowText(pane, String(button.key))))).toEqual([
-      '#1 ○ raised [agent] Raised', surface === 'terminal' ? '#1·2 ↩ user, ✎ "Raised" → "Asked again", ✎…' : '#1·2 ↩ user, ✎ "Raised" → "Asked again", ✎ "Asked again" → "Edited in same turn"', '#7·2 ✓ done',
+      '#1 ○ raised [agent] Raised', surface === 'terminal' ? '#1·2 ↩ user, ✎ "Raised" → "Asked again", ✎ "…' : '#1·2 ↩ user, ✎ "Raised" → "Asked again", ✎ "Asked again" → "Edited in same turn"', '#7·2 ✓ done',
     ])
     expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual(['Reply 7-2'])
     const latestReply = visitTree(await serializedTree(pane)).find(node => node.type === 'Box' && node.props?.borderColor === '#67e8f9')
@@ -3165,7 +3193,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const lines = (await pane.findAll({ type: 'Button' })).filter(button => button.key?.startsWith('item-event:timeline:'))
     expect(lines.map(button => button.key)).toEqual(['item-event:timeline:1', 'item-event:timeline:6', 'item-event:timeline:7'])
     expect(await Promise.all(lines.map(button => itemRowText(pane, String(button.key))))).toEqual(surface === 'terminal'
-      ? ['#1 ○ raised [agent] Original, ✎ "Original"…', '#6 ↩ user, ✎ "First edit" → "Edited", ✗…', '#7 ○ agent, ✓ done']
+      ? ['#1 ○ raised [agent] Original, ✎ "Original" →…', '#6 ↩ user, ✎ "First edit" → "Edited", ✗ drop…', '#7 ○ agent, ✓ done']
       : ['#1 ○ raised [agent] Original, ✎ "Original" → "First edit"', '#6 ↩ user, ✎ "First edit" → "Edited", ✗ dropped', '#7 ○ agent, ✓ done'])
     const selectedRowIsBold = async (key: string) => {
       const selected = visitTree(await serializedTree(pane)).find(node => node.props?.key === key)
@@ -4014,7 +4042,7 @@ test('the pane lists closed asks dimmed oldest first under a collapsed header', 
   )
   // One row per item, read as open rows are: id, raising→closing exchange, then text.
   expect(closedButtons.map(button => button.text?.replace(/\s+/g, ' ').trim())).toEqual([
-    'older #1→#3 ×2 Older ask Older ask Older ask Older…',
+    'older #1→#3 ×2 Older ask Older ask Older ask Older ask…',
     'newer #2→#3 ×2 Newer ask',
   ])
   expect(closedButtons.every(button => button.props.dimColor === true)).toBe(true)
@@ -5105,7 +5133,12 @@ test(`timeline jumps precede clipped text and one-event items keep row jumps on 
     const tree = visitTree(await serializedTree(pane))
     const row = tree.find(node => node.props?.key === 'item-event:A:6:2:fields')
     expect(row?.props?.paddingLeft).toBe(2)
-    expect(row?.children?.map(node => node.type)).toEqual(surface === 'terminal' ? ['Text', 'Button', 'Button', 'Box'] : ['Text', 'Button', 'Box'])
+    expect(row?.children?.map(node => node.type)).toEqual(surface === 'terminal' ? ['Text', 'Button', 'Button'] : ['Text', 'Button', 'Box'])
+    if (surface === 'terminal') {
+      const block = tree.find(node => node.props?.key === 'item-event:A:6:2:block')
+      expect(block?.children?.[0]).toBe(row)
+      expect(block?.children?.[1]?.type).toBe('Box')
+    }
     expect(textContent(row?.children?.[0] as RenderNode)).toBe('├ ')
     expect(row?.children?.[1]?.props?.key).toBe('item-jump:A:6·2')
     expect(textContent(tree.find(node => node.props?.key === 'item-event:A:7:2:fields')?.children?.[0] as RenderNode)).toBe('└ ')

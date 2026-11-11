@@ -1889,9 +1889,11 @@ export const register: Register = on => {
     const expansion = (text: string, firstWidth: number, restWidth: number, scope: string, fullText = text) => {
       const flat = text.replace(/[\r\n\t]+/g, ' ')
       if (!terminal || flat.length <= firstWidth) return { head: terminal ? flat : text, rest: null, truncated: false }
-      const [first, remainder] = firstWidth <= 0
-        ? ['', fullText.replace(/[\r\n\t]+/g, ' ')]
-        : firstLineChunk(fullText.replace(/[\r\n\t]+/g, ' '), firstWidth - 1)
+      const cut = Math.max(0, firstWidth - 1)
+      const first = flat.slice(0, cut)
+      const full = fullText.replace(/[\r\n\t]+/g, ' ')
+      const wordStart = full[cut] === ' ' ? cut + 1 : full.lastIndexOf(' ', cut - 1) + 1
+      const remainder = full.slice(wordStart > 0 ? wordStart : cut)
       return { head: firstWidth <= 0 ? '' : `${first}…`, rest: <Box width="100%" flexDirection="column" display="none" hover={{ scope, display: 'flex' }}>
         <Text inverse>{wrapLine(remainder, Math.max(1, restWidth)).map(line => line.padEnd(Math.max(1, restWidth))).join('\n')}</Text>
       </Box>, truncated: true }
@@ -2213,7 +2215,7 @@ export const register: Register = on => {
             const related = itemRelated(id).map(other => `item:${other}`)
             const subscriptions = follows([`x:${line.n}`, `t:${line.n}:${line.k}`], related)
             return <Box key={`${key}:block`} flexDirection="column">
-              <Box key={`${key}:fields`} flexDirection="row" flexWrap={terminal ? 'wrap' : undefined} paddingLeft={2} columnGap={1}>
+              <Box key={`${key}:fields`} flexDirection="row" paddingLeft={2} columnGap={1}>
                 <Text>{index === lines.length - 1 ? '└ ' : '├ '}</Text>
                 {itemJump(id, line.n, line.k)}
                 {row(key, expandedParts(eventLabel, eventExpansion), () => inspectItem($, id, line.n, line.k), false, rowHover(key), subscriptions,
@@ -2223,8 +2225,8 @@ export const register: Register = on => {
                   eventColumns, !!preview,
                   terminal ? undefined : 'truncate-end')}
                 {line.anchors.length > 0 && <Text key={`${key}:anchor-marker`} dimColor>¶</Text>}
-                {eventExpansion.rest}
               </Box>
+              {eventExpansion.rest}
               {preview && <Box key={`${key}:preview`} flexDirection="column">
                 {parts ? <>
                   {parts.prompt !== null && <Box key={`${key}:prompt`} flexDirection="column" paddingX={1}>
@@ -2645,12 +2647,12 @@ export const register: Register = on => {
       const label = expandedParts(rawLabel, expanded)
       const target = `x:${exchange.n}`
       return <Box key={key} flexDirection="column" paddingLeft={indent}>
-        <Box key={`${key}:row`} flexDirection="row" flexWrap={terminal ? 'wrap' : undefined} columnGap={1}>
+        <Box key={`${key}:row`} flexDirection="row" columnGap={1}>
           {coloredMember('exchange', key, exchange.nodes, label, () => pivotTo('chrono', target, exchange.n), exchange.pending === true,
             { scope: key }, [], Math.max(1, width - indent - memberControlsWidth('exchange')))}
           {memberControls('exchange', String(exchange.n), () => pivotTo('chrono', target, exchange.n))}
-          {expanded.rest}
         </Box>
+        {expanded.rest}
         {memberMoveInput('exchange', String(exchange.n), exchange.nodes ?? [])}
       </Box>
     }
@@ -3054,7 +3056,7 @@ export const register: Register = on => {
                       input ? input.text : part === 'prompt' ? exchange.prompt : preview)
                     const body = inlineText ? inlineText.first : terminal ? expandedPreview.head : rowLabel(preview, bodyWidth)
                     return <Box key={`turn-row:${key}`} flexDirection="column">
-                      <Box key={`turn-fields:${key}`} flexDirection="row" flexWrap={terminal ? 'wrap' : undefined} columnGap={1}>
+                      <Box key={`turn-fields:${key}`} flexDirection="row" columnGap={1}>
                         <Button key={`turn:${key}`} plain label={label} hover={hover} onPress={toggle}>
                           <Text bold hover={hover}>
                             {followLabel(label, subscriptions)}{ageLabel ? <Text dimColor>{ageLabel}</Text> : null}
@@ -3067,8 +3069,8 @@ export const register: Register = on => {
                         <Button key={`turn-text:${key}`} plain label={body} hover={hover} onPress={toggle}>
                           <Text color={prompt ? USER_TURN_FG : undefined} hover={hover}>{followLabel(body, subscriptions)}</Text>
                         </Button>
-                        {!inlineText && expandedPreview.rest}
                       </Box>
+                      {!inlineText && expandedPreview.rest}
                       {inlineText && inlineText.rest.length > 0 && <Text color={USER_TURN_FG}>{inlineText.rest.join('\n')}</Text>}
                       {part === 'prompt' && expanded && imagePreviews(exchange.n, turn.k, 'you')}
                       {prompt && expanded && text === null && <Text dimColor>exchange text unavailable</Text>}
@@ -3105,13 +3107,17 @@ export const register: Register = on => {
                   })
                 }) : []
               const block = exchangeOpen ? <Box key={`exchange-block:${exchange.n}`} flexDirection="column" borderStyle="round" borderDimColor hover={{ backgroundColor: ITEM_BLOCK_HOVER }}>
-                <Box key={`exchange-header:${exchange.n}`} flexDirection="row" flexWrap={terminal ? 'wrap' : undefined} columnGap={1}>{highlighted}{pivotButton}{expandedLabel.rest}</Box>
+                <Box key={`exchange-header:${exchange.n}`} flexDirection="row" columnGap={1}>{highlighted}{pivotButton}</Box>
+                {expandedLabel.rest}
                 <Box key={`exchange-children:${exchange.n}`} flexDirection="column" paddingLeft={1}>{children}</Box>
                 <Button key={`exchange-collapse:${exchange.n}`} plain label={`▲ collapse #${exchange.n}`}
                   hover={rowHover(`exchange-collapse:${exchange.n}`)} onPress={onPress} />
               </Box> : highlighted
               return [
-                <Box key={`exchange-row:${exchange.n}`} flexDirection="row" flexWrap={terminal ? 'wrap' : undefined}>{block}{!exchangeOpen && expandedLabel.rest}</Box>,
+                <Box key={`exchange-container:${exchange.n}`} flexDirection="column">
+                  <Box key={`exchange-row:${exchange.n}`} flexDirection="row">{block}</Box>
+                  {!exchangeOpen && expandedLabel.rest}
+                </Box>,
                 ...l.compactions.flatMap((compact, index) => compact.n === exchange.n ? [<Text key={`compact:${index}`} dimColor>{compactLabel(compact)}</Text>] : []),
                 ...l.titles.flatMap((change, index) => change.n === exchange.n ? [<Text key={`title:${index}`} dimColor wrap="truncate-end">{titleLabel(change).replace(/[\r\n\t]+/g, ' ')}</Text>] : []),
               ]
@@ -3163,18 +3169,20 @@ export const register: Register = on => {
           const rowColumns = Math.max(1, columns - [...prefix].length - insertColumns)
           const labelWidth = label.reduce((sum, part) => sum + part.text.length, 0)
           const item = (
-            <Box key={`item-header:${ask.id}`} flexDirection="row" flexWrap={terminal ? 'wrap' : undefined} flexShrink={terminal ? undefined : 1} minWidth={terminal ? undefined : 0}>
+            <Box key={`item-header:${ask.id}`} flexDirection="row" flexShrink={terminal ? undefined : 1} minWidth={terminal ? undefined : 0}>
               <Text hover={{ ...itemHover, underline: true }}><Text bold={marked || undefined} dimColor={ask.status === 'done' ? undefined : true}
                 color={ask.status === 'done' ? STATE_COLORS.done : undefined}>{followLabel(prefix, subscriptions.filter(follow => follow.bold))}</Text></Text>
               {coloredMember('item', rowKey, l.items?.find(item => item.id === ask.id)?.nodes, label,
                 onPress, true, itemHover, subscriptions, rowColumns,
                 [{ key: rowKey, start: 0, end: labelWidth, onPress, hover: itemHover }])}
-              {expanded.rest}
             </Box>
           )
           return <Box key={`closed:${ask.id}`} flexDirection="column">
-            {itemInspector(ask.id, actions => <Box flexDirection="row" flexWrap="wrap" columnGap={1}>
-              {item}{actions}{backButton(ask.id)}{insertButton(ask.id)}
+            {itemInspector(ask.id, actions => <Box flexDirection="column">
+              <Box flexDirection="row" flexWrap="wrap" columnGap={1}>
+                {item}{actions}{backButton(ask.id)}{insertButton(ask.id)}
+              </Box>
+              {expanded.rest}
             </Box>, { width: headerWidth + backWidth + insertColumns, columns })}
           </Box>
         })}
@@ -3218,10 +3226,11 @@ export const register: Register = on => {
           const columns = inspectedIds.includes(ask.id) ? innerWidth : width
           const expanded = expansion(rawLabel.map(part => part.text).join(''), Math.max(1, columns - [...prefix].length - insertColumns), Math.max(1, columns - insertColumns), itemHover.scope)
           const label = expandedParts(rawLabel, expanded)
-          const item = (actions: JSX.Element | null) => <Box key={`item-header:${ask.id}`} flexDirection="row"
+          const item = (actions: JSX.Element | null) => <Box flexDirection="column">
+          <Box key={`item-header:${ask.id}`} flexDirection="row"
             // The terminal measured that the actions fit; the desktop cannot, so its row wraps them below a long title.
             flexWrap={actions && terminal ? 'nowrap' : 'wrap'} columnGap={1}>
-            <Box key={`item-header-label:${ask.id}`} flexDirection="row" flexWrap={terminal ? 'wrap' : undefined} flexShrink={terminal ? undefined : 1} minWidth={terminal ? undefined : 0}>
+            <Box key={`item-header-label:${ask.id}`} flexDirection="row" flexShrink={terminal ? undefined : 1} minWidth={terminal ? undefined : 0}>
               <Box flexDirection="row">
                 {marked && <Text hover={itemTextHover}><Text bold>{followLabel('➜ ', subscriptions.filter(follow => follow.bold))}</Text></Text>}
                 <Text hover={itemTextHover}><Text color={STATE_COLORS[ask.on]} weight={ask.on === 'user' ? 'bold' : undefined}>
@@ -3231,11 +3240,12 @@ export const register: Register = on => {
               {coloredMember('item', key, l.items?.find(item => item.id === ask.id)?.nodes, label,
                 onPress, false, itemHover, subscriptions, Math.max(1, columns - [...prefix].length - insertColumns),
                 [{ key, start: 0, end: label.reduce((sum, part) => sum + part.text.length, 0), onPress, hover: itemHover }])}
-              {expanded.rest}
             </Box>
             {actions}
             {backButton(ask.id)}
             {insertButton(ask.id)}
+          </Box>
+          {expanded.rest}
           </Box>
           const headerWidth = [...prefix].length + label.reduce((sum, part) => sum + [...part.text].length, 0)
           const back = landingFor(ask.id) ? landing : null
