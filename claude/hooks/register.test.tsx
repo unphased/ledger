@@ -547,8 +547,8 @@ const openReply = async (pane: { press: (input: { key: string }) => Promise<unkn
   await pane.press({ key: `turn:${n}:${k}:reply` })
 }
 
-// The clipped head and its hidden continuation share a row and hover scope; the
-// continuation contains only words omitted from the head, not a duplicate card.
+// The head is character-clipped; the continuation begins with the whole split
+// word and follows the row as a sibling, sharing the head's hover scope.
 const expectInFlowExpansion = (root: RenderNode, rowKey: string, text: string) => {
   const row = visitTree(root).find(node => node.props?.key === rowKey)!
   expect(row).toBeDefined()
@@ -559,12 +559,17 @@ const expectInFlowExpansion = (root: RenderNode, rowKey: string, text: string) =
   const prefix = text.split(' ')[0]!
   const clipped = label.slice(label.indexOf(prefix), label.indexOf('…')).trimEnd()
   expect(label).toContain(prefix)
-  expect(text.startsWith(`${clipped} `)).toBe(true) // never split a word
-  const remaining = text.slice(clipped.length).trimStart()
-  const continuation = nodes.find(node => node.props?.display === 'none' && textContent(node).trim().replace(/\s+/g, ' ') === remaining.replace(/\s+/g, ' '))!
+  expect(text.startsWith(clipped)).toBe(true)
+  expect(text[clipped.length]).not.toBe(' ') // cut through a word, not at a word boundary
+  const remaining = text.slice(clipped.lastIndexOf(' ') + 1)
+  const parent = visitTree(root).find(node => node.children?.includes(row))!
+  expect(parent).toBeDefined()
+  const continuation = parent.children?.find(node => node.props?.display === 'none' && textContent(node).trim().replace(/\s+/g, ' ') === remaining.replace(/\s+/g, ' '))!
   expect(continuation).toBeDefined()
   expect(row.children?.some(child => visitTree(child).includes(head))).toBe(true)
-  expect(row.children).toContain(continuation)
+  expect(row.children).not.toContain(continuation)
+  expect(parent.children!.indexOf(continuation)).toBeGreaterThan(parent.children!.indexOf(row))
+  expect(row.props?.flexWrap).toBeUndefined()
   const inverse = visitTree(continuation).find(node => node.type === 'Text' && node.props?.inverse)
   expect(inverse).toBeDefined()
   const lines = textContent(inverse).split('\n')
@@ -575,7 +580,7 @@ const expectInFlowExpansion = (root: RenderNode, rowKey: string, text: string) =
   expect(nodes.some(node => node.props?.position === 'absolute')).toBe(false)
 }
 
-const expansionText = 'Alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar papa quebec romeo sierra tango uniform victor whiskey xray yankee zulu'
+const expansionText = `Alpha ${'abcdefghijklmnopqrstuvwxyz'.repeat(8)} omega`
 
 for (const inspected of ['none', 'other', 'long'] as const) {
   test(`Open item expands in flow with ${inspected} inspected`, async ($, on) => {
@@ -587,7 +592,12 @@ for (const inspected of ['none', 'other', 'long'] as const) {
     await start($, on, {}, { snapshot })
     const pane = await $.ui.mount(PANE)
     if (inspected !== 'none') await pane.press({ key: `ask:${inspected}` })
-    expectInFlowExpansion(await serializedTree(pane), 'item-header-label:long', expansionText)
+    const root = await serializedTree(pane)
+    const header = visitTree(root).find(node => node.props?.key === 'item-header:long')!
+    expect(header).toBeDefined()
+    expect(header.children?.some(node => visitTree(node).some(child => child.props?.key === 'item-insert:long'))).toBe(true)
+    expect(header.props?.flexWrap).not.toBe('wrap') // insertion stays on the title row
+    expectInFlowExpansion(root, 'item-header-label:long', expansionText)
     await pane.unmount()
   })
 }
