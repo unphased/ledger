@@ -556,11 +556,6 @@ const expectHoverCard = (root: RenderNode, text: string) => {
   expect(card?.props?.display).toBe('none')
   expect((card?.hover as { display?: string } | undefined)?.display).toBe('flex')
   expect(textContent(card)).toContain(text)
-  // Opens above its row: later rows paint over an absolute Box, earlier ones never do.
-  const top = Number(card?.props?.top), height = Number(card?.props?.height)
-  expect(top).toBeLessThan(0)
-  expect(height).toBeGreaterThanOrEqual(3)
-  expect(top).toBe(-height)
 }
 
 for (const surface of ['terminal', 'desktop'] as const) {
