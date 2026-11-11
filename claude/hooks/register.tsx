@@ -796,7 +796,7 @@ const clip = (text: string, width: number) => {
   return `${prefix}…`
 }
 /** A run of a row label with its own styling; the runs read as one label. */
-type LabelPart = { text: string; bold?: boolean; dim?: boolean; color?: string; force?: boolean }
+type LabelPart = { text: string; bold?: boolean; dim?: boolean; color?: string; force?: boolean; hover?: TextHoverProps }
 /** On the terminal, clip the joined label to its columns, then cut the result back along the runs. */
 const labelParts = (label: string | LabelPart[], columns: number, terminal: boolean): LabelPart[] => {
   const source = typeof label === 'string' ? [{ text: label }] : label
@@ -1886,21 +1886,27 @@ export const register: Register = on => {
         ...Object.fromEntries(l.threads.map(thread => [String(thread.exchanges[0]!.n), false])),
       }))
     }
+    const expansionScopes = new Set<string>()
     const expansion = (text: string, firstWidth: number, restWidth: number, scope: string, fullText = text) => {
       const flat = text.replace(/[\r\n\t]+/g, ' ')
       if (!terminal || flat.length <= firstWidth) return { head: terminal ? flat : text, rest: null, truncated: false }
+      expansionScopes.add(scope)
       const cut = Math.max(0, firstWidth - 1)
       const first = flat.slice(0, cut)
       const full = fullText.replace(/[\r\n\t]+/g, ' ')
       const wordStart = full[cut] === ' ' ? cut + 1 : full.lastIndexOf(' ', cut - 1) + 1
       const remainder = full.slice(wordStart > 0 ? wordStart : cut)
-      return { head: firstWidth <= 0 ? '' : `${first}…`, rest: <Box width="100%" flexDirection="column" display="none" hover={{ scope, display: 'flex' }}>
+      return { head: firstWidth <= 0 ? '' : `${first}…`, scope, hideFrom: wordStart > 0 && wordStart <= cut ? wordStart : undefined, rest: <Box width="100%" flexDirection="column" display="none" hover={{ scope, display: 'flex' }}>
         <Text inverse>{wrapLine(remainder, Math.max(1, restWidth)).map(line => line.padEnd(Math.max(1, restWidth))).join('\n')}</Text>
       </Box>, truncated: true }
     }
-    const expandedParts = (parts: LabelPart[], result: { head: string; truncated: boolean }) => {
+    const expandedParts = (parts: LabelPart[], result: { head: string; truncated: boolean; scope?: string; hideFrom?: number }): LabelPart[] => {
       const normalized = terminal ? parts.map(part => ({ ...part, text: part.text.replace(/[\r\n\t]+/g, ' ') })) : parts
-      return result.truncated ? [...sliceParts(normalized, 0, result.head.length - 1), { text: '…' }] : normalized
+      if (!result.truncated) return normalized
+      if (result.hideFrom !== undefined) return [...sliceParts(normalized, 0, result.hideFrom), {
+        text: result.head.slice(result.hideFrom), hover: { scope: result.scope, color: 'text', backgroundColor: 'text' },
+      }]
+      return [...sliceParts(normalized, 0, result.head.length - 1), { text: '…' }]
     }
     const followLabel = (label: JSX.Element | string | (JSX.Element | string)[], subscriptions: Follow[]) => subscriptions.reduce<JSX.Element | string | (JSX.Element | string)[]>(
       (child, hover) => <Text hover={hover}>{child}</Text>, label)
@@ -2323,9 +2329,9 @@ export const register: Register = on => {
           const to = cuts[slice + 1]!
           const text = part.text.slice(from - cursor, to - cursor)
           if (!text) continue
-          let child: JSX.Element | string = part.bold || part.dim || part.color || part.force
+          let child: JSX.Element | string = part.bold || part.dim || part.color || part.force || part.hover
             ? <Text key={`${index}:${slice}`} bold={part.bold || undefined} weight={part.bold ? 'bold' : undefined}
-              dimColor={part.dim || dim || undefined} color={part.color}>{text}</Text>
+              dimColor={part.dim || dim || undefined} color={part.color} hover={part.hover}>{text}</Text>
             : text
           if (from < tokenEnd && to > tokenStart) child = linked.reduce<JSX.Element | string>((value, follow) => <Text hover={follow}>{value}</Text>, child)
           result.push(child)
@@ -2337,7 +2343,7 @@ export const register: Register = on => {
     const row = (key: string, label: string | LabelPart[], onPress: () => void, dim = false, hover = rowHover(key), subscriptions: Follow[] = [], columns = width, bold = false, wrap?: 'wrap' | 'end' | 'middle' | 'truncate' | 'truncate-start' | 'truncate-middle' | 'truncate-end'): JSX.Element => {
       const parts = labelParts(label, columns, terminal && !(typeof label === 'string' ? label : label.map(part => part.text).join('')).includes('\n'))
       const text = parts.map(part => part.text).join('')
-      const cue = hover.backgroundColor ? hover : { ...hover, underline: true }
+      const cue = { ...(hover.backgroundColor ? hover : { ...hover, underline: true }), ...(terminal && expansionScopes.has(hover.scope!) ? { inverse: true } : {}) }
       // On graphical surfaces an indent is padding: leading spaces wrap onto their own line or vanish in a native button.
       const indent = terminal ? 0 : text.length - text.trimStart().length
       if (indent > 0) return <Box key={`${key}:indent`} flexDirection="row" paddingLeft={indent} flexShrink={1} minWidth={0}>
@@ -2371,7 +2377,7 @@ export const register: Register = on => {
         </Box>
       }
       const button = <Button key={key} plain label={text} dimColor={dim || undefined} hover={cue} onPress={onPress}>
-        {(!hover.scope?.startsWith('row:') || subscriptions.length > 0) && <Text bold={bold || undefined} weight={bold ? 'bold' : undefined} wrap={wrap} hover={cue}>
+        {(parts.some(part => part.hover) || !hover.scope?.startsWith('row:') || subscriptions.length > 0) && <Text bold={bold || undefined} weight={bold ? 'bold' : undefined} wrap={wrap} hover={cue}>
           {followedParts(parts, subscriptions, tokenStart, tokenEnd, 0, dim)}
         </Text>}
       </Button>
@@ -2390,6 +2396,7 @@ export const register: Register = on => {
       columns = width,
       actions: { key: string; start: number; end: number; onPress: () => void; hover: TextHoverProps }[] = [],
     ) => {
+      if (terminal && expansionScopes.has(hover.scope!)) hover = { ...hover, inverse: true }
       const nodes = (memberNodes ?? []).flatMap(id => {
         const node = l.tree.find(candidate => candidate.id === id)
         return node ? [node] : []
@@ -3015,7 +3022,7 @@ export const register: Register = on => {
               }
               const subscriptions = exchangeFollow(exchange.n)
               const expandedLabel = expansion(exchangeLabel, Math.max(1, columns - 1), columns, key)
-              const clippedLabel = expandedLabel.head
+              const clippedLabel = expandedParts([{ text: exchangeLabel }], expandedLabel)
               const highlighted = coloredMember('exchange', key, exchange.nodes, clippedLabel, onPress, exchange.pending === true,
                   { scope: key }, subscriptions, columns,
                   [{ key, start: 0, end: columns, onPress, hover: { scope: key } }])
@@ -3044,7 +3051,7 @@ export const register: Register = on => {
                     const labelWidth = Math.max(1, childWidth - (terminal ? 8 : 10) - (terminal ? ageLabel.length : 0))
                     const label = rowLabel(`${last ? '└' : '├'} ${field}`, labelWidth)
                     const bodyWidth = Math.max(0, childWidth - label.length - ageLabel.length - (terminal ? 8 : 10))
-                    const hover = { scope: `t:${exchange.n}:${turn.k}`, underline: true as const }
+                    const hover: TextHoverProps = { scope: `t:${exchange.n}:${turn.k}`, underline: true }
                     const subscriptions = turnFollow(exchange.n, turn.k)
                     const toggle = () => toggleTurn($, exchange.n, turn.k, part)
                     const text = input ? input.text : turnText.get(key)
@@ -3052,8 +3059,9 @@ export const register: Register = on => {
                     const request = turnRequests.get(key)
                     const inlineText = prompt && expanded && text != null
                       ? inlinePromptText(text, bodyWidth, childWidth, terminal) : null
-                    const expandedPreview = expansion(preview, bodyWidth, childWidth, hover.scope,
+                    const expandedPreview = expansion(preview, bodyWidth, childWidth, hover.scope!,
                       input ? input.text : part === 'prompt' ? exchange.prompt : preview)
+                    if (expandedPreview.truncated) hover.inverse = true
                     const body = inlineText ? inlineText.first : terminal ? expandedPreview.head : rowLabel(preview, bodyWidth)
                     return <Box key={`turn-row:${key}`} flexDirection="column">
                       <Box key={`turn-fields:${key}`} flexDirection="row" columnGap={1}>
@@ -3067,7 +3075,7 @@ export const register: Register = on => {
                           if (!target || !await scrollTo($, exchange.n, target)) await openHistoryFallback($, exchange.n, target ?? '')
                         }} />
                         <Button key={`turn-text:${key}`} plain label={body} hover={hover} onPress={toggle}>
-                          <Text color={prompt ? USER_TURN_FG : undefined} hover={hover}>{followLabel(body, subscriptions)}</Text>
+                          <Text color={prompt ? USER_TURN_FG : undefined} hover={hover}>{inlineText || !terminal ? followLabel(body, subscriptions) : followedParts(expandedParts([{ text: preview }], expandedPreview), subscriptions, 0, 0)}</Text>
                         </Button>
                       </Box>
                       {!inlineText && expandedPreview.rest}

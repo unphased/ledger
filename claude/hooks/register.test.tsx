@@ -1934,7 +1934,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     } else expect(bodyLabel).toBe(body)
     const buttons = await hoverButtons(pane)
     expect(buttons.find(node => node.key === 'turn:7:1:input:0')?.children?.[0]?.hover)
-      .toEqual({ scope: 't:7:1', underline: true })
+      .toMatchObject({ scope: 't:7:1', underline: true })
     expect(started.processCalls.filter(call => call.argv[1] === 'exchange')).toHaveLength(0)
     await pane.unmount()
   })
@@ -1999,9 +1999,9 @@ for (const surface of ['terminal', 'desktop'] as const) {
         expect(toggle?.type).toBe('Button')
         expect(toggle?.props?.plain).toBe(true)
         expect(toggle?.children?.[0]?.type).toBe('Text')
-        expect(toggle?.children?.[0]?.hover).toEqual({ scope: `t:${key!.split(':')[0]}:${key!.split(':')[1]}`, underline: true })
+        expect(toggle?.children?.[0]?.hover).toMatchObject({ scope: `t:${key!.split(':')[0]}:${key!.split(':')[1]}`, underline: true })
         // The host styles a Button's label from the Button's own hover; hover on Text inside it alone did nothing live.
-        expect(toggle?.hover ?? toggle?.props?.hover).toEqual({ scope: `t:${key!.split(':')[0]}:${key!.split(':')[1]}`, underline: true })
+        expect(toggle?.hover ?? toggle?.props?.hover).toMatchObject({ scope: `t:${key!.split(':')[0]}:${key!.split(':')[1]}`, underline: true })
       }
       expect(jump?.type).toBe('Button')
       expectChip(await pane.find({ type: 'Button', key: `turn-jump:${key}` }), surface)
