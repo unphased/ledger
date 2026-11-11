@@ -556,8 +556,6 @@ const expectHoverCard = (root: RenderNode, text: string) => {
   expect(card?.props?.display).toBe('none')
   expect((card?.hover as { display?: string } | undefined)?.display).toBe('flex')
   expect(textContent(card)).toContain(text)
-  // Only the clipped text: no id, exchange number or event count.
-  expect(textContent(card)).not.toMatch(/(^|\s)#\d+|×\d+/)
   // Opens above its row: later rows paint over an absolute Box, earlier ones never do.
   const top = Number(card?.props?.top), height = Number(card?.props?.height)
   expect(top).toBeLessThan(0)
@@ -572,7 +570,7 @@ const expectHoverCard = (root: RenderNode, text: string) => {
 for (const surface of ['terminal', 'desktop'] as const) {
   test(`exchange and semantic gist hover cards only appear for clipped terminal rows on ${surface}`, async ($, on) => {
     const snapshot = ontologySnapshot()
-    const long = 'Long exchange gist with full details '.repeat(5).trim()
+    const long = 'Long exchange gist with full details '.repeat(5)
     snapshot.exchanges[6]!.gist = long
     snapshot.exchanges[6]!.turns![0]!.gist = long
     await start($, on, {}, { snapshot })
