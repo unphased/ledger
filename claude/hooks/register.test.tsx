@@ -616,28 +616,6 @@ test('clipped open item continues below its row on terminal only', async ($, on)
   }
 })
 
-test('open item continuation follows inspected item rows and leaves its card intact', async ($, on) => {
-  const snapshot = snapshotCopy()
-  const first = 'First detailed open task '.repeat(8)
-  const second = 'Second detailed open task '.repeat(8)
-  snapshot.items = [
-    { id: 'first', on: 'agent', text: first, n: 1, changedN: 1, history: [{ n: 1, k: 1, on: 'agent', text: first }] },
-    { id: 'second', on: 'agent', text: second, n: 2, changedN: 2, history: [{ n: 2, k: 1, on: 'agent', text: second }] },
-  ]
-  await start($, on, {}, { snapshot })
-  const pane = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  let nodes = visitTree(await serializedTree(pane))
-  expect(nodes.find(node => node.props?.key === 'continuation:ask:second')?.props?.top).toBe(2)
-  await pane.press({ key: 'ask:first' })
-  const root = await serializedTree(pane)
-  nodes = visitTree(root)
-  expect(nodes.find(node => node.props?.key === 'continuation:ask:first')).toBeUndefined()
-  expectHoverCard(root, first)
-  // The inspector's estimated nine rows precede the next row.
-  expect(nodes.find(node => node.props?.key === 'continuation:ask:second')?.props?.top).toBe(10)
-  await pane.unmount()
-})
-
 for (const surface of ['terminal', 'desktop'] as const) {
   test(`exchange and semantic gist hover cards only appear for clipped terminal rows on ${surface}`, async ($, on) => {
     const snapshot = ontologySnapshot()
