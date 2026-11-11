@@ -677,6 +677,22 @@ test('continuations retain the item and exchange hover source scopes', async ($,
   await pane.unmount()
 })
 
+test('pending exchange continues its prompt and reason', async ($, on) => {
+  const prompt = 'Pending request details '.repeat(8).trim()
+  const snapshot = pendingSnapshot([prompt])
+  Object.assign(snapshot.exchanges[0]!, { pendingReason: 'no-trailer' })
+  await start($, on, {}, { snapshot })
+  const pane = await $.ui.mount(PANE)
+  const tree = visitTree(await serializedTree(pane))
+  const cover = tree.find(node => node.props?.key === 'continuation-cover:x:1')!
+  const continuation = tree.find(node => node.props?.key === 'continuation:x:1')!
+  const label = String((await pane.find({ key: 'x:1' }))?.props.label)
+  const prefix = label.slice(0, -1).split('#1 ')[1]!
+  expect((prefix + textContent(cover) + textContent(continuation)).replace(/\s+/g, ''))
+    .toBe(`${prompt} (no trailer)`.replace(/\s+/g, ''))
+  await pane.unmount()
+})
+
 test('thread continuation accounts for the inline expanded prompt', async ($, on) => {
   const snapshot = snapshotCopy()
   snapshot.exchanges[6]!.gist = 'Long exchange detail '.repeat(12)
