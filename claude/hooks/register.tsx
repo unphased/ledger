@@ -65,7 +65,7 @@ const isDescendant = (tree: readonly TreeNode[], node: TreeNode, ancestor: strin
 }
 const REPLY_BORDER = '#67e8f9'
 // Not neutral #262626: that is the host's own sidebar background, so the tint vanished in a docked pane.
-const ITEM_BLOCK_HOVER = '#2f343d'
+const ITEM_BLOCK_HOVER = '#1c1e22'
 const ARCHIVED_PAGE = 25
 // Re-anchor delays after a press: no API reports the redrawn frame, and a big pane can take
 // longer than one short delay to lay out, so repeat (an anchored row re-anchors as a no-op).
