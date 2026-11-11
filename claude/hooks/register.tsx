@@ -8,8 +8,6 @@ import type { EffortMetric, PlotLocation } from './plot'
 export { stripLedgerTrailer } from './ledger'
 
 const PANE = 'ledger'
-/** Columns the host pane keeps empty on each side of our body; top-level hover cards may bleed into them. */
-const PANE_MARGIN = 2
 /** Minimum engine snapshot `api` level this pane relies on (agent_ledger::API_LEVEL). */
 const ENGINE_API = 4
 const toggled = atom({ plugin: 'ledger', key: 'toggled' } as const, [])
@@ -1891,12 +1889,11 @@ export const register: Register = on => {
     // The card opens ABOVE its row: later rows paint over an absolute Box, earlier ones never do (no z-index).
     // It spans the row's full width with a background fill and no border; its height is fixed from our own wrap
     // of the text (less the one-column side padding), so it ends exactly on the row above.
-    // A top-level row's card may bleed into the pane's own side margins (`bleed` columns each side).
-    const hoverCard = (text: string, columns: number, _left: number, parentWidth: number, fullText = text, bleed = 0) => {
+    const hoverCard = (text: string, columns: number, _left: number, parentWidth: number, fullText = text) => {
       if (!terminal || text.replace(/[\r\n\t]+/g, ' ').length <= columns) return null
-      const width = Math.max(1, parentWidth + 2 * bleed)
+      const width = Math.max(1, parentWidth)
       const height = fullText.split(/\r?\n/).reduce((sum, line) => sum + wrapLine(line, Math.max(1, width - 2)).length, 0)
-      return <Box position="absolute" top={-height} left={bleed ? -bleed : 0} width={width} height={height} display="none"
+      return <Box position="absolute" top={-height} left={0} width={width} height={height} display="none"
         hover={{ display: 'flex' }} backgroundColor={ITEM_BLOCK_HOVER} paddingX={1}>
         <Text>{fullText}</Text>
       </Box>
@@ -3108,7 +3105,7 @@ export const register: Register = on => {
                   hover={rowHover(`exchange-collapse:${exchange.n}`)} onPress={onPress} />
               </Box> : highlighted
               return [
-                <Box key={`exchange-row:${exchange.n}`} flexDirection="row">{block}{!exchangeOpen && hoverCard(exchangeLabel, columns - 1, indent, width, undefined, PANE_MARGIN)}</Box>,
+                <Box key={`exchange-row:${exchange.n}`} flexDirection="row">{block}{!exchangeOpen && hoverCard(exchangeLabel, columns - 1, indent, width)}</Box>,
                 ...l.compactions.flatMap((compact, index) => compact.n === exchange.n ? [<Text key={`compact:${index}`} dimColor>{compactLabel(compact)}</Text>] : []),
                 ...l.titles.flatMap((change, index) => change.n === exchange.n ? [<Text key={`title:${index}`} dimColor wrap="truncate-end">{titleLabel(change).replace(/[\r\n\t]+/g, ' ')}</Text>] : []),
               ]
@@ -3165,12 +3162,12 @@ export const register: Register = on => {
               {coloredMember('item', rowKey, l.items?.find(item => item.id === ask.id)?.nodes, label,
                 onPress, true, itemHover, subscriptions, rowColumns,
                 [{ key: rowKey, start: 0, end: labelWidth, onPress, hover: itemHover }])}
+              {hoverCard(rawLabel.map(part => part.text).join(''), rowColumns, 0, columns)}
             </Box>
           )
           return <Box key={`closed:${ask.id}`} flexDirection="column">
-            {itemInspector(ask.id, actions => <Box key={`closed-row:${ask.id}`} flexDirection="row" flexWrap="wrap" columnGap={1}>
+            {itemInspector(ask.id, actions => <Box flexDirection="row" flexWrap="wrap" columnGap={1}>
               {item}{actions}{backButton(ask.id)}{insertButton(ask.id)}
-              {hoverCard(rawLabel.map(part => part.text).join(''), rowColumns, 0, columns, undefined, inspectedIds.includes(ask.id) ? 0 : PANE_MARGIN)}
             </Box>, { width: headerWidth + backWidth + insertColumns, columns })}
           </Box>
         })}
@@ -3226,13 +3223,11 @@ export const register: Register = on => {
               {coloredMember('item', key, l.items?.find(item => item.id === ask.id)?.nodes, label,
                 onPress, false, itemHover, subscriptions, Math.max(1, columns - [...prefix].length - insertColumns),
                 [{ key, start: 0, end: label.reduce((sum, part) => sum + part.text.length, 0), onPress, hover: itemHover }])}
+              {hoverCard(rawLabel.map(part => part.text).join(''), Math.max(1, columns - [...prefix].length - insertColumns), 0, columns)}
             </Box>
             {actions}
             {backButton(ask.id)}
             {insertButton(ask.id)}
-            {/* On the full row box: a narrower parent would clamp the card's width. */}
-            {hoverCard(rawLabel.map(part => part.text).join(''), Math.max(1, columns - [...prefix].length - insertColumns), 0, columns,
-              undefined, inspectedIds.includes(ask.id) ? 0 : PANE_MARGIN)}
           </Box>
           const headerWidth = [...prefix].length + label.reduce((sum, part) => sum + [...part.text].length, 0)
           const back = landingFor(ask.id) ? landing : null
