@@ -565,6 +565,10 @@ const expectInFlowExpansion = (root: RenderNode, rowKey: string, text: string) =
   expect(continuation).toBeDefined()
   expect(row.children?.some(child => visitTree(child).includes(head))).toBe(true)
   expect(row.children).toContain(continuation)
+  const inverse = visitTree(continuation).find(node => node.type === 'Text' && node.props?.inverse)
+  expect(inverse).toBeDefined()
+  const lines = textContent(inverse).split('\n')
+  expect(lines.every(line => line.length === lines[0]!.length)).toBe(true)
   expect((continuation.hover as { display?: string } | undefined)?.display).toBe('flex')
   expect((continuation.hover as { scope?: string } | undefined)?.scope).toBe((head.hover as { scope?: string } | undefined)?.scope)
   expect((head.hover as { scope?: string } | undefined)?.scope).toBeTruthy()
@@ -573,8 +577,8 @@ const expectInFlowExpansion = (root: RenderNode, rowKey: string, text: string) =
 
 const expansionText = 'Alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar papa quebec romeo sierra tango uniform victor whiskey xray yankee zulu'
 
-for (const inspected of [false, true]) {
-  test(`Open item expands in flow ${inspected ? 'while another item is inspected' : 'before inspection'}`, async ($, on) => {
+for (const inspected of ['none', 'other', 'long'] as const) {
+  test(`Open item expands in flow with ${inspected} inspected`, async ($, on) => {
     const snapshot = snapshotCopy()
     snapshot.items = [
       { id: 'long', on: 'agent', text: expansionText, n: 1, changedN: 1, history: [{ n: 1, k: 1, on: 'agent', text: expansionText }] },
@@ -582,7 +586,7 @@ for (const inspected of [false, true]) {
     ]
     await start($, on, {}, { snapshot })
     const pane = await $.ui.mount(PANE)
-    if (inspected) await pane.press({ key: 'ask:other' })
+    if (inspected !== 'none') await pane.press({ key: `ask:${inspected}` })
     expectInFlowExpansion(await serializedTree(pane), 'item-header-label:long', expansionText)
     await pane.unmount()
   })
@@ -594,6 +598,42 @@ test('Threads exchange row expands its clipped gist in flow', async ($, on) => {
   await start($, on, {}, { snapshot })
   const pane = await $.ui.mount(PANE)
   expectInFlowExpansion(await serializedTree(pane), 'exchange-row:7', expansionText)
+  await pane.press({ key: 'x:7' })
+  expectInFlowExpansion(await serializedTree(pane), 'exchange-header:7', expansionText)
+  await pane.unmount()
+})
+
+test('semantic exchange expands its clipped gist in flow', async ($, on) => {
+  const snapshot = ontologySnapshot()
+  snapshot.exchanges[6]!.gist = expansionText
+  await start($, on, {}, { snapshot })
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'view-semantic' })
+  await pane.press({ key: 'semantic-exchanges' })
+  expectInFlowExpansion(await serializedTree(pane), 'semantic-member:exchange:7:pane:row', expansionText)
+  await pane.unmount()
+})
+
+test('archived item header expands in flow before and during inspection', async ($, on) => {
+  const snapshot = snapshotCopy()
+  snapshot.items = [{ id: 'long', on: 'done', text: expansionText, n: 1, changedN: 1, history: [{ n: 1, k: 1, on: 'done', text: expansionText }] }]
+  await start($, on, {}, { snapshot })
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'archived-section-toggle' })
+  expectInFlowExpansion(await serializedTree(pane), 'item-header:long', expansionText)
+  await pane.press({ key: 'closed:long:text' })
+  expectInFlowExpansion(await serializedTree(pane), 'item-header:long', expansionText)
+  await pane.unmount()
+})
+
+test('desktop item headers do not render terminal hover continuations', async ($, on) => {
+  const snapshot = snapshotCopy()
+  snapshot.items = [{ id: 'long', on: 'agent', text: expansionText, n: 1, changedN: 1, history: [{ n: 1, k: 1, on: 'agent', text: expansionText }] }]
+  await start($, on, {}, { snapshot })
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const row = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'item-header-label:long')!
+  expect(row).toBeDefined()
+  expect(visitTree(row).some(node => node.props?.display === 'none')).toBe(false)
   await pane.unmount()
 })
 
@@ -1721,6 +1761,22 @@ test('a failed snapshot load shows one unavailable pane row and never falls back
   expect(rows[0]?.text).toContain('(make install)')
   expect(rows[0]?.props.dimColor).toBe(true)
   expect(started.processCalls.some(call => call.argv[0] === 'jq')).toBe(false)
+  await pane.unmount()
+})
+
+test('zero-width terminal turn preview retains its hover continuation', async ($, on) => {
+  const snapshot = binarySnapshot()
+  snapshot.exchanges.at(-1)!.turns!.push({ k: 2, trigger: 'notification', startId: 'notice', finalId: 'reply', gist: 'Later notification gist' })
+  await start($, on, {}, { binary: () => ({ stdout: JSON.stringify(snapshot) }) })
+  const pane = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 20 } })
+  await pane.press({ key: 'x:7' })
+  const row = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'turn-fields:7:2:reply')!
+  const nodes = visitTree(row)
+  const head = nodes.find(node => node.props?.key === 'turn-text:7:2:reply')!
+  expect(head.props?.label).toBe('')
+  const rest = nodes.find(node => node.props?.display === 'none' && textContent(node).trim().replace(/\s+/g, ' ') === 'Later notification gist')!
+  expect(rest).toBeDefined()
+  expect((rest.hover as { scope?: string }).scope).toBe((head.hover as { scope?: string }).scope)
   await pane.unmount()
 })
 

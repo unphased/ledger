@@ -1888,9 +1888,11 @@ export const register: Register = on => {
     }
     const expansion = (text: string, firstWidth: number, restWidth: number, scope: string, fullText = text) => {
       const flat = text.replace(/[\r\n\t]+/g, ' ')
-      if (!terminal || firstWidth <= 0 || flat.length <= firstWidth) return { head: terminal ? (firstWidth <= 0 ? '' : flat) : text, rest: null, truncated: false }
-      const [first, remainder] = firstLineChunk(fullText.replace(/[\r\n\t]+/g, ' '), Math.max(0, firstWidth - 1))
-      return { head: `${first}…`, rest: <Box width="100%" flexDirection="column" display="none" hover={{ scope, display: 'flex' }}>
+      if (!terminal || flat.length <= firstWidth) return { head: terminal ? flat : text, rest: null, truncated: false }
+      const [first, remainder] = firstWidth <= 0
+        ? ['', fullText.replace(/[\r\n\t]+/g, ' ')]
+        : firstLineChunk(fullText.replace(/[\r\n\t]+/g, ' '), firstWidth - 1)
+      return { head: firstWidth <= 0 ? '' : `${first}…`, rest: <Box width="100%" flexDirection="column" display="none" hover={{ scope, display: 'flex' }}>
         <Text inverse>{wrapLine(remainder, Math.max(1, restWidth)).map(line => line.padEnd(Math.max(1, restWidth))).join('\n')}</Text>
       </Box>, truncated: true }
     }
