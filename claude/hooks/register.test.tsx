@@ -5679,7 +5679,8 @@ for (const section of ['threads', 'archived', 'open']) {
     await start($, on, {})
     const pane = await $.ui.mount(PANE)
     expect(await pane.find({ type: 'Input', key: `search:${section}` })).not.toBeUndefined()
-    expect((await texts(pane)).filter(text => text === 'Search').length).toBe(3)
+    await pane.press({ key: 'collapse-all' })
+    expect((await pane.findAll({ type: 'Text' })).filter(node => node.text === 'Search').length).toBe(3)
     await $.ui.input({ plugin: 'ledger', key: `search:${section}`, text: 'build' })
     expect((await pane.find({ type: 'Input', key: 'search' }))?.props.value).toBe('build')
     expect(String((await pane.find({ key: 'threads-section-collapse' }))?.props.label)).toContain('filter "build"')
@@ -5689,3 +5690,16 @@ for (const section of ['threads', 'archived', 'open']) {
     await pane.unmount()
   })
 }
+
+test('expanded Archived and Open footers include the active filter', async ($, on) => {
+  await start($, on, {}, { binary: itemBinary })
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'archived-section-toggle' })
+  await $.ui.input({ plugin: 'ledger', key: 'search:archived', text: 'closed' })
+  expect(String((await pane.find({ key: 'archived-section-collapse' }))?.props.label)).toContain('filter "closed"')
+  await pane.press({ key: 'search-clear:archived' })
+  await pane.press({ key: 'ask:open' })
+  await $.ui.input({ plugin: 'ledger', key: 'search:open', text: 'edited' })
+  expect(String((await pane.find({ key: 'open-section-collapse' }))?.props.label)).toContain('filter "edited"')
+  await pane.unmount()
+})

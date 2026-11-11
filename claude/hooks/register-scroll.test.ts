@@ -719,7 +719,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
       await h.invoke('turn.complete', turn('answer'))
       await h.invoke('ui.open', { id: 'ledger' })
       h.scrolls.length = 0
-      h.viewport(13, 1)
+      // The always-present Archived footer adds one row before Open items.
+      h.viewport(14, 1)
       await h.render()
       value.exchanges[1].gist = 'Changed'
       h.setSnapshot(JSON.stringify(value))

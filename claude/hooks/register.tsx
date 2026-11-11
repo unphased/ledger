@@ -1757,7 +1757,7 @@ export const register: Register = on => {
         estimatedRows += l.compactions.filter(c => c.n === exchange.n).length + l.titles.filter(t => t.n === exchange.n).length
       }
     }
-    if (!query && searched.threads.some(threadOpen)) estimatedRows++ // Footer collapse.
+    if (Input || (!query && searched.threads.some(threadOpen))) estimatedRows++ // Footer collapse.
     const itemRows = new Map<string, number>()
     const itemEstimatedRows = (id: string, forceOpen = false) => {
       let rows = 1 // Each item header occupies exactly one row.
@@ -1798,12 +1798,13 @@ export const register: Register = on => {
       if (closedOpen) {
         if (visibleClosed.length < sortedClosed.length) estimatedRows++
         for (const item of visibleClosed) estimateItem(item.id)
-        estimatedRows++ // Footer collapse.
+        if (!Input) estimatedRows++ // Footer collapse.
       }
     }
+    if (Input) estimatedRows++ // Archived search footer.
     if (searched.open.length) estimatedRows += 2
     for (const item of sortedOpen) estimateItem(item.id)
-    if (sortedOpen.some(item => inspectedIds.includes(item.id))) estimatedRows++ // Footer collapse.
+    if (Input || sortedOpen.some(item => inspectedIds.includes(item.id))) estimatedRows++ // Footer collapse.
     if (paneView === 'priority') {
       // Estimate the inspector before switching views, then remeasure on each chrono render.
       for (const item of l.open) if (!itemRows.has(`ask:${item.id}`)) itemRows.set(`ask:${item.id}`, itemEstimatedRows(item.id, true))
@@ -2937,6 +2938,21 @@ export const register: Register = on => {
     if (paneView === 'semantic') return renderSemantic()
     if (paneView === 'provenance') return renderProvenance()
 
+    const sectionFooter = (section: string, collapse: JSX.Element | false) => Input
+      ? <Box key={`search-footer:${section}`} flexDirection="row" flexWrap="nowrap" columnGap={1} width={terminal ? width : undefined}>
+          {collapse || <Text dimColor>Search</Text>}
+          <Box flexGrow={1} flexShrink={1} minWidth={0}>
+            <Input key={`search:${section}`} value={query} placeholder="search…"
+              onInput={(value: string) => void searchItems($, value)}
+              onSubmit={(value: string) => void searchItems($, value)} />
+          </Box>
+          {query && <Button key={`search-clear:${section}`} label="clear" onPress={() => void searchItems($, '')} />}
+        </Box>
+      : collapse
+    const footerLabel = (label: string) => `${label}${Input && query ? ` · filter "${query}"` : ''}`
+    const FooterButton = (props: { key: string; plain: true; label: string; hover: ReturnType<typeof rowHover>; onPress: () => void | Promise<void> }) =>
+      <Button {...props}>{terminal && Input ? rowLabel(props.label, Math.max(1, width - 24)) : props.label}</Button>
+
     return (
       <Box flexDirection="column">
         {l.title && <Text weight="bold">{rowLabel(l.title)}</Text>}
@@ -3132,16 +3148,16 @@ export const register: Register = on => {
             }),
           ]
         })}
-        {!query && searched.threads.some(threadOpen) && <Button key="threads-section-collapse" plain
+        {sectionFooter('threads', (!query || !!Input) && searched.threads.some(threadOpen) && <FooterButton key="threads-section-collapse" plain
           label={(() => {
             // Count every open level under open threads: threads, exchanges, and turn panels in open exchanges.
             const shown = searched.threads.filter(threadOpen).flatMap(thread => thread.exchanges.map(exchange => exchange.n))
             const exchanges = shown.filter(n => exchangeNs.includes(n))
             const turns = turnKeys.filter(key => exchanges.includes(Number(key.split(':')[0])))
             const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`
-            return `▲ collapse Threads (${searched.threads.filter(threadOpen).length} of ${count(searched.threads.length, 'thread')} · ${count(exchanges.length, 'exchange')} · ${count(turns.length, 'turn')} expanded)`
+            return footerLabel(`▲ collapse Threads (${searched.threads.filter(threadOpen).length} of ${count(searched.threads.length, 'thread')} · ${count(exchanges.length, 'exchange')} · ${count(turns.length, 'turn')} expanded)`)
           })()}
-          hover={rowHover('threads-section-collapse')} onPress={collapseThreads} />}
+          hover={rowHover('threads-section-collapse')} onPress={collapseThreads} />)}
         {searched.closed.length > 0 && <Text> </Text>}
         {searched.closed.length > 0 && (
           <Box key="archived-header" flexDirection="row" flexWrap="nowrap" columnGap={1}>
@@ -3194,17 +3210,17 @@ export const register: Register = on => {
             </Box>, { width: headerWidth + backWidth + insertColumns, columns })}
           </Box>
         })}
-        {closedOpen && searched.closed.length > 0 && <Button
+        {sectionFooter('archived', closedOpen && searched.closed.length > 0 && <FooterButton
           key="archived-section-collapse"
           plain
-          label={`▲ collapse Archived (${searched.closed.filter(item => inspectedIds.includes(item.id)).length} of ${searched.closed.length} expanded)`}
+          label={footerLabel(`▲ collapse Archived (${searched.closed.filter(item => inspectedIds.includes(item.id)).length} of ${searched.closed.length} expanded)`)}
           hover={rowHover('archived-section-collapse')}
           onPress={async () => {
             closedLimit = ARCHIVED_PAGE
             for (const item of searched.closed) if (inspectedIds.includes(item.id)) await closeInspector($, item.id)
             await update($, toggled, list => list.filter(n => n !== 0))
           }}
-        />}
+        />)}
         {searched.open.length > 0 && <Text> </Text>}
         {(searched.open.length > 0 || inspectedIds.length > 0) && <Box key="open-items-header" flexDirection="row" flexWrap="nowrap" columnGap={1}>
           <Text weight="bold" wrap="truncate-end">
@@ -3260,16 +3276,16 @@ export const register: Register = on => {
           const backWidth = back ? 1 + [...`[← back to #${back.n}·${back.k}]`].length : 0
           return itemInspector(ask.id, item, { width: headerWidth + backWidth + insertColumns, columns })
         })}
-        {inspectedIds.some(id => searched.open.some(item => item.id === id)) && <Button
+        {sectionFooter('open', inspectedIds.some(id => searched.open.some(item => item.id === id)) && <FooterButton
           key="open-section-collapse"
           plain
-          label={`▲ collapse Open items (${searched.open.filter(item => inspectedIds.includes(item.id)).length} of ${searched.open.length} expanded)`}
+          label={footerLabel(`▲ collapse Open items (${searched.open.filter(item => inspectedIds.includes(item.id)).length} of ${searched.open.length} expanded)`)}
           hover={rowHover('open-section-collapse')}
           onPress={async () => {
             itemPreviews.clear()
             await update($, inspected, () => [])
           }}
-        />}
+        />)}
       </Box>
     )
     }
