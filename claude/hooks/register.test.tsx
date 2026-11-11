@@ -661,6 +661,35 @@ test('continued open item with node stripes uses only inverse in its continuatio
   await pane.unmount()
 })
 
+test('continuations retain the item and exchange hover source scopes', async ($, on) => {
+  const snapshot = ontologySnapshot()
+  const text = 'Lengthy details '.repeat(20)
+  snapshot.items[0]!.text = text
+  snapshot.items[0]!.history[0]!.text = text
+  snapshot.exchanges[6]!.gist = text
+  await start($, on, {}, { snapshot })
+  const pane = await $.ui.mount(PANE)
+  const tree = visitTree(await serializedTree(pane))
+  for (const [rowKey, source] of [['item-header:a', 'item:a'], ['exchange-row:7', 'x:7']]) {
+    const row = tree.find(node => node.props?.key === rowKey)!
+    expect(visitTree(row).some(node => node.hover?.scope === source)).toBe(true)
+  }
+  await pane.unmount()
+})
+
+test('thread continuation accounts for the inline expanded prompt', async ($, on) => {
+  const snapshot = snapshotCopy()
+  snapshot.exchanges[6]!.gist = 'Long exchange detail '.repeat(12)
+  snapshot.exchanges[5]!.prompt = 'A short ASCII prompt'
+  await start($, on, {}, { snapshot })
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'x:6' })
+  await pane.press({ key: 'turn:6:1:prompt' })
+  const tree = visitTree(await serializedTree(pane))
+  expect(tree.find(node => node.props?.key === 'continuation:x:7')?.props?.top).toBe(10)
+  await pane.unmount()
+})
+
 test('thread continuations follow estimated exchange frames and reserve overflow', async ($, on) => {
   const snapshot = snapshotCopy()
   const long = 'Long exchange detail '.repeat(30)

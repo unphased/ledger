@@ -1753,7 +1753,19 @@ export const register: Register = on => {
           estimatedRows += parts.length + turnItems(exchange.n, turn.k).length
           for (const part of parts) if (turnKeys.includes(`${exchange.n}:${turn.k}:${part}`)) {
             const input = part.startsWith('input:') ? turn.inputs?.[Number(part.split(':')[1])] : undefined
-            estimatedRows += panelRows(input?.text ?? turnText.get(`${exchange.n}:${turn.k}:${part}`), part === 'prompt' || !!input)
+            const text = input?.text ?? turnText.get(`${exchange.n}:${turn.k}:${part}`)
+            const prompt = part === 'prompt' || !!input
+            if (terminal && prompt && text != null && !/[^\x20-\x7e\r\n]/.test(text)) {
+              // The first prompt line occupies the turn row already counted above.
+              const field = input ? '↪ you' : 'you'
+              const timestamp = timestampForPart(turn, part)
+              const age = timestamp ? formatAgo(timestamp, now) : ''
+              const ageLabel = age ? ` · ${age}` : ''
+              const labelWidth = Math.max(1, childWidth - 8 - ageLabel.length)
+              const label = rowLabel(`├ ${field}`, labelWidth)
+              const bodyWidth = Math.max(0, childWidth - label.length - ageLabel.length - 8)
+              estimatedRows += inlinePromptText(text, bodyWidth, childWidth, true).rest.length
+            } else estimatedRows += panelRows(text, prompt)
           }
         }
         if (exchangeNs.includes(exchange.n)) estimatedRows++ // Footer collapse.
@@ -3154,7 +3166,10 @@ export const register: Register = on => {
                   hover={rowHover(`exchange-collapse:${exchange.n}`)} onPress={onPress} />
               </Box> : highlighted
               return [
-                <Box key={`exchange-row:${exchange.n}`} flexDirection="row" hover={threadContinuations.has(key) ? { scope: threadContinuations.get(key)!.scope } : undefined}>{block}{!exchangeOpen && !threadContinuations.has(key) && hoverCard(exchangeLabel, columns - 1, indent, width, label, PANE_MARGIN)}</Box>,
+                <Box key={`exchange-row:${exchange.n}`} flexDirection="row" hover={threadContinuations.has(key) ? { scope: threadContinuations.get(key)!.scope } : undefined}>
+                  {threadContinuations.has(key) ? <Box hover={{ scope: key }}>{block}</Box> : block}
+                  {!exchangeOpen && !threadContinuations.has(key) && hoverCard(exchangeLabel, columns - 1, indent, width, label, PANE_MARGIN)}
+                </Box>,
                 ...l.compactions.flatMap((compact, index) => compact.n === exchange.n ? [<Text key={`compact:${index}`} dimColor>{compactLabel(compact)}</Text>] : []),
                 ...l.titles.flatMap((change, index) => change.n === exchange.n ? [<Text key={`title:${index}`} dimColor wrap="truncate-end">{titleLabel(change).replace(/[\r\n\t]+/g, ' ')}</Text>] : []),
               ]
@@ -3277,7 +3292,8 @@ export const register: Register = on => {
             hover={continuations.has(key) ? { scope: continuations.get(key)!.scope } : undefined}
             // The terminal measured that the actions fit; the desktop cannot, so its row wraps them below a long title.
             flexWrap={actions && terminal ? 'nowrap' : 'wrap'} columnGap={1}>
-            <Box key={`item-header-label:${ask.id}`} flexDirection="row" flexShrink={terminal ? undefined : 1} minWidth={terminal ? undefined : 0}>
+            <Box key={`item-header-label:${ask.id}`} flexDirection="row" flexShrink={terminal ? undefined : 1} minWidth={terminal ? undefined : 0}
+              hover={continuations.has(key) ? { scope: `item:${ask.id}` } : undefined}>
               <Box flexDirection="row">
                 {marked && <Text hover={itemTextHover}><Text bold>{followLabel('➜ ', subscriptions.filter(follow => follow.bold))}</Text></Text>}
                 <Text hover={itemTextHover}><Text color={STATE_COLORS[ask.on]} weight={ask.on === 'user' ? 'bold' : undefined}>
