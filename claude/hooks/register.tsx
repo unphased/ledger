@@ -2929,33 +2929,6 @@ export const register: Register = on => {
     if (paneView === 'semantic') return renderSemantic()
     if (paneView === 'provenance') return renderProvenance()
 
-    // The list paints these after its rows so later siblings cannot obscure them.
-    const continuations = new Map<string, { scope: string; offset: number; left: number; coverLeft: number; cover: string; lines: string[] }>()
-    let openOffset = 0
-    for (const ask of sortedOpen) {
-      const key = `ask:${ask.id}`
-      const prefix = `${landingFor(ask.id) ? '➜ ' : ''}${STATE_GLYPHS[ask.on]} `
-      const raw = itemLabel(ask.id, `#${ask.n} ×${itemEventCount(ask.id)}`, ask.text)
-      const rowColumns = Math.max(1, width - [...prefix].length - insertColumns)
-      const label = labelParts(raw, rowColumns, true).map(part => part.text).join('')
-      const textStart = [...prefix, ...raw[0]!.text, ...raw[1]!.text].length
-      if (terminal && !inspectedIds.includes(ask.id) && Number.isFinite(openOffset) && label.endsWith('…') &&
-          label.length - 1 >= raw[0]!.text.length + raw[1]!.text.length) {
-        const shownText = Math.max(0, label.length - 1 - raw[0]!.text.length - raw[1]!.text.length)
-        const remainder = ask.text.replace(/[\r\n\t]+/g, ' ').slice(shownText)
-        const [cover, ...rest] = [...remainder]
-        if (cover) {
-          const lines = rest.length ? wrapLine(rest.join(''), Math.max(1, width - textStart + PANE_MARGIN)) : []
-          continuations.set(key, { scope: rowHover(key).scope!.replace(/^row:/, 'cont:'), offset: openOffset,
-            left: textStart, coverLeft: [...prefix].length + [...label].length - 1, cover, lines })
-        }
-      }
-      openOffset += itemEstimatedRows(ask.id)
-    }
-    const lastKey = sortedOpen.length ? `ask:${sortedOpen[sortedOpen.length - 1]!.id}` : ''
-    const lastContinuation = continuations.get(lastKey)
-    const openOverflow = lastContinuation ? Math.max(0, lastContinuation.offset + 1 + lastContinuation.lines.length - openOffset) : 0
-
     return (
       <Box flexDirection="column">
         {l.title && <Text weight="bold">{rowLabel(l.title)}</Text>}
@@ -3230,7 +3203,6 @@ export const register: Register = on => {
             await update($, inspected, () => [])
           }} />}
         </Box>}
-        <Box key="open-items-list" position={terminal ? 'relative' : undefined} flexDirection="column">
         {sortedOpen.map(ask => {
           const key = `ask:${ask.id}`
           const marked = landingFor(ask.id)
@@ -3244,7 +3216,6 @@ export const register: Register = on => {
           const columns = inspectedIds.includes(ask.id) ? innerWidth : width
           const label = terminal ? labelParts(rawLabel, Math.max(1, columns - [...prefix].length - insertColumns), true) : rawLabel
           const item = (actions: JSX.Element | null) => <Box key={`item-header:${ask.id}`} flexDirection="row"
-            hover={continuations.has(key) ? { scope: continuations.get(key)!.scope } : undefined}
             // The terminal measured that the actions fit; the desktop cannot, so its row wraps them below a long title.
             flexWrap={actions && terminal ? 'nowrap' : 'wrap'} columnGap={1}>
             <Box key={`item-header-label:${ask.id}`} flexDirection="row" flexShrink={terminal ? undefined : 1} minWidth={terminal ? undefined : 0}>
@@ -3262,7 +3233,7 @@ export const register: Register = on => {
             {backButton(ask.id)}
             {insertButton(ask.id)}
             {/* On the full row box: a narrower parent would clamp the card's width. */}
-            {!continuations.has(key) && hoverCard(rawLabel.map(part => part.text).join(''), Math.max(1, columns - [...prefix].length - insertColumns), 0, columns,
+            {hoverCard(rawLabel.map(part => part.text).join(''), Math.max(1, columns - [...prefix].length - insertColumns), 0, columns,
               ask.text, inspectedIds.includes(ask.id) ? 0 : PANE_MARGIN)}
           </Box>
           const headerWidth = [...prefix].length + label.reduce((sum, part) => sum + [...part.text].length, 0)
@@ -3270,16 +3241,6 @@ export const register: Register = on => {
           const backWidth = back ? 1 + [...`[← back to #${back.n}·${back.k}]`].length : 0
           return itemInspector(ask.id, item, { width: headerWidth + backWidth + insertColumns, columns })
         })}
-        {[...continuations].flatMap(([key, c]) => [
-          <Box key={`continuation-cover:${key}`} position="absolute" top={c.offset} left={c.coverLeft} width={1} height={1}
-            display="none" hover={{ scope: c.scope, display: 'flex' }}><Text inverse>{c.cover}</Text></Box>,
-          <Box key={`continuation:${key}`} position="absolute" top={c.offset + 1} left={c.left}
-            width={Math.max(1, width - c.left + PANE_MARGIN)} height={c.lines.length} display="none"
-            hover={{ scope: c.scope, display: 'flex' }}><Text inverse>{c.lines.join('\n')}</Text></Box>,
-        ])}
-        </Box>
-        {lastContinuation && openOverflow > 0 && <Box key={`continuation-spacer:${lastKey}`} height={openOverflow}
-          display="none" hover={{ scope: lastContinuation.scope, display: 'flex' }} />}
         {inspectedIds.some(id => searched.open.some(item => item.id === id)) && <Button
           key="open-section-collapse"
           plain
