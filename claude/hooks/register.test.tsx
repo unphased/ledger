@@ -642,6 +642,49 @@ test('open item continuation follows inspected item rows and leaves its card int
   await pane.unmount()
 })
 
+test('continued open item with node stripes uses only inverse in its continuation scope', async ($, on) => {
+  const snapshot = ontologySnapshot()
+  const text = 'A lengthy item description '.repeat(8)
+  snapshot.items[0]!.text = text
+  snapshot.items[0]!.history[0]!.text = text
+  await start($, on, {}, { snapshot })
+  const pane = await $.ui.mount(PANE)
+  const row = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'item-header:a')!
+  const scope = row.hover?.scope
+  const styled = visitTree(row).filter(node => node.hover?.scope === scope && (node.type === 'Text' || node.type === 'Button'))
+  expect(styled.some(node => node.type === 'Button')).toBe(true)
+  for (const node of styled) {
+    expect(node.hover).toMatchObject({ inverse: true })
+    expect(node.hover?.backgroundColor).toBeUndefined()
+    expect(node.hover?.underline).toBeUndefined()
+  }
+  await pane.unmount()
+})
+
+test('thread continuations follow estimated exchange frames and reserve overflow', async ($, on) => {
+  const snapshot = snapshotCopy()
+  const long = 'Long exchange detail '.repeat(30)
+  snapshot.exchanges[6]!.gist = long
+  snapshot.exchanges[5]!.prompt = 'é non-ascii prompt'
+  await start($, on, {}, { snapshot })
+  const pane = await $.ui.mount(PANE)
+  const nodes = async () => visitTree(await serializedTree(pane))
+  let tree = await nodes()
+  expect(tree.find(node => node.props?.key === 'continuation:x:7')?.props?.top).toBe(5)
+  const continuation = tree.find(node => node.props?.key === 'continuation:x:7')!
+  const spacer = tree.find(node => node.props?.key === 'continuation-spacer:x:7')!
+  expect(spacer.props?.height).toBe(continuation.props?.height)
+  expect(spacer.hover).toMatchObject({ scope: continuation.hover?.scope, display: 'flex' })
+  await pane.press({ key: 'x:6' })
+  tree = await nodes()
+  expect(tree.find(node => node.props?.key === 'continuation:x:7')?.props?.top).toBe(10)
+  await pane.press({ key: 'turn:6:1:prompt' })
+  tree = await nodes()
+  expect(tree.find(node => node.props?.key === 'continuation:x:7')).toBeUndefined()
+  expectHoverCard(tree.find(node => node.props?.key === 'exchange-row:7')!, long)
+  await pane.unmount()
+})
+
 for (const surface of ['terminal', 'desktop'] as const) {
   test(`exchange and semantic gist hover cards only appear for clipped terminal rows on ${surface}`, async ($, on) => {
     const snapshot = ontologySnapshot()
@@ -656,7 +699,24 @@ for (const surface of ['terminal', 'desktop'] as const) {
       expect(label).toContain('…')
       expect(label).not.toContain('\n')
       expect(label).toContain('#7')
-      expectHoverCard(root, long)
+      const nodes = visitTree(root)
+      const list = nodes.find(node => node.props?.key === 'threads-list')!
+      const row = nodes.find(node => node.props?.key === 'exchange-row:7')!
+      const cover = nodes.find(node => node.props?.key === 'continuation-cover:x:7')!
+      const continuation = nodes.find(node => node.props?.key === 'continuation:x:7')!
+      expect(list.props?.position).toBe('relative')
+      expect(continuation.props?.left).toBe(-2)
+      expect(continuation.props?.width).toBe(PANE.props.bodyColumns + 4)
+      expect(continuation.props?.top).toBe(Number(cover.props?.top) + 1)
+      expect((list.children ?? []).indexOf(cover)).toBeGreaterThan((list.children ?? []).findIndex(child => visitTree(child).includes(row)))
+      const scope = row.hover?.scope
+      expect(scope).toMatch(/^cont:/)
+      expect(visitTree(row).some(node => node.type === 'Button' && node.hover?.scope === scope && node.hover?.inverse)).toBe(true)
+      expect(visitTree(row).some(node => node.type === 'Text' && node.hover?.scope === scope && node.hover?.inverse)).toBe(true)
+      expect(continuation.hover).toMatchObject({ scope, display: 'flex' })
+      expect(cardsContaining(row, long)).toHaveLength(0)
+      const prefix = label.slice(0, -1).split('#7 ')[1]!
+      expect((prefix + textContent(cover) + textContent(continuation)).replace(/\s+/g, '')).toBe(long.replace(/\s+/g, ''))
     } else expect(cardsContaining(root, long)).toHaveLength(0)
     expect(cardsContaining(root, 'Design the ledger')).toHaveLength(0)
     await pane.press({ key: 'view-semantic' })

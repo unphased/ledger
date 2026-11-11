@@ -1739,6 +1739,7 @@ export const register: Register = on => {
     let estimatedRows = (l.title ? 1 : 0) + 1 + (Input ? 1 : 0) + (query ? 1 : 0) + 1 +
       (pendingAtTop ? 1 : 0) + 1 + 1 + l.compactions.filter(compact => compact.n === 0).length + l.titles.filter(title => title.n === 0).length
     const rowHeaders: { key: string; row: number }[] = []
+    const threadsStart = estimatedRows
     for (const thread of searched.threads) {
       rowHeaders.push({ key: `thread:${thread.exchanges[0]!.n}`, row: estimatedRows })
       estimatedRows++
@@ -1759,6 +1760,7 @@ export const register: Register = on => {
         estimatedRows += l.compactions.filter(c => c.n === exchange.n).length + l.titles.filter(t => t.n === exchange.n).length
       }
     }
+    const threadsRows = estimatedRows - threadsStart
     if (!query && searched.threads.some(threadOpen)) estimatedRows++ // Footer collapse.
     const itemRows = new Map<string, number>()
     const itemEstimatedRows = (id: string, forceOpen = false) => {
@@ -2422,7 +2424,7 @@ export const register: Register = on => {
         const parts = typeof label === 'string' ? [{ text: label }] : label
         const text = parts.map(part => part.text).join('')
         const lines = text.split('\n')
-        const cue = nodes.length ? { ...hover, backgroundColor: nodes[0]!.color.bg } : { ...hover, underline: true }
+        const cue = hover.inverse ? hover : nodes.length ? { ...hover, backgroundColor: nodes[0]!.color.bg } : { ...hover, underline: true }
         return branchHover(<Button key={id} plain label={text} dimColor={dim || undefined} hover={cue} onPress={onPress}>
           {lines.map((line, lineIndex) => {
             const first = /\S+/.exec(line)
@@ -2436,7 +2438,7 @@ export const register: Register = on => {
               const end = chars.slice(0, Math.floor(chars.length * (index + 1) / nodes.length)).join('').length
               return <Text key={`${stripeKey(node.id)}${lineIndex ? `:${lineIndex}` : ''}`}
                 hover={{ scope: nodeScope(node.id), backgroundColor: node.color.bg }}>
-                <Text hover={{ scope: hover.scope, backgroundColor: node.color.bg }}>
+                <Text hover={hover.inverse ? hover : { scope: hover.scope, backgroundColor: node.color.bg }}>
                   {followedParts(sliceParts(lineParts, start, end), subscriptions, tokenStart, tokenEnd, start, dim)}
                 </Text>
               </Text>
@@ -2471,8 +2473,9 @@ export const register: Register = on => {
       const tokenEnd = first ? tokenStart + first[0].length : tokenStart
       const paddedParts = sourceText.length < columns ? [...parts, { text: ' '.repeat(columns - sourceText.length) }] : parts
       const actionParts = new Map<string, number>()
+      const stripeHover = (node: TreeNode) => rowScope.inverse ? rowScope : { scope: rowScope.scope, backgroundColor: node.color.bg }
       const follow = (from: number, to: number, key: string | undefined, node: TreeNode) => <Text key={key}
-        hover={{ scope: rowScope.scope, backgroundColor: node.color.bg }}>
+        hover={stripeHover(node)}>
         {followedParts(sliceParts(paddedParts, from, to), subscriptions, tokenStart, tokenEnd, from, dim)}
       </Text>
       const striped = <Box key={`${id}:stripes`} flexDirection="row">
@@ -2490,8 +2493,8 @@ export const register: Register = on => {
             actionParts.set(action.key, part + 1)
             const key = part === 0 ? action.key : `${action.key}:segment:${part}`
             pieces.push(<Button key={key} plain label={text.slice(actionStart, actionEnd)}
-              hover={{ ...rowScope, backgroundColor: node.color.bg }} dimColor={dim || undefined} onPress={action.onPress}>
-              <Text hover={{ ...rowScope, backgroundColor: node.color.bg }}>
+              hover={stripeHover(node)} dimColor={dim || undefined} onPress={action.onPress}>
+              <Text hover={stripeHover(node)}>
                 {followedParts(sliceParts(paddedParts, actionStart, actionEnd), subscriptions, tokenStart, tokenEnd, actionStart, dim)}
               </Text>
             </Button>)
@@ -2931,6 +2934,19 @@ export const register: Register = on => {
 
     // The list paints these after its rows so later siblings cannot obscure them.
     const continuations = new Map<string, { scope: string; offset: number; left: number; coverLeft: number; cover: string; lines: string[] }>()
+    const threadContinuations = new Map<string, { scope: string; offset: number; left: number; coverLeft: number; cover: string; lines: string[] }>()
+    for (const thread of searched.threads.filter(threadOpen)) for (const exchange of thread.exchanges) {
+      const key = `x:${exchange.n}`
+      const offset = (rowHeaders.find(header => header.key === key)?.row ?? Infinity) - threadsStart
+      const prefix = `   #${exchange.n} `
+      const text = exchangeText(exchange).replace(/[\r\n\t]+/g, ' ')
+      const label = clip(prefix + text, Math.max(1, width - 1))
+      if (terminal && !exchangeNs.includes(exchange.n) && Number.isFinite(offset) && label.endsWith('…') && label.length - 1 >= prefix.length) {
+        const [cover, ...rest] = [...text.slice(label.length - 1 - prefix.length)]
+        if (cover) threadContinuations.set(key, { scope: rowHover(key).scope!.replace(/^row:/, 'cont:'), offset,
+          left: -PANE_MARGIN, coverLeft: [...label].length - 1, cover, lines: rest.length ? wrapLine(rest.join(''), Math.max(1, width + 2 * PANE_MARGIN)) : [] })
+      }
+    }
     let openOffset = 0
     for (const ask of sortedOpen) {
       const key = `ask:${ask.id}`
@@ -3003,6 +3019,7 @@ export const register: Register = on => {
         </Box>
         {l.compactions.flatMap((compact, index) => compact.n === 0 ? [<Text key={`compact:${index}`} dimColor>{compactLabel(compact)}</Text>] : [])}
         {l.titles.flatMap((change, index) => change.n === 0 ? [<Text key={`title:${index}`} dimColor wrap="truncate-end">{titleLabel(change).replace(/[\r\n\t]+/g, ' ')}</Text>] : [])}
+        <Box key="threads-list" position={terminal ? 'relative' : undefined} flexDirection="column">
         {searched.threads.flatMap(thread => {
           const first = thread.exchanges[0]!.n
           const header = row(
@@ -3040,9 +3057,10 @@ export const register: Register = on => {
               }
               const subscriptions = exchangeFollow(exchange.n)
               const clippedLabel = terminal ? clip(exchangeLabel.replace(/[\r\n\t]+/g, ' '), Math.max(1, columns - 1)) : exchangeLabel
+              const exchangeHover = threadContinuations.has(key) ? { scope: threadContinuations.get(key)!.scope, inverse: true as const } : { scope: key }
               const highlighted = coloredMember('exchange', key, exchange.nodes, clippedLabel, onPress, exchange.pending === true,
-                  { scope: key }, subscriptions, columns,
-                  [{ key, start: 0, end: columns, onPress, hover: { scope: key } }])
+                  exchangeHover, subscriptions, columns,
+                  [{ key, start: 0, end: columns, onPress, hover: exchangeHover }])
               const semanticTarget = semanticKey('exchange', String(exchange.n), exchange.nodes?.[0])
               const pivotButton = <Button key={`pivot:exchange:${exchange.n}`} plain dimColor label={VIEW_GLYPHS.semantic}
                 onPress={() => pivotTo('semantic', semanticTarget, exchange.n)} />
@@ -3136,12 +3154,24 @@ export const register: Register = on => {
                   hover={rowHover(`exchange-collapse:${exchange.n}`)} onPress={onPress} />
               </Box> : highlighted
               return [
-                <Box key={`exchange-row:${exchange.n}`} flexDirection="row">{block}{!exchangeOpen && hoverCard(exchangeLabel, columns - 1, indent, width, label, PANE_MARGIN)}</Box>,
+                <Box key={`exchange-row:${exchange.n}`} flexDirection="row" hover={threadContinuations.has(key) ? { scope: threadContinuations.get(key)!.scope } : undefined}>{block}{!exchangeOpen && !threadContinuations.has(key) && hoverCard(exchangeLabel, columns - 1, indent, width, label, PANE_MARGIN)}</Box>,
                 ...l.compactions.flatMap((compact, index) => compact.n === exchange.n ? [<Text key={`compact:${index}`} dimColor>{compactLabel(compact)}</Text>] : []),
                 ...l.titles.flatMap((change, index) => change.n === exchange.n ? [<Text key={`title:${index}`} dimColor wrap="truncate-end">{titleLabel(change).replace(/[\r\n\t]+/g, ' ')}</Text>] : []),
               ]
             }),
           ]
+        })}
+        {[...threadContinuations].flatMap(([key, c]) => [
+          <Box key={`continuation-cover:${key}`} position="absolute" top={c.offset} left={c.coverLeft} width={1} height={1}
+            display="none" hover={{ scope: c.scope, display: 'flex' }}><Text inverse>{c.cover}</Text></Box>,
+          <Box key={`continuation:${key}`} position="absolute" top={c.offset + 1} left={c.left} width={Math.max(1, width + 2 * PANE_MARGIN)} height={c.lines.length}
+            display="none" hover={{ scope: c.scope, display: 'flex' }}><Text inverse>{c.lines.join('\n')}</Text></Box>,
+        ])}
+        </Box>
+        {[...threadContinuations].map(([key, c]) => {
+          const overflow = Number.isFinite(threadsRows) ? Math.max(0, c.offset + 1 + c.lines.length - threadsRows) : c.lines.length
+          return overflow > 0 && <Box key={`continuation-spacer:${key}`} height={overflow}
+            display="none" hover={{ scope: c.scope, display: 'flex' }} />
         })}
         {!query && searched.threads.some(threadOpen) && <Button key="threads-section-collapse" plain
           label={(() => {
