@@ -1887,6 +1887,9 @@ export const register: Register = on => {
       }))
     }
     const expansionScopes = new Set<string>()
+    // The cut word hides by matching the inverse background, which is the pane's foreground: the docked
+    // pane draws its own #e0e0e0 on #262626 (measured); inline the terminal's default, the theme's 'text'.
+    const concealColor = (e.props as { placement?: string }).placement === 'dock' ? '#e0e0e0' : 'text'
     const expansion = (text: string, firstWidth: number, restWidth: number, scope: string, fullText = text) => {
       const flat = text.replace(/[\r\n\t]+/g, ' ')
       if (!terminal || flat.length <= firstWidth) return { head: terminal ? flat : text, rest: null, truncated: false }
@@ -1897,14 +1900,15 @@ export const register: Register = on => {
       const wordStart = full[cut] === ' ' ? cut + 1 : full.lastIndexOf(' ', cut - 1) + 1
       const remainder = full.slice(wordStart > 0 ? wordStart : cut)
       return { head: firstWidth <= 0 ? '' : `${first}…`, scope, hideFrom: wordStart > 0 && wordStart <= cut ? wordStart : undefined, rest: <Box width="100%" flexDirection="column" display="none" hover={{ scope, display: 'flex' }}>
-        <Text inverse>{wrapLine(remainder, Math.max(1, restWidth)).map(line => line.padEnd(Math.max(1, restWidth))).join('\n')}</Text>
+        {/* One Text per line: the host carried `inverse` onto the first lines of one multi-line Text only. */}
+        {wrapLine(remainder, Math.max(1, restWidth)).map((line, index) => <Text key={`${scope}:more:${index}`} inverse>{line.padEnd(Math.max(1, restWidth))}</Text>)}
       </Box>, truncated: true }
     }
     const expandedParts = (parts: LabelPart[], result: { head: string; truncated: boolean; scope?: string; hideFrom?: number }): LabelPart[] => {
       const normalized = terminal ? parts.map(part => ({ ...part, text: part.text.replace(/[\r\n\t]+/g, ' ') })) : parts
       if (!result.truncated) return normalized
       if (result.hideFrom !== undefined) return [...sliceParts(normalized, 0, result.hideFrom), {
-        text: result.head.slice(result.hideFrom), hover: { scope: result.scope, color: 'text', backgroundColor: 'text' },
+        text: result.head.slice(result.hideFrom), hover: { scope: result.scope, color: concealColor, backgroundColor: concealColor },
       }]
       return [...sliceParts(normalized, 0, result.head.length - 1), { text: '…' }]
     }

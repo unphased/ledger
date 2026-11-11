@@ -569,9 +569,11 @@ const expectInFlowExpansion = (root: RenderNode, rowKey: string | RenderNode, te
   expect(row.children).not.toContain(continuation)
   expect(parent.children!.indexOf(continuation)).toBe(parent.children!.indexOf(row) + 1)
   if (row.props?.key !== 'item-header:long' && row.props?.key !== undefined) expect(row.props?.flexWrap).toBeUndefined()
-  const inverse = visitTree(continuation).find(node => node.type === 'Text' && node.props?.inverse)
-  expect(inverse).toBeDefined()
-  const lines = textContent(inverse).split('\n')
+  // One inverse Text per line: the host inverts only the first line of a multi-line Text.
+  const inverse = visitTree(continuation).filter(node => node.type === 'Text' && node.props?.inverse)
+  expect(inverse.length).toBeGreaterThan(0)
+  const lines = inverse.map(node => textContent(node))
+  expect(lines.every(line => !line.includes('\n'))).toBe(true)
   expect(lines.every(line => line.length === lines[0]!.length)).toBe(true)
   // A word longer than the available width is hard-wrapped, introducing line breaks.
   expect(lines.map(line => line.trimEnd()).join('').replace(/\s/g, '')).toBe(remaining.replace(/\s/g, ''))
@@ -579,9 +581,10 @@ const expectInFlowExpansion = (root: RenderNode, rowKey: string | RenderNode, te
   expect((continuation.hover as { scope?: string } | undefined)?.scope).toBe((head.hover as { scope?: string } | undefined)?.scope)
   expect((head.hover as { scope?: string } | undefined)?.scope).toBeTruthy()
   expect(head.hover).toMatchObject({ inverse: true })
-  const hidden = visitTree(head).find(node => node.type === 'Text' && (node.hover as { color?: string })?.color === 'text')!
+  const hidden = visitTree(head).find(node => node.type === 'Text' && (node.hover as { color?: string })?.color !== undefined &&
+    (node.hover as { color?: string }).color === (node.hover as { backgroundColor?: string }).backgroundColor)!
   expect(hidden).toBeDefined()
-  expect(hidden.hover).toMatchObject({ scope: (head.hover as { scope: string }).scope, color: 'text', backgroundColor: 'text' })
+  expect((hidden.hover as { scope?: string }).scope).toBe((head.hover as { scope: string }).scope)
   const suffix = label.slice(label.lastIndexOf(' ', label.length - 2) + 1)
   expect(textContent(hidden)).toBe(suffix)
   expect(label.slice(0, -suffix.length)).toMatch(/\s$/)
