@@ -1623,7 +1623,7 @@ test('the pane has no legacy tag controls, tag document writes, or tag stripes',
   await band.unmount()
 })
 
-test('terminal turn gists clip and keep their jump control', async ($, on) => {
+test('terminal turn gists retain their continuation and jump control', async ($, on) => {
   const snapshot = binarySnapshot()
   const gist = 'Alpha bravo charlie delta echo foxtrot golf hotel'
   snapshot.exchanges.at(-1)!.turns![0]!.gist = gist
@@ -1631,8 +1631,7 @@ test('terminal turn gists clip and keep their jump control', async ($, on) => {
   const pane = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 32 } })
   await pane.press({ key: 'x:7' })
   const row = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'turn-row:7:1:reply')!
-  // No card above turn rows for now: the full gist waits for the below-the-row continuation.
-  expect(JSON.stringify(row)).toContain('…')
+  expect(JSON.stringify(row)).toContain('foxtrot')
   expect(await pane.find({ key: 'turn-jump:7:1:reply' })).not.toBeUndefined()
   await pane.unmount()
 })
