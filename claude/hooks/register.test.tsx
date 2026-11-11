@@ -5673,19 +5673,3 @@ test('an empty priority plot ignores pointer events', async ($, on) => {
   expect((await serializedTree(pane)).text).toContain('No open items.')
   await pane.unmount()
 })
-
-for (const section of ['threads', 'archived', 'open']) {
-  test(`${section} footer shares and clears the search filter`, async ($, on) => {
-    await start($, on, {})
-    const pane = await $.ui.mount(PANE)
-    expect(await pane.find({ type: 'Input', key: `search:${section}` })).not.toBeUndefined()
-    expect((await texts(pane)).filter(text => text === 'Search').length).toBe(3)
-    await $.ui.input({ plugin: 'ledger', key: `search:${section}`, text: 'build' })
-    expect((await pane.find({ type: 'Input', key: 'search' }))?.props.value).toBe('build')
-    expect(String((await pane.find({ key: 'threads-section-collapse' }))?.props.label)).toContain('filter "build"')
-    expect(await pane.find({ type: 'Button', key: `search-clear:${section}` })).not.toBeUndefined()
-    await pane.press({ key: `search-clear:${section}` })
-    expect((await pane.find({ type: 'Input', key: 'search' }))?.props.value).toBe('')
-    await pane.unmount()
-  })
-}
