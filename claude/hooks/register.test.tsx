@@ -578,6 +578,13 @@ const expectInFlowExpansion = (root: RenderNode, rowKey: string | RenderNode, te
   expect((continuation.hover as { display?: string } | undefined)?.display).toBe('flex')
   expect((continuation.hover as { scope?: string } | undefined)?.scope).toBe((head.hover as { scope?: string } | undefined)?.scope)
   expect((head.hover as { scope?: string } | undefined)?.scope).toBeTruthy()
+  expect(head.hover).toMatchObject({ inverse: true })
+  const hidden = visitTree(head).find(node => node.type === 'Text' && (node.hover as { color?: string })?.color === 'text')!
+  expect(hidden).toBeDefined()
+  expect(hidden.hover).toMatchObject({ scope: (head.hover as { scope: string }).scope, color: 'text', backgroundColor: 'text' })
+  const suffix = label.slice(label.lastIndexOf(' ', label.length - 2) + 1)
+  expect(textContent(hidden)).toBe(suffix)
+  expect(label.slice(0, -suffix.length)).toMatch(/\s$/)
   expect(nodes.some(node => node.props?.position === 'absolute')).toBe(false)
 }
 
