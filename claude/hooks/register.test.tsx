@@ -1419,28 +1419,53 @@ test('band minimap shows counted top-level colour chips and fits 80 columns', as
   await band.unmount()
 })
 
-test('band context exposes one scoped ancestry row per node and cycles persistently', async ($, on) => {
+test('band context overlays depth-ordered ancestry on one fixed line and cycles persistently', async ($, on) => {
   engineBand(on)
-  await start($, on, {}, { snapshot: deepTreeSnapshot() })
+  const snapshot = deepTreeSnapshot()
+  snapshot.tree![0]!.color.text = '#79b2d4'
+  snapshot.tree!.find(node => node.id === 'archive')!.label = 'Archive'.repeat(30)
+  await start($, on, {}, { snapshot })
   let band = await $.ui.mount(BAND)
   const rows = async () => visitTree(await serializedTree(band)).filter(node => String(node.props?.key).startsWith('band-chain:'))
   expect(await rows()).toHaveLength(5)
   const chain = (await rows()).find(node => node.props?.key === 'band-chain:receipts')!
   expect(chain.props?.display).toBe('none')
   expect(chain.hover).toMatchObject({ scope: 'node:receipts', display: 'flex' })
-  expect(textContent(chain)).toBe('Topic › Engine › Receipts')
+  const tree = visitTree(await serializedTree(band))
+  const chips = tree.find(node => node.props?.key === 'band-chips')!
+  const line = chips.children!.at(-1)!
+  const width = Number(chips.props?.width)
+  expect(line.props).toMatchObject({ key: 'band-chain-line', position: 'relative', height: 1, width })
+  expect(chips.children!.filter(node => node.props?.key !== 'minimap')).toEqual([line])
+  expect(line.children![0]!.props?.dimColor).toBe(true)
+  expect(textContent(line.children![0])).toBe('hover a row for its topic path')
+  const chainRows = await rows()
+  expect(line.children!.slice(1)).toEqual(chainRows)
+  expect(chainRows.map(row => row.props?.key)).toEqual([
+    'band-chain:topic', 'band-chain:archive', 'band-chain:pane', 'band-chain:engine', 'band-chain:receipts',
+  ])
+  for (const row of chainRows) {
+    expect(row.props).toMatchObject({ position: 'absolute', top: 0, left: 0, width, height: 1, overflow: 'hidden' })
+    expect(textContent(row).length).toBe(width)
+  }
+  expect(textContent(chain)).toBe('Topic › Engine › Receipts'.padEnd(width))
+  expect(textContent(chainRows[1])).toBe('Archive'.repeat(30).slice(0, width))
   const segments = visitTree(chain).filter(node => node.type === 'Text' && node.props?.weight === 'bold')
   expect(segments).toHaveLength(3)
+  expect(segments[0]?.props?.color).toBe('#79b2d4')
+  expect(segments[1]?.props?.color).toBe('#ffffff')
   expect(segments.at(-1)?.props?.inverse).toBe(true)
   expect((await band.find({ key: 'band-context-toggle' }))?.props.label).toBe('ctx:chain')
   await band.press({ key: 'band-context-toggle' })
   expect(await rows()).toHaveLength(0)
   expect((await band.find({ key: 'band-context-toggle' }))?.props.label).toBe('ctx:full')
+  expect(await band.find({ key: 'band-chain-line' })).toBeUndefined()
   await band.press({ key: 'band-context-toggle' })
   expect(await rows()).toHaveLength(0)
   await band.unmount()
   band = await $.ui.mount(BAND)
   expect((await band.find({ key: 'band-context-toggle' }))?.props.label).toBe('ctx:off')
+  expect(await band.find({ key: 'band-chain-line' })).toBeUndefined()
   const chip = visitTree(await serializedTree(band)).find(node => node.props?.key === 'minimap-segment:topic')!
   expect(chip.hover).toBeUndefined()
   await band.press({ key: 'band-context-toggle' })
