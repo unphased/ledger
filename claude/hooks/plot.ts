@@ -4,6 +4,14 @@ type OpenState = 'agent' | 'working' | 'user'
 type Color = readonly [number, number, number, number]
 export type PriorityPoint = { id: string; state: OpenState; effort: number; age: number; score: number; rank: number }
 
+// Index = right half + 2 × bottom half: effort increases right, age increases down.
+export const plotQuadrants = [
+  { label: 'fresh · small', color: [49, 69, 94, 200] },
+  { label: 'hot', color: [91, 57, 66, 200] },
+  { label: 'stale', color: [42, 79, 68, 200] },
+  { label: 'long-running', color: [87, 77, 44, 200] },
+] as const
+
 export type EffortMetric = 'events' | 'exchanges' | 'family' | 'lifetime'
 
 /** Rank open items by selected effort, exponentially decayed since their latest event. */
@@ -146,7 +154,7 @@ export function rasterPlot(points: readonly PriorityPoint[], width: number, heig
   }
   const mx = points.length ? x(median(points.map(p => p.effort))) : (left + right) / 2
   const my = points.length ? y(median(points.map(p => p.age))) : (top + bottom) / 2
-  const backgrounds: Color[] = [[24, 28, 35, 160], [31, 29, 35, 160], [25, 35, 34, 160], [34, 35, 32, 160]]
+  const backgrounds = plotQuadrants.map(quadrant => quadrant.color)
   for (let py = 0; py < height; py++) for (let px = 0; px < width; px++) {
     set(px, py, backgrounds[(px >= mx ? 1 : 0) + (py >= my ? 2 : 0)]!)
   }

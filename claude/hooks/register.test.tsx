@@ -1239,6 +1239,20 @@ test('priority plot describes its open points and labels their scores', async ($
   expect((await pane.findAll({ type: 'Text' })).some(node => node.text === '2 open · across: events · down: exchanges since touched · half-life 20')).toBe(true)
 })
 
+test('priority legend names all four quadrants with matching swatches on one clipped line', async ($, on) => {
+  await start($, on, {}, { snapshot: provenanceSnapshot(), view: 'priority' })
+  const pane = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 24 } })
+  const legend = await pane.find({ key: 'priority-legend' })
+  expect(visitTree(legend as RenderNode).some(node => node.props?.wrap === 'truncate-end')).toBe(true)
+  expect(legend?.props.height).toBe(1)
+  expect(legend?.props.width).toBe(24)
+  const text = textContent(legend as RenderNode)
+  for (const label of ['fresh · small', 'hot', 'stale', 'long-running']) expect(text).toContain(label)
+  const swatches = visitTree(legend as RenderNode).filter(node => node.props?.backgroundColor)
+  expect(swatches.map(node => node.props?.backgroundColor)).toEqual(['#31455e', '#5b3942', '#2a4f44', '#574d2c'])
+  await pane.unmount()
+})
+
 test('priority item labels include their scores', async ($, on) => {
   const snapshot = provenanceSnapshot()
   await start($, on, {}, { snapshot, view: 'priority' })

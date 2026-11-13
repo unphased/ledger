@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { createPlotRasterCache, nearestPoint, plotLayout, priorityPoints, rasterPlot } from './plot'
+import { plotQuadrants, createPlotRasterCache, nearestPoint, plotLayout, priorityPoints, rasterPlot } from './plot'
 import type { SnapshotItem } from '../types'
 
 const item = (id: string, on: SnapshotItem['on'], ns: number[]): SnapshotItem => ({
@@ -101,7 +101,11 @@ test('background is translucent and the bottom-right quadrant is tinted', () => 
   const image = rasterPlot([], 100, 80, colors)
   const pixel = (x: number, y: number) => Array.from(image.slice((y * 100 + x) * 4, (y * 100 + x) * 4 + 4))
   expect(pixel(10, 10)[3]!).toBeLessThan(255)
-  expect(pixel(90, 70)).toEqual([34, 35, 32, 160])
+  expect(pixel(90, 70)).toEqual([87, 77, 44, 200])
+  expect(plotQuadrants.map(q => q.label)).toEqual(['fresh · small', 'hot', 'stale', 'long-running'])
+  for (const [i, [x, y]] of [[10, 10], [90, 10], [10, 70], [90, 70]].entries()) {
+    expect(pixel(x!, y!)).toEqual(plotQuadrants[i]!.color)
+  }
   expect(pixel(90, 70)).not.toEqual(pixel(90, 10))
   expect(pixel(90, 70)).not.toEqual(pixel(10, 70))
 })
