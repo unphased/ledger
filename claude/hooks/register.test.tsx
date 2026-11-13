@@ -1584,6 +1584,23 @@ test('band level scrolls its top row and descendants and persists with height', 
   await band.unmount()
 })
 
+test('band parent label uses its whole span before truncating', async ($, on) => {
+  // The 18-column cap bounds what a label claims, not what a wider span may show.
+  engineBand(on)
+  const snapshot = deepTreeSnapshot()
+  const topic = snapshot.tree.find(node => node.id === 'topic')!
+  topic.label = 'Agent history integration'
+  for (const id of ['pane', 'engine']) snapshot.tree.find(node => node.id === id)!.label = `${id} child label long`
+  await start($, on, {}, { snapshot })
+  const band = await $.ui.mount({ ...BAND, props: { ...BAND.props, bodyColumns: 160 } })
+  await band.press({ key: 'band-height-more' })
+  const text = (node: RenderNode): string => typeof node === 'string' ? node
+    : (node.children ?? []).map(child => typeof child === 'string' ? child : text(child)).join('') || String(node.text ?? '')
+  const parent = visitTree(await serializedTree(band)).find(node => node.props?.key === 'minimap-segment:topic')!
+  expect(text(parent)).toContain('Agent history integration')
+  await band.unmount()
+})
+
 test('band level down keeps the chosen height', async ($, on) => {
   engineBand(on)
   await start($, on, {}, { snapshot: deepTreeSnapshot() })
