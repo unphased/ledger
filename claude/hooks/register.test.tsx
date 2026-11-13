@@ -1435,7 +1435,7 @@ test('band height renders aligned tree levels scoped to visible top-level chips'
   const narrowRows = visitTree(await serializedTree(narrow)).filter(node =>
     node.props?.key === 'minimap' || String(node.props?.key).startsWith('minimap-level:'))
   expect(chips(narrowRows[0])).toEqual(['minimap-segment:topic'])
-  expect(chips(narrowRows[1])).toEqual(['minimap-segment:pane'])
+  expect(chips(narrowRows[1])).toEqual(['minimap-segment:pane', 'minimap-segment:engine'])
   expect(chips(narrowRows[2])).toEqual(['minimap-segment:receipts'])
   for (const level of narrowRows.slice(0, 2)) {
     expect(visitTree(level).filter(node => node.type === 'Text' && /^\+[0-9]+$/.test(textContent(node)))).toHaveLength(0)
@@ -1445,13 +1445,24 @@ test('band height renders aligned tree levels scoped to visible top-level chips'
 
 test('band icicle aligns child spans, clips columns, and scrolls horizontally by wheel', async ($, on) => {
   engineBand(on)
+  const verticalOffsets: number[] = []
+  let horizontalOffset = 0
+  on('ui.scroll', (_, e) => { verticalOffsets.push(e.offset); return {} })
+  on('state.set', async (_, e, next) => {
+    if (e.plugin === 'ledger' && e.key === 'bandOffset') horizontalOffset = e.value as number
+    return next(e)
+  })
   const snapshot = deepTreeSnapshot()
   const base = snapshot.tree![0]!
+  snapshot.links = []
+  snapshot.suggestedFocus = null
+  snapshot.items = snapshot.items.map(item => ({ ...item, nodes: [] }))
+  snapshot.exchanges = snapshot.exchanges.map(exchange => ({ ...exchange, nodes: [] }))
   snapshot.tree = [
     { ...base, id: 'A', label: 'A', parent: null, depth: 1 },
-    { ...base, id: 'a1', label: 'a1', parent: 'A', depth: 2 },
+    { ...base, id: 'a1', label: '界', parent: 'A', depth: 2 },
     { ...base, id: 'a2', label: 'a2', parent: 'A', depth: 2 },
-    { ...base, id: 'B', label: 'B', parent: null, depth: 1 },
+    { ...base, id: 'B', label: 'A parent label much longer than eighteen columns', parent: null, depth: 1 },
     { ...base, id: 'b1', label: 'b1', parent: 'B', depth: 2 },
   ]
   await start($, on, {}, { snapshot })
@@ -1461,7 +1472,7 @@ test('band icicle aligns child spans, clips columns, and scrolls horizontally by
     const row = visitTree(await serializedTree(band)).find(node => node.props?.key === key)!
     let column = 0
     return (row.children ?? []).map(node => {
-      const width = textContent(node).length
+      const width = typeof node.props?.width === 'number' ? node.props.width : textContent(node).length
       const cell = { key: node.props?.key, column, width, text: textContent(node) }
       column += width
       return cell
@@ -1471,10 +1482,15 @@ test('band icicle aligns child spans, clips columns, and scrolls horizontally by
   const bottom = await rowCells('minimap-level:2')
   const cell = (cells: typeof top, id: string) => cells.find(node => node.key === `minimap-segment:${id}`)!
   expect(cell(bottom, 'a1').column).toBe(cell(top, 'A').column)
+  expect(cell(bottom, 'a1').width).toBe(5) // › + two-column CJK label + space + count.
   expect(cell(bottom, 'a2').column).toBe(cell(bottom, 'a1').width + 1)
   expect(cell(top, 'A').width).toBe(cell(bottom, 'a1').width + 1 + cell(bottom, 'a2').width)
   expect(cell(top, 'B').column).toBe(cell(top, 'A').width + 1)
   expect(cell(bottom, 'b1').column).toBe(cell(top, 'B').column)
+  expect(cell(top, 'A').text).toBe('A 0'.padEnd(cell(top, 'A').width))
+  expect(cell(top, 'B').width).toBe(18)
+  expect(cell(top, 'B').text.endsWith('…')).toBe(true)
+  expect(cell(bottom, 'b1').width).toBeLessThan(cell(top, 'B').width)
   expect(textContent(await serializedTree(band))).not.toContain('│')
   await band.unmount()
   band = await $.ui.mount({ ...BAND, props: { ...BAND.props, bodyColumns: 21 } })
@@ -1482,13 +1498,29 @@ test('band icicle aligns child spans, clips columns, and scrolls horizontally by
   await band.press({ key: 'band-scroll-right' })
   expect((await rowCells('minimap'))[0]!.text).not.toBe(before)
   await band.press({ key: 'band-scroll-left' })
-  let verticalMoves = 0
-  on('ui.scroll', () => { verticalMoves++; return {} })
   const scroll = ($.ui as unknown as { scroll: (e: unknown) => Promise<unknown> }).scroll
   expect(await scroll({ component: 'AbovePrompt', requestId: BAND.requestId, offset: 1, by: 1,
     bodyRows: 2, contentRows: 8, origin: { kind: 'person' }, pointer: { row: 1, column: 13 } })).toEqual({})
-  expect(verticalMoves).toBe(0)
+  expect(verticalOffsets).toEqual([0])
+  expect(horizontalOffset).toBe(4)
   expect((await rowCells('minimap'))[0]!.text).not.toBe(before)
+  const wheel = { component: 'AbovePrompt', requestId: BAND.requestId, offset: 1, by: 1,
+    bodyRows: 2, contentRows: 8, origin: { kind: 'person' } }
+  // Controls, summary, other mods' rows, and pointer-less scrolls stay vertical.
+  for (const pointer of [{ row: 1, column: 0 }, { row: 0, column: 13 }, { row: 3, column: 13 }, undefined]) {
+    await scroll({ ...wheel, pointer })
+    expect(horizontalOffset).toBe(4)
+  }
+  expect(verticalOffsets).toEqual([0, 1, 1, 1, 1])
+  await scroll({ ...wheel, by: -100, pointer: { row: 1, column: 13 } })
+  expect(horizontalOffset).toBe(0)
+  await scroll({ ...wheel, by: 100, pointer: { row: 1, column: 13 } })
+  expect(horizontalOffset).toBe(22) // 11 + gap + 18 columns, minus the 8-column window.
+  await band.unmount()
+  band = await $.ui.mount({ ...BAND, props: { ...BAND.props, bodyColumns: 21, scroll: { offset: 1, bodyRows: 2 } } })
+  await scroll({ ...wheel, by: -1, pointer: { row: 0, column: 13 } })
+  expect(verticalOffsets.at(-1)).toBe(1)
+  expect(horizontalOffset).toBe(18)
   await band.unmount()
 })
 
