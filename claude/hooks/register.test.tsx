@@ -1380,14 +1380,14 @@ test('band depth renders aligned tree levels scoped to visible top-level chips',
   engineBand(on)
   const snapshot = deepTreeSnapshot()
   snapshot.tree!.push(
-    { ...snapshot.tree![1], id: 'saved', label: 'Saved', parent: 'archive' },
-    { ...snapshot.tree![3], id: 'old', label: 'Old', parent: 'saved' },
+    { ...snapshot.tree![1]!, id: 'saved', label: 'Saved', parent: 'archive' },
+    { ...snapshot.tree![3]!, id: 'old', label: 'Old', parent: 'saved' },
   )
   await start($, on, {}, { snapshot })
   const band = await $.ui.mount({ ...BAND, props: { ...BAND.props, bodyColumns: 120 } })
   const rows = async () => visitTree(await serializedTree(band)).filter(node =>
     node.props?.key === 'minimap' || String(node.props?.key).startsWith('minimap-level:'))
-  const chips = (row: RenderNode) => visitTree(row).filter(node =>
+  const chips = (row: RenderNode | undefined) => visitTree(row!).filter(node =>
     String(node.props?.key).startsWith('minimap-segment:')).map(node => node.props?.key)
   expect(await rows()).toHaveLength(1)
   await band.press({ key: 'band-depth-more' })
@@ -1397,8 +1397,8 @@ test('band depth renders aligned tree levels scoped to visible top-level chips',
   expect(chips(levels[0])).toEqual(['minimap-segment:topic', 'minimap-segment:archive'])
   expect(chips(levels[1])).toEqual(['minimap-segment:pane', 'minimap-segment:engine', 'minimap-segment:saved'])
   expect(chips(levels[2])).toEqual(['minimap-segment:receipts', 'minimap-segment:old'])
-  expect(textContent(levels[1])).toContain('›Pane 2›Engine 2│›Saved 0')
-  expect(visitTree(levels[2]).filter(node => textContent(node) === '│' && node.type === 'Text')).toHaveLength(1)
+  expect(textContent(levels[1])).toContain('›Pane 2›Engine 1│›Saved 0')
+  expect(visitTree(levels[2]!).filter(node => textContent(node) === '│' && node.type === 'Text')).toHaveLength(1)
   for (const level of levels.slice(1)) {
     expect(visitTree(level).filter(node => node.type === 'Button')).toHaveLength(0)
     for (const chip of visitTree(level).filter(node => String(node.props?.key).startsWith('minimap-segment:'))) {
@@ -1417,7 +1417,26 @@ test('band depth renders aligned tree levels scoped to visible top-level chips',
   await band.press({ key: 'band-depth-less' })
   await band.press({ key: 'band-depth-less' })
   expect(await rows()).toHaveLength(1)
+  await band.press({ key: 'band-scroll-right' })
+  await band.press({ key: 'band-depth-less' })
+  expect(chips((await rows())[0])).toEqual(['minimap-segment:archive'])
+  await band.press({ key: 'band-depth-more' })
+  await band.press({ key: 'band-depth-more' })
+  await band.press({ key: 'band-scroll-right' })
+  await band.press({ key: 'band-depth-more' })
+  expect(chips((await rows())[0])).toEqual(['minimap-segment:archive'])
+  await band.press({ key: 'band-scroll-left' })
   await band.unmount()
+  const narrow = await $.ui.mount({ ...BAND, props: { ...BAND.props, bodyColumns: 34 } })
+  const narrowRows = visitTree(await serializedTree(narrow)).filter(node =>
+    node.props?.key === 'minimap' || String(node.props?.key).startsWith('minimap-level:'))
+  expect(chips(narrowRows[0])).toEqual(['minimap-segment:topic'])
+  expect(chips(narrowRows[1])).toEqual(['minimap-segment:pane'])
+  expect(chips(narrowRows[2])).toEqual(['minimap-segment:receipts'])
+  for (const level of narrowRows.slice(0, 2)) {
+    expect(visitTree(level).filter(node => node.type === 'Text' && /^\+[0-9]+$/.test(textContent(node))).map(textContent)).toEqual(['+1'])
+  }
+  await narrow.unmount()
 })
 
 test('band depth and one-chip scroll controls clamp and persist', async ($, on) => {
