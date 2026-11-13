@@ -1340,7 +1340,7 @@ test('band minimap shows counted top-level colour chips and fits 80 columns', as
   const rendered = visitTree(await serializedTree(band))
   const chips = rendered.filter(item => item.type === 'Box' && String(item.props?.key).startsWith('minimap-segment:'))
   const overflow = rendered.find(item => item.type === 'Text' && /^\+[0-9]+$/.test(textContent(item)))
-  expect(overflow).not.toBeUndefined()
+  expect(overflow).toBeUndefined()
   const width = chips.reduce((sum, item) => sum + textContent(item).length, 0) + Math.max(0, chips.length - 1) +
     (overflow ? textContent(overflow).length + (chips.length ? 1 : 0) : 0)
   expect(width).toBeLessThanOrEqual(80)
@@ -1397,8 +1397,11 @@ test('band height renders aligned tree levels scoped to visible top-level chips'
   expect(chips(levels[0])).toEqual(['minimap-segment:topic', 'minimap-segment:archive'])
   expect(chips(levels[1])).toEqual(['minimap-segment:pane', 'minimap-segment:engine', 'minimap-segment:saved'])
   expect(chips(levels[2])).toEqual(['minimap-segment:receipts', 'minimap-segment:old'])
-  expect(textContent(levels[1])).toContain('›Pane 2›Engine 1│›Saved 0')
-  expect(visitTree(levels[2]!).filter(node => textContent(node) === '│' && node.type === 'Text')).toHaveLength(1)
+  expect(textContent(levels[1])).toContain('›Pane 2')
+  expect(textContent(levels[1])).toContain('›Engine 1')
+  expect(textContent(levels[1])).toContain('›Saved 0')
+  expect(textContent(levels[1])).not.toContain('│')
+  expect(textContent(levels[2])).not.toContain('│')
   for (const level of levels.slice(1)) {
     expect(visitTree(level).filter(node => node.type === 'Button')).toHaveLength(0)
     for (const chip of visitTree(level).filter(node => String(node.props?.key).startsWith('minimap-segment:'))) {
@@ -1411,20 +1414,21 @@ test('band height renders aligned tree levels scoped to visible top-level chips'
   expect(await rows()).toHaveLength(3)
   await band.press({ key: 'band-scroll-right' })
   levels = await rows()
-  expect(chips(levels[0])).toEqual(['minimap-segment:archive'])
-  expect(chips(levels[1])).toEqual(['minimap-segment:saved'])
-  expect(chips(levels[2])).toEqual(['minimap-segment:old'])
+  // Everything fits: paging cannot move past the last column.
+  expect(chips(levels[0])).toEqual(['minimap-segment:topic', 'minimap-segment:archive'])
+  expect(chips(levels[1])).toEqual(['minimap-segment:pane', 'minimap-segment:engine', 'minimap-segment:saved'])
+  expect(chips(levels[2])).toEqual(['minimap-segment:receipts', 'minimap-segment:old'])
   await band.press({ key: 'band-height-less' })
   await band.press({ key: 'band-height-less' })
   expect(await rows()).toHaveLength(1)
   await band.press({ key: 'band-scroll-right' })
   await band.press({ key: 'band-height-less' })
-  expect(chips((await rows())[0])).toEqual(['minimap-segment:archive'])
+  expect(chips((await rows())[0])).toEqual(['minimap-segment:topic', 'minimap-segment:archive'])
   await band.press({ key: 'band-height-more' })
   await band.press({ key: 'band-height-more' })
   await band.press({ key: 'band-scroll-right' })
   await band.press({ key: 'band-height-more' })
-  expect(chips((await rows())[0])).toEqual(['minimap-segment:archive'])
+  expect(chips((await rows())[0])).toEqual(['minimap-segment:topic', 'minimap-segment:archive'])
   await band.press({ key: 'band-scroll-left' })
   await band.unmount()
   const narrow = await $.ui.mount({ ...BAND, props: { ...BAND.props, bodyColumns: 27 } })
@@ -1434,9 +1438,58 @@ test('band height renders aligned tree levels scoped to visible top-level chips'
   expect(chips(narrowRows[1])).toEqual(['minimap-segment:pane'])
   expect(chips(narrowRows[2])).toEqual(['minimap-segment:receipts'])
   for (const level of narrowRows.slice(0, 2)) {
-    expect(visitTree(level).filter(node => node.type === 'Text' && /^\+[0-9]+$/.test(textContent(node))).map(textContent)).toEqual(['+1'])
+    expect(visitTree(level).filter(node => node.type === 'Text' && /^\+[0-9]+$/.test(textContent(node)))).toHaveLength(0)
   }
   await narrow.unmount()
+})
+
+test('band icicle aligns child spans, clips columns, and scrolls horizontally by wheel', async ($, on) => {
+  engineBand(on)
+  const snapshot = deepTreeSnapshot()
+  const base = snapshot.tree![0]!
+  snapshot.tree = [
+    { ...base, id: 'A', label: 'A', parent: null, depth: 1 },
+    { ...base, id: 'a1', label: 'a1', parent: 'A', depth: 2 },
+    { ...base, id: 'a2', label: 'a2', parent: 'A', depth: 2 },
+    { ...base, id: 'B', label: 'B', parent: null, depth: 1 },
+    { ...base, id: 'b1', label: 'b1', parent: 'B', depth: 2 },
+  ]
+  await start($, on, {}, { snapshot })
+  let band = await $.ui.mount(BAND)
+  await band.press({ key: 'band-height-more' })
+  const rowCells = async (key: string) => {
+    const row = visitTree(await serializedTree(band)).find(node => node.props?.key === key)!
+    let column = 0
+    return (row.children ?? []).map(node => {
+      const width = textContent(node).length
+      const cell = { key: node.props?.key, column, width, text: textContent(node) }
+      column += width
+      return cell
+    })
+  }
+  const top = await rowCells('minimap')
+  const bottom = await rowCells('minimap-level:2')
+  const cell = (cells: typeof top, id: string) => cells.find(node => node.key === `minimap-segment:${id}`)!
+  expect(cell(bottom, 'a1').column).toBe(cell(top, 'A').column)
+  expect(cell(bottom, 'a2').column).toBe(cell(bottom, 'a1').width + 1)
+  expect(cell(top, 'A').width).toBe(cell(bottom, 'a1').width + 1 + cell(bottom, 'a2').width)
+  expect(cell(top, 'B').column).toBe(cell(top, 'A').width + 1)
+  expect(cell(bottom, 'b1').column).toBe(cell(top, 'B').column)
+  expect(textContent(await serializedTree(band))).not.toContain('│')
+  await band.unmount()
+  band = await $.ui.mount({ ...BAND, props: { ...BAND.props, bodyColumns: 21 } })
+  const before = (await rowCells('minimap'))[0]!.text
+  await band.press({ key: 'band-scroll-right' })
+  expect((await rowCells('minimap'))[0]!.text).not.toBe(before)
+  await band.press({ key: 'band-scroll-left' })
+  let verticalMoves = 0
+  on('ui.scroll', () => { verticalMoves++; return {} })
+  const scroll = ($.ui as unknown as { scroll: (e: unknown) => Promise<unknown> }).scroll
+  expect(await scroll({ component: 'AbovePrompt', requestId: BAND.requestId, offset: 1, by: 1,
+    bodyRows: 2, contentRows: 8, origin: { kind: 'person' }, pointer: { row: 1, column: 13 } })).toEqual({})
+  expect(verticalMoves).toBe(0)
+  expect((await rowCells('minimap'))[0]!.text).not.toBe(before)
+  await band.unmount()
 })
 
 test('band controls use a fixed left column and one-line chip rows', async ($, on) => {
@@ -1475,10 +1528,10 @@ test('band level scrolls its top row and descendants and persists with height', 
   await band.press({ key: 'band-height-more' })
   expect(await chips()).toEqual(['minimap-segment:pane', 'minimap-segment:engine', 'minimap-segment:receipts'])
   await band.press({ key: 'band-scroll-right' })
-  expect(await chips()).toEqual(['minimap-segment:engine', 'minimap-segment:receipts'])
+  expect(await chips()).toEqual(['minimap-segment:pane', 'minimap-segment:engine', 'minimap-segment:receipts'])
   await band.unmount()
   band = await $.ui.mount(BAND)
-  expect(await chips()).toEqual(['minimap-segment:engine', 'minimap-segment:receipts'])
+  expect(await chips()).toEqual(['minimap-segment:pane', 'minimap-segment:engine', 'minimap-segment:receipts'])
   await band.press({ key: 'band-scroll-left' })
   expect(await chips()).toEqual(['minimap-segment:pane', 'minimap-segment:engine', 'minimap-segment:receipts'])
   await band.press({ key: 'band-level-down' })
@@ -1488,7 +1541,7 @@ test('band level scrolls its top row and descendants and persists with height', 
   await band.unmount()
 })
 
-test('band height and one-chip scroll controls clamp and persist', async ($, on) => {
+test('band height and column scroll controls clamp and persist', async ($, on) => {
   engineBand(on)
   await start($, on, {}, { snapshot: deepTreeSnapshot() })
   let band = await $.ui.mount({ ...BAND, props: { ...BAND.props, bodyColumns: 120 } })
@@ -1500,11 +1553,11 @@ test('band height and one-chip scroll controls clamp and persist', async ($, on)
   expect(await chips()).toContain('minimap-segment:receipts')
   await band.press({ key: 'band-height-more' })
   await band.press({ key: 'band-scroll-right' })
-  expect((await chips())[0]).toBe('minimap-segment:archive')
+  expect((await chips())[0]).toBe('minimap-segment:topic')
   await band.unmount()
   band = await $.ui.mount({ ...BAND, props: { ...BAND.props, bodyColumns: 120 } })
-  expect((await chips())[0]).toBe('minimap-segment:archive')
-  expect(await chips()).not.toContain('minimap-segment:receipts')
+  expect((await chips())[0]).toBe('minimap-segment:topic')
+  expect(await chips()).toContain('minimap-segment:receipts')
   await band.press({ key: 'band-scroll-left' })
   await band.press({ key: 'band-scroll-left' })
   expect((await chips())[0]).toBe('minimap-segment:topic')
