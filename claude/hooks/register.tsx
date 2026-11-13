@@ -38,6 +38,15 @@ const inspected = atom({ plugin: 'ledger', key: 'inspected' } as const, [])
 // Transcript-derived data stays in memory; render hooks never access it through state APIs.
 let currentLedger: Ledger | null = null
 let currentItemIds = new Set<string>()
+const drawnMessages = new Set<string>()
+let drawnMessagesTimer: { cancel: () => void } | null = null
+function refreshDrawnMessages($: EngineInterface) {
+  drawnMessages.clear()
+  drawnMessagesTimer?.cancel()
+  drawnMessagesTimer = null
+  // The UserMessage matcher has no requestId: invalidate re-asks every live instance.
+  $.ui.invalidate('ui.render')
+}
 let loadVersion = 0
 let searchVersion = 0
 let backfillRunning = false
@@ -404,6 +413,9 @@ function resetModuleState() {
   questionHint = false
   currentLedger = null
   currentItemIds.clear()
+  drawnMessages.clear()
+  drawnMessagesTimer?.cancel()
+  drawnMessagesTimer = null
   searchVersion++
   unavailableReason = null
   changeSummary = ''
@@ -473,6 +485,7 @@ async function load($: EngineInterface) {
       if (row) scrollToAfterLoad = { to: { key: row.key }, block: 'start' }
     }
   }
+  if ((ledger?.compactions.length ?? 0) > (currentLedger?.compactions.length ?? 0)) refreshDrawnMessages($)
   currentLedger = ledger
   currentItemIds = new Set(ledger?.items?.map(item => item.id) ?? [])
   const openItemIds = new Set(currentLedger?.open.map(item => item.id) ?? [])
@@ -1516,6 +1529,14 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'UserMessage' }, ($, e, next) => {
+    if (!drawnMessages.has(e.requestId)) {
+      drawnMessages.add(e.requestId)
+      if (!drawnMessagesTimer) drawnMessagesTimer = $.clock.every(250, () => {
+        drawnMessagesTimer?.cancel()
+        drawnMessagesTimer = null
+        $.ui.invalidate('ui.render')
+      })
+    }
     const text = stripLedgerTrailer(e.props.text)
     return text === e.props.text ? next(e) : next({ ...e, props: { ...e.props, text } })
   })
@@ -1525,7 +1546,7 @@ export const register: Register = on => {
     const result = await next(e)
     if (e.id === PANE) {
       modLog('pane open')
-      $.ui.invalidate('ui.render')
+      refreshDrawnMessages($)
       try { await $.ui.scroll({ to: 'end', in: PANE }) } catch { /* Pane no longer placed. */ }
     }
     return result
@@ -2188,7 +2209,6 @@ export const register: Register = on => {
     // Every chrono item header ends with this, so an item drops into the prompt without opening it.
     const JUMP_LABEL = '↖j'
     const jumpColumns = [...JUMP_LABEL].length + 1
-    const lastCompaction = Math.max(0, ...l.compactions.map(compact => compact.n))
     const INSERT_LABEL = '↙p'
     const insertColumns = [...INSERT_LABEL].length + 1 // a bare "↙p" (no brackets) plus the gap before it
     const insertButton = (id: string) => <Box key={`item-insert-end:${id}`} flexGrow={1} flexShrink={0} flexDirection="row" justifyContent="flex-end">
@@ -3127,7 +3147,7 @@ export const register: Register = on => {
               const key = `x:${exchange.n}`
               const exchangeOpen = exchangeNs.includes(exchange.n)
               // The open frame's header shares its row with the one-glyph ◇ pivot and its gap.
-              const jumpable = exchange.n > lastCompaction
+              const jumpable = exchange.promptId != null && drawnMessages.has(exchange.promptId)
               const columns = Math.max(1, (exchangeOpen ? innerWidth - (terminal ? 2 : 0) : width) - (jumpable ? jumpColumns : 0))
               // Collapsed rows indent under their thread; inside the open frame the header aligns with its ├ rows.
               // Collapsed rows indent under their thread title's text ("▼ " on desktop, three columns on the terminal).
@@ -3153,7 +3173,11 @@ export const register: Register = on => {
               const jumpButton = jumpable && <Box key={`exchange-jump-end:${exchange.n}`} flexGrow={1} flexShrink={0} flexDirection="row" justifyContent="flex-end">
                 <Button key={`exchange-jump:${exchange.n}`} plain label={JUMP_LABEL} onPress={async () => {
                   const target = exchange.promptId
-                  if (!target || !await scrollTo($, exchange.n, target)) await openHistoryFallback($, exchange.n, target ?? '')
+                  if (!target || !await scrollTo($, exchange.n, target)) {
+                    if (target) drawnMessages.delete(target)
+                    $.ui.invalidate('ui.render')
+                    await openHistoryFallback($, exchange.n, target ?? '')
+                  }
                 }} />
               </Box>
               const childKeys = turnsOf(exchange).flatMap(turn => [...turnParts(exchange.n, turn).map(part => `turn:${exchange.n}:${turn.k}:${part}`),

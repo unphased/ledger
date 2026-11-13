@@ -1983,6 +1983,9 @@ for (const surface of ['terminal', 'desktop'] as const) {
       const snapshot = binarySnapshot()
       snapshot.exchanges.at(-1)!.gist = gist
       await start($, on, {}, { binary: () => ({ stdout: JSON.stringify(snapshot) }) })
+      const prompt = await $.ui.mount({ plugin: 'ledger', component: 'UserMessage', requestId: 'p7', surface,
+        props: { text: 'Prompt 7', origin: { kind: 'composer' }, isExpanded: true } })
+      await prompt.unmount()
       const pane = await $.ui.mount({ ...PANE, surface, props: { ...PANE.props, bodyColumns: 26 } })
       const buttons = (await pane.findAll({ type: 'Button' })).filter(button => button.key === 'x:7')
       expect(buttons).toHaveLength(1)
@@ -4079,11 +4082,34 @@ test(`open threads, exchanges and items collapse from their bottoms on ${surface
 })
 }
 
+test('exchange jumps require a drawn UserMessage and preserve the host drawing', async ($, on) => {
+  on('ui.render', { component: 'UserMessage' }, ($, e) => {
+    const { Text } = $.ui.resolve(e)
+    return <Text>Host drawing: {e.props.text}</Text>
+  })
+  const clock = mock.clock(on)
+  await start($, on, {}, { view: 'chrono' })
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'expand-all' })
+  for (let n = 1; n <= 7; n++) expect(await pane.find({ key: `exchange-jump:${n}` })).toBeUndefined()
+  const prompt = await $.ui.mount({ plugin: 'ledger', component: 'UserMessage', requestId: 'p3', surface: 'terminal',
+    props: { text: 'Prompt 3', origin: { kind: 'composer' }, isExpanded: true } })
+  expect((await prompt.find({ type: 'Text', text: 'Host drawing: Prompt 3' }))?.text).toBe('Host drawing: Prompt 3')
+  await clock.advance(250)
+  expect((await pane.find({ key: 'exchange-jump:3' }))?.props.label).toBe('↖j')
+  for (const n of [1, 2, 4, 5, 6, 7]) expect(await pane.find({ key: `exchange-jump:${n}` })).toBeUndefined()
+  await prompt.unmount()
+  await pane.unmount()
+})
+
 for (const surface of ['terminal', 'desktop'] as const) {
   test(`${surface} exchange jump reserves label columns in collapsed and open headers`, async ($, on) => {
     const snapshot = snapshotCopy()
     snapshot.exchanges[6]!.gist = 'Long exchange label '.repeat(20)
     await start($, on, {}, { snapshot, view: 'chrono' })
+    const prompt = await $.ui.mount({ plugin: 'ledger', component: 'UserMessage', requestId: 'p7', surface,
+      props: { text: 'Prompt 7', origin: { kind: 'composer' }, isExpanded: true } })
+    await prompt.unmount()
     const pane = await $.ui.mount({ ...PANE, surface, props: { ...PANE.props, bodyColumns: 48 } })
     for (const open of [false, true]) {
       if (open) await pane.press({ key: 'x:7' })
