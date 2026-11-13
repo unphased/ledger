@@ -3,7 +3,7 @@ import type { EngineInterface, Register, RenderElement, RenderNode, TextHoverPro
 
 import type { Annotation, ClosedAsk, Exchange, ExchangeJson, Item, ItemChange, Ledger, ProvenanceRow, Snapshot, SnapshotItem, Thread, Turn, TreeNode } from '../types'
 import { buildBackfillPrompt, filterLedger, fromSnapshot, ledgerPath, stripLedgerTrailer, transcriptPath, validateBackfillOutput } from './ledger'
-import { createPlotRasterCache, nearestPoint, plotLayout, priorityPoints } from './plot'
+import { plotQuadrants, createPlotRasterCache, nearestPoint, plotLayout, priorityPoints } from './plot'
 import type { EffortMetric, PlotLocation } from './plot'
 export { stripLedgerTrailer } from './ledger'
 
@@ -3205,6 +3205,11 @@ export const register: Register = on => {
             <Client key="plot-overlay" module="./plot-pointer.tsx" width={columns} height={rows} />
           </Box>}
         </Box>
+        <Box key="priority-legend" width={width} height={1}><Text wrap="truncate-end">
+          {plotQuadrants.map(({ label, color }) => <Text key={`quadrant:${label}`}>
+            <Text backgroundColor={`#${color.slice(0, 3).map(c => c.toString(16).padStart(2, '0')).join('')}`}> </Text>{` ${label}  `}
+          </Text>)}
+        </Text></Box>
         <Box key="priority-caption"><Text dimColor={!hovered}>
           {hovered && hoveredItem ? `${hovered.rank}. ` : clip('Hover over a dot to inspect · click to open', width)}
           {hovered && hoveredItem && <Text color={STATE_COLORS[hoveredItem.on]}>{STATE_GLYPHS[hoveredItem.on]}</Text>}
