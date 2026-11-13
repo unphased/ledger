@@ -145,27 +145,18 @@ for (const surface of ['terminal', 'desktop'] as const) {
 }
 
 for (const surface of ['terminal', 'desktop'] as const) {
-  test(`${surface} refreshes drawn prompts on compaction growth and pane open`, async () => {
+  test(`${surface} keeps drawn prompts across compactions, loads and pane opens`, async () => {
+    // The host never redraws transcript rows it already drew, so forgetting one loses its jump for good.
     const h = await harness(surface)
     const message = { component: 'UserMessage', requestId: 'p2', props: { text: 'Question 2' }, surface }
     await h.invoke('ui.render', message)
     expect(await h.hasKey('exchange-jump:2')).toBe(true)
-    h.advance(250)
-    const before = h.invalidations()
     const value = JSON.parse(snapshot()) as Snapshot
     value.compactions = [{ n: 1, trigger: 'auto', preTokens: 100, postTokens: 10 }]
     h.setSnapshot(JSON.stringify(value))
     await h.invoke('turn.complete', {})
-    expect(await h.hasKey('exchange-jump:2')).toBe(false)
-    expect(h.invalidations()).toBeGreaterThan(before)
-    await h.invoke('ui.render', message)
-    await h.invoke('turn.complete', {})
-    expect(await h.hasKey('exchange-jump:2')).toBe(true)
-    await h.invoke('ui.open', { id: 'other' })
     expect(await h.hasKey('exchange-jump:2')).toBe(true)
     await h.invoke('ui.open', { id: 'ledger' })
-    expect(await h.hasKey('exchange-jump:2')).toBe(false)
-    await h.invoke('ui.render', message)
     expect(await h.hasKey('exchange-jump:2')).toBe(true)
   })
 }
