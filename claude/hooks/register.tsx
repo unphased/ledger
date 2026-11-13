@@ -1592,6 +1592,13 @@ export const register: Register = on => {
     }
     if (e.plugin === 'ledger' && e.component === 'Pane') {
       if (e.element.startsWith('priority:item:') && pressVersion !== panePressVersion) return result
+      // Only content rows reveal topics; footers, jumps and other controls are not targets.
+      const itemId = /^(?:ask:|closed:|item-event:|priority:item:|provenance:item:|semantic-(?:untagged-)?member:item:)([^:]+)/.exec(e.element)?.[1]
+      const exchangeN = /^(?:x:|turn:|turn-text:|semantic-(?:untagged-)?member:exchange:)(\d+)(?::|$)/.exec(e.element)?.[1]
+      const node = itemId ? currentLedger?.items?.find(item => item.id === itemId)?.nodes?.[0]
+        : exchangeN ? currentLedger?.threads.flatMap(thread => thread.exchanges).find(exchange => exchange.n === Number(exchangeN))?.nodes?.[0]
+        : undefined
+      await revealBandNode($, node)
       // Keep a content toggle where it was pressed; fetching or rendering never scrolls.
       const pivot = pressPivotTarget(e.element, pivotTarget)
       const footer = /^exchange-collapse:(\d+)$/.exec(e.element)
@@ -3403,6 +3410,7 @@ export const register: Register = on => {
         const ledger = currentLedger ?? l
         const item = ledger.items?.find(item => item.id === id)
         if (!item || !owns()) return
+        await revealBandNode($, item.nodes?.[0])
         const target = ledger.closed.some(closed => closed.id === id) ? `closed:${id}` : `ask:${id}`
         if (!(await read($, inspected)).includes(id) && owns())
           await update($, inspected, ids => owns() && !ids.includes(id) ? [...ids, id] : ids)
@@ -3553,7 +3561,6 @@ export const register: Register = on => {
               const indent = exchangeOpen ? 0 : terminal ? 3 : 2
               const exchangeLabel = `${' '.repeat(indent)}#${exchange.n} ${label}`
               const onPress = async () => {
-                if (!exchangeOpen) await revealBandNode($, exchange.nodes?.[0])
                 await update($, openExchanges, list => list.includes(exchange.n)
                   ? list.filter(n => n !== exchange.n)
                   : currentLedger?.threads.some(thread => thread.exchanges.some(e => e.n === exchange.n)) ? [...list, exchange.n] : list)
