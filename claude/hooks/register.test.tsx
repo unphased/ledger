@@ -4072,14 +4072,23 @@ test('archived sorting is independent, paged, persisted, and retains inspected i
   const keys = async () => visitTree(await serializedTree(pane)).flatMap(node =>
     /^closed:[^:]+$/.test(String(node.props?.key)) ? [node.props?.key] : [])
   const label = async (key: string) => String((await pane.find({ key }))?.props.label)
+  // The more control sits where the list continues: above the rows (older) in recent order, below them in a–z.
+  const moreIndex = async () => {
+    const order = visitTree(await serializedTree(pane)).map(node => String(node.props?.key))
+    const rows = order.flatMap((key, index) => /^closed:[^:]+$/.test(key) ? [index] : [])
+    const more = order.indexOf('archived-older')
+    return more < rows[0]! ? 'above' : more > rows.at(-1)! ? 'below' : 'inside'
+  }
   await pane.press({ key: 'archived-section-toggle' })
   expect(await keys()).toEqual(snapshot.items.slice(275, 300).map(item => `closed:${item.id}`))
+  expect(await moreIndex()).toBe('above')
   expect(await label('archived-sort-toggle')).toBe('[sort: recent]')
   await pane.press({ key: 'archived-sort-toggle' })
   expect(await label('archived-sort-toggle')).toBe('[sort: a–z]')
   expect(await label('open-sort-toggle')).toBe('[sort: count]')
   const alphabetical = snapshot.items.slice(0, 300).map(item => `closed:${item.id}`).sort()
   expect(await keys()).toEqual(alphabetical.slice(0, 25))
+  expect(await moreIndex()).toBe('below')
   await pane.press({ key: 'open-sort-toggle' })
   expect(await keys()).toEqual(alphabetical.slice(0, 25))
   await pane.press({ key: 'archived-older' })
