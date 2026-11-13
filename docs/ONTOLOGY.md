@@ -111,7 +111,8 @@ sequenceDiagram
 ```
 
 - **Incremental placement:** each new exchange or item is classified as it appears.
-  Whole-tree regrouping happens only when asked, through an axis prompt, as the tag-axis input works today.
+  Whole-tree regrouping happens only when asked, through an axis prompt (`agent-ledger tree <s> auto --axis TEXT`).
+  The pane no longer has an axis input (removed in job 2c); ask the agent in chat. See SEMANTIC.md for the open design.
 - **Diffs, not rewrites:** the model returns operations (`place`, `add-node`, `rename`,
   `merge`, `move`), and the engine validates them. Unknown ids and cycles are rejected;
   depth beyond 3 is accepted with a `tree-depth` anomaly, because 3 is a soft limit.

@@ -79,4 +79,4 @@ Don't guess from the inserted one-line text alone. It is a handle, not the conte
 2. Classify each open item: done (with evidence), superseded or duplicate (`dropped` with `into`), still yours, still theirs, or stale.
 3. Present one compact table: `id · raised · verdict · why`, split into **yours, applied now** and **theirs, proposed**.
 4. Apply your own rows in the trailer. Apply theirs only on their word ("apply"). Keep ids stable when merging, and point the merged ones `into` the survivor.
-5. Thread labels and tags: propose relabels by exchange range. Replace tags with `set_tags` only when asked.
+5. Thread labels and topics: propose relabels by exchange range. Change the topic tree (`agent-ledger tree <s> op add|rename|move|merge|place|unplace …`, or `tree <s> auto --axis TEXT` to regroup) only when asked.
