@@ -2128,6 +2128,9 @@ export const register: Register = on => {
         if (exchangeNs.includes(exchange.n)) for (const turn of turnsOf(exchange)) {
           const parts = turnParts(exchange.n, turn)
           estimatedRows += parts.length + turnItems(exchange.n, turn.k).length
+          // Split reply borders and interleaved input labels need measured layout.
+          if (turnKeys.includes(`${exchange.n}:${turn.k}:reply`) && turnData.get(`${exchange.n}:${turn.k}`)?.replyBlocks?.length &&
+            turn.inputs?.some(input => input.kind === 'you')) estimatedRows = Infinity
           for (const part of parts) if (turnKeys.includes(`${exchange.n}:${turn.k}:${part}`)) {
             const input = part.startsWith('input:') ? turn.inputs?.[Number(part.split(':')[1])] : undefined
             estimatedRows += panelRows(input?.text ?? turnText.get(`${exchange.n}:${turn.k}:${part}`), part === 'prompt' || !!input)
@@ -2152,6 +2155,7 @@ export const register: Register = on => {
         if (!preview.data) rows = Infinity
         else {
           const prompt = itemPreviewPrompt(preview.data, preview.k)
+          if (preview.data.replyBlocks?.length && preview.data.inputs.some(input => input.kind === 'you')) rows = Infinity
           if (prompt) {
             if (prompt.text) rows += panelRows(prompt.text, true)
             for (const input of prompt.inputs) {
@@ -2404,14 +2408,14 @@ export const register: Register = on => {
       return rendered
     }
     const renderReplyBlocks = (data: ExchangeJson, key: string, isCurrent: () => boolean,
-      events: AnchoredEvent[] = [], bodyWidth = contentWidth) => {
+      events: AnchoredEvent[] = [], bodyWidth = contentWidth, selected?: string[]) => {
       const blocks = data.replyBlocks
       if (!blocks?.length) return anchoredReply(data.reply, key, isCurrent, events, bodyWidth)
       const lineAt = (offset: number) => data.reply.slice(0, Math.max(0, offset)).split(/\r?\n/).length - 1
       let cursor = 0
       const positioned = blocks.map(block => {
         const startChar = data.reply.indexOf(block.text, cursor)
-        if (startChar < 0) return null
+        if (startChar < 0) return selected ? { block, start: -1, end: -1 } : null
         const start = lineAt(startChar)
         const end = lineAt(startChar + Math.max(0, block.text.length - 1))
         cursor = startChar + block.text.length
@@ -2419,8 +2423,10 @@ export const register: Register = on => {
       })
       if (positioned.some(block => block === null)) return anchoredReply(data.reply, key, isCurrent, events, bodyWidth)
       const rendered: JSX.Element[] = []
-      for (const [index, entry] of positioned.entries()) {
+      const ordered = selected ? selected.map(id => positioned.find(entry => entry?.block.id === id)!) : positioned
+      for (const entry of ordered) {
         const { block, start, end } = entry!
+        const index = blocks.indexOf(block)
         if (index > 0 && block.toolsBefore > 0) {
           const calls = `${block.toolsBefore} tool ${block.toolsBefore === 1 ? 'call' : 'calls'}`
           rendered.push(<Box key={`${key}:tools:${index}`} flexDirection="row">
@@ -2436,6 +2442,37 @@ export const register: Register = on => {
         const content = anchoredReply(block.text, `${key}:block:${block.id}`, isCurrent, localEvents, bodyWidth)
         rendered.push(...(Array.isArray(content) ? content : [content]))
       }
+      return rendered
+    }
+    // Undated entries retain their legacy slots; sort only the dated entries, stably.
+    // Each assistant run gets its own border, so user inputs are always outside it.
+    const renderReplyStream = (data: ExchangeJson, key: string, isCurrent: () => boolean,
+      events: AnchoredEvent[], bodyWidth: number,
+      inputs: { at?: string; render: () => JSX.Element }[],
+      box: (content: JSX.Element | JSX.Element[], first: boolean, index: number) => JSX.Element) => {
+      const entries: { at?: string; input?: typeof inputs[number]; block?: NonNullable<ExchangeJson['replyBlocks']>[number] }[] = [
+        ...inputs.map(input => ({ at: input.at, input })),
+        ...(data.replyBlocks ?? []).map(block => ({ at: block.at, block })),
+      ]
+      const dated = entries.filter(entry => entry.at).sort((a, b) => Date.parse(a.at!) - Date.parse(b.at!))
+      let datedIndex = 0
+      const ordered = entries.map(entry => entry.at ? dated[datedIndex++]! : entry)
+      const rendered: JSX.Element[] = []
+      let run: string[] = []
+      let boxIndex = 0
+      const flush = () => {
+        if (!run.length) return
+        const content = renderReplyBlocks(data, `${key}:run:${boxIndex}`, isCurrent, events, bodyWidth, run)
+        rendered.push(box(content, boxIndex === 0, boxIndex++))
+        run = []
+      }
+      for (const entry of ordered) {
+        if (entry.input) {
+          flush()
+          rendered.push(entry.input.render())
+        } else if (entry.block?.text.trim()) run.push(entry.block.id)
+      }
+      flush()
       return rendered
     }
     const itemJump = (id: string, n: number, k: number) => (
@@ -2623,7 +2660,7 @@ export const register: Register = on => {
                 {parts ? <>
                   {parts.prompt !== null && <Box key={`${key}:prompt`} flexDirection="column" paddingX={1}>
                     {parts.prompt.text !== '' && <Text color={USER_TURN_FG}>{parts.prompt.text}</Text>}
-                    {parts.prompt.inputs.map((input, i) => {
+                    {!data?.replyBlocks?.length && parts.prompt.inputs.map((input, i) => {
                       const ts = turnAt(line.n, line.k)?.inputs?.find(item => item.uuid === input.uuid)?.ts
                       const ago = ts ? formatAgo(ts, now) : ''
                       return <Box key={`${key}:input:${i}`} flexDirection="column">
@@ -2632,7 +2669,22 @@ export const register: Register = on => {
                       </Box>
                     })}
                   </Box>}
-                  <Box key={`${key}:reply`} flexDirection="column" borderStyle="round" borderColor={REPLY_BORDER}
+                  {data?.replyBlocks?.length ? renderReplyStream(data, `${key}:reply`, isCurrent, previewAnchorEvents, previewBodyWidth,
+                    data.inputs.filter(input => input.kind === 'you').map((input, i) => ({ at: input.at, render: () => {
+                      const ts = input.at ?? turnAt(line.n, line.k)?.inputs?.find(item => item.uuid === input.uuid)?.ts
+                      const ago = ts ? formatAgo(ts, now) : ''
+                      return <Box key={`${key}:input:${i}`} flexDirection="column" paddingX={1}>
+                        <Text><Text bold>{`#${line.n}·${line.k} you (mid-turn)`}</Text>{ago && <Text dimColor>{` · ${ago}`}</Text>}</Text>
+                        <Text color={USER_TURN_FG}>{input.text.trimEnd()}</Text>
+                      </Box>
+                    } })), (content, first, index) => <Box key={`${key}:reply:${index}`} flexDirection="column"
+                      borderStyle="round" borderColor={REPLY_BORDER} borderDimColor={line.k > 1 || undefined} paddingX={1}>
+                      {first && <Text key={`${key}:reply-heading`}><Text bold>reply</Text>{(() => {
+                        const ts = turnAt(line.n, line.k)?.finalTs
+                        return ts ? <Text dimColor>{` · ${formatAgo(ts, now)}`}</Text> : null
+                      })()}</Text>}
+                      {content}
+                    </Box>) : <Box key={`${key}:reply`} flexDirection="column" borderStyle="round" borderColor={REPLY_BORDER}
                     borderDimColor={line.k > 1 || undefined} paddingX={1}>
                     {(() => {
                       const finalTs = turnAt(line.n, line.k)?.finalTs
@@ -2679,7 +2731,7 @@ export const register: Register = on => {
                         {below.length > 0 && exchangeBody(`\n${below.join('\n')}`, `${key}:below`, isCurrent, previewBodyWidth)}
                       </Box>
                     })()}
-                  </Box>
+                  </Box>}
                 </> : <Text dimColor>{preview?.data === null ? 'exchange text unavailable' : 'loading exchange…'}</Text>}
               </Box>}
             </Box>
@@ -3450,11 +3502,13 @@ export const register: Register = on => {
                 ...turnItems(exchange.n, turn.k).map(item => item.key)])
               const children = exchangeOpen ? turnsOf(exchange).flatMap(turn => {
                   const parts = turnParts(exchange.n, turn)
-                  return parts.map(part => {
+                  const panel = turnData.get(`${exchange.n}:${turn.k}`)
+                  const interleaved = turnKeys.includes(`${exchange.n}:${turn.k}:reply`) && !!panel?.replyBlocks?.length
+                  const renderPart = (part: TurnPart): JSX.Element => {
                     const key = `${exchange.n}:${turn.k}:${part}`
                     const input = part.startsWith('input:') ? turn.inputs?.[Number(part.split(':')[1])] : undefined
                     const prompt = part === 'prompt' || !!input
-                    const field = input ? '↪ you' : part === 'prompt' ? 'you'
+                    const field = input ? (interleaved ? `#${exchange.n}·${turn.k} you (mid-turn)` : '↪ you') : part === 'prompt' ? 'you'
                       : turn.k === 1 ? 'reply' : `turn ${turn.k} · ${turn.trigger}`
                     const preview = input ? input.text.split(/\r?\n/)[0] ?? ''
                       : part === 'prompt' ? exchange.prompt.split(/\r?\n/)[0] ?? '' : turn.gist ?? (exchange.pending ? '(no gist)' : '(items only)')
@@ -3462,7 +3516,7 @@ export const register: Register = on => {
                     const items = turnItems(exchange.n, turn.k)
                     const last = childKeys.at(-1) === `turn:${key}`
                     const expanded = turnKeys.includes(key)
-                    const timestamp = expanded ? timestampForPart(turn, part) : undefined
+                    const timestamp = expanded || (interleaved && input) ? timestampForPart(turn, part) : undefined
                     const ago = timestamp ? formatAgo(timestamp, now) : ''
                     const ageLabel = ago ? ` · ${ago}` : ''
                     const labelWidth = Math.max(1, childWidth - (terminal ? 8 : 10) - (terminal ? ageLabel.length : 0))
@@ -3518,7 +3572,16 @@ export const register: Register = on => {
                           </Box>
                         })}
                       </Box>}
-                      {expanded && !prompt && <Box key={`turn-panel:${key}`} flexDirection="column" paddingX={1}
+                      {expanded && !prompt && interleaved && panelData ? <>{renderReplyStream(panelData, `turn-panel:${key}`,
+                        () => turnRequests.get(key) === request && turnText.get(key) === text,
+                        turnAnchors(exchange.n, turn.k), Math.max(1, contentWidth - 1),
+                        (turn.inputs ?? []).flatMap((input, i) => input.kind === 'you' ? [{
+                          at: panelData.inputs.find(entry => entry.uuid === input.uuid)?.at,
+                          render: () => renderPart(`input:${i}`),
+                        }] : []), (content, _first, index) => <Box key={`turn-panel:${key}:${index}`} flexDirection="column" paddingX={1}
+                          borderStyle="round" borderColor={REPLY_BORDER} borderDimColor={turn.k > 1 || undefined}>
+                          {content}
+                        </Box>)}{imagePreviews(exchange.n, turn.k, 'reply')}</> : expanded && !prompt && <Box key={`turn-panel:${key}`} flexDirection="column" paddingX={1}
                         borderStyle="round" borderColor={REPLY_BORDER} borderDimColor={turn.k > 1 || undefined}>
                         {text != null ? panelData
                           ? renderReplyBlocks(panelData, `turn-panel:${key}`, () => turnRequests.get(key) === request && turnText.get(key) === text,
@@ -3529,7 +3592,8 @@ export const register: Register = on => {
                         {imagePreviews(exchange.n, turn.k, 'reply')}
                       </Box>}
                     </Box>
-                  })
+                  }
+                  return parts.filter(part => !interleaved || !part.startsWith('input:')).map(renderPart)
                 }) : []
               const block = exchangeOpen ? <Box key={`exchange-block:${exchange.n}`} flexDirection="column" borderStyle="round" borderDimColor hover={{ backgroundColor: ITEM_BLOCK_HOVER }}>
                 <Box key={`exchange-header:${exchange.n}`} flexDirection="row" columnGap={1}>{highlighted}{pivotButton}{jumpButton}</Box>
