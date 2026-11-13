@@ -228,7 +228,8 @@ declare module 'claude-code' {
       view: 'semantic' | 'chrono' | 'provenance' | 'priority'
       /** Effort metric used for the priority plot and ranking. */
       bandContext: 'chain' | 'full' | 'off'
-      bandDepth: number
+      bandHeight: number
+      bandLevel: number
       bandOffset: number
       minimapOpen: boolean
       threadsOpen: boolean

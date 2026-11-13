@@ -18,7 +18,8 @@ const interactive = atom({ plugin: 'ledger', key: 'interactive' } as const, fals
 const search = atom({ plugin: 'ledger', key: 'search' } as const, '')
 const view = atom({ plugin: 'ledger', key: 'view' } as const, 'chrono')
 const bandContext = atom({ plugin: 'ledger', key: 'bandContext' } as const, 'chain')
-const bandDepth = atom({ plugin: 'ledger', key: 'bandDepth' } as const, 1)
+const bandHeight = atom({ plugin: 'ledger', key: 'bandHeight' } as const, 1)
+const bandLevel = atom({ plugin: 'ledger', key: 'bandLevel' } as const, 0)
 const bandOffset = atom({ plugin: 'ledger', key: 'bandOffset' } as const, 0)
 const minimapOpen = atom({ plugin: 'ledger', key: 'minimapOpen' } as const, false)
 const threadsOpen = atom({ plugin: 'ledger', key: 'threadsOpen' } as const, true)
@@ -1592,10 +1593,11 @@ export const register: Register = on => {
         />
       </Box>
     )
-    const branches = l.tree.filter(node => node.parent === null)
     const context = await read($, bandContext)
     const maxDepth = Math.max(1, ...l.tree.map(node => node.depth))
-    const depth = Math.max(1, Math.min(maxDepth, await read($, bandDepth)))
+    const topLevel = Math.max(0, Math.min(maxDepth - 1, await read($, bandLevel)))
+    const maxHeight = maxDepth - topLevel
+    const height = Math.max(1, Math.min(maxHeight, await read($, bandHeight)))
     const ordered: TreeNode[] = []
     const visit = (parent: string | null) => {
       for (const node of l.tree.filter(node => node.parent === parent)) {
@@ -1604,14 +1606,14 @@ export const register: Register = on => {
       }
     }
     visit(null)
+    const branches = ordered.filter(node => node.depth === topLevel + 1)
     const offset = Math.max(0, Math.min(Math.max(0, branches.length - 1), await read($, bandOffset)))
-    // Controls occupy the same columns on every level; only row one draws them.
-    const indent = 9 + `ctx:${context}`.length
-    const bandWidth = Math.max(0, (e.props.bodyColumns > 0 ? e.props.bodyColumns : 80) - indent)
+    const controlWidth = (height === 1 ? 9 : 3) + `ctx:${context}`.length
+    const bandWidth = Math.max(0, (e.props.bodyColumns > 0 ? e.props.bodyColumns : 80) - controlWidth - 1)
     const visibleRoots = new Set<string>()
-    const chipRows = Array.from({ length: depth }, (_, index) => {
-      const level = index + 1
-      const nodes = level === 1 ? branches.slice(offset) : ordered.filter(node =>
+    const chipRows = Array.from({ length: height }, (_, index) => {
+      const level = topLevel + index + 1
+      const nodes = index === 0 ? branches.slice(offset) : ordered.filter(node =>
         node.depth === level && [...visibleRoots].some(root => isDescendant(l.tree, node, root)))
       const chips = nodes.map(node => {
         const descendants = new Set(l.tree.filter(candidate => candidate.id === node.id || isDescendant(l.tree, candidate, node.id))
@@ -1627,7 +1629,7 @@ export const register: Register = on => {
       let chipCount = chips.length
       while (chipCount > 0) {
         const omitted = chips.length - chipCount
-        const separators = level === 1 ? 0 : chips.slice(0, chipCount).filter((chip, i) =>
+        const separators = index === 0 ? 0 : chips.slice(0, chipCount).filter((chip, i) =>
           i > 0 && chip.node.parent !== chips[i - 1]!.node.parent).length
         const width = chips.slice(0, chipCount).reduce((sum, chip) => sum + chip.width, 0) +
           Math.max(0, chipCount - 1) + separators * 2 + (omitted > 0 ? 1 + `+${omitted}`.length : 0)
@@ -1635,32 +1637,50 @@ export const register: Register = on => {
         chipCount--
       }
       const shown = chips.slice(0, chipCount)
-      if (level === 1) for (const chip of shown) visibleRoots.add(chip.node.id)
+      if (index === 0) for (const chip of shown) visibleRoots.add(chip.node.id)
       return { level, chips: shown, overflow: chips.length - chipCount }
     })
+    const scrollControls = <Box flexDirection="row" height={1}>
+      <Button key="band-scroll-left" plain label="◀" onPress={() => update($, bandOffset, () => Math.max(0, offset - 1))} />
+      <Button key="band-scroll-right" plain label="▶" onPress={() => update($, bandOffset, () => Math.min(Math.max(0, branches.length - 1), offset + 1))} />
+    </Box>
+    const changeLevel = async (level: number) => {
+      if (level === topLevel) return
+      await update($, bandLevel, () => level)
+      await update($, bandOffset, () => 0)
+      await update($, bandHeight, () => Math.min(height, maxDepth - level))
+    }
+    const levelControls = <Box flexDirection="row" height={1}>
+      <Button key="band-level-up" plain label="▲" onPress={() => changeLevel(Math.max(0, topLevel - 1))} />
+      <Button key="band-level-down" plain label="▼" onPress={() => changeLevel(Math.min(maxDepth - 1, topLevel + 1))} />
+    </Box>
+    const heightControls = <Box flexDirection="row" height={1}>
+      <Button key="band-height-less" plain label="−" onPress={() => update($, bandHeight, () => Math.max(1, height - 1))} />
+      <Button key="band-height-more" plain label="+" onPress={() => update($, bandHeight, () => Math.min(maxHeight, height + 1))} />
+    </Box>
+    const contextControl = <Button key="band-context-toggle" plain label={`ctx:${context}`}
+      onPress={() => update($, bandContext, value => value === 'chain' ? 'full' : value === 'full' ? 'off' : 'chain')} />
+    const controlLines = height === 1 ? [[scrollControls, levelControls, heightControls, contextControl]]
+      : height === 2 ? [[scrollControls, levelControls], [heightControls, contextControl]]
+      : [[scrollControls], [levelControls], [heightControls, contextControl]]
     return (
       <Box flexDirection="column">
         {row}
-        {branches.length > 0 && chipRows.map(({ level, chips, overflow }) => <Box
-          key={level === 1 ? 'minimap' : `minimap-level:${level}`} flexDirection="row" flexWrap="nowrap" columnGap={1}>
-          {level > 1 ? <Text>{' '.repeat(Math.max(0, indent - 1))}</Text> : <>
-          <Button key="band-scroll-left" plain label="◀" onPress={() => update($, bandOffset, () => Math.max(0, offset - 1))} />
-          <Button key="band-scroll-right" plain label="▶" onPress={() => update($, bandOffset, () => Math.min(Math.max(0, branches.length - 1), offset + 1))} />
-          <Button key="band-depth-less" plain label="−" onPress={async () => {
-            if (depth === 1) return
-            await update($, bandDepth, () => Math.max(1, depth - 1))
-            await update($, bandOffset, () => 0)
-          }} />
-          <Button key="band-depth-more" plain label="+" onPress={async () => {
-            if (depth === maxDepth) return
-            await update($, bandDepth, () => Math.min(maxDepth, depth + 1))
-            await update($, bandOffset, () => 0)
-          }} />
-          <Button key="band-context-toggle" plain label={`ctx:${context}`}
-            onPress={() => update($, bandContext, value => value === 'chain' ? 'full' : value === 'full' ? 'off' : 'chain')} />
-          </>}
+        {branches.length > 0 && <Box key="band-area" flexDirection="row" alignItems="flex-start" columnGap={1}>
+          <Box key="band-controls" flexDirection="column" width={controlWidth} flexShrink={0}>
+            {controlLines.map((groups, index) => <Box key={`band-controls-line:${index}`}
+              flexDirection="row" alignItems="flex-start" height={1}>
+              {groups.flatMap((group, groupIndex) => [
+                ...(groupIndex > 0 ? [<Text key={`gap:${groupIndex}`}> </Text>] : []), group,
+              ])}
+            </Box>)}
+          </Box>
+          <Box key="band-chips" flexDirection="column" width={bandWidth} flexShrink={0}>
+          {chipRows.map(({ level, chips, overflow }, rowIndex) => <Box
+          key={rowIndex === 0 ? 'minimap' : `minimap-level:${level}`} flexDirection="row" flexWrap="nowrap"
+          alignItems="flex-start" height={1} columnGap={1}>
           {chips.flatMap(({ node, label }, index) => [
-            ...(level > 1 && index > 0 && node.parent !== chips[index - 1]!.node.parent
+            ...(rowIndex > 0 && index > 0 && node.parent !== chips[index - 1]!.node.parent
               ? [<Text key={`minimap-separator:${node.id}`} dimColor>│</Text>] : []),
             <Box key={`minimap-segment:${node.id}`}
             backgroundColor={node.color.bg} hover={context === 'off' ? undefined : { scope: nodeScope(node.id), backgroundColor: node.color.bg }}>
@@ -1669,6 +1689,8 @@ export const register: Register = on => {
           </Box>])}
           {overflow > 0 && <Text key="minimap-overflow" dimColor>{`+${overflow}`}</Text>}
         </Box>)}
+          </Box>
+        </Box>}
         {context === 'chain' && l.tree.map(node => {
           const chain = [node]
           const seen = new Set([node.id])
