@@ -5278,6 +5278,28 @@ for (const surface of ['terminal', 'desktop'] as const) {
   })
 }
 
+test('assistant item links reuse their element and rewrite only when text changes', async ($, on) => {
+  const drawings: unknown[] = []
+  on('ui.render', { component: 'AssistantMessage' }, async (_, e, next) => {
+    const result = await next(e)
+    drawings.push(result)
+    return result
+  })
+  await start($, on, {}, { snapshot: itemSnapshot() })
+  const args = { plugin: 'ledger', component: 'AssistantMessage' as const, requestId: 'cached-reply', surface: 'terminal' as const,
+    props: { text: 'see `open`', isFirstOfReply: true } }
+  const first = await $.ui.mount(args)
+  const content = (await first.find({ type: 'Markdown' }))?.props.text
+  await first.unmount()
+  const second = await $.ui.mount(args)
+  expect((await second.find({ type: 'Markdown' }))?.props.text).toBe(content)
+  expect(drawings[1]).toEqual(drawings[0])
+  await second.unmount()
+  const changed = await $.ui.mount({ ...args, props: { ...args.props, text: 'now `closed`' } })
+  expect((await changed.find({ type: 'Markdown' }))?.props.text).toContain('ledger:item/closed')
+  await changed.unmount()
+})
+
 test('assistant item links skip fenced code and preserve untouched blocks', async ($, on) => {
   let forwarded = ''
   on('ui.render', { component: 'AssistantMessage' }, ($, e) => {

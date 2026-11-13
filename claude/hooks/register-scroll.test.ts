@@ -1,7 +1,19 @@
 import { expect, test } from 'claude-code/testing'
 import type { EngineInterface, On } from 'claude-code'
 import type { Snapshot } from '../types'
-import { register } from './register'
+import { register, transcriptRenderStats } from './register'
+
+test('assistant redraws reuse the element without repeating the item rewrite', async () => {
+  const h = await harness('terminal')
+  const event = { component: 'AssistantMessage', requestId: 'reply', props: { text: 'see `item-1`', isFirstOfReply: true }, surface: 'terminal' }
+  const before = transcriptRenderStats.rewrites
+  const first = await h.invoke('ui.render', event)
+  const second = await h.invoke('ui.render', event)
+  expect(second).toBe(first)
+  expect(transcriptRenderStats.rewrites - before).toBe(1)
+  await h.invoke('ui.render', { ...event, props: { ...event.props, text: 'now `item-1`' } })
+  expect(transcriptRenderStats.rewrites - before).toBe(2)
+})
 
 const TRANSCRIPT = '/cfg/projects/-work-demo/s1.jsonl'
 // One immediate anchor plus the re-anchor schedule (50, 150, 400 ms) for each content-toggle press.
@@ -270,12 +282,12 @@ async function harness(surface: 'terminal' | 'desktop', bodyRows = 30, bodyColum
   const on = ((event: string, matcherOrHook: unknown, matchedHook?: Hook) => {
     const hook = typeof matcherOrHook === 'function' ? matcherOrHook as Hook : matchedHook
     if (!hook) return
-    if (event === 'ui.render' && (matcherOrHook as any)?.component === 'UserMessage') {
-      transcriptHooks.set('UserMessage', hook)
+    if (event === 'ui.render' && ['UserMessage', 'AssistantMessage'].includes((matcherOrHook as any)?.component)) {
+      transcriptHooks.set((matcherOrHook as any).component, hook)
     } else hooks.set(event, hook)
   }) as On
   register(on, {} as never)
-  const invoke = async (name: string, event: any, result: any = {}) => (name === 'ui.render' && event.component === 'UserMessage' ? transcriptHooks.get('UserMessage')! : hooks.get(name)!)(engine, event, async nextEvent => {
+  const invoke = async (name: string, event: any, result: any = {}) => (name === 'ui.render' && transcriptHooks.has(event.component) ? transcriptHooks.get(event.component)! : hooks.get(name)!)(engine, event, async nextEvent => {
     if (name === 'ui.open' && nextEvent.id === 'ledger') placed = true
     return result
   })

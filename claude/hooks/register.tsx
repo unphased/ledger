@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register, RenderNode, TextHoverProps } from 'claude-code'
+import type { EngineInterface, Register, RenderElement, RenderNode, TextHoverProps } from 'claude-code'
 
 import type { Annotation, ClosedAsk, Exchange, ExchangeJson, Item, ItemChange, Ledger, ProvenanceRow, Snapshot, SnapshotItem, Thread, Turn, TreeNode } from '../types'
 import { buildBackfillPrompt, filterLedger, fromSnapshot, ledgerPath, stripLedgerTrailer, transcriptPath, validateBackfillOutput } from './ledger'
@@ -40,6 +40,10 @@ const inspected = atom({ plugin: 'ledger', key: 'inspected' } as const, [])
 // Transcript-derived data stays in memory; drawn prompt ids are also retained across plugin reloads.
 let currentLedger: Ledger | null = null
 let currentItemIds = new Set<string>()
+let itemIdsVersion = 0
+const assistantMessages = new Map<string, { text: string; stripped: string; version: number; surface: string; summary: boolean | undefined; element?: RenderElement }>()
+const userMessages = new Map<string, { text: string; stripped: string }>()
+export const transcriptRenderStats = { rewrites: 0 }
 const drawnMessages = new Set<string>()
 let drawnMessagesTimer: { cancel: () => void } | null = null
 // The host's id for a prompt row: Claude Code 2.1.323 zeroes the message UUID's last group, so match
@@ -440,6 +444,9 @@ function resetModuleState(resetDrawn = false) {
   questionHint = false
   currentLedger = null
   currentItemIds.clear()
+  itemIdsVersion++
+  assistantMessages.clear()
+  userMessages.clear()
   if (resetDrawn) {
     drawnMessages.clear()
     drawnMessagesTimer?.cancel()
@@ -515,7 +522,9 @@ async function load($: EngineInterface) {
     }
   }
   currentLedger = ledger
-  currentItemIds = new Set(ledger?.items?.map(item => item.id) ?? [])
+  const ids = new Set(ledger?.items?.map(item => item.id) ?? [])
+  if (ids.size !== currentItemIds.size || [...ids].some(id => !currentItemIds.has(id))) itemIdsVersion++
+  currentItemIds = ids
   const openItemIds = new Set(currentLedger?.open.map(item => item.id) ?? [])
   for (const id of itemArchiveConfirmations.keys()) if (!openItemIds.has(id)) itemArchiveConfirmations.delete(id)
   await update($, openExchanges, list => list.filter(n =>
@@ -1517,11 +1526,21 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'AssistantMessage' }, ($, e, next) => timeTranscript('assistant', () => {
-    const text = stripLedgerTrailer(e.props.text)
+    let cached = assistantMessages.get(e.requestId)
+    if (!cached || cached.text !== e.props.text || cached.version !== itemIdsVersion || cached.surface !== e.surface || cached.summary !== e.props.isSummary) {
+      cached = { text: e.props.text, stripped: stripLedgerTrailer(e.props.text), version: itemIdsVersion, surface: e.surface, summary: e.props.isSummary }
+      assistantMessages.set(e.requestId, cached)
+    } else {
+      if (cached.element) return cached.element
+      const text = cached.stripped
+      return text === e.props.text ? next(e) : next({ ...e, props: { ...e.props, text } })
+    }
+    const text = cached.stripped
     const forward = () => text === e.props.text ? next(e) : next({ ...e, props: { ...e.props, text } })
     if (e.props.isSummary || !currentLedger || !currentItemIds.size || !text.includes('`')) return forward()
     const hrefs = new Set<string>()
     let fence = ''
+    transcriptRenderStats.rewrites++
     const rewritten = text.replace(/^ {0,3}(`{3,}|~{3,})([^\n]*)(?:\n|$)|(?<!`)(`+)([^`]+)\3(?!`)/gm,
       (span, marker: string | undefined, tail: string, ticks: string, id: string) => {
         if (marker) {
@@ -1538,7 +1557,7 @@ export const register: Register = on => {
     if (!hrefs.size) return forward()
     // next() props are plain data; a link callback must live on our own Markdown.
     const { Markdown } = $.ui.resolve(e)
-    return <Markdown key="ledger-item-links" text={rewritten} pressableLinks={[...hrefs]} onLinkPress={async link => {
+    return cached.element = <Markdown key="ledger-item-links" text={rewritten} pressableLinks={[...hrefs]} onLinkPress={async link => {
       const id = link.href.startsWith('ledger:item/') ? link.href.slice('ledger:item/'.length) : ''
       if (!currentItemIds.has(id)) return
       modLog(`link ${id}`)
@@ -1573,7 +1592,12 @@ export const register: Register = on => {
         $.ui.invalidate('ui.render')
       })
     }
-    const text = stripLedgerTrailer(e.props.text)
+    let cached = userMessages.get(e.requestId)
+    if (!cached || cached.text !== e.props.text) {
+      cached = { text: e.props.text, stripped: stripLedgerTrailer(e.props.text) }
+      userMessages.set(e.requestId, cached)
+    }
+    const text = cached.stripped
     return text === e.props.text ? next(e) : next({ ...e, props: { ...e.props, text } })
   }))
 
