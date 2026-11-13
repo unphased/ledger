@@ -571,12 +571,15 @@ const expectInFlowExpansion = (root: RenderNode, rowKey: string | RenderNode, te
   expect(row.children).not.toContain(continuation)
   expect(parent.children!.indexOf(continuation)).toBe(parent.children!.indexOf(row) + 1)
   if (row.props?.key !== 'item-header:long' && row.props?.key !== undefined) expect(row.props?.flexWrap).toBeUndefined()
-  // One inverse Text per line: the host inverts only the first line of a multi-line Text.
-  const inverse = visitTree(continuation).filter(node => node.type === 'Text' && node.props?.inverse)
-  expect(inverse.length).toBeGreaterThan(0)
-  const lines = inverse.map(node => textContent(node))
+  expect(continuation.props?.width).toBe('100%')
+  expect(continuation.props?.backgroundColor).toBe('text')
+  // One unpadded Text per line; the Box supplies the solid background.
+  const texts = visitTree(continuation).filter(node => node.type === 'Text')
+  expect(texts.length).toBeGreaterThan(0)
+  expect(texts.every(node => node.props?.color === 'inverseText' && !node.props?.inverse)).toBe(true)
+  const lines = texts.map(node => textContent(node))
   expect(lines.every(line => !line.includes('\n'))).toBe(true)
-  expect(lines.every(line => line.length === lines[0]!.length)).toBe(true)
+  expect(lines.every(line => line === line.trimEnd())).toBe(true)
   // A word longer than the available width is hard-wrapped, introducing line breaks.
   expect(lines.map(line => line.trimEnd()).join('').replace(/\s/g, '')).toBe(remaining.replace(/\s/g, ''))
   expect((continuation.hover as { display?: string } | undefined)?.display).toBe('flex')
@@ -594,6 +597,39 @@ const expectInFlowExpansion = (root: RenderNode, rowKey: string | RenderNode, te
 }
 
 const expansionText = `Alpha ${'abcdefghijklmnopqrstuvwxyz'.repeat(8)} omega`
+
+const budgetSnapshot = (count: number): Snapshot => {
+  const snapshot = snapshotCopy()
+  const text = `Alpha ${'abcdefghijklmnopqrstuvwxyz'.repeat(40)} omega`
+  snapshot.items = Array.from({ length: count }, (_, i) => ({
+    id: `budget-${i}`, on: 'agent', text, n: 1, changedN: 1,
+    history: [{ n: 1, k: 1, on: 'agent', text }],
+  }))
+  return snapshot
+}
+
+test('pane drops optional hover expansions over 92k and re-evaluates each render', async ($, on) => {
+  await start($, on, {}, { snapshot: budgetSnapshot(120) })
+  const pane = await $.ui.mount(PANE)
+  const root = await serializedTree(pane)
+  expect(visitTree(root).filter(node => node.props?.display === 'none').length).toBe(0)
+  expect(textContent(root)).not.toContain('pane near its text limit')
+  await pane.press({ key: 'open-sort-toggle' })
+  await pane.press({ key: 'open-sort-toggle' })
+  expect(visitTree(await serializedTree(pane)).filter(node => node.props?.display === 'none').length).toBe(0)
+  await pane.unmount()
+})
+
+test('pane exceeding 98k after dropping expansions starts with a dim limit notice', async ($, on) => {
+  await start($, on, {}, { snapshot: budgetSnapshot(120) })
+  const pane = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 900 } })
+  const root = await serializedTree(pane)
+  const firstText = visitTree(root).find(node => node.type === 'Text')!
+  expect(textContent(firstText)).toBe('pane near its text limit — collapse some sections')
+  expect(firstText.props?.dimColor).toBe(true)
+  expect(visitTree(root).filter(node => node.props?.display === 'none').length).toBe(0)
+  await pane.unmount()
+})
 
 for (const inspected of ['none', 'other', 'long'] as const) {
   test(`Open item expands in flow with ${inspected} inspected`, async ($, on) => {
