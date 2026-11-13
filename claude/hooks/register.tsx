@@ -14,6 +14,11 @@ const toggled = atom({ plugin: 'ledger', key: 'toggled' } as const, [])
 const threadStates = atom({ plugin: 'ledger', key: 'threadStates' } as const, null, { shape: 'thread-open-map-v1' })
 const activeSession = atom({ plugin: 'ledger', key: 'sessionId' } as const, null)
 const drawnPrompts = atom({ plugin: 'ledger', key: 'drawnPrompts' } as const, [])
+const jumpReach = atom({ plugin: 'ledger', key: 'jumpReach' } as const, { reachableFrom: null, historyThrough: null })
+const learnReachable = ($: EngineInterface, n: number) => update($, jumpReach, reach => ({
+  reachableFrom: Math.min(reach.reachableFrom ?? n, n),
+  historyThrough: reach.historyThrough !== null && n <= reach.historyThrough ? n - 1 : reach.historyThrough,
+}))
 const appliedTitle = atom({ plugin: 'ledger', key: 'appliedTitle' } as const, null)
 const interactive = atom({ plugin: 'ledger', key: 'interactive' } as const, false)
 const search = atom({ plugin: 'ledger', key: 'search' } as const, '')
@@ -58,6 +63,15 @@ function drawnRowId(messageId: string) {
     drawnByKeySize = drawnMessages.size
   }
   return drawnByKey.get(rowIdKey(messageId))
+}
+async function learnDrawnReach($: EngineInterface) {
+  const first = currentLedger?.threads.flatMap(thread => thread.exchanges).reduce<number | null>((first, exchange) =>
+    exchange.promptId != null && drawnRowId(exchange.promptId) !== undefined
+      ? Math.min(first ?? exchange.n, exchange.n) : first, null)
+  if (first != null) {
+    const reach = await read($, jumpReach)
+    if (reach.reachableFrom === null || first < reach.reachableFrom) await learnReachable($, first)
+  }
 }
 // Kept for the session: the host never redraws a transcript row it already drew, so a cleared id never
 // comes back. Only a failed jump (the row is gone) removes one.
@@ -589,6 +603,7 @@ async function load($: EngineInterface) {
     }
   }
   currentLedger = ledger
+  await learnDrawnReach($)
   const ids = new Set(ledger?.items?.map(item => item.id) ?? [])
   if (ids.size !== currentItemIds.size || [...ids].some(id => !currentItemIds.has(id))) itemIdsVersion++
   currentItemIds = ids
@@ -1328,6 +1343,7 @@ export const register: Register = on => {
     resetModuleState(true)
     if (!sameSession) {
       await update($, drawnPrompts, () => [])
+      await update($, jumpReach, () => ({ reachableFrom: null, historyThrough: null }))
       await resetViewState($, true)
       await update($, appliedTitle, () => null)
     }
@@ -1692,6 +1708,7 @@ export const register: Register = on => {
         drawnMessagesTimer?.cancel()
         drawnMessagesTimer = null
         void update($, drawnPrompts, () => [...drawnMessages])
+        void learnDrawnReach($)
         $.ui.invalidate('ui.render')
       })
     }
@@ -2002,6 +2019,14 @@ export const register: Register = on => {
     // A search shows only matching rows, with every section holding a match opened.
     const searched = query ? filterLedger(l, query) : l
     const allExchanges = l.threads.flatMap(thread => thread.exchanges)
+    let reach = await read($, jumpReach)
+    // Drawing is pure; the prompt-row timer persists this evidence outside ui.render.
+    for (const exchange of allExchanges) if (exchange.promptId != null && drawnRowId(exchange.promptId) !== undefined) {
+      reach = {
+        reachableFrom: Math.min(reach.reachableFrom ?? exchange.n, exchange.n),
+        historyThrough: reach.historyThrough !== null && exchange.n <= reach.historyThrough ? exchange.n - 1 : reach.historyThrough,
+      }
+    }
     const itemMatchesFilter = (item: SnapshotItem) => stateFilter === 'all' ||
       (stateFilter === 'open' ? item.on === 'agent' || item.on === 'working' || item.on === 'user'
         : item.on === 'done' || item.on === 'dropped')
@@ -3435,8 +3460,9 @@ export const register: Register = on => {
               const key = `x:${exchange.n}`
               const exchangeOpen = exchangeNs.includes(exchange.n)
               // The open frame's header shares its row with the one-glyph ◇ pivot and its gap.
-              const drawnId = exchange.promptId != null ? drawnRowId(exchange.promptId) : undefined
-              const jumpable = drawnId !== undefined
+              const jumpable = exchange.promptId != null
+              const reachable = reach.reachableFrom !== null && exchange.n >= reach.reachableFrom
+              const history = reach.historyThrough !== null && exchange.n <= reach.historyThrough
               const columns = Math.max(1, (exchangeOpen ? innerWidth - (terminal ? 2 : 0) : width) - (jumpable ? jumpColumns : 0))
               // Collapsed rows indent under their thread; inside the open frame the header aligns with its ├ rows.
               // Collapsed rows indent under their thread title's text ("▼ " on desktop, three columns on the terminal).
@@ -3461,17 +3487,30 @@ export const register: Register = on => {
                 onPress={() => pivotTo('semantic', semanticTarget, exchange.n)} />
               // Right-aligned like item rows' ↙p, so the jumps form one column.
               const jumpButton = jumpable && <Box key={`exchange-jump-end:${exchange.n}`} flexGrow={1} flexShrink={0} flexDirection="row" justifyContent="flex-end">
-                <Button key={`exchange-jump:${exchange.n}`} plain label={JUMP_LABEL} onPress={async () => {
-                  const target = drawnId
-                  if (!target || !await scrollTo($, exchange.n, target)) {
-                    if (target) {
-                      drawnMessages.delete(target)
-                      await update($, drawnPrompts, () => [...drawnMessages])
+                <Button key={`exchange-jump:${exchange.n}`} plain label={JUMP_LABEL}
+                  dimColor={!reachable && !history} onPress={async () => {
+                  await learnDrawnReach($)
+                  const target = drawnRowId(exchange.promptId!) ?? exchange.promptId!
+                  if (await scrollTo($, exchange.n, target)) {
+                    await learnReachable($, exchange.n)
+                  } else {
+                    // A failed row also invalidates older drawn evidence: transcript rows form a suffix.
+                    const exchanges = currentLedger?.threads.flatMap(thread => thread.exchanges) ?? []
+                    for (const older of exchanges) if (older.n <= exchange.n && older.promptId != null) {
+                      const id = drawnRowId(older.promptId)
+                      if (id) drawnMessages.delete(id)
                     }
-                    $.ui.invalidate('ui.render')
-                    await openHistoryFallback($, exchange.n, exchange.promptId ?? '')
+                    await update($, drawnPrompts, () => [...drawnMessages])
+                    const newest = Math.max(...exchanges.map(exchange => exchange.n))
+                    await update($, jumpReach, reach => ({
+                      historyThrough: Math.max(reach.historyThrough ?? exchange.n, exchange.n),
+                      reachableFrom: reach.reachableFrom !== null && exchange.n >= reach.reachableFrom
+                        ? exchange.n < newest ? exchange.n + 1 : null : reach.reachableFrom,
+                    }))
+                    await openHistoryFallback($, exchange.n, exchange.promptId!)
                   }
-                }} />
+                  $.ui.invalidate('ui.render')
+                }}><Text color={history ? '#b48ead' : undefined}>{JUMP_LABEL}</Text></Button>
               </Box>
               const childKeys = turnsOf(exchange).flatMap(turn => [...turnParts(exchange.n, turn).map(part => `turn:${exchange.n}:${turn.k}:${part}`),
                 ...turnItems(exchange.n, turn.k).map(item => item.key)])
