@@ -2183,12 +2183,42 @@ test('reply panels and item previews fall back to reply when replyBlocks are abs
     ? { stdout: JSON.stringify(snapshot) } : { stdout: JSON.stringify(payload) } })
   const pane = await $.ui.mount(PANE)
   await pane.press({ key: 'ask:b' })
+  expect((await pane.findAll({ type: 'Text' })).some(node => node.text === 'Prompt')).toBe(true)
+  expect((await pane.findAll({ type: 'Text' })).some(node => String(node.text).startsWith('turn 1 ·'))).toBe(false)
   expect((await pane.findAll({ type: 'Markdown' })).some(node => String(node.props.text).includes('legacy unblocked reply'))).toBe(true)
   await pane.press({ key: 'x:7' })
   await pane.press({ key: 'turn:7:1:reply' })
   expect((await pane.findAll({ type: 'Markdown' })).some(node => String(node.props.text).includes('legacy unblocked reply'))).toBe(true)
   await pane.unmount()
 })
+
+for (const surface of ['terminal', 'desktop'] as const) {
+  for (const source of ['snapshot', 'exchange', 'absent'] as const) {
+    test(`${surface} item notification preview labels its turn with ${source} summary before the reply`, async ($, on) => {
+      const snapshot = ontologySnapshot()
+      snapshot.exchanges.at(-1)!.turns!.push({ k: 2, trigger: 'notification', startId: 'notice', finalId: 'answer',
+        inputs: source === 'snapshot' ? [{ uuid: 'notice', kind: 'notification', text: 'Build completed\nHidden second line' }] : [] })
+      snapshot.items = [{ id: 'notice-item', on: 'agent', text: 'Check build', n: 7, changedN: 7,
+        history: [{ n: 7, k: 2, on: 'agent', text: 'Check build' }] }]
+      await start($, on, {}, { snapshot, binary: command => ({ stdout: JSON.stringify(command === 'show' ? snapshot : {
+        n: 7, k: 2, prompt: '', inputs: source === 'exchange' ? [{ uuid: 'notice', kind: 'notification', text: 'Build completed\nHidden second line' }] : [],
+        reply: 'Notification reply', anchors: [],
+      }) }) })
+      const pane = await $.ui.mount({ ...PANE, surface })
+      await pane.press({ key: 'ask:notice-item' })
+      const preview = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'item-event:notice-item:7:2:preview')!
+      const header = visitTree(preview).find(node => node.type === 'Text' && textContent(node).startsWith('turn 2 · notification'))!
+      expect(textContent(preview)).toContain('turn 2 · notification')
+      expect(header).toBeDefined()
+      expect(header.props?.dimColor).toBe(true)
+      expect(textContent(header)).toBe(source === 'absent' ? 'turn 2 · notification' : 'turn 2 · notification · Build completed')
+      const nodes = visitTree(preview)
+      expect(nodes.indexOf(header)).toBeLessThan(nodes.findIndex(node => node.type === 'Markdown' && node.props?.text === 'Notification reply'))
+      expect(textContent(preview)).not.toContain('Hidden second line')
+      await pane.unmount()
+    })
+  }
+}
 
 test('archiving a working item warns that a job may still be running without blocking confirmation', async ($, on) => {
   const snapshot = ontologySnapshot()

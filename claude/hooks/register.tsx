@@ -2174,6 +2174,13 @@ export const register: Register = on => {
     const visibleExchangeNs = exchangeNs.filter(n => searched.threads.some(thread => thread.exchanges.some(exchange => exchange.n === n)))
     const turnAt = (n: number, k: number) => l.threads.flatMap(thread => thread.exchanges).find(exchange => exchange.n === n)
       ?.turns?.find(turn => turn.k === k)
+    const itemTurnHeader = (n: number, k: number, data: ExchangeJson) => {
+      const turn = turnAt(n, k)
+      if (!turn || turn.trigger === 'you') return null
+      const summary = (data.inputs.find(input => input.kind === 'notification')?.text ??
+        turn.inputs?.find(input => input.kind === 'notification')?.text)?.split(/\r?\n/)[0]
+      return `turn ${k} · ${turn.trigger}${summary ? ` · ${summary}` : ''}`
+    }
     // Item event preview labels keep the age timer alive too.
     const previewTimestamps = inspectedIds.flatMap(id => [...(itemPreviews.get(id)?.values() ?? [])]
       .flatMap(preview => [turnAt(preview.n, preview.k)?.finalTs, ...(preview.k === 1 && preview.data
@@ -2286,7 +2293,9 @@ export const register: Register = on => {
       for (const preview of itemPreviews.get(id)?.values() ?? []) {
         if (!preview.data) rows = Infinity
         else {
-          const prompt = itemPreviewPrompt(preview.data, preview.k)
+          const header = itemTurnHeader(preview.n, preview.k, preview.data)
+          const prompt = header === null ? itemPreviewPrompt(preview.data, preview.k) : null
+          if (header !== null) rows += 1
           if (preview.data.replyBlocks?.length && preview.data.inputs.some(input => input.kind === 'you')) rows = Infinity
           if (prompt) {
             if (prompt.text) rows += panelRows(prompt.text, true)
@@ -2764,7 +2773,8 @@ export const register: Register = on => {
             const previewLine = preview?.line ?? guess?.line
             const guessedSpan = guess ? { line: guess.line, start: guess.start, end: guess.end } : undefined
             const previewAnchors = [...(guessedSpan ? [guessedSpan] : []), ...(data?.anchors ?? [])]
-            const parts = data ? { prompt: itemPreviewPrompt(data, line.k), reply: data.reply, anchors: previewAnchors } : null
+            const turnHeader = data ? itemTurnHeader(line.n, line.k, data) : null
+            const parts = data ? { prompt: turnHeader === null ? itemPreviewPrompt(data, line.k) : null, reply: data.reply, anchors: previewAnchors } : null
             const hasReplyText = !!parts && (parts.reply.trim().length > 0 ||
               !!data?.replyBlocks?.some(block => block.text.trim().length > 0))
             const previewBodyWidth = Math.max(1, contentWidth - 2)
@@ -2796,6 +2806,7 @@ export const register: Register = on => {
               {eventExpansion.rest}
               {preview && <Box key={`${key}:preview`} flexDirection="column">
                 {parts ? <>
+                  {turnHeader !== null && <Box paddingX={1}><Text key={`${key}:trigger`} dimColor>{rowLabel(turnHeader, previewBodyWidth)}</Text></Box>}
                   {parts.prompt !== null && <Box key={`${key}:prompt`} flexDirection="column" paddingX={1}>
                     {parts.prompt.text !== '' && <Text color={USER_TURN_FG}>{parts.prompt.text}</Text>}
                     {!data?.replyBlocks?.length && parts.prompt.inputs.map((input, i) => {
