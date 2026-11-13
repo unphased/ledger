@@ -818,7 +818,7 @@ fn exchange_json_timestamps_interleave_inputs_and_blocks_in_single_and_batch_res
         reply("a3", "No timestamp"),
     ]);
     let single: Value =
-        serde_json::from_str(&stdout(s.run("exchange", &["1·1", "--json"]))).unwrap();
+        serde_json::from_str(&stdout(s.run("exchange", &["1", "--turn", "1", "--json"]))).unwrap();
     let batch: Value =
         serde_json::from_str(&stdout(s.run("exchange", &["1·1", "1·1", "--json"]))).unwrap();
     for output in [&single, &batch[0], &batch[1]] {
