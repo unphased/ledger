@@ -399,12 +399,13 @@ function treeChars(tree: unknown) {
 }
 function logTreeChars(tree: unknown, action?: string) {
   const { total, hidden } = treeChars(tree)
-  const bucket = Math.floor(total / 50_000)
+  // Fine-grained while the host budget is unknown: log every 2,000-character change.
+  const bucket = Math.floor(total / 2_000)
   const now = Date.now()
   const logAction = action !== undefined && (lastGuardLog[action] === undefined || now - lastGuardLog[action]! >= 30_000)
   if (logAction) lastGuardLog[action!] = now
   if (action === undefined ? bucket !== lastTreeCharsBucket : logAction) {
-    modLog(`pane chars ${total} (hidden ${hidden})${logAction ? ` — ${action}` : ''}`)
+    modLog(`pane chars ${total} (visible ${total - hidden}, hidden ${hidden})${logAction ? ` — ${action}` : ''}`)
   }
   if (action === undefined) lastTreeCharsBucket = bucket
   return { total, hidden }

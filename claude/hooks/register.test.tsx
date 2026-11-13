@@ -618,7 +618,7 @@ test('pane drops optional hover expansions over 92k and re-evaluates each render
   await pane.press({ key: 'open-sort-toggle' })
   expect(visitTree(await serializedTree(pane)).filter(node => node.props?.display === 'none').length).toBe(0)
   const log = Object.entries(started.files).find(([path]) => path.endsWith('/mod.log'))?.[1] ?? ''
-  const totals = [...log.matchAll(/pane chars (\d+) \(hidden (\d+)\)/g)].map(match => Number(match[1]))
+  const totals = [...log.matchAll(/pane chars (\d+) \(visible \d+, hidden (\d+)\)/g)].map(match => Number(match[1]))
   const saved = Math.max(...totals) - Math.min(...totals)
   expect(saved).toBeGreaterThan(120_000)
   expect(log.match(/budget guard: dropping hidden expansions/g)?.length).toBe(1)
