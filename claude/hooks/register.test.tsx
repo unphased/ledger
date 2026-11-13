@@ -1346,6 +1346,25 @@ test('band minimap shows counted top-level colour chips and fits 80 columns', as
   await band.unmount()
 })
 
+test('chrono section toggles default closed topics and open threads and persist on remount', async ($, on) => {
+  await start($, on, {}, { snapshot: deepTreeSnapshot(), view: 'chrono' })
+  let pane = await $.ui.mount(PANE)
+  expect((await pane.find({ key: 'chrono-minimap-toggle' }))?.props.label).toBe('▸ Topics (5)')
+  expect(await pane.find({ key: 'chrono-minimap-branch:topic' })).toBeUndefined()
+  expect(await pane.find({ key: 'thread:1' })).not.toBeUndefined()
+  await pane.press({ key: 'chrono-minimap-toggle' })
+  await pane.press({ key: 'threads-section-toggle' })
+  expect(await pane.find({ key: 'thread:1' })).toBeUndefined()
+  await pane.unmount()
+  pane = await $.ui.mount(PANE)
+  expect((await pane.find({ key: 'chrono-minimap-toggle' }))?.props.label).toBe('▾ Topics (5)')
+  expect(await pane.find({ key: 'chrono-minimap-branch:topic' })).not.toBeUndefined()
+  expect(await pane.find({ key: 'thread:1' })).toBeUndefined()
+  await pane.press({ key: 'threads-section-toggle' })
+  expect(await pane.find({ key: 'thread:1' })).not.toBeUndefined()
+  await pane.unmount()
+})
+
 test('chrono minimap renders one untruncated line per top-level branch with descendant shades', async ($, on) => {
   const snapshot = deepTreeSnapshot()
   snapshot.tree = [...snapshot.tree!.filter(node => node.id !== 'archive'), ...Array.from({ length: 22 }, (_, index) => ({
