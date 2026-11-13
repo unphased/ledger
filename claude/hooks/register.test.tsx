@@ -2235,10 +2235,16 @@ test('archiving a working item warns that a job may still be running without blo
   await pane.unmount()
 })
 
-test('ontology member move calls tree place with user provenance and removes prior placement', async ($, on) => {
+test('ontology member placement adds memberships and supports targeted removal and clearing', async ($, on) => {
   const snapshot = ontologySnapshot()
   const started = await start($, on, {}, { snapshot, view: 'semantic', binary: (command, argv) => {
     if (command === 'show') return { stdout: JSON.stringify(snapshot) }
+    if (command === 'tree') {
+      const member = argv[argv.indexOf('--member') + 1]
+      const node = argv[argv.indexOf('--node') + 1]!
+      const entity = member === 'x:7' ? snapshot.exchanges.find(exchange => exchange.n === 7)! : snapshot.items.find(item => item.id === 'b')!
+      entity.nodes = argv.includes('unplace') ? entity.nodes!.filter(id => id !== node) : [...new Set([...entity.nodes!, node])]
+    }
     return { stdout: '' }
   } })
   const pane = await $.ui.mount(PANE)
@@ -2250,10 +2256,22 @@ test('ontology member move calls tree place with user provenance and removes pri
   await pane.press({ key: 'tree-move-open:item:b' })
   await $.ui.input({ plugin: 'ledger', key: 'tree-move:item:b', text: 'engine' })
   const treeCalls = started.processCalls.filter(call => call.argv[1] === 'tree').map(call => call.argv.slice(2))
-  expect(treeCalls).toContainEqual([TRANSCRIPT, 'op', 'unplace', '--member', 'x:7', '--node', 'pane', '--by', 'you', '--log', FILE])
+  expect(snapshot.exchanges.find(exchange => exchange.n === 7)!.nodes).toEqual(['pane', 'engine'])
+  expect(snapshot.items.find(item => item.id === 'b')!.nodes).toEqual(['pane', 'engine'])
+  expect(treeCalls.some(call => call.includes('unplace'))).toBe(false)
   expect(treeCalls).toContainEqual([TRANSCRIPT, 'op', 'place', '--member', 'x:7', '--node', 'engine', '--by', 'you', '--log', FILE])
-  expect(treeCalls).toContainEqual([TRANSCRIPT, 'op', 'unplace', '--member', 'b', '--node', 'pane', '--by', 'you', '--log', FILE])
   expect(treeCalls).toContainEqual([TRANSCRIPT, 'op', 'place', '--member', 'b', '--node', 'engine', '--by', 'you', '--log', FILE])
+  const submit = async (text: string, row = 'b') => {
+    await pane.press({ key: `tree-move-open:item:${row}` })
+    await $.ui.input({ plugin: 'ledger', key: `tree-move:item:${row}`, text })
+  }
+  await submit('-pane', 'b:engine')
+  expect(snapshot.items.find(item => item.id === 'b')!.nodes).toEqual(['engine'])
+  await submit('pane')
+  expect(snapshot.items.find(item => item.id === 'b')!.nodes).toEqual(['engine', 'pane'])
+  await submit('-')
+  expect(snapshot.items.find(item => item.id === 'b')!.nodes).toEqual([])
+  expect(snapshot.exchanges.find(exchange => exchange.n === 7)!.nodes).toEqual(['pane', 'engine'])
   await pane.unmount()
 })
 

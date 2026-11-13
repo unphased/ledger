@@ -1342,13 +1342,15 @@ async function treeOperation($: EngineInterface, operation: string, fields: Reco
   await load($)
 }
 
-async function moveMember($: EngineInterface, kind: 'item' | 'exchange', member: string, from: string[], target: string) {
+async function placeMember($: EngineInterface, kind: 'item' | 'exchange', member: string, from: string[], target: string) {
   const memberRef = kind === 'exchange' ? `x:${member}` : member
   try {
-    for (const node of from) if (node !== target) await treeOperation($, 'unplace', { member: memberRef, node })
-    if (target) await treeOperation($, 'place', { member: memberRef, node: target })
+    if (target.startsWith('-')) {
+      const nodes = target === '-' ? from : [target.slice(1)]
+      for (const node of nodes) await treeOperation($, 'unplace', { member: memberRef, node })
+    } else if (target) await treeOperation($, 'place', { member: memberRef, node: target })
   } catch (error) {
-    $.ui.toast(`Move failed: ${error instanceof Error ? error.message : String(error)}`)
+    $.ui.toast(`Placement failed: ${error instanceof Error ? error.message : String(error)}`)
   }
 }
 
@@ -3226,15 +3228,16 @@ export const register: Register = on => {
       </Box>
     }
     const memberMoveInput = (kind: 'exchange' | 'item', id: string, nodes: string[], memberRef = id) =>
-      Input && movingMembers.has(`${kind}:${id}`) && <Input key={`tree-move:${kind}:${id}`} placeholder="move to node id (- to unplace)…"
+      Input && movingMembers.has(`${kind}:${id}`) && <Input key={`tree-move:${kind}:${id}`} placeholder="add to node id · -id to remove · - to clear"
         onSubmit={async (value: string) => {
           movingMembers.delete(`${kind}:${id}`)
-          await moveMember($, kind, memberRef, nodes, value.trim() === '-' ? '' : value.trim())
+          await placeMember($, kind, memberRef, nodes, value.trim())
         }} />
     // Semantic indentation: two columns per tree level; members sit one level under their node.
     const SEMANTIC_INDENT = 2
     const semanticExchange = (exchange: Exchange, nodeId?: string, indent = SEMANTIC_INDENT) => {
       const key = semanticKey('exchange', String(exchange.n), nodeId)
+      const controlId = nodeId && nodeId !== exchange.nodes?.[0] ? `${exchange.n}:${nodeId}` : String(exchange.n)
       // Members wear their node's colour on their leading token (the node they are listed under).
       const nodeText = l.tree.find(node => node.id === nodeId)?.color.text
       const rawLabel: LabelPart[] = [
@@ -3249,14 +3252,15 @@ export const register: Register = on => {
         <Box key={`${key}:row`} flexDirection="row" columnGap={1}>
           {coloredMember('exchange', key, exchange.nodes, label, () => pivotTo('chrono', target, exchange.n), exchange.pending === true,
             { scope: key }, [], Math.max(1, width - indent - memberControlsWidth('exchange')))}
-          {memberControls('exchange', String(exchange.n), () => pivotTo('chrono', target, exchange.n))}
+          {memberControls('exchange', controlId, () => pivotTo('chrono', target, exchange.n))}
         </Box>
         {expanded.rest}
-        {memberMoveInput('exchange', String(exchange.n), exchange.nodes ?? [])}
+        {memberMoveInput('exchange', controlId, exchange.nodes ?? [], String(exchange.n))}
       </Box>
     }
     const semanticItem = (item: SnapshotItem, nodeId?: string, indent = SEMANTIC_INDENT) => {
       const key = semanticKey('item', item.id, nodeId)
+      const controlId = nodeId && nodeId !== item.nodes?.[0] ? `${item.id}:${nodeId}` : item.id
       const archived = item.on === 'done' || item.on === 'dropped'
       const target = archived ? `closed:${item.id}:text` : `ask:${item.id}`
       const count = item.events?.length ?? 0
@@ -3271,9 +3275,9 @@ export const register: Register = on => {
         <Box flexDirection="row" columnGap={1}>
           {coloredMember('item', key, item.nodes, label, () => pivotTo('chrono', target, item.n, item.id), archived,
             { scope: `item:${item.id}` }, itemFollow(item.id), Math.max(1, width - indent - memberControlsWidth('item')))}
-          {memberControls('item', item.id, () => pivotTo('chrono', target, item.n, item.id))}
+          {memberControls('item', controlId, () => pivotTo('chrono', target, item.n, item.id))}
         </Box>
-        {memberMoveInput('item', item.id, item.nodes ?? [])}
+        {memberMoveInput('item', controlId, item.nodes ?? [], item.id)}
       </Box>
     }
     const renderSemantic = () => {
