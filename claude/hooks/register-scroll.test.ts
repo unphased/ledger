@@ -961,6 +961,49 @@ for (const surface of ['terminal', 'desktop'] as const) {
     })))
   })
 
+  test(`Threads paging anchors its button then its header, carries annotations and resets per session on ${surface}`, async () => {
+    const h = await harness(surface, 2)
+    const value = JSON.parse(snapshot('First', { exchanges: 60, items: 0 })) as Snapshot
+    value.compactions = [{ n: 5, trigger: 'manual', preTokens: 100, postTokens: 10 }]
+    value.titles = [{ n: 5, title: 'Old title', by: 'agent' }]
+    h.setSnapshot(JSON.stringify(value))
+    await h.invoke('turn.complete', turn('answer'))
+    expect(await h.hasKey('x:35')).toBe(false)
+    expect(await h.hasKey('x:36')).toBe(true)
+    expect(await h.text()).not.toContain('compacted (manual)')
+    expect(await h.text()).not.toContain('Old title')
+    for (const anchor of ['thread-older:1', 'thread:1']) {
+      h.scrolls.length = 0
+      await h.press('thread-older:1')
+      expect(h.scrolls).toEqual(Array.from({ length: ANCHORS_PER_PRESS }, () => ({ to: { key: anchor }, in: 'ledger', block: 'nearest' })))
+      expect(await h.hasKey(anchor)).toBe(true)
+    }
+    expect(await h.hasKey('x:5')).toBe(true)
+    expect(await h.text()).toContain('Old title')
+    expect(await h.text()).toContain('compacted (manual) 100→10')
+    await h.restart('s2')
+    expect(await h.hasKey('x:5')).toBe(false)
+    expect(await h.buttonLabel('thread-older:1')).toBe('≡ 25 older (35 more)')
+  })
+
+  test(`item jump and numbered event presses reveal old thread exchanges on ${surface}`, async () => {
+    const h = await harness(surface, 2)
+    const value = JSON.parse(snapshot('First', { exchanges: 60, items: 2 })) as Snapshot
+    value.exchanges.at(-1)!.thread = 'Latest'
+    h.setSnapshot(JSON.stringify(value))
+    await h.invoke('turn.complete', turn('answer'))
+    expect(await h.buttonLabel('thread:1')).toContain('▶ Test')
+    expect(await h.hasKey('x:1')).toBe(false)
+    await h.press('ask:item-1')
+    await h.press('item-jump:item-1:1')
+    expect(await h.hasKey('x:1')).toBe(true)
+    await h.restart('s2')
+    expect(await h.hasKey('x:2')).toBe(false)
+    await h.press('ask:item-2')
+    await h.press('item-event:item-2:2')
+    expect(await h.hasKey('x:2')).toBe(true)
+  })
+
   test(`Archived paging and each archived header zone anchor a surviving key on ${surface}`, async () => {
     const h = await harness(surface, 2)
     const value = JSON.parse(snapshot())
