@@ -4960,7 +4960,63 @@ test('the pane lists closed asks dimmed oldest first under a collapsed header', 
   await ui.unmount()
 })
 
+const longThreadSnapshot = (): Snapshot => {
+  const snapshot = snapshotCopy()
+  snapshot.exchanges = Array.from({ length: 60 }, (_, index) => {
+    const n = index + 1
+    return { n, promptId: `p${n}`, finalId: `f${n}`, prompt: 'Prompt', gist: 'Matching work', thread: 'Long', pending: false,
+      turns: [{ k: 1, trigger: 'you', startId: `p${n}`, finalId: `f${n}`, gist: 'Matching work' }] }
+  })
+  snapshot.items = []
+  snapshot.titles = []
+  return snapshot
+}
+
 for (const surface of ['terminal', 'desktop'] as const) {
+  test(`${surface} Threads page newest exchanges and search bypasses paging`, async ($, on) => {
+    await start($, on, {}, { snapshot: longThreadSnapshot() })
+    const pane = await $.ui.mount({ ...PANE, surface })
+    const keys = async () => (await pane.findAll({ type: 'Box' })).map(node => node.key).filter(key => key?.startsWith('exchange-row:'))
+    expect(await keys()).toEqual(Array.from({ length: 25 }, (_, i) => `exchange-row:${i + 36}`))
+    expect((await pane.find({ type: 'Button', key: 'thread-older:1' }))?.props.label).toBe('≡ 25 older (35 more)')
+    await pane.press({ key: 'thread-older:1' })
+    expect(await keys()).toEqual(Array.from({ length: 50 }, (_, i) => `exchange-row:${i + 11}`))
+    expect((await pane.find({ type: 'Button', key: 'thread-older:1' }))?.props.label).toBe('≡ 10 older (10 more)')
+    await pane.press({ key: 'thread-older:1' })
+    expect(await keys()).toHaveLength(60)
+    expect(await pane.find({ key: 'thread-older:1' })).toBeUndefined()
+    await pane.unmount()
+  })
+
+  test(`${surface} Threads search shows all matching exchanges without paging`, async ($, on) => {
+    await start($, on, {}, { snapshot: longThreadSnapshot() })
+    const pane = await $.ui.mount({ ...PANE, surface })
+    await $.ui.input({ plugin: 'ledger', key: 'search', text: 'Matching' })
+    expect((await pane.findAll({ type: 'Box' })).filter(node => node.key?.startsWith('exchange-row:'))).toHaveLength(60)
+    expect(await pane.find({ key: 'thread-older:1' })).toBeUndefined()
+    await pane.unmount()
+  })
+
+  test(`${surface} Threads retain expanded old exchanges even in a collapsed thread`, async ($, on) => {
+    await start($, on, {}, { snapshot: longThreadSnapshot() })
+    const pane = await $.ui.mount({ ...PANE, surface })
+    await $.ui.input({ plugin: 'ledger', key: 'search', text: 'Matching' })
+    await pane.press({ key: 'x:5' })
+    await $.ui.input({ plugin: 'ledger', key: 'search', text: '' })
+    await pane.press({ key: 'thread:1' })
+    expect(await pane.find({ key: 'exchange-row:5' })).not.toBeUndefined()
+    expect(await pane.find({ key: 'exchange-collapse:5' })).not.toBeUndefined()
+    await pane.unmount()
+  })
+
+  test(`${surface} Threads pivot reveals an old exchange`, async ($, on) => {
+    await start($, on, {}, { snapshot: longThreadSnapshot(), view: 'semantic' })
+    const pane = await $.ui.mount({ ...PANE, surface })
+    await pane.press({ key: 'semantic-untagged-member:exchange:3' })
+    expect(await pane.find({ key: 'exchange-row:3' })).not.toBeUndefined()
+    await pane.unmount()
+  })
+
   test(`${surface} Archived pages newest items oldest-first, adds older pages, and resets on collapse`, async ($, on) => {
     const snapshot = snapshotCopy()
     snapshot.exchanges = Array.from({ length: 60 }, (_, index) => {
