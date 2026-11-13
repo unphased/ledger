@@ -13,6 +13,7 @@ const ENGINE_API = 4
 const toggled = atom({ plugin: 'ledger', key: 'toggled' } as const, [])
 const threadStates = atom({ plugin: 'ledger', key: 'threadStates' } as const, null, { shape: 'thread-open-map-v1' })
 const activeSession = atom({ plugin: 'ledger', key: 'sessionId' } as const, null)
+const drawnPrompts = atom({ plugin: 'ledger', key: 'drawnPrompts' } as const, [])
 const appliedTitle = atom({ plugin: 'ledger', key: 'appliedTitle' } as const, null)
 const interactive = atom({ plugin: 'ledger', key: 'interactive' } as const, false)
 const search = atom({ plugin: 'ledger', key: 'search' } as const, '')
@@ -35,7 +36,7 @@ const openExchanges = atom({ plugin: 'ledger', key: 'openExchanges' } as const, 
 const openTurns = atom({ plugin: 'ledger', key: 'openTurns' } as const, [])
 const inspected = atom({ plugin: 'ledger', key: 'inspected' } as const, [])
 
-// Transcript-derived data stays in memory; render hooks never access it through state APIs.
+// Transcript-derived data stays in memory; drawn prompt ids are also retained across plugin reloads.
 let currentLedger: Ledger | null = null
 let currentItemIds = new Set<string>()
 const drawnMessages = new Set<string>()
@@ -401,17 +402,18 @@ const itemPreviewPrompt = (data: ExchangeJson, k: number) => k !== 1 ? null : {
 }
 
 /** Forget everything the module holds about the drawn ledger: on a new session, or `/ledger reload`. */
-function resetModuleState() {
-  if (drawnMessages.size) modLog(`reset drops ${drawnMessages.size} drawn prompts`)
+function resetModuleState(resetDrawn = false) {
   titleFailuresNotified.clear()
   backfillRunning = false
   backfillProgress = null
   questionHint = false
   currentLedger = null
   currentItemIds.clear()
-  drawnMessages.clear()
-  drawnMessagesTimer?.cancel()
-  drawnMessagesTimer = null
+  if (resetDrawn) {
+    drawnMessages.clear()
+    drawnMessagesTimer?.cancel()
+    drawnMessagesTimer = null
+  }
   searchVersion++
   unavailableReason = null
   changeSummary = ''
@@ -1210,11 +1212,14 @@ export const register: Register = on => {
     const previousSessionId = await read($, activeSession)
     const sameSession = previousSessionId === null || previousSessionId === sessionId
     await update($, activeSession, () => sessionId)
-    resetModuleState()
+    if (previousSessionId === sessionId && drawnMessagesTimer) await update($, drawnPrompts, () => [...drawnMessages])
+    resetModuleState(true)
     if (!sameSession) {
+      await update($, drawnPrompts, () => [])
       await resetViewState($, true)
       await update($, appliedTitle, () => null)
     }
+    for (const id of await read($, drawnPrompts)) drawnMessages.add(id)
     await update($, interactive, () => isTopInteractive)
     await $.command.register({ name: 'ledger', description: 'Show this session’s ledger beside the chat; reload resets a stuck or blank pane', argumentHint: '[reload|title]' })
     if (isTopInteractive) {
@@ -1531,6 +1536,7 @@ export const register: Register = on => {
       if (!drawnMessagesTimer) drawnMessagesTimer = $.clock.every(250, () => {
         drawnMessagesTimer?.cancel()
         drawnMessagesTimer = null
+        void update($, drawnPrompts, () => [...drawnMessages])
         $.ui.invalidate('ui.render')
       })
     }
@@ -3188,7 +3194,10 @@ export const register: Register = on => {
                 <Button key={`exchange-jump:${exchange.n}`} plain label={JUMP_LABEL} onPress={async () => {
                   const target = exchange.promptId
                   if (!target || !await scrollTo($, exchange.n, target)) {
-                    if (target) drawnMessages.delete(target)
+                    if (target) {
+                      drawnMessages.delete(target)
+                      await update($, drawnPrompts, () => [...drawnMessages])
+                    }
                     $.ui.invalidate('ui.render')
                     await openHistoryFallback($, exchange.n, target ?? '')
                   }

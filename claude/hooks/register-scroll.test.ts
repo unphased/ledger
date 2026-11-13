@@ -260,6 +260,8 @@ async function harness(surface: 'terminal' | 'desktop', bodyRows = 30, bodyColum
     },
     ui: {
       invalidate: () => { invalidations++ },
+      close: async () => { placed = false },
+      open: async () => { placed = true },
       resolve: () => ({ Box: 'Box', Button: 'Button', Text: 'Text', Markdown: 'Markdown', Input: 'Input' }),
       scroll: async (args: unknown) => { scrolls.push(args); placedAtScroll.push(placed); await onScroll?.(); if (failScroll) throw new Error('pane unavailable'); return {} },
       panes: async () => placed ? [{ id: 'ledger', isShown: true, isFocused: true, isPlaced: true }] : [],

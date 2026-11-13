@@ -220,6 +220,8 @@ declare module 'claude-code' {
       threadStates: Shaped<Record<string, boolean> | null>
       /** Session id whose pane atoms are retained across plugin reloads. */
       sessionId: string | null
+      /** Prompt rows already drawn by the host, retained across plugin reloads. */
+      drawnPrompts: string[]
       appliedTitle: string | null
       interactive: boolean
       /** The pane's search text; empty shows everything. */
