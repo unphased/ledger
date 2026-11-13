@@ -802,6 +802,34 @@ fn exchange_json_returns_plain_parts_inputs_and_complete_anchor_blocks() {
 }
 
 #[test]
+fn exchange_json_timestamps_interleave_inputs_and_blocks_in_single_and_batch_results() {
+    let stamped = |mut record: Value, at: &str| {
+        record["timestamp"] = json!(at);
+        record
+    };
+    let s = Session::new(vec![
+        prompt("p1", "Question"),
+        stamped(reply("a1", "Before"), "2025-01-01T12:00:00Z"),
+        stamped(
+            json!({"type":"attachment","uuid":"q1","attachment":{"type":"queued_command","prompt":"Mid-turn","commandMode":"steer","origin":{"kind":"human"}}}),
+            "2025-01-01T12:01:00Z",
+        ),
+        stamped(reply("a2", "After"), "2025-01-01T12:02:00Z"),
+        reply("a3", "No timestamp"),
+    ]);
+    let single: Value =
+        serde_json::from_str(&stdout(s.run("exchange", &["1·1", "--json"]))).unwrap();
+    let batch: Value =
+        serde_json::from_str(&stdout(s.run("exchange", &["1·1", "1·1", "--json"]))).unwrap();
+    for output in [&single, &batch[0], &batch[1]] {
+        assert_eq!(output["inputs"][0]["at"], "2025-01-01T12:01:00Z");
+        assert_eq!(output["replyBlocks"][0]["at"], "2025-01-01T12:00:00Z");
+        assert_eq!(output["replyBlocks"][1]["at"], "2025-01-01T12:02:00Z");
+        assert!(output["replyBlocks"][2].get("at").is_none());
+    }
+}
+
+#[test]
 fn exchange_json_reply_blocks_preserve_text_record_ids_and_tool_call_gaps() {
     let tool_call = |uuid: &str, tool_id: &str| json!({"type":"assistant","uuid":uuid,"message":{"role":"assistant","content":[{"type":"tool_use","id":tool_id,"name":"Read","input":{}}]}});
     let tool_result = |uuid: &str, tool_id: &str| json!({"type":"user","uuid":uuid,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":tool_id,"content":"result"}]}});

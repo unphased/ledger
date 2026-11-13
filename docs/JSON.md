@@ -218,7 +218,10 @@ every ID as a UUID.
   the record UUID, `text` is its trailer-stripped text, and `toolsBefore` counts
   tool calls since the preceding text record (always zero for the first). Joining
   block texts with newlines and the reply's final newline reconstructs `reply`.
-  `inputs` preserves queued human/notification inputs and their UUIDs.
+  `inputs` preserves queued human/notification inputs as `{kind, uuid, text, at?}`.
+  Both inputs and reply blocks include optional `at`, the record's verbatim ISO
+  transcript timestamp (omitted when absent), including in batch `N·K … --json`
+  results. Consumers can merge inputs and reply blocks chronologically by `at`.
   `anchors` has one entry per zero-based reply line, with inclusive
   `{start, end}` bounds for its
   whole Markdown block (paragraph, table, or fenced block). `guesses` contains
