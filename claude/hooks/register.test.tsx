@@ -4015,6 +4015,63 @@ test('open items sort by event count, most worked-on first, then state and age',
   await ui.unmount()
 })
 
+test('open sort toggles count and case-insensitive all-item order, filters, and persists across remount', async ($, on) => {
+  const snapshot = snapshotCopy()
+  snapshot.items = [
+    { id: 'Zebra', on: 'agent', text: 'Matching work', n: 1, changedN: 3,
+      history: [1, 2, 3].map(n => ({ n, k: 1, on: 'agent', text: `Step ${n}` })) },
+    { id: 'apple', on: 'user', text: 'Matching work', n: 2, changedN: 2,
+      history: [{ n: 2, k: 1, on: 'user', text: 'Matching work' }] },
+    { id: 'Banana', on: 'done', text: 'Matching work', n: 3, changedN: 4,
+      history: [{ n: 3, k: 1, on: 'agent', text: 'Matching work' }, { n: 4, k: 1, on: 'done' }] },
+    { id: 'cherry', on: 'dropped', text: 'Other work', n: 4, changedN: 5,
+      history: [{ n: 4, k: 1, on: 'agent', text: 'Other work' }, { n: 5, k: 1, on: 'dropped' }] },
+  ]
+  await start($, on, {}, { snapshot, view: 'chrono' })
+  let pane = await $.ui.mount(PANE)
+  const keys = async () => visitTree(await serializedTree(pane)).flatMap(node =>
+    node.type === 'Button' && /^ask:[^:]+$/.test(String(node.props?.key)) ? [node.props?.key] : [])
+  const label = async () => String((await pane.find({ key: 'open-sort-toggle' }))?.props.label)
+  expect(await keys()).toEqual(['ask:Zebra', 'ask:apple'])
+  expect(await label()).toBe('[sort: count]')
+  await pane.press({ key: 'open-sort-toggle' })
+  expect(await label()).toBe('[sort: a–z]')
+  expect(await keys()).toEqual(['ask:apple', 'ask:Banana', 'ask:cherry', 'ask:Zebra'])
+  expect((await texts(pane)).some(text => text.includes('All items (4)'))).toBe(true)
+  for (const [id, glyph] of [['Banana', '✓'], ['cherry', '×']]) {
+    const header = await pane.find({ key: `item-header:${id}` })
+    expect(textContent(header as RenderNode)).toContain(glyph)
+    await pane.press({ key: `ask:${id}` })
+    expect(await pane.find({ key: `item-inline:${id}` })).not.toBeUndefined()
+  }
+  await pane.press({ key: 'open-collapse-all' })
+  await $.ui.input({ plugin: 'ledger', key: 'search', text: 'Matching' })
+  expect(await keys()).toEqual(['ask:apple', 'ask:Banana', 'ask:Zebra'])
+  await pane.press({ key: 'open-sort-toggle' })
+  expect(await label()).toBe('[sort: count]')
+  expect(await keys()).toEqual(['ask:Zebra', 'ask:apple'])
+  await $.ui.input({ plugin: 'ledger', key: 'search', text: '' })
+  await pane.press({ key: 'open-sort-toggle' })
+  await pane.unmount()
+  pane = await $.ui.mount(PANE)
+  expect(await label()).toBe('[sort: a–z]')
+  expect(await keys()).toEqual(['ask:apple', 'ask:Banana', 'ask:cherry', 'ask:Zebra'])
+  await pane.press({ key: 'open-sort-toggle' })
+  expect(await keys()).toEqual(['ask:Zebra', 'ask:apple'])
+  await pane.unmount()
+})
+
+test('open sort is available when all items are archived', async ($, on) => {
+  const snapshot = snapshotCopy()
+  snapshot.items = [{ id: 'finished', on: 'done', text: 'Finished work', n: 1, changedN: 1,
+    history: [{ n: 1, k: 1, on: 'done', text: 'Finished work' }] }]
+  await start($, on, {}, { snapshot, view: 'chrono' })
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'open-sort-toggle' })
+  expect(await pane.find({ key: 'ask:finished' })).not.toBeUndefined()
+  await pane.unmount()
+})
+
 test('pressing a collapsed thread expands it', async ($, on) => {
   await start($, on, {})
   const ui = await $.ui.mount(PANE)
