@@ -1669,10 +1669,11 @@ export const register: Register = on => {
         ...l.threads.flatMap(thread => thread.exchanges.flatMap(exchange =>
           exchange.nodes?.some(id => descendants.has(id)) ? [`exchange:${exchange.n}`] : [])),
       ])
-      let cells = cellsFor(`${node.depth > 1 ? '›' : ''}${node.label.replace(/\s+/g, ' ')} ${members.size}`)
-      if (cells.length > 18) cells = [...sliceCells(cells, 0, 17), '…']
+      const full = cellsFor(`${node.depth > 1 ? '›' : ''}${node.label.replace(/\s+/g, ' ')} ${members.size}`)
       const children = node.depth < topLevel + height ? ordered.filter(child => child.parent === node.id).map(layout) : []
-      const width = Math.max(cells.length, children.reduce((sum, child) => sum + child.width, 0) + Math.max(0, children.length - 1))
+      // The cap bounds the width a label claims; a span widened by its children shows more of it.
+      const width = Math.max(Math.min(full.length, 18), children.reduce((sum, child) => sum + child.width, 0) + Math.max(0, children.length - 1))
+      const cells = full.length > width ? [...sliceCells(full, 0, width - 1), '…'] : full
       cells.push(...Array<string>(width - cells.length).fill(' '))
       return { node, cells, width, start: 0, children }
     }

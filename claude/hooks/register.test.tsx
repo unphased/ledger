@@ -1588,9 +1588,10 @@ test('band parent label uses its whole span before truncating', async ($, on) =>
   // The 18-column cap bounds what a label claims, not what a wider span may show.
   engineBand(on)
   const snapshot = deepTreeSnapshot()
-  const topic = snapshot.tree.find(node => node.id === 'topic')!
+  const tree = snapshot.tree!
+  const topic = tree.find(node => node.id === 'topic')!
   topic.label = 'Agent history integration'
-  for (const id of ['pane', 'engine']) snapshot.tree.find(node => node.id === id)!.label = `${id} child label long`
+  for (const id of ['pane', 'engine']) tree.find(node => node.id === id)!.label = `${id} child label long`
   await start($, on, {}, { snapshot })
   const band = await $.ui.mount({ ...BAND, props: { ...BAND.props, bodyColumns: 160 } })
   await band.press({ key: 'band-height-more' })
