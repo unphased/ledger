@@ -17,6 +17,8 @@ const appliedTitle = atom({ plugin: 'ledger', key: 'appliedTitle' } as const, nu
 const interactive = atom({ plugin: 'ledger', key: 'interactive' } as const, false)
 const search = atom({ plugin: 'ledger', key: 'search' } as const, '')
 const view = atom({ plugin: 'ledger', key: 'view' } as const, 'chrono')
+const bandDepth = atom({ plugin: 'ledger', key: 'bandDepth' } as const, 1)
+const bandOffset = atom({ plugin: 'ledger', key: 'bandOffset' } as const, 0)
 const minimapOpen = atom({ plugin: 'ledger', key: 'minimapOpen' } as const, false)
 const threadsOpen = atom({ plugin: 'ledger', key: 'threadsOpen' } as const, true)
 const priorityMetric = atom({ plugin: 'ledger', key: 'priorityMetric' } as const, 'events')
@@ -1533,7 +1535,19 @@ export const register: Register = on => {
       </Box>
     )
     const branches = l.tree.filter(node => node.parent === null)
-    const minimapChips = branches.map(node => {
+    const maxDepth = Math.max(1, ...l.tree.map(node => node.depth))
+    const depth = Math.max(1, Math.min(maxDepth, await read($, bandDepth)))
+    const ordered: TreeNode[] = []
+    const visit = (parent: string | null) => {
+      for (const node of l.tree.filter(node => node.parent === parent)) {
+        ordered.push(node)
+        visit(node.id)
+      }
+    }
+    visit(null)
+    const visibleNodes = ordered.filter(node => node.depth <= depth)
+    const offset = Math.max(0, Math.min(Math.max(0, visibleNodes.length - 1), await read($, bandOffset)))
+    const minimapChips = visibleNodes.slice(offset).map(node => {
       const descendants = new Set(l.tree.filter(candidate => candidate.id === node.id || isDescendant(l.tree, candidate, node.id))
         .map(candidate => candidate.id))
       const members = new Set([
@@ -1541,10 +1555,11 @@ export const register: Register = on => {
         ...l.threads.flatMap(thread => thread.exchanges.flatMap(exchange =>
           exchange.nodes?.some(id => descendants.has(id)) ? [`exchange:${exchange.n}`] : [])),
       ])
-      const label = `${node.label} ${members.size}`
+      const label = `${node.depth > 1 ? '›' : ''}${node.label} ${members.size}`
       return { node, label, width: [...label].length }
     })
-    const bandWidth = e.props.bodyColumns > 0 ? e.props.bodyColumns : 80
+    // Four one-column controls plus their row gaps occupy eight columns.
+    const bandWidth = Math.max(0, (e.props.bodyColumns > 0 ? e.props.bodyColumns : 80) - 8)
     let chipCount = minimapChips.length
     while (chipCount > 0) {
       const omitted = minimapChips.length - chipCount
@@ -1558,6 +1573,16 @@ export const register: Register = on => {
       <Box flexDirection="column">
         {row}
         {branches.length > 0 && <Box key="minimap" flexDirection="row" flexWrap="nowrap" columnGap={1}>
+          <Button key="band-scroll-left" plain label="◀" onPress={() => update($, bandOffset, () => Math.max(0, offset - 1))} />
+          <Button key="band-scroll-right" plain label="▶" onPress={() => update($, bandOffset, () => Math.min(Math.max(0, visibleNodes.length - 1), offset + 1))} />
+          <Button key="band-depth-less" plain label="−" onPress={async () => {
+            await update($, bandDepth, () => Math.max(1, depth - 1))
+            await update($, bandOffset, () => 0)
+          }} />
+          <Button key="band-depth-more" plain label="+" onPress={async () => {
+            await update($, bandDepth, () => Math.min(maxDepth, depth + 1))
+            await update($, bandOffset, () => 0)
+          }} />
           {minimapChips.slice(0, chipCount).map(({ node, label }) => <Box key={`minimap-segment:${node.id}`}
             backgroundColor={node.color.bg} hover={{ scope: nodeScope(node.id), backgroundColor: node.color.bg }}>
             <Text key={`minimap-node:${node.id}`} color={node.color.fg}
