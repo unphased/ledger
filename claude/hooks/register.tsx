@@ -360,6 +360,31 @@ function modLog(event: string) {
   modLogPending.push(`${new Date().toISOString()} ${event.replace(/\s+/g, ' ').slice(0, 2000)}`)
   if (modLogPending.length > MOD_LOG_LINES) modLogPending = modLogPending.slice(-MOD_LOG_LINES)
 }
+// Diagnostic: the host stops drawing a pane's text past some budget ("… N more characters, not drawn").
+// Logs the tree's character total, and how much sits in hidden (display none) boxes, when it changes a lot.
+let lastTreeChars = 0
+function logTreeChars(tree: unknown) {
+  let total = 0, hidden = 0
+  const walk = (node: unknown, inHidden: boolean) => {
+    if (typeof node === 'string' || typeof node === 'number') {
+      const n = String(node).length
+      total += n
+      if (inHidden) hidden += n
+      return
+    }
+    if (Array.isArray(node)) { for (const child of node) walk(child, inHidden); return }
+    if (!node || typeof node !== 'object') return
+    const element = node as { props?: Record<string, unknown>; children?: unknown }
+    const hiddenHere = inHidden || element.props?.display === 'none'
+    if (typeof element.props?.label === 'string') walk(element.props.label, hiddenHere)
+    walk(element.children ?? element.props?.children, hiddenHere)
+  }
+  walk(tree, false)
+  if (Math.abs(total - lastTreeChars) < 500) return
+  lastTreeChars = total
+  modLog(`pane chars ${total} (hidden ${hidden})`)
+}
+
 async function flushModLog($: EngineInterface) {
   if (modLogPending.length === 0) return
   try {
@@ -1929,7 +1954,9 @@ export const register: Register = on => {
     await flushModLog($)
     const renderStart = performance.now()
     try {
-      return await drawPane()
+      const tree = await drawPane()
+      logTreeChars(tree)
+      return tree
     } catch (error) {
       // Never leave the pane blank: report the failure in the pane and mod.log.
       const { Text } = $.ui.resolve(e)
