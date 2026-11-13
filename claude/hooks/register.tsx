@@ -375,9 +375,10 @@ function modLog(event: string) {
   if (modLogPending.length > MOD_LOG_LINES) modLogPending = modLogPending.slice(-MOD_LOG_LINES)
 }
 // Diagnostic: the host stops drawing a pane's text past some budget ("… N more characters, not drawn").
-// Logs the tree's character total, and how much sits in hidden (display none) boxes, when it changes a lot.
-let lastTreeChars = 0
-function logTreeChars(tree: unknown) {
+// Count hidden text too: the host charges it even when it is not drawn.
+let lastTreeCharsBucket = 0
+const lastGuardLog: Record<string, number> = {}
+function treeChars(tree: unknown) {
   let total = 0, hidden = 0
   const walk = (node: unknown, inHidden: boolean) => {
     if (typeof node === 'string' || typeof node === 'number') {
@@ -394,9 +395,19 @@ function logTreeChars(tree: unknown) {
     walk(element.children ?? element.props?.children, hiddenHere)
   }
   walk(tree, false)
-  if (Math.abs(total - lastTreeChars) < 500) return
-  lastTreeChars = total
-  modLog(`pane chars ${total} (hidden ${hidden})`)
+  return { total, hidden }
+}
+function logTreeChars(tree: unknown, action?: string) {
+  const { total, hidden } = treeChars(tree)
+  const bucket = Math.floor(total / 50_000)
+  const now = Date.now()
+  const logAction = action !== undefined && (lastGuardLog[action] === undefined || now - lastGuardLog[action]! >= 30_000)
+  if (logAction) lastGuardLog[action!] = now
+  if (action === undefined ? bucket !== lastTreeCharsBucket : logAction) {
+    modLog(`pane chars ${total} (hidden ${hidden})${logAction ? ` — ${action}` : ''}`)
+  }
+  if (action === undefined) lastTreeCharsBucket = bucket
+  return { total, hidden }
 }
 
 async function flushModLog($: EngineInterface) {
@@ -1970,9 +1981,23 @@ export const register: Register = on => {
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     await flushModLog($)
     const renderStart = performance.now()
+    // Render-local: optional hover text is reconsidered every time, never latched off.
+    let expansionsOff = false
     try {
-      const tree = await drawPane()
+      let tree = await drawPane()
+      let chars = treeChars(tree)
+      if (chars.total > 92_000) {
+        logTreeChars(tree, 'budget guard: dropping hidden expansions')
+        expansionsOff = true
+        tree = await drawPane()
+        chars = logTreeChars(tree, 'budget guard: hidden expansions removed')
+      }
       logTreeChars(tree)
+      if (chars.total > 98_000) {
+        const { Box, Text } = $.ui.resolve(e)
+        tree = <Box flexDirection="column"><Text dimColor>pane near its text limit — collapse some sections</Text>{tree}</Box>
+        logTreeChars(tree, 'budget guard: near text limit notice')
+      }
       return tree
     } catch (error) {
       // Never leave the pane blank: report the failure in the pane and mod.log.
@@ -2325,19 +2350,23 @@ export const register: Register = on => {
     const expansionScopes = new Set<string>()
     // The cut word hides by matching the inverse background, which is the pane's foreground: the docked
     // pane draws its own #e0e0e0 on #262626 (measured); inline the terminal's default, the theme's 'text'.
-    const concealColor = (e.props as { placement?: string }).placement === 'dock' ? '#e0e0e0' : 'text'
+    const docked = (e.props as { placement?: string }).placement === 'dock'
+    const concealColor = docked ? '#e0e0e0' : 'text'
+    const expansionColor = docked ? '#262626' : 'inverseText'
     const expansion = (text: string, firstWidth: number, restWidth: number, scope: string, fullText = text) => {
       const flat = text.replace(/[\r\n\t]+/g, ' ')
       if (!terminal || flat.length <= firstWidth) return { head: terminal ? flat : text, rest: null, truncated: false }
-      expansionScopes.add(scope)
       const cut = Math.max(0, firstWidth - 1)
       const first = flat.slice(0, cut)
+      const head = firstWidth <= 0 ? '' : `${first}…`
+      if (expansionsOff) return { head, rest: null, truncated: true }
+      expansionScopes.add(scope)
       const full = fullText.replace(/[\r\n\t]+/g, ' ')
       const wordStart = full[cut] === ' ' ? cut + 1 : full.lastIndexOf(' ', cut - 1) + 1
       const remainder = full.slice(wordStart > 0 ? wordStart : cut)
-      return { head: firstWidth <= 0 ? '' : `${first}…`, scope, hideFrom: wordStart > 0 && wordStart <= cut ? wordStart : undefined, rest: <Box width="100%" flexDirection="column" display="none" hover={{ scope, display: 'flex' }}>
-        {/* One Text per line: the host carried `inverse` onto the first lines of one multi-line Text only. */}
-        {wrapLine(remainder, Math.max(1, restWidth)).map((line, index) => <Text key={`${scope}:more:${index}`} inverse>{line.padEnd(Math.max(1, restWidth))}</Text>)}
+      return { head, scope, hideFrom: wordStart > 0 && wordStart <= cut ? wordStart : undefined, rest: <Box width="100%" backgroundColor={concealColor} flexDirection="column" display="none" hover={{ scope, display: 'flex' }}>
+        {/* One Text per line avoids the host's multi-line style propagation bug. */}
+        {wrapLine(remainder, Math.max(1, restWidth)).map((line, index) => <Text key={`${scope}:more:${index}`} color={expansionColor}>{line}</Text>)}
       </Box>, truncated: true }
     }
     const expandedParts = (parts: LabelPart[], result: { head: string; truncated: boolean; scope?: string; hideFrom?: number }): LabelPart[] => {

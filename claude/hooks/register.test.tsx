@@ -551,7 +551,7 @@ const openReply = async (pane: { press: (input: { key: string }) => Promise<unkn
 
 // The head is character-clipped; the continuation begins with the whole split
 // word and follows the row as a sibling, sharing the head's hover scope.
-const expectInFlowExpansion = (root: RenderNode, rowKey: string | RenderNode, text: string) => {
+const expectInFlowExpansion = (root: RenderNode, rowKey: string | RenderNode, text: string, docked = true) => {
   const row = typeof rowKey === 'string' ? visitTree(root).find(node => node.props?.key === rowKey)! : rowKey
   expect(row).toBeDefined()
   const nodes = visitTree(row)
@@ -572,11 +572,11 @@ const expectInFlowExpansion = (root: RenderNode, rowKey: string | RenderNode, te
   expect(parent.children!.indexOf(continuation)).toBe(parent.children!.indexOf(row) + 1)
   if (row.props?.key !== 'item-header:long' && row.props?.key !== undefined) expect(row.props?.flexWrap).toBeUndefined()
   expect(continuation.props?.width).toBe('100%')
-  expect(continuation.props?.backgroundColor).toBe('text')
+  expect(continuation.props?.backgroundColor).toBe(docked ? '#e0e0e0' : 'text')
   // One unpadded Text per line; the Box supplies the solid background.
   const texts = visitTree(continuation).filter(node => node.type === 'Text')
   expect(texts.length).toBeGreaterThan(0)
-  expect(texts.every(node => node.props?.color === 'inverseText' && !node.props?.inverse)).toBe(true)
+  expect(texts.every(node => node.props?.color === (docked ? '#262626' : 'inverseText') && !node.props?.inverse)).toBe(true)
   const lines = texts.map(node => textContent(node))
   expect(lines.every(line => !line.includes('\n'))).toBe(true)
   expect(lines.every(line => line === line.trimEnd())).toBe(true)
@@ -609,13 +609,23 @@ const budgetSnapshot = (count: number): Snapshot => {
 }
 
 test('pane drops optional hover expansions over 92k and re-evaluates each render', async ($, on) => {
-  await start($, on, {}, { snapshot: budgetSnapshot(120) })
+  const started = await start($, on, {}, { snapshot: budgetSnapshot(120) })
   const pane = await $.ui.mount(PANE)
   const root = await serializedTree(pane)
   expect(visitTree(root).filter(node => node.props?.display === 'none').length).toBe(0)
   expect(textContent(root)).not.toContain('pane near its text limit')
   await pane.press({ key: 'open-sort-toggle' })
   await pane.press({ key: 'open-sort-toggle' })
+  expect(visitTree(await serializedTree(pane)).filter(node => node.props?.display === 'none').length).toBe(0)
+  const log = Object.entries(started.files).find(([path]) => path.endsWith('/mod.log'))?.[1] ?? ''
+  const totals = [...log.matchAll(/pane chars (\d+) \(hidden (\d+)\)/g)].map(match => Number(match[1]))
+  const saved = Math.max(...totals) - Math.min(...totals)
+  expect(saved).toBeGreaterThan(120_000)
+  expect(log.match(/budget guard: dropping hidden expansions/g)?.length).toBe(1)
+  expect(log.match(/budget guard: hidden expansions removed/g)?.length).toBe(1)
+  await $.ui.input({ plugin: 'ledger', key: 'search', text: 'budget-0' })
+  expect(visitTree(await serializedTree(pane)).filter(node => node.props?.display === 'none').length).toBe(1)
+  await $.ui.input({ plugin: 'ledger', key: 'search', text: '' })
   expect(visitTree(await serializedTree(pane)).filter(node => node.props?.display === 'none').length).toBe(0)
   await pane.unmount()
 })
@@ -650,6 +660,16 @@ for (const inspected of ['none', 'other', 'long'] as const) {
   })
 }
 
+test('inline hover expansions use the theme foreground and inverse text colours', async ($, on) => {
+  const snapshot = snapshotCopy()
+  snapshot.items = [{ id: 'long', on: 'agent', text: expansionText, n: 1, changedN: 1,
+    history: [{ n: 1, k: 1, on: 'agent', text: expansionText }] }]
+  await start($, on, {}, { snapshot })
+  const pane = await $.ui.mount({ ...PANE, props: { ...PANE.props, placement: 'inline' } })
+  expectInFlowExpansion(await serializedTree(pane), 'item-header:long', expansionText, false)
+  await pane.unmount()
+})
+
 test('Threads exchange row expands its clipped gist in flow', async ($, on) => {
   const snapshot = ontologySnapshot()
   snapshot.exchanges[6]!.gist = expansionText
@@ -677,7 +697,7 @@ test('exchange continuation retains ordinary word boundaries', async ($, on) => 
   const remaining = text.slice(consumed.lastIndexOf(' ') + 1)
   const parent = visitTree(root).find(node => node.children?.includes(row))!
   const continuation = parent.children!.find(node => node.props?.display === 'none')!
-  expect(textContent(continuation).split('\n').map(line => line.trim()).join(' ').replace(/\s+/g, ' ').trim()).toBe(remaining)
+  expect(visitTree(continuation).filter(node => node.type === 'Text').map(textContent).join(' ')).toBe(remaining)
   await pane.unmount()
 })
 
@@ -2416,7 +2436,7 @@ test('zero-width terminal turn preview retains its hover continuation', async ($
   const head = nodes.find(node => node.props?.key === 'turn-text:7:2:reply')!
   expect(head.props?.label).toBe('')
   const parent = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'turn-row:7:2:reply')!
-  const rest = parent.children?.find(node => node.props?.display === 'none' && textContent(node).trim().replace(/\s+/g, ' ') === 'Later notification gist')!
+  const rest = parent.children?.find(node => node.props?.display === 'none' && textContent(node).replace(/\s+/g, '') === 'Laternotificationgist')!
   expect(rest).toBeDefined()
   expect((rest.hover as { scope?: string }).scope).toBe((head.hover as { scope?: string }).scope)
   await pane.unmount()
