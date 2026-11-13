@@ -2242,7 +2242,6 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await pane.press({ key: 'turn:7:1:input:0' })
     expect(await pane.find({ key: 'turn-panel:7:1:input:0' })).toBeUndefined()
     await pane.press({ key: 'turn:7:1:prompt' })
-    await pane.press({ key: 'turn:7:1:reply' })
     const bodies = (await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)
     expect(bodies).toEqual(['Reply body'])
     const promptRow = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'turn-row:7:1:prompt')!
@@ -2324,7 +2323,6 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const pane = await $.ui.mount({ ...PANE, surface })
     await pane.press({ key: 'x:7' })
     await pane.press({ key: 'turn:7:1:prompt' })
-    await pane.press({ key: 'turn:7:1:reply' })
     await pane.press({ key: 'turn:7:2:reply' })
     expect(await pane.find({ type: 'Box', key: 'turn-panel:7:1:prompt' })).toBeUndefined() // Expanded prompt is now part of its row.
     expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual([
@@ -2347,7 +2345,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     ])
     await pane.press({ key: 'turn:7:1:prompt' })
     expect(await pane.find({ type: 'Box', key: 'turn-panel:7:1:prompt' })).toBeUndefined()
-    expect(await pane.find({ type: 'Box', key: 'turn-panel:7:1:reply' })).not.toBeUndefined()
+    expect(await pane.find({ type: 'Box', key: 'turn-panel:7:1:reply' })).toBeUndefined()
 
     await pane.press({ key: 'turn:7:1:prompt' })
     await pane.press({ key: 'turn-jump:7:1:prompt' })
@@ -3102,7 +3100,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
       ? JSON.stringify(snapshot) : `## #${argv[3]} prompt\nbody prompt ${argv[argv.indexOf('--turn') + 1]}\n\n## reply\nbody reply ${argv[argv.indexOf('--turn') + 1]}` }) })
     const pane = await $.ui.mount({ ...PANE, surface })
     await pane.press({ key: 'x:7' })
-    for (const key of ['7:1:prompt', '7:1:reply', '7:2:reply']) await pane.press({ key: `turn:${key}` })
+    for (const key of ['7:1:prompt', '7:2:reply']) await pane.press({ key: `turn:${key}` })
     await openPane($)
     snapshot.exchanges.at(-1)!.gist = 'Reloaded'
     await completeTurn($)
@@ -3336,7 +3334,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(previewNodes.some(node => node.type === 'Text' && node.props?.dimColor && textContent(node) === ' · 1d0h0m ago')).toBe(true)
     expect(previewNodes.some(node => node.type === 'Text' && node.props?.color === '#d8b4fe' && textContent(node).includes(human))).toBe(true)
     const bodies = (await pane.findAll({ type: 'Markdown' })).map(node => String(node.props.text))
-    expect(bodies).toEqual([reply.replace(/^## reply\n/, '')]) // the heading is drawn as a labelled header line
+    expect(bodies).toEqual([reply.replace(/^## reply\n/, ''), reply.replace(/^## reply\n/, '')]) // the heading is drawn as a labelled header line
     const prompts = (await pane.findAll({ type: 'Text' })).filter(node => node.props.color === '#d8b4fe')
     expect(prompts.filter(node => node.text?.includes('Prompt body')).length).toBeGreaterThanOrEqual(2)
     expect(prompts.every(node => node.props.color === '#d8b4fe')).toBe(true)
@@ -4180,7 +4178,7 @@ test(`open threads, exchanges and items collapse from their bottoms on ${surface
   // The Threads footer counts every open level: threads, exchanges and turn panels.
   expect(await threadsCollapse()).toBe('▲ collapse Threads (1 of 2 threads · 1 exchange · 0 turns expanded)')
   await ui.press({ key: 'turn:7:1:prompt' })
-  expect(await threadsCollapse()).toBe('▲ collapse Threads (1 of 2 threads · 1 exchange · 1 turn expanded)')
+  expect(await threadsCollapse()).toBe('▲ collapse Threads (1 of 2 threads · 1 exchange · 2 turns expanded)')
   await ui.press({ key: 'turn:7:1:prompt' })
   expect(String((await ui.find({ type: 'Button', key: 'exchange-collapse:7' }))?.props.label)).toBe('▲ collapse #7')
   await ui.press({ key: 'exchange-collapse:7' })
@@ -5881,7 +5879,6 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await pane.press({ key: 'x:7' })
     expect(started.processCalls.filter(call => call.argv[1] === 'images')).toHaveLength(0) // nothing fetched until a panel opens
     await pane.press({ key: 'turn:7:1:prompt' })
-    await pane.press({ key: 'turn:7:1:reply' })
     // One fetch per turn, shared by its prompt and reply panels.
     expect(started.processCalls.filter(call => call.argv[1] === 'images').map(call => call.argv.slice(1, 4)))
       .toEqual([['images', TRANSCRIPT, '7']].map(([command, transcript, n]) => [command, transcript, n]))

@@ -1077,12 +1077,15 @@ async function searchItems($: EngineInterface, value: string) {
 }
 
 async function toggleTurn($: EngineInterface, n: number, k: number, part: TurnPart) {
-  const key = `${n}:${k}:${part}`
-  const list = await update($, openTurns, list => list.includes(key)
-    ? list.filter(open => open !== key) : turnExists(key) ? [...list, key] : list)
+  const keys = (part.startsWith('input:') ? [part] : ['prompt', 'reply'])
+    .map(part => `${n}:${k}:${part}`).filter(turnExists)
+  const list = await update($, openTurns, list => keys.every(key => list.includes(key))
+    ? list.filter(open => !keys.includes(open)) : [...new Set([...list, ...keys])])
   await refreshAgeTimer($)
-  if (!list.includes(key)) { turnRequests.delete(key); return }
-  await fetchTurnText($, n, k, part)
+  for (const key of keys) {
+    if (!list.includes(key)) { turnRequests.delete(key); continue }
+    await fetchTurnText($, n, k, key.slice(`${n}:${k}:`.length) as TurnPart)
+  }
 }
 
 async function restoreOpenPanels($: EngineInterface) {

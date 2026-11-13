@@ -465,7 +465,6 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await h.text()).not.toContain('ago')
     await h.press('turn:1:1:prompt')
     await h.press('turn:1:1:input:0')
-    await h.press('turn:1:1:reply')
     const text = await h.text()
     expect(text).toContain('you · <1m ago')
     expect(text).toContain('↪ you · 1d0h0m ago')
@@ -503,6 +502,9 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(h.invalidations()).toBe(before)
     h.advance(1)
     expect(h.invalidations()).toBe(before + 1)
+    // A restored partial expansion first opens both parts, then closes both.
+    await h.press('turn:1:1:reply')
+    expect(h.timerPeriods()).toEqual([60000])
     await h.press('turn:1:1:reply')
     expect(h.timerPeriods()).toEqual([])
   })
