@@ -625,7 +625,7 @@ test('Threads exchange row expands its clipped gist in flow', async ($, on) => {
 
 test('exchange continuation retains ordinary word boundaries', async ($, on) => {
   const snapshot = ontologySnapshot()
-  const text = 'Alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar papa quebec romeo sierra tango uniform victor whiskey xray yankee zulu'
+  const text = 'Alpha bravos charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar papa quebec romeo sierra tango uniform victor whiskey xray yankee zulu'
   snapshot.exchanges[6]!.gist = text
   await start($, on, {}, { snapshot })
   const pane = await $.ui.mount(PANE)
@@ -1844,7 +1844,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const pane = await $.ui.mount({ ...PANE, surface, props: { ...PANE.props, bodyColumns: 26 } })
     expect(await pane.find({ type: 'Button', key: 'turn:7:1:prompt' })).toBeUndefined()
     await pane.press({ key: 'x:7' })
-    for (const key of ['exchange-inline:7', 'exchange-close:7', 'exchange-jump:7']) {
+    for (const key of ['exchange-inline:7', 'exchange-close:7']) {
       expect(await pane.find({ key })).toBeUndefined()
     }
     const labels = [
@@ -1905,13 +1905,11 @@ for (const surface of ['terminal', 'desktop'] as const) {
       const buttons = (await pane.findAll({ type: 'Button' })).filter(button => button.key === 'x:7')
       expect(buttons).toHaveLength(1)
       const label = String(buttons[0]?.props.label ?? '')
-      if (surface === 'desktop') expect(label).toContain(gist)
-      else {
-        const fullLabel = `   #7 ${gist}`
-        expect(label).not.toContain('\n')
-        expect(label.length).toBeLessThanOrEqual(25)
-        expect(label).toBe(fullLabel.length > 25 ? (name === 'word boundaries' ? '   #7 alpha beta gamma d…' : '   #7 abcdefghijklmnopqr…') : fullLabel)
-      }
+      const fullLabel = `${surface === 'terminal' ? '   ' : '  '}#7 ${gist}`
+      expect(label).not.toContain('\n')
+      expect(label.length).toBeLessThanOrEqual(22) // ↖j and its gap reserve three columns.
+      const clipped = fullLabel.length > 22 ? `${fullLabel.slice(0, 21)}…` : fullLabel
+      expect(label).toBe(surface === 'terminal' ? clipped : clipped.replace(/^\s*#7 /, ''))
       await pane.press({ key: 'x:7' })
       expect(await pane.find({ key: 'turn:7:1:prompt' })).not.toBeUndefined()
       await pane.unmount()
@@ -2636,7 +2634,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
 }
 
 for (const surface of ['terminal', 'desktop'] as const) {
-  test(`pane sections and items run from oldest to newest with user work last on ${surface}`, async ($, on) => {
+  test(`pane archives run oldest first and open items newest first on ${surface}`, async ($, on) => {
     const snapshot = snapshotCopy()
     snapshot.items = [
       { id: 'user-old', on: 'user', text: 'Old user', n: 1, changedN: 1, history: [{ n: 1, k: 1, on: 'user', text: 'Old user' }] },
@@ -2659,7 +2657,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(keys).toEqual([
       'expand-all', 'archived-section-toggle',
       'closed:closed-old:text', 'closed:closed-tie:text', 'closed:closed-new:text',
-      'ask:agent-old', 'ask:agent-new', 'ask:user-old', 'ask:user-new',
+      'ask:agent-new', 'ask:user-new', 'ask:agent-old', 'ask:user-old',
     ])
     const headings = visitTree(await serializedTree(pane)).filter(node => node.type === 'Text').map(textContent)
       .filter(text => text.startsWith('── Threads') || text.startsWith('── Open items ('))
@@ -3999,11 +3997,35 @@ test(`open threads, exchanges and items collapse from their bottoms on ${surface
 })
 }
 
-test('open items sort by event count, most worked-on first, then state and age', async ($, on) => {
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`${surface} exchange jump reserves label columns in collapsed and open headers`, async ($, on) => {
+    const snapshot = snapshotCopy()
+    snapshot.exchanges[6]!.gist = 'Long exchange label '.repeat(20)
+    await start($, on, {}, { snapshot, view: 'chrono' })
+    const pane = await $.ui.mount({ ...PANE, surface, props: { ...PANE.props, bodyColumns: 48 } })
+    for (const open of [false, true]) {
+      if (open) await pane.press({ key: 'x:7' })
+      const jump = await pane.find({ key: 'exchange-jump:7' })
+      expect(jump?.props.plain).toBe(true)
+      expect(jump?.props.label).toBe('↖j')
+      const row = visitTree(await serializedTree(pane)).find(node => node.props?.key === (open ? 'exchange-header:7' : 'exchange-row:7'))!
+      expect(row.children?.at(-1)?.props?.key).toBe('exchange-jump:7')
+      const label = String((await pane.find({ key: 'x:7' }))?.props.label)
+      // Includes the jump's two columns and its gap; open frames also reserve borders and pivot.
+      expect([...label].length + 3).toBeLessThanOrEqual(open ? (surface === 'terminal' ? 43 : 45) : 48)
+      expect(label).not.toContain('\n')
+      expect([...label].length).toBeGreaterThan(30)
+    }
+    await pane.unmount()
+  })
+}
+
+test('open items sort by event count, then latest touch and id', async ($, on) => {
   const snapshot = binarySnapshot()
   const events = (n: number) => Array.from({ length: n }, (_, index) => ({ n: index + 1, k: 1, on: 'agent' as const, text: `Step ${index}` }))
   snapshot.items = [
     { id: 'one', on: 'agent', text: 'One', n: 1, changedN: 1, history: events(1) },
+    { id: 'recent', on: 'user', text: 'Recent', n: 7, changedN: 7, history: [{ n: 7, k: 1, on: 'user', text: 'Recent' }] },
     { id: 'three', on: 'user', text: 'Three', n: 2, changedN: 3, history: events(3) },
     { id: 'two-user', on: 'user', text: 'Two user', n: 3, changedN: 2, history: events(2) },
     { id: 'two-agent', on: 'agent', text: 'Two agent', n: 4, changedN: 2, history: events(2) },
@@ -4011,7 +4033,7 @@ test('open items sort by event count, most worked-on first, then state and age',
   await start($, on, {}, { binary: command => ({ stdout: command === 'show' ? JSON.stringify(snapshot) : 'context' }) })
   const ui = await $.ui.mount(PANE)
   const keys = visitTree(await serializedTree(ui)).flatMap(node => node.type === 'Button' && /^ask:[^:]+$/.test(String(node.props?.key)) ? [node.props?.key] : [])
-  expect(keys).toEqual(['ask:three', 'ask:two-agent', 'ask:two-user', 'ask:one'])
+  expect(keys).toEqual(['ask:three', 'ask:two-agent', 'ask:two-user', 'ask:recent', 'ask:one'])
   await ui.unmount()
 })
 
@@ -4231,7 +4253,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
   })
 }
 
-test('open rows sort agent, working, user with ascending raising exchanges in each group', async ($, on) => {
+test('open rows sort by recent touch across states, then id', async ($, on) => {
   const snapshot = snapshotCopy()
   snapshot.items = (['user', 'working', 'agent'] as const).flatMap(on => [7, 1].map(n => ({
     id: `${on}-${n}`, on, text: `${on} ${n}`, n, changedN: n,
@@ -4241,7 +4263,7 @@ test('open rows sort agent, working, user with ascending raising exchanges in ea
   const pane = await $.ui.mount(PANE)
   // State glyphs now render beside, rather than inside, each row button label.
   expect((await pane.findAll({ type: 'Button' })).filter(button => button.key?.startsWith('ask:')).map(button => button.props.label))
-    .toEqual(['agent-1 #1 ×1 agent 1', 'agent-7 #7 ×1 agent 7', 'working-1 #1 ×1 working 1', 'working-7 #7 ×1 working 7', 'user-1 #1 ×1 user 1', 'user-7 #7 ×1 user 7'])
+    .toEqual(['agent-7 #7 ×1 agent 7', 'user-7 #7 ×1 user 7', 'working-7 #7 ×1 working 7', 'agent-1 #1 ×1 agent 1', 'user-1 #1 ×1 user 1', 'working-1 #1 ×1 working 1'])
   expect((await pane.findAll({ type: 'Text' })).some(node => node.text?.includes('○ 2 agent · ◐ 2 working · ↩ 2 on you'))).toBe(true)
   await pane.unmount()
 })

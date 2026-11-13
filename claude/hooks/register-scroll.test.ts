@@ -98,6 +98,33 @@ const snapshot = (gist = 'First', { exchanges: exchangeCount = 2, items: itemCou
   return JSON.stringify(value)
 }
 
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`${surface} exchange jumps target prompts only after the last compaction`, async () => {
+    const h = await harness(surface)
+    const value = JSON.parse(snapshot('First', { exchanges: 4 })) as Snapshot
+    value.compactions = [
+      { n: 2, trigger: 'manual', preTokens: 100, postTokens: 10 },
+      { n: 1, trigger: 'auto', preTokens: 100, postTokens: 10 },
+    ]
+    h.setSnapshot(JSON.stringify(value))
+    await h.invoke('turn.complete', {})
+    expect(await h.hasKey('exchange-jump:1')).toBe(false)
+    expect(await h.hasKey('exchange-jump:2')).toBe(false)
+    for (const n of [3, 4]) {
+      expect(await h.buttonLabel(`exchange-jump:${n}`)).toBe('↖j')
+      await h.press(`exchange-jump:${n}`)
+      expect(h.scrolls.at(-1)).toEqual({ to: { requestId: `p${n}` }, block: 'start' })
+    }
+    await h.press('x:3')
+    await h.press('exchange-jump:3')
+    expect(h.scrolls.at(-1)).toEqual({ to: { requestId: 'p3' }, block: 'start' })
+    value.compactions = []
+    h.setSnapshot(JSON.stringify(value))
+    await h.invoke('turn.complete', {})
+    expect(await h.hasKey('exchange-jump:1')).toBe(true)
+  })
+}
+
 type Hook = (engine: EngineInterface, event: any, next: (event: any) => Promise<any>) => any
 type StateKey = 'openExchanges' | 'openTurns' | 'inspected' | 'toggled' | 'search' | 'threadStates' | 'sessionId' | 'view' | 'semanticMembers' | 'collapsedNodes'
 
@@ -724,7 +751,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
       value.exchanges[1].gist = 'Changed'
       h.setSnapshot(JSON.stringify(value))
       await h.invoke('turn.complete', turn('answer'))
-      expect(h.scrolls).toEqual([{ to: { key: 'ask:item-2' }, in: 'ledger', block: 'start' }])
+      expect(h.scrolls).toEqual([{ to: { key: 'ask:item-4' }, in: 'ledger', block: 'start' }])
     })
 
   }
@@ -739,7 +766,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     value.exchanges[0].gist = 'Updated near old end'
     h.setSnapshot(JSON.stringify(value))
     await h.invoke('turn.complete', turn('answer'))
-    expect(h.scrolls).toEqual([{ to: { key: 'ask:item-1' }, in: 'ledger', block: 'start' }])
+    expect(h.scrolls).toEqual([{ to: { key: 'ask:item-2' }, in: 'ledger', block: 'start' }])
   })
 
   for (const [rows, block] of [[1, 'start'], [30, 'center']] as const) test(`priority list pivot adapts to ${rows} viewport rows on ${surface}`, async () => {

@@ -1647,14 +1647,14 @@ export const register: Register = on => {
     const archivedMore = closedOpen && !query && visibleClosed.length < sortedClosed.length && <Button key="archived-older" plain
       label={`≡ ${Math.min(ARCHIVED_PAGE, sortedClosed.length - visibleClosed.length)} ${archivedMode === 'alpha' ? 'more' : 'older'} (${sortedClosed.length - visibleClosed.length} more)`}
       onPress={() => { closedLimit += ARCHIVED_PAGE; $.ui.invalidate('ui.render') }} />
-    const openOrder = { agent: 0, working: 1, user: 2 }
+    const lastTouched = (id: string) => l.items?.find(item => item.id === id)?.changedN ?? 0
     const sortMode = await read($, openSort)
-    // Count keeps the priority order; alphabetical only reorders open items.
+    // Equal event counts put the most recently touched item first.
     const sortedOpen = sortMode === 'alpha'
       ? [...searched.open]
         .sort((a, b) => a.id.toLowerCase().localeCompare(b.id.toLowerCase()))
       : [...searched.open].sort((a, b) => itemEventCount(b.id) - itemEventCount(a.id) ||
-        openOrder[a.on] - openOrder[b.on] || a.n - b.n)
+        lastTouched(b.id) - lastTouched(a.id) || a.id.localeCompare(b.id))
     const knownStatuses = Object.keys(CLOSED_STATUS_GLYPHS) as ClosedAsk['status'][]
     const statuses = [...new Set(l.closed.map(ask => ask.status))]
     const legendStatuses = [
@@ -2094,6 +2094,9 @@ export const register: Register = on => {
       }} />
     }
     // Every chrono item header ends with this, so an item drops into the prompt without opening it.
+    const JUMP_LABEL = '↖j'
+    const jumpColumns = [...JUMP_LABEL].length + 1
+    const lastCompaction = Math.max(0, ...l.compactions.map(compact => compact.n))
     const INSERT_LABEL = '↙p'
     const insertColumns = [...INSERT_LABEL].length + 1 // a bare "↙p" (no brackets) plus the gap before it
     const insertButton = (id: string) => <Box key={`item-insert-end:${id}`} flexGrow={1} flexShrink={0} flexDirection="row" justifyContent="flex-end">
@@ -3028,7 +3031,8 @@ export const register: Register = on => {
               const key = `x:${exchange.n}`
               const exchangeOpen = exchangeNs.includes(exchange.n)
               // The open frame's header shares its row with the one-glyph ◇ pivot and its gap.
-              const columns = exchangeOpen ? Math.max(1, innerWidth - (terminal ? 2 : 0)) : width
+              const jumpable = exchange.n > lastCompaction
+              const columns = Math.max(1, (exchangeOpen ? innerWidth - (terminal ? 2 : 0) : width) - (jumpable ? jumpColumns : 0))
               // Collapsed rows indent under their thread; inside the open frame the header aligns with its ├ rows.
               // Collapsed rows indent under their thread title's text ("▼ " on desktop, three columns on the terminal).
               const indent = exchangeOpen ? 0 : terminal ? 3 : 2
@@ -3041,13 +3045,18 @@ export const register: Register = on => {
               }
               const subscriptions = exchangeFollow(exchange.n)
               const expandedLabel = expansion(exchangeLabel, Math.max(1, columns - 1), columns, key)
-              const clippedLabel = expandedParts([{ text: exchangeLabel }], expandedLabel)
+              const clippedLabel = terminal ? expandedParts([{ text: exchangeLabel }], expandedLabel)
+                : [{ text: clip(exchangeLabel, Math.max(1, columns - 1)) }]
               const highlighted = coloredMember('exchange', key, exchange.nodes, clippedLabel, onPress, exchange.pending === true,
                   { scope: key }, subscriptions, columns,
                   [{ key, start: 0, end: columns, onPress, hover: { scope: key } }])
               const semanticTarget = semanticKey('exchange', String(exchange.n), exchange.nodes?.[0])
               const pivotButton = <Button key={`pivot:exchange:${exchange.n}`} plain dimColor label={VIEW_GLYPHS.semantic}
                 onPress={() => pivotTo('semantic', semanticTarget, exchange.n)} />
+              const jumpButton = jumpable && <Button key={`exchange-jump:${exchange.n}`} plain label={JUMP_LABEL} onPress={async () => {
+                const target = exchange.promptId
+                if (!target || !await scrollTo($, exchange.n, target)) await openHistoryFallback($, exchange.n, target ?? '')
+              }} />
               const childKeys = turnsOf(exchange).flatMap(turn => [...turnParts(exchange.n, turn).map(part => `turn:${exchange.n}:${turn.k}:${part}`),
                 ...turnItems(exchange.n, turn.k).map(item => item.key)])
               const children = exchangeOpen ? turnsOf(exchange).flatMap(turn => {
@@ -3134,7 +3143,7 @@ export const register: Register = on => {
                   })
                 }) : []
               const block = exchangeOpen ? <Box key={`exchange-block:${exchange.n}`} flexDirection="column" borderStyle="round" borderDimColor hover={{ backgroundColor: ITEM_BLOCK_HOVER }}>
-                <Box key={`exchange-header:${exchange.n}`} flexDirection="row" columnGap={1}>{highlighted}{pivotButton}</Box>
+                <Box key={`exchange-header:${exchange.n}`} flexDirection="row" columnGap={1}>{highlighted}{pivotButton}{jumpButton}</Box>
                 {expandedLabel.rest}
                 <Box key={`exchange-children:${exchange.n}`} flexDirection="column" paddingLeft={1}>{children}</Box>
                 <Button key={`exchange-collapse:${exchange.n}`} plain label={`▲ collapse #${exchange.n}`}
@@ -3142,7 +3151,7 @@ export const register: Register = on => {
               </Box> : highlighted
               return [
                 <Box key={`exchange-container:${exchange.n}`} flexDirection="column">
-                  <Box key={`exchange-row:${exchange.n}`} flexDirection="row">{block}</Box>
+                  <Box key={`exchange-row:${exchange.n}`} flexDirection="row" columnGap={1}>{block}{!exchangeOpen && jumpButton}</Box>
                   {!exchangeOpen && expandedLabel.rest}
                 </Box>,
                 ...l.compactions.flatMap((compact, index) => compact.n === exchange.n ? [<Text key={`compact:${index}`} dimColor>{compactLabel(compact)}</Text>] : []),
