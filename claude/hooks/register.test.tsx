@@ -532,7 +532,9 @@ const expectChip = (button: { props?: Record<string, unknown>; text?: string } |
   : expect(button?.props?.plain).not.toBe(true)
 const visitTree = (node: RenderNode): RenderNode[] => [node, ...(node.children ?? []).flatMap(child => typeof child === 'string' ? [] : visitTree(child))]
 const textContent = (node: RenderNode | string | undefined): string => typeof node === 'string' ? node
-  : node ? (node.children ?? []).map(textContent).join('') || node.text || '' : ''
+  : node ? (node.children ?? []).map(textContent).join('') || node.text ||
+    // Client bodies run on the surface, not in the hooks test host; band-edge.test covers their drawing.
+    (node.type === 'Client' ? String((node.props?.props as { text?: string } | undefined)?.text ?? '') : '') : ''
 /** An item row's full text: on desktop its styled id and numbers sit beside the Button holding its text. */
 const itemRowText = async (pane: { find: (query: { key: string }) => Promise<unknown> }, key: string, includeEventCounts = false) => {
   const text = textContent(((await pane.find({ key: `${key}:styled` })) ?? (await pane.find({ key }))) as RenderNode)
@@ -1513,7 +1515,8 @@ test('band icicle aligns child spans, clips columns, and scrolls horizontally by
   const before = (await rowCells('minimap'))[0]!.text
   await band.press({ key: 'band-scroll-right' })
   expect((await rowCells('minimap'))[0]!.text).not.toBe(before)
-  expect(cell(await rowCells('minimap-level:2'), 'a1').text).toBe('  0') // Left edge cuts the wide glyph.
+  expect(horizontalOffset).toBe(8)
+  expect(cell(await rowCells('minimap-level:2'), 'a2').text).toBe('  0') // Eight-column button step.
   await band.press({ key: 'band-scroll-left' })
   const scroll = ($.ui as unknown as { scroll: (e: unknown) => Promise<unknown> }).scroll
   expect(await scroll({ component: 'AbovePrompt', requestId: BAND.requestId, offset: 1, by: 1,
@@ -1532,16 +1535,169 @@ test('band icicle aligns child spans, clips columns, and scrolls horizontally by
   await scroll({ ...wheel, by: -100, pointer: { row: 1, column: 13 } })
   expect(horizontalOffset).toBe(0)
   await scroll({ ...wheel, by: 100, pointer: { row: 1, column: 13 } })
-  expect(horizontalOffset).toBe(22) // 11 + gap + 18 columns, minus the 8-column window.
+  expect(horizontalOffset).toBe(24) // 11 + gap + 18 columns, minus the 6-column window (two edge zones).
   await band.unmount()
   band = await $.ui.mount({ ...BAND, props: { ...BAND.props, bodyColumns: 21, scroll: { offset: 1, bodyRows: 2 } } })
   await scroll({ ...wheel, by: -1, pointer: { row: 0, column: 13 } })
   expect(verticalOffsets.at(-1)).toBe(1)
-  expect(horizontalOffset).toBe(18)
+  expect(horizontalOffset).toBe(20)
   await band.unmount()
-  band = await $.ui.mount({ ...BAND, props: { ...BAND.props, bodyColumns: 15 } })
+  band = await $.ui.mount({ ...BAND, props: { ...BAND.props, bodyColumns: 17 } })
   await scroll({ ...wheel, by: -100, pointer: { row: 1, column: 13 } })
   expect(cell(await rowCells('minimap-level:2'), 'a1').text).toBe('› ') // Right edge cuts the wide glyph.
+  await band.unmount()
+})
+
+const wideBandSnapshot = () => {
+  const snapshot = ontologySnapshot()
+  const base = snapshot.tree![0]!
+  snapshot.tree = Array.from({ length: 12 }, (_, i) => ({ ...base, id: `node${i}`, label: `Branch ${i}`, parent: null, depth: 1 }))
+  snapshot.links = []
+  snapshot.suggestedFocus = null
+  snapshot.items = snapshot.items.map(item => ({ ...item, nodes: ['node8'] }))
+  snapshot.exchanges = snapshot.exchanges.map(exchange => ({ ...exchange, nodes: ['node8'] }))
+  return snapshot
+}
+
+test('band edges tick by three, stop on leave/end/reset, and buttons step eight', async ($, on) => {
+  engineBand(on)
+  const clock = mock.clock(on)
+  let offset = 0
+  on('state.set', async (_, e, next) => {
+    if (e.plugin === 'ledger' && e.key === 'bandOffset') offset = e.value as number
+    return next(e)
+  })
+  await start($, on, {}, { snapshot: wideBandSnapshot() })
+  const band = await $.ui.mount(BAND)
+  const edge = (side: string, type: 'enter' | 'leave') => band.pointer({ type, x: 0, y: 0, fine: { x: 0.25, y: 0.5 }, in: `band-edge-${side}` })
+  expect((await band.find({ key: 'band-edge-left' }))?.props.props).toEqual({ side: 'left', active: false })
+  expect((await band.find({ key: 'band-edge-right' }))?.props.props).toEqual({ side: 'right', active: true })
+  await band.press({ key: 'band-scroll-right' })
+  expect(offset).toBe(8)
+  await band.press({ key: 'band-scroll-left' })
+  expect(offset).toBe(0)
+  await edge('right', 'enter')
+  await clock.advance(180)
+  expect(offset).toBe(9)
+  await edge('right', 'leave')
+  await clock.advance(180)
+  expect(offset).toBe(9)
+  await edge('right', 'enter')
+  await clock.advance(6000)
+  const max = offset
+  expect(max).toBeGreaterThan(9)
+  expect((await band.find({ key: 'band-edge-right' }))?.props.props).toEqual({ side: 'right', active: false })
+  await clock.advance(180)
+  expect(offset).toBe(max)
+  await band.press({ key: 'band-scroll-left' })
+  await clock.advance(180)
+  expect(offset).toBe(max - 8)
+  await edge('left', 'enter')
+  await $.command.run({ command: 'ledger', args: 'reload' } as never)
+  const reset = offset
+  await clock.advance(180)
+  expect(offset).toBe(reset)
+  await band.unmount()
+})
+
+test('item and exchange presses reveal their off-screen band chip', async ($, on) => {
+  engineBand(on)
+  let offset = 0
+  on('state.set', async (_, e, next) => {
+    if (e.plugin === 'ledger' && e.key === 'bandOffset') offset = e.value as number
+    return next(e)
+  })
+  await start($, on, {}, { snapshot: wideBandSnapshot() })
+  const band = await $.ui.mount(BAND)
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'ask:b' })
+  expect(offset).toBeGreaterThan(0)
+  let chip = await band.find({ key: 'minimap-segment:node8' })
+  expect(chip?.props.width).toBe(10)
+  // 8 preceding ten-column chips + gaps; 39 visible columns + six columns of trailing context.
+  expect(offset).toBe(88 + 10 - 39 + 6)
+  while (offset > 0) await band.press({ key: 'band-scroll-left' })
+  await pane.press({ key: 'x:7' })
+  expect(offset).toBe(65)
+  chip = await band.find({ key: 'minimap-segment:node8' })
+  expect(chip?.props.width).toBe(10)
+  await pane.unmount()
+  await band.unmount()
+})
+
+test('hovering a clipped chip reveals it with six columns of context then stops', async ($, on) => {
+  engineBand(on)
+  const clock = mock.clock(on)
+  let offset = 0
+  on('state.set', async (_, e, next) => {
+    if (e.plugin === 'ledger' && e.key === 'bandOffset') offset = e.value as number
+    return next(e)
+  })
+  await start($, on, {}, { snapshot: wideBandSnapshot() })
+  const band = await $.ui.mount(BAND)
+  const fragment = await band.find({ key: 'band-edge-right:node3' })
+  expect(fragment?.props.props).toEqual({ side: 'right', active: true, text: 'Branch', fg: '#ffffff', bg: '#31506a', width: 6 })
+  expect(textContent(await band.drawn({ in: 'band-edge-right:node3' }) as RenderNode)).toBe('Branch')
+  await band.pointer({ type: 'enter', x: 1, y: 0, in: 'band-edge-right:node3' })
+  await clock.advance(600)
+  expect(offset).toBe(10) // Chip ends at 43; 39 visible columns, plus 6 context.
+  expect((await band.find({ key: 'minimap-segment:node3' }))?.props.width).toBe(10)
+  await clock.advance(600)
+  expect(offset).toBe(10)
+  await band.unmount()
+})
+
+test('reveal prioritizes a whole chip over context and uses the nearest visible ancestor', async ($, on) => {
+  engineBand(on)
+  let offset = 0
+  on('state.set', async (_, e, next) => {
+    if (e.plugin === 'ledger' && e.key === 'bandOffset') offset = e.value as number
+    return next(e)
+  })
+  const snapshot = wideBandSnapshot()
+  snapshot.tree!.push({ ...snapshot.tree![0]!, id: 'child', parent: 'node8', depth: 2 })
+  snapshot.items = snapshot.items.map(item => ({ ...item, nodes: ['child'] }))
+  await start($, on, {}, { snapshot })
+  const band = await $.ui.mount({ ...BAND, props: { ...BAND.props, bodyColumns: 33 } }) // 12 chip columns.
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'ask:b' })
+  expect(offset).toBe(88)
+  expect((await band.find({ key: 'minimap-segment:node8' }))?.props.width).toBe(10)
+  expect(await band.find({ key: 'band-edge-left:node8' })).toBeUndefined()
+  expect(await band.find({ key: 'band-edge-right:node8' })).toBeUndefined()
+  await pane.unmount()
+  await band.unmount()
+})
+
+test('active edge hover uses the current maximum after a band resize', async ($, on) => {
+  engineBand(on)
+  const clock = mock.clock(on)
+  let offset = 0
+  on('state.set', async (_, e, next) => {
+    if (e.plugin === 'ledger' && e.key === 'bandOffset') offset = e.value as number
+    return next(e)
+  })
+  await start($, on, {}, { snapshot: wideBandSnapshot() })
+  const band = await $.ui.mount(BAND)
+  await band.post(JSON.stringify({ source: 'band-edge', side: 'right', type: 'enter' }), { in: 'band-edge-right' })
+  await clock.advance(60)
+  await band.redraw({ ...BAND.props, bodyColumns: 33 })
+  await clock.advance(6000)
+  expect(offset).toBe(121) // 133 total columns - 12 visible columns.
+  await band.unmount()
+})
+
+test('band pointer diagnostics include precise positions and stop after twenty messages', async ($, on) => {
+  engineBand(on)
+  const started = await start($, on, {}, { snapshot: wideBandSnapshot() })
+  const band = await $.ui.mount(BAND)
+  for (let i = 0; i < 25; i++) await band.post(JSON.stringify({ source: 'band-edge', side: 'right', type: 'move', x: i, y: 0, fx: i + 0.25, fy: 0.5 }), { in: 'band-edge-right' })
+  const pane = await $.ui.mount(PANE) // Flush modLog to the mocked filesystem.
+  const log = Object.entries(started.files).find(([path]) => path.endsWith('/mod.log'))?.[1] ?? ''
+  expect(log.split('\n').filter(line => line.includes('band pointer'))).toHaveLength(20)
+  expect(log).toContain('band pointer move right 0,0 fine=0.25,0.5')
+  expect(log).not.toContain('band pointer move right 20,0')
+  await pane.unmount()
   await band.unmount()
 })
 
