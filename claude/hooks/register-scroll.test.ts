@@ -99,7 +99,7 @@ const snapshot = (gist = 'First', { exchanges: exchangeCount = 2, items: itemCou
 }
 
 for (const surface of ['terminal', 'desktop'] as const) {
-  test(`${surface} exchange jumps target prompts only after the last compaction`, async () => {
+  test(`${surface} exchange jumps target only prompts drawn by the host`, async () => {
     const h = await harness(surface)
     const value = JSON.parse(snapshot('First', { exchanges: 4 })) as Snapshot
     value.compactions = [
@@ -110,18 +110,63 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await h.invoke('turn.complete', {})
     expect(await h.hasKey('exchange-jump:1')).toBe(false)
     expect(await h.hasKey('exchange-jump:2')).toBe(false)
-    for (const n of [3, 4]) {
-      expect(await h.buttonLabel(`exchange-jump:${n}`)).toBe('↖j')
-      await h.press(`exchange-jump:${n}`)
-      expect(h.scrolls.at(-1)).toEqual({ to: { requestId: `p${n}` }, block: 'start' })
-    }
+    expect(await h.hasKey('exchange-jump:3')).toBe(false)
+    expect(await h.hasKey('exchange-jump:4')).toBe(false)
+    const drawing = { host: 'drawing' }
+    const before = h.invalidations()
+    const message = { component: 'UserMessage', requestId: 'p3', props: { text: 'Question 3' }, surface }
+    expect(await h.invoke('ui.render', message, drawing)).toBe(drawing)
+    await h.invoke('ui.render', message, drawing)
+    await h.invoke('ui.render', { ...message, requestId: 'unrelated' }, drawing)
+    expect(h.invalidations()).toBe(before)
+    h.advance(249)
+    expect(h.invalidations()).toBe(before)
+    h.advance(1)
+    expect(h.invalidations()).toBe(before + 1)
+    h.advance(250)
+    expect(h.invalidations()).toBe(before + 1)
+    expect(await h.buttonLabel('exchange-jump:3')).toBe('↖j')
+    expect(await h.hasKey('exchange-jump:4')).toBe(false)
     await h.press('x:3')
     await h.press('exchange-jump:3')
     expect(h.scrolls.at(-1)).toEqual({ to: { requestId: 'p3' }, block: 'start' })
     value.compactions = []
     h.setSnapshot(JSON.stringify(value))
     await h.invoke('turn.complete', {})
-    expect(await h.hasKey('exchange-jump:1')).toBe(true)
+    expect(await h.hasKey('exchange-jump:1')).toBe(false)
+    h.failScroll(true)
+    await h.press('exchange-jump:3')
+    expect(await h.hasKey('exchange-jump:3')).toBe(false)
+    h.failScroll(false)
+    await h.invoke('ui.render', message, drawing)
+    await h.restart('s2')
+    expect(await h.hasKey('exchange-jump:3')).toBe(false)
+  })
+}
+
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`${surface} refreshes drawn prompts on compaction growth and pane open`, async () => {
+    const h = await harness(surface)
+    const message = { component: 'UserMessage', requestId: 'p2', props: { text: 'Question 2' }, surface }
+    await h.invoke('ui.render', message)
+    expect(await h.hasKey('exchange-jump:2')).toBe(true)
+    h.advance(250)
+    const before = h.invalidations()
+    const value = JSON.parse(snapshot()) as Snapshot
+    value.compactions = [{ n: 1, trigger: 'auto', preTokens: 100, postTokens: 10 }]
+    h.setSnapshot(JSON.stringify(value))
+    await h.invoke('turn.complete', {})
+    expect(await h.hasKey('exchange-jump:2')).toBe(false)
+    expect(h.invalidations()).toBeGreaterThan(before)
+    await h.invoke('ui.render', message)
+    await h.invoke('turn.complete', {})
+    expect(await h.hasKey('exchange-jump:2')).toBe(true)
+    await h.invoke('ui.open', { id: 'other' })
+    expect(await h.hasKey('exchange-jump:2')).toBe(true)
+    await h.invoke('ui.open', { id: 'ledger' })
+    expect(await h.hasKey('exchange-jump:2')).toBe(false)
+    await h.invoke('ui.render', message)
+    expect(await h.hasKey('exchange-jump:2')).toBe(true)
   })
 }
 
@@ -131,6 +176,7 @@ type StateKey = 'openExchanges' | 'openTurns' | 'inspected' | 'toggled' | 'searc
 // The native test kit's ui.scroll notification cannot observe direct $.ui.scroll calls.
 async function harness(surface: 'terminal' | 'desktop', bodyRows = 30, bodyColumns = 60) {
   const hooks = new Map<string, Hook>()
+  const transcriptHooks = new Map<string, Hook>()
   const values = new Map<string, unknown>()
   const versions = new Map<string, number>()
   const scrolls: unknown[] = []
@@ -207,10 +253,12 @@ async function harness(surface: 'terminal' | 'desktop', bodyRows = 30, bodyColum
   const on = ((event: string, matcherOrHook: unknown, matchedHook?: Hook) => {
     const hook = typeof matcherOrHook === 'function' ? matcherOrHook as Hook : matchedHook
     if (!hook) return
-    hooks.set(event, hook)
+    if (event === 'ui.render' && (matcherOrHook as any)?.component === 'UserMessage') {
+      transcriptHooks.set('UserMessage', hook)
+    } else hooks.set(event, hook)
   }) as On
   register(on, {} as never)
-  const invoke = async (name: string, event: any, result: any = {}) => hooks.get(name)!(engine, event, async nextEvent => {
+  const invoke = async (name: string, event: any, result: any = {}) => (name === 'ui.render' && event.component === 'UserMessage' ? transcriptHooks.get('UserMessage')! : hooks.get(name)!)(engine, event, async nextEvent => {
     if (name === 'ui.open' && nextEvent.id === 'ledger') placed = true
     return result
   })
