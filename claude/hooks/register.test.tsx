@@ -1376,6 +1376,50 @@ test('band context exposes one scoped ancestry row per node and cycles persisten
   await band.unmount()
 })
 
+test('band depth renders aligned tree levels scoped to visible top-level chips', async ($, on) => {
+  engineBand(on)
+  const snapshot = deepTreeSnapshot()
+  snapshot.tree!.push(
+    { ...snapshot.tree![1], id: 'saved', label: 'Saved', parent: 'archive' },
+    { ...snapshot.tree![3], id: 'old', label: 'Old', parent: 'saved' },
+  )
+  await start($, on, {}, { snapshot })
+  const band = await $.ui.mount({ ...BAND, props: { ...BAND.props, bodyColumns: 120 } })
+  const rows = async () => visitTree(await serializedTree(band)).filter(node =>
+    node.props?.key === 'minimap' || String(node.props?.key).startsWith('minimap-level:'))
+  const chips = (row: RenderNode) => visitTree(row).filter(node =>
+    String(node.props?.key).startsWith('minimap-segment:')).map(node => node.props?.key)
+  expect(await rows()).toHaveLength(1)
+  await band.press({ key: 'band-depth-more' })
+  await band.press({ key: 'band-depth-more' })
+  let levels = await rows()
+  expect(levels).toHaveLength(3)
+  expect(chips(levels[0])).toEqual(['minimap-segment:topic', 'minimap-segment:archive'])
+  expect(chips(levels[1])).toEqual(['minimap-segment:pane', 'minimap-segment:engine', 'minimap-segment:saved'])
+  expect(chips(levels[2])).toEqual(['minimap-segment:receipts', 'minimap-segment:old'])
+  expect(textContent(levels[1])).toContain('›Pane 2›Engine 2│›Saved 0')
+  expect(visitTree(levels[2]).filter(node => textContent(node) === '│' && node.type === 'Text')).toHaveLength(1)
+  for (const level of levels.slice(1)) {
+    expect(visitTree(level).filter(node => node.type === 'Button')).toHaveLength(0)
+    for (const chip of visitTree(level).filter(node => String(node.props?.key).startsWith('minimap-segment:'))) {
+      const id = String(chip.props?.key).split(':')[1]
+      expect(chip.hover?.scope).toBe(`node:${id}`)
+      expect(chip.props?.backgroundColor).toBe(snapshot.tree!.find(node => node.id === id)!.color.bg)
+    }
+  }
+  await band.press({ key: 'band-depth-more' })
+  expect(await rows()).toHaveLength(3)
+  await band.press({ key: 'band-scroll-right' })
+  levels = await rows()
+  expect(chips(levels[0])).toEqual(['minimap-segment:archive'])
+  expect(chips(levels[1])).toEqual(['minimap-segment:saved'])
+  expect(chips(levels[2])).toEqual(['minimap-segment:old'])
+  await band.press({ key: 'band-depth-less' })
+  await band.press({ key: 'band-depth-less' })
+  expect(await rows()).toHaveLength(1)
+  await band.unmount()
+})
+
 test('band depth and one-chip scroll controls clamp and persist', async ($, on) => {
   engineBand(on)
   await start($, on, {}, { snapshot: deepTreeSnapshot() })
@@ -1383,16 +1427,16 @@ test('band depth and one-chip scroll controls clamp and persist', async ($, on) 
   const chips = async () => visitTree(await serializedTree(band)).filter(node => String(node.props?.key).startsWith('minimap-segment:')).map(node => node.props?.key)
   expect(await chips()).toEqual(['minimap-segment:topic', 'minimap-segment:archive'])
   await band.press({ key: 'band-depth-more' })
-  expect(await chips()).toEqual(['minimap-segment:topic', 'minimap-segment:pane', 'minimap-segment:engine', 'minimap-segment:archive'])
+  expect(await chips()).toEqual(['minimap-segment:topic', 'minimap-segment:archive', 'minimap-segment:pane', 'minimap-segment:engine'])
   await band.press({ key: 'band-depth-more' })
   expect(await chips()).toContain('minimap-segment:receipts')
   await band.press({ key: 'band-depth-more' })
   await band.press({ key: 'band-scroll-right' })
-  expect((await chips())[0]).toBe('minimap-segment:pane')
+  expect((await chips())[0]).toBe('minimap-segment:archive')
   await band.unmount()
   band = await $.ui.mount({ ...BAND, props: { ...BAND.props, bodyColumns: 120 } })
-  expect((await chips())[0]).toBe('minimap-segment:pane')
-  expect(await chips()).toContain('minimap-segment:receipts')
+  expect((await chips())[0]).toBe('minimap-segment:archive')
+  expect(await chips()).not.toContain('minimap-segment:receipts')
   await band.press({ key: 'band-scroll-left' })
   await band.press({ key: 'band-scroll-left' })
   expect((await chips())[0]).toBe('minimap-segment:topic')
