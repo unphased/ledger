@@ -3,7 +3,7 @@ import type { EngineInterface, Register, RenderElement, RenderNode, TextHoverPro
 
 import type { Annotation, ClosedAsk, Exchange, ExchangeJson, Item, ItemChange, Ledger, ProvenanceRow, Snapshot, SnapshotItem, Thread, Turn, TreeNode } from '../types'
 import { buildBackfillPrompt, filterLedger, fromSnapshot, ledgerPath, stripLedgerTrailer, transcriptPath, validateBackfillOutput } from './ledger'
-import { nearestPoint, plotLayout, priorityPoints, rasterPlot } from './plot'
+import { createPlotRasterCache, nearestPoint, plotLayout, priorityPoints } from './plot'
 import type { EffortMetric, PlotLocation } from './plot'
 export { stripLedgerTrailer } from './ledger'
 
@@ -156,6 +156,8 @@ const itemSelections = new Map<string, { n: number; k: number }>()
 const itemArchiveConfirmations = new Map<string, 'done' | 'dropped'>()
 let landing: { target: string; origin: string; n: number; k: number } | null = null
 let pivotTarget: string | null = null
+const plotRaster = createPlotRasterCache()
+let plotImage: { pixels: Uint8Array; rgba: string } | undefined
 let plotHover: string | undefined
 let plotLocations: PlotLocation[] = []
 let plotPivot: ((id: string, owns: () => boolean) => Promise<void>) | undefined
@@ -3182,8 +3184,12 @@ export const register: Register = on => {
       const hoveredItem = l.items?.find(item => item.id === plotHover)
       const rgba = (hex: string) => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)).concat(255) as unknown as readonly [number, number, number, number]
       const colors = { agent: rgba(STATE_COLORS.agent!), working: rgba(STATE_COLORS.working!), user: rgba(STATE_COLORS.user!) }
+      // Every changed selection also changes the caption and bold row, so it needs a render
+      // anyway. Reuse the base raster rather than sending a second image payload via blit.
+      const pixels = Image ? plotRaster.render(points, pixelWidth, pixelHeight, colors, metric, plotHover) : undefined
+      if (pixels && plotImage?.pixels !== pixels) plotImage = { pixels, rgba: (pixels as Uint8Array & { toBase64(): string }).toBase64() }
       const plot = Image && <Image key="priority-plot" columns={columns} rows={rows} alt={`priority plot of ${points.length} open items`}
-        source={{ rgba: (rasterPlot(points, pixelWidth, pixelHeight, colors, plotHover) as Uint8Array & { toBase64(): string }).toBase64(), width: pixelWidth, height: pixelHeight }} />
+        source={{ rgba: plotImage!.rgba, width: pixelWidth, height: pixelHeight }} />
       return <Box flexDirection="column">
         {l.title && <Text weight="bold">{rowLabel(l.title)}</Text>}
         {viewSwitch}
