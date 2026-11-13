@@ -40,13 +40,8 @@ let currentLedger: Ledger | null = null
 let currentItemIds = new Set<string>()
 const drawnMessages = new Set<string>()
 let drawnMessagesTimer: { cancel: () => void } | null = null
-function refreshDrawnMessages($: EngineInterface) {
-  drawnMessages.clear()
-  drawnMessagesTimer?.cancel()
-  drawnMessagesTimer = null
-  // The UserMessage matcher has no requestId: invalidate re-asks every live instance.
-  $.ui.invalidate('ui.render')
-}
+// Kept for the session: the host never redraws a transcript row it already drew, so a cleared id never
+// comes back. Only a failed jump (the row is gone) removes one.
 let loadVersion = 0
 let searchVersion = 0
 let backfillRunning = false
@@ -485,7 +480,6 @@ async function load($: EngineInterface) {
       if (row) scrollToAfterLoad = { to: { key: row.key }, block: 'start' }
     }
   }
-  if ((ledger?.compactions.length ?? 0) > (currentLedger?.compactions.length ?? 0)) refreshDrawnMessages($)
   currentLedger = ledger
   currentItemIds = new Set(ledger?.items?.map(item => item.id) ?? [])
   const openItemIds = new Set(currentLedger?.open.map(item => item.id) ?? [])
@@ -1546,7 +1540,6 @@ export const register: Register = on => {
     const result = await next(e)
     if (e.id === PANE) {
       modLog('pane open')
-      refreshDrawnMessages($)
       try { await $.ui.scroll({ to: 'end', in: PANE }) } catch { /* Pane no longer placed. */ }
     }
     return result
