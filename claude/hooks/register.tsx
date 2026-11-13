@@ -41,6 +41,19 @@ let currentLedger: Ledger | null = null
 let currentItemIds = new Set<string>()
 const drawnMessages = new Set<string>()
 let drawnMessagesTimer: { cancel: () => void } | null = null
+// The host's id for a prompt row: Claude Code 2.1.323 zeroes the message UUID's last group, so match
+// on the first four groups and scroll with the id the host drew.
+const rowIdKey = (id: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-/.test(id) ? id.slice(0, 23) : id
+// Rebuilt only when the set changed, so a pane draw costs one lookup per exchange.
+let drawnByKey = new Map<string, string>()
+let drawnByKeySize = -1
+function drawnRowId(messageId: string) {
+  if (drawnByKeySize !== drawnMessages.size) {
+    drawnByKey = new Map([...drawnMessages].map(id => [rowIdKey(id), id]))
+    drawnByKeySize = drawnMessages.size
+  }
+  return drawnByKey.get(rowIdKey(messageId))
+}
 // Kept for the session: the host never redraws a transcript row it already drew, so a cleared id never
 // comes back. Only a failed jump (the row is gone) removes one.
 let loadVersion = 0
@@ -1530,8 +1543,6 @@ export const register: Register = on => {
 
   on('ui.render', { component: 'UserMessage' }, ($, e, next) => {
     if (!drawnMessages.has(e.requestId)) {
-      // Diagnostic while ↖j is unverified on this host: the first ids each load records.
-      if (drawnMessages.size < 3) modLog(`usermsg ${drawnMessages.size} ${e.requestId}`)
       drawnMessages.add(e.requestId)
       if (!drawnMessagesTimer) drawnMessagesTimer = $.clock.every(250, () => {
         drawnMessagesTimer?.cancel()
@@ -3167,7 +3178,8 @@ export const register: Register = on => {
               const key = `x:${exchange.n}`
               const exchangeOpen = exchangeNs.includes(exchange.n)
               // The open frame's header shares its row with the one-glyph ◇ pivot and its gap.
-              const jumpable = exchange.promptId != null && drawnMessages.has(exchange.promptId)
+              const drawnId = exchange.promptId != null ? drawnRowId(exchange.promptId) : undefined
+              const jumpable = drawnId !== undefined
               const columns = Math.max(1, (exchangeOpen ? innerWidth - (terminal ? 2 : 0) : width) - (jumpable ? jumpColumns : 0))
               // Collapsed rows indent under their thread; inside the open frame the header aligns with its ├ rows.
               // Collapsed rows indent under their thread title's text ("▼ " on desktop, three columns on the terminal).
@@ -3192,14 +3204,14 @@ export const register: Register = on => {
               // Right-aligned like item rows' ↙p, so the jumps form one column.
               const jumpButton = jumpable && <Box key={`exchange-jump-end:${exchange.n}`} flexGrow={1} flexShrink={0} flexDirection="row" justifyContent="flex-end">
                 <Button key={`exchange-jump:${exchange.n}`} plain label={JUMP_LABEL} onPress={async () => {
-                  const target = exchange.promptId
+                  const target = drawnId
                   if (!target || !await scrollTo($, exchange.n, target)) {
                     if (target) {
                       drawnMessages.delete(target)
                       await update($, drawnPrompts, () => [...drawnMessages])
                     }
                     $.ui.invalidate('ui.render')
-                    await openHistoryFallback($, exchange.n, target ?? '')
+                    await openHistoryFallback($, exchange.n, exchange.promptId ?? '')
                   }
                 }} />
               </Box>
