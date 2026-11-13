@@ -1959,28 +1959,40 @@ export const register: Register = on => {
                 })}
             </Box>
           })}
+          {context === 'chain' && <Box key="band-chain-line" position="relative" height={1} width={bandWidth}>
+            <Text dimColor>hover a row for its topic path</Text>
+            {[...l.tree].sort((a, b) => a.depth - b.depth).map(node => {
+              const chain = [node]
+              const seen = new Set([node.id])
+              let parent = l.tree.find(candidate => candidate.id === node.parent)
+              while (parent && !seen.has(parent.id)) {
+                chain.unshift(parent)
+                seen.add(parent.id)
+                parent = l.tree.find(candidate => candidate.id === parent!.parent)
+              }
+              let remaining = bandWidth
+              const clipped = (label: string) => {
+                const cells = cellsFor(label.replace(/\s+/g, ' '))
+                const width = Math.min(remaining, cells.length)
+                remaining -= width
+                return sliceCells(cells, 0, width).join('')
+              }
+              const segments = chain.flatMap((segment, index) => [
+                ...(index > 0 ? [<Text key={`chain-separator:${segment.id}`} dimColor>{clipped(' › ')}</Text>] : []),
+                <Text key={`chain-segment:${segment.id}`} weight="bold" color={segment.color.text ?? segment.color.fg}
+                  inverse={segment.id === node.id}>{clipped(segment.label)}</Text>,
+              ])
+              return <Box key={`band-chain:${node.id}`} position="absolute" top={0} left={0}
+                width={bandWidth} height={1} overflow="hidden" display="none" flexDirection="row"
+                hover={{ scope: nodeScope(node.id), display: 'flex' }}>
+                {segments}<Text>{' '.repeat(remaining)}</Text>
+              </Box>
+            })}
+          </Box>}
           </Box>
           {Client ? <Client key="band-edge-right" module="./band-edge.tsx" props={{ side: 'right', active: offset < maxOffset }} width={1} height={height} /> : <Text> </Text>}
           </Box>
         </Box>}
-        {context === 'chain' && l.tree.map(node => {
-          const chain = [node]
-          const seen = new Set([node.id])
-          let parent = l.tree.find(candidate => candidate.id === node.parent)
-          while (parent && !seen.has(parent.id)) {
-            chain.unshift(parent)
-            seen.add(parent.id)
-            parent = l.tree.find(candidate => candidate.id === parent!.parent)
-          }
-          return <Box key={`band-chain:${node.id}`} display="none" flexDirection="row"
-            hover={{ scope: nodeScope(node.id), display: 'flex' }}>
-            {chain.flatMap((segment, index) => [
-              ...(index > 0 ? [<Text key={`chain-separator:${segment.id}`} dimColor> › </Text>] : []),
-              <Text key={`chain-segment:${segment.id}`} weight="bold" color={segment.color.fg}
-                inverse={segment.id === node.id}>{segment.label}</Text>,
-            ])}
-          </Box>
-        })}
         {below}
       </Box>
     )
