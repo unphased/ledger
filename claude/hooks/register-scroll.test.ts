@@ -120,10 +120,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     ]
     h.setSnapshot(JSON.stringify(value))
     await h.invoke('turn.complete', {})
-    expect(await h.hasKey('exchange-jump:1')).toBe(false)
-    expect(await h.hasKey('exchange-jump:2')).toBe(false)
-    expect(await h.hasKey('exchange-jump:3')).toBe(false)
-    expect(await h.hasKey('exchange-jump:4')).toBe(false)
+    for (let n = 1; n <= 4; n++) expect(await h.hasKey(`exchange-jump:${n}`)).toBe(true)
     const drawing = { host: 'drawing' }
     const before = h.invalidations()
     const message = { component: 'UserMessage', requestId: 'p3', props: { text: 'Question 3' }, surface }
@@ -138,21 +135,21 @@ for (const surface of ['terminal', 'desktop'] as const) {
     h.advance(250)
     expect(h.invalidations()).toBe(before + 1)
     expect(await h.buttonLabel('exchange-jump:3')).toBe('↖j')
-    expect(await h.hasKey('exchange-jump:4')).toBe(false)
+    expect(await h.hasKey('exchange-jump:4')).toBe(true)
     await h.press('x:3')
     await h.press('exchange-jump:3')
     expect(h.scrolls.at(-1)).toEqual({ to: { requestId: 'p3' }, block: 'start' })
     value.compactions = []
     h.setSnapshot(JSON.stringify(value))
     await h.invoke('turn.complete', {})
-    expect(await h.hasKey('exchange-jump:1')).toBe(false)
+    expect(await h.hasKey('exchange-jump:1')).toBe(true)
     h.failScroll(true)
     await h.press('exchange-jump:3')
-    expect(await h.hasKey('exchange-jump:3')).toBe(false)
+    expect(await h.hasKey('exchange-jump:3')).toBe(true)
     h.failScroll(false)
     await h.invoke('ui.render', message, drawing)
     await h.restart('s2')
-    expect(await h.hasKey('exchange-jump:3')).toBe(false)
+    expect(await h.hasKey('exchange-jump:3')).toBe(true)
   })
 }
 
@@ -186,19 +183,59 @@ for (const surface of ['terminal', 'desktop'] as const) {
     h.failScroll(true)
     await h.press('exchange-jump:2')
     await h.reload()
-    expect(await h.hasKey('exchange-jump:2')).toBe(false)
+    expect(await h.hasKey('exchange-jump:2')).toBe(true)
     h.failScroll(false)
     await h.invoke('ui.render', { component: 'UserMessage', requestId: 'p2', props: { text: 'Question 2' }, surface })
     h.advance(250)
     for (let i = 0; i < 20; i++) await Promise.resolve()
     await h.restart('s2')
     await h.reload()
-    expect(await h.hasKey('exchange-jump:2')).toBe(false)
+    expect(await h.hasKey('exchange-jump:2')).toBe(true)
+  })
+}
+
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`${surface} learns jump boundaries, retries history and persists across reload`, async () => {
+    const h = await harness(surface)
+    h.setSnapshot(snapshot('First', { exchanges: 7 }))
+    await h.invoke('turn.complete', {})
+    const props = (n: number) => h.buttonLabel(`exchange-jump:${n}`, true)
+    for (let n = 1; n <= 7; n++) expect((await props(n)).dimColor).toBe(true)
+    await h.invoke('ui.render', { component: 'UserMessage', requestId: 'p5', props: { text: 'Question 5' }, surface })
+    for (let n = 1; n <= 7; n++) expect(!!(await props(n)).dimColor).toBe(n < 5)
+    h.failScroll(true)
+    await h.press('exchange-jump:3')
+    expect(h.scrolls.at(-1)).toEqual({ to: { requestId: 'p3' }, block: 'start' })
+    expect(h.processCalls.some(argv => argv.some(arg => arg.includes('agent-history')) && argv.some(arg => arg.includes('p3')))).toBe(true)
+    expect(await h.state('jumpReach')).toEqual({ reachableFrom: 5, historyThrough: 3 })
+    for (let n = 1; n <= 3; n++) expect((await props(n)).color).toBe('#b48ead')
+    expect((await props(4)).dimColor).toBe(true)
+    await h.reload()
+    expect((await props(3)).color).toBe('#b48ead')
+    h.failScroll(false)
+    await h.press('exchange-jump:2')
+    expect(h.scrolls.at(-1)).toEqual({ to: { requestId: 'p2' }, block: 'start' })
+    expect(await h.state('jumpReach')).toEqual({ reachableFrom: 2, historyThrough: 1 })
+    for (let n = 2; n <= 7; n++) {
+      expect(!!(await props(n)).dimColor).toBe(false)
+      expect((await props(n)).color).toBeUndefined()
+    }
+    await h.reload()
+    expect(await h.state('jumpReach')).toEqual({ reachableFrom: 2, historyThrough: 1 })
+    h.failScroll(true)
+    await h.press('exchange-jump:5')
+    expect(await h.state('jumpReach')).toEqual({ reachableFrom: 6, historyThrough: 5 })
+    await h.reload()
+    expect((await props(5)).color).toBe('#b48ead')
+    await h.press('exchange-jump:7')
+    expect(await h.state('jumpReach')).toEqual({ reachableFrom: null, historyThrough: 7 })
+    await h.restart('s2')
+    expect((await props(3)).dimColor).toBe(true)
   })
 }
 
 type Hook = (engine: EngineInterface, event: any, next: (event: any) => Promise<any>) => any
-type StateKey = 'openExchanges' | 'openTurns' | 'inspected' | 'toggled' | 'search' | 'threadStates' | 'sessionId' | 'view' | 'semanticMembers' | 'collapsedNodes'
+type StateKey = 'jumpReach' | 'openExchanges' | 'openTurns' | 'inspected' | 'toggled' | 'search' | 'threadStates' | 'sessionId' | 'view' | 'semanticMembers' | 'collapsedNodes'
 
 // The native test kit's ui.scroll notification cannot observe direct $.ui.scroll calls.
 async function harness(surface: 'terminal' | 'desktop', bodyRows = 30, bodyColumns = 60) {
@@ -305,7 +342,7 @@ async function harness(surface: 'terminal' | 'desktop', bodyRows = 30, bodyColum
       }
       return visit(tree)
     },
-    buttonLabel: async (key: string) => {
+    buttonLabel: async (key: string, props = false) => {
       const tree = await render()
       const find = (node: any): any => {
         if (!node || typeof node !== 'object') return undefined
@@ -316,7 +353,7 @@ async function harness(surface: 'terminal' | 'desktop', bodyRows = 30, bodyColum
           if (found) return found
         }
       }
-      return find(tree)?.props?.label
+      return props ? find(tree)?.props : find(tree)?.props?.label
     },
     text: async () => {
       const tree = await render()
