@@ -1364,7 +1364,7 @@ test('chrono minimap renders one untruncated line per top-level branch with desc
   const branches = tree.filter(node => String(node.props?.key).startsWith('chrono-minimap-branch:'))
   expect(branches).toHaveLength(23)
   for (const id of ['topic', 'pane', 'receipts']) {
-    const node = tree.find(node => node.props?.key === `chrono-minimap-node:${id}`)!
+    const node = visitTree(branch!).find(node => node.type === 'Text' && node.hover?.scope === `node:${id}`)!
     expect(node.props?.weight).toBe('bold')
     expect(node.props?.color).toBe(snapshot.tree!.find(node => node.id === id)!.color.fg)
     expect(node.hover).toMatchObject({ scope: `node:${id}`, inverse: true })

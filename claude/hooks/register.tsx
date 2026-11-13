@@ -2636,14 +2636,14 @@ export const register: Register = on => {
       {l.tree.filter(node => node.parent === null).map(branch => {
         const children = l.tree.filter(node => node.parent === branch.id)
         return <Box key={`chrono-minimap-branch:${branch.id}`} flexDirection="row" flexWrap="wrap">
-          <Text key={`chrono-minimap-node:${branch.id}`} color={branch.color.fg}
-            hover={{ scope: nodeScope(branch.id), backgroundColor: branch.color.bg }}>{branch.label}</Text>
+          <Text key={`chrono-minimap-node:${branch.id}`} weight="bold" color={branch.color.fg}
+            hover={{ scope: nodeScope(branch.id), inverse: true }}>{branch.label}</Text>
           {children.flatMap((child, index) => [
             <Text key={`chrono-minimap-separator:${child.id}`} dimColor>{`${index === 0 ? ' ' : ' · '}`}</Text>,
-            <Text key={`chrono-minimap-node:${child.id}`} color={child.color.fg}
-              hover={{ scope: nodeScope(child.id), backgroundColor: child.color.bg }}>{child.label}</Text>,
+            <Text key={`chrono-minimap-node:${child.id}`} weight="bold" color={child.color.fg}
+              hover={{ scope: nodeScope(child.id), inverse: true }}>{child.label}</Text>,
             ...l.tree.filter(node => node.parent === child.id).map(grandchild => <Text key={`chrono-minimap-node:${grandchild.id}`}
-              color={grandchild.color.fg} hover={{ scope: nodeScope(grandchild.id), backgroundColor: grandchild.color.bg }}>
+              weight="bold" color={grandchild.color.fg} hover={{ scope: nodeScope(grandchild.id), inverse: true }}>
               {` (${grandchild.label})`}
             </Text>),
           ])}
