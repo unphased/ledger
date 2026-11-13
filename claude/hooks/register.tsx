@@ -17,6 +17,7 @@ const appliedTitle = atom({ plugin: 'ledger', key: 'appliedTitle' } as const, nu
 const interactive = atom({ plugin: 'ledger', key: 'interactive' } as const, false)
 const search = atom({ plugin: 'ledger', key: 'search' } as const, '')
 const view = atom({ plugin: 'ledger', key: 'view' } as const, 'chrono')
+const bandContext = atom({ plugin: 'ledger', key: 'bandContext' } as const, 'chain')
 const bandDepth = atom({ plugin: 'ledger', key: 'bandDepth' } as const, 1)
 const bandOffset = atom({ plugin: 'ledger', key: 'bandOffset' } as const, 0)
 const minimapOpen = atom({ plugin: 'ledger', key: 'minimapOpen' } as const, false)
@@ -1575,6 +1576,7 @@ export const register: Register = on => {
       </Box>
     )
     const branches = l.tree.filter(node => node.parent === null)
+    const context = await read($, bandContext)
     const maxDepth = Math.max(1, ...l.tree.map(node => node.depth))
     const depth = Math.max(1, Math.min(maxDepth, await read($, bandDepth)))
     const ordered: TreeNode[] = []
@@ -1598,8 +1600,8 @@ export const register: Register = on => {
       const label = `${node.depth > 1 ? '›' : ''}${node.label} ${members.size}`
       return { node, label, width: [...label].length }
     })
-    // Four one-column controls plus their row gaps occupy eight columns.
-    const bandWidth = Math.max(0, (e.props.bodyColumns > 0 ? e.props.bodyColumns : 80) - 8)
+    // Four glyph controls, context label, and their row gaps.
+    const bandWidth = Math.max(0, (e.props.bodyColumns > 0 ? e.props.bodyColumns : 80) - 9 - `ctx:${context}`.length)
     let chipCount = minimapChips.length
     while (chipCount > 0) {
       const omitted = minimapChips.length - chipCount
@@ -1623,13 +1625,33 @@ export const register: Register = on => {
             await update($, bandDepth, () => Math.min(maxDepth, depth + 1))
             await update($, bandOffset, () => 0)
           }} />
+          <Button key="band-context-toggle" plain label={`ctx:${context}`}
+            onPress={() => update($, bandContext, value => value === 'chain' ? 'full' : value === 'full' ? 'off' : 'chain')} />
           {minimapChips.slice(0, chipCount).map(({ node, label }) => <Box key={`minimap-segment:${node.id}`}
-            backgroundColor={node.color.bg} hover={{ scope: nodeScope(node.id), backgroundColor: node.color.bg }}>
+            backgroundColor={node.color.bg} hover={context === 'off' ? undefined : { scope: nodeScope(node.id), backgroundColor: node.color.bg }}>
             <Text key={`minimap-node:${node.id}`} color={node.color.fg}
-              hover={{ scope: nodeScope(node.id), backgroundColor: node.color.bg }}>{label}</Text>
+              hover={context === 'off' ? undefined : { scope: nodeScope(node.id), inverse: true }}>{label}</Text>
           </Box>)}
           {overflow > 0 && <Text key="minimap-overflow" dimColor>{`+${overflow}`}</Text>}
         </Box>}
+        {context === 'chain' && l.tree.map(node => {
+          const chain = [node]
+          const seen = new Set([node.id])
+          let parent = l.tree.find(candidate => candidate.id === node.parent)
+          while (parent && !seen.has(parent.id)) {
+            chain.unshift(parent)
+            seen.add(parent.id)
+            parent = l.tree.find(candidate => candidate.id === parent!.parent)
+          }
+          return <Box key={`band-chain:${node.id}`} display="none" flexDirection="row"
+            hover={{ scope: nodeScope(node.id), display: 'flex' }}>
+            {chain.flatMap((segment, index) => [
+              ...(index > 0 ? [<Text key={`chain-separator:${segment.id}`} dimColor> › </Text>] : []),
+              <Text key={`chain-segment:${segment.id}`} weight="bold" color={segment.color.fg}
+                inverse={segment.id === node.id}>{segment.label}</Text>,
+            ])}
+          </Box>
+        })}
         {below}
       </Box>
     )
