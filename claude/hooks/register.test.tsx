@@ -4827,6 +4827,84 @@ test('manual backfill stops and reports model failures', async ($, on) => {
   await ui.unmount()
 })
 
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`${surface} assistant item links open the chrono inspector`, async ($, on) => {
+    const snapshot = itemSnapshot()
+    snapshot.items[0]!.id = 'known-id'
+    on('clock.sleep', () => ({ value: undefined }))
+    const inspected: unknown[] = []
+    on('state.set', async (_, e, next) => {
+      if (e.plugin === 'ledger' && e.key === 'inspected') inspected.push(e.value)
+      return next(e)
+    })
+    const started = await start($, on, {}, { snapshot, view: 'semantic' })
+    const reply = await $.ui.mount({
+      plugin: 'ledger', component: 'AssistantMessage', requestId: 'reply', surface,
+      props: { text: 'see `known-id` and `unknown` and `closed`', isFirstOfReply: true },
+    })
+    const markdown = await reply.find({ type: 'Markdown' })
+    expect(markdown?.props.text).toBe('see [`known-id`](ledger:item/known-id) and `unknown` and [`closed`](ledger:item/closed)')
+    expect(markdown?.props.pressableLinks).toEqual(['ledger:item/known-id', 'ledger:item/closed'])
+    expect(await reply.findAll({ type: 'Text' })).toHaveLength(0)
+    await $.ui.press({ plugin: 'ledger', key: markdown!.key!, surface, link: { href: 'ledger:item/known-id' } })
+    expect(started.panes.has('ledger')).toBe(true)
+    expect(inspected.at(-1)).toEqual(['known-id'])
+    const pane = await $.ui.mount(PANE)
+    expect(started.viewChoice()).toBe('chrono')
+    expect(await pane.find({ key: 'item-event:known-id:1:fields' })).not.toBeUndefined()
+    // Pressing again keeps the inspector expanded instead of toggling it shut.
+    await $.ui.press({ plugin: 'ledger', key: markdown!.key!, surface, link: { href: 'ledger:item/known-id' } })
+    expect(inspected.at(-1)).toEqual(['known-id'])
+    await $.ui.press({ plugin: 'ledger', key: markdown!.key!, surface, link: { href: 'ledger:item/closed' } })
+    expect(inspected.at(-1)).toEqual(['known-id', 'closed'])
+    expect(await pane.find({ key: 'item-event:closed:1:fields' })).not.toBeUndefined()
+    await pane.unmount()
+    await reply.unmount()
+  })
+}
+
+test('assistant item links skip fenced code and preserve untouched blocks', async ($, on) => {
+  let forwarded = ''
+  on('ui.render', { component: 'AssistantMessage' }, ($, e) => {
+    forwarded = e.props.text
+    const { Text } = $.ui.resolve(e)
+    return <Text>{e.props.text}</Text>
+  })
+  await start($, on, {}, { snapshot: itemSnapshot() })
+  for (const text of ['see `unknown`', '```ts\n`open`\n```', '~~~\n`closed`\n~~~', '```\n`open`']) {
+    const reply = await $.ui.mount({ plugin: 'ledger', component: 'AssistantMessage', requestId: 'reply', surface: 'terminal',
+      props: { text, isFirstOfReply: true } })
+    expect(forwarded).toBe(text)
+    expect(await reply.findAll({ type: 'Markdown' })).toHaveLength(0)
+    await reply.unmount()
+  }
+  const text = '```\n`open`\n```\nsee `open`\n~~~\n`closed`\n~~~'
+  const reply = await $.ui.mount({ plugin: 'ledger', component: 'AssistantMessage', requestId: 'reply', surface: 'terminal',
+    props: { text, isFirstOfReply: false } })
+  expect((await reply.find({ type: 'Markdown' }))?.props.text).toBe('```\n`open`\n```\nsee [`open`](ledger:item/open)\n~~~\n`closed`\n~~~')
+  await reply.unmount()
+  const summary = await $.ui.mount({ plugin: 'ledger', component: 'AssistantMessage', requestId: 'summary', surface: 'terminal',
+    props: { text: '`open`', isFirstOfReply: true, isSummary: true } })
+  expect(forwarded).toBe('`open`')
+  expect(await summary.findAll({ type: 'Markdown' })).toHaveLength(0)
+  await summary.unmount()
+})
+
+test('assistant item links leave messages alone without a loaded ledger', async ($, on) => {
+  let forwarded = ''
+  on('ui.render', { component: 'AssistantMessage' }, ($, e) => {
+    forwarded = e.props.text
+    const { Text } = $.ui.resolve(e)
+    return <Text>{e.props.text}</Text>
+  })
+  await start($, on, {}, { binary: () => ({ stdout: '', exitCode: 1 }) })
+  const reply = await $.ui.mount({ plugin: 'ledger', component: 'AssistantMessage', requestId: 'reply', surface: 'terminal',
+    props: { text: 'see `open`', isFirstOfReply: true } })
+  expect(forwarded).toBe('see `open`')
+  expect(await reply.findAll({ type: 'Markdown' })).toHaveLength(0)
+  await reply.unmount()
+})
+
 test('assistant messages hide only the ledger trailer line', async ($, on) => {
   let rendered = ''
   on('ui.render', { component: 'AssistantMessage' }, ($, e) => {

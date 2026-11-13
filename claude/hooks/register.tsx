@@ -32,6 +32,7 @@ const inspected = atom({ plugin: 'ledger', key: 'inspected' } as const, [])
 
 // Transcript-derived data stays in memory; render hooks never access it through state APIs.
 let currentLedger: Ledger | null = null
+let currentItemIds = new Set<string>()
 let loadVersion = 0
 let searchVersion = 0
 let backfillRunning = false
@@ -397,6 +398,7 @@ function resetModuleState() {
   backfillProgress = null
   questionHint = false
   currentLedger = null
+  currentItemIds.clear()
   searchVersion++
   unavailableReason = null
   changeSummary = ''
@@ -467,6 +469,7 @@ async function load($: EngineInterface) {
     }
   }
   currentLedger = ledger
+  currentItemIds = new Set(ledger?.items?.map(item => item.id) ?? [])
   const openItemIds = new Set(currentLedger?.open.map(item => item.id) ?? [])
   for (const id of itemArchiveConfirmations.keys()) if (!openItemIds.has(id)) itemArchiveConfirmations.delete(id)
   await update($, openExchanges, list => list.filter(n =>
@@ -1462,7 +1465,44 @@ export const register: Register = on => {
 
   on('ui.render', { component: 'AssistantMessage' }, ($, e, next) => {
     const text = stripLedgerTrailer(e.props.text)
-    return text === e.props.text ? next(e) : next({ ...e, props: { ...e.props, text } })
+    const forward = () => text === e.props.text ? next(e) : next({ ...e, props: { ...e.props, text } })
+    if (e.props.isSummary || !currentLedger || !currentItemIds.size || !text.includes('`')) return forward()
+    const hrefs = new Set<string>()
+    let fence = ''
+    const rewritten = text.replace(/^ {0,3}(`{3,}|~{3,})([^\n]*)(?:\n|$)|(?<!`)(`+)([^`]+)\3(?!`)/gm,
+      (span, marker: string | undefined, tail: string, ticks: string, id: string) => {
+        if (marker) {
+          if (!fence) fence = marker
+          else if (marker[0] === fence[0] && marker.length >= fence.length && !tail.trim()) fence = ''
+          return span
+        }
+        if (fence || !currentItemIds.has(id)) return span
+        const href = `ledger:item/${id}`
+        if (href.length > 2048 || (!hrefs.has(href) && hrefs.size >= 256)) return span
+        hrefs.add(href)
+        return `[${ticks}${id}${ticks}](${href})`
+      })
+    if (!hrefs.size) return forward()
+    // next() props are plain data; a link callback must live on our own Markdown.
+    const { Markdown } = $.ui.resolve(e)
+    return <Markdown key="ledger-item-links" text={rewritten} pressableLinks={[...hrefs]} onLinkPress={async link => {
+      const id = link.href.startsWith('ledger:item/') ? link.href.slice('ledger:item/'.length) : ''
+      if (!currentItemIds.has(id)) return
+      modLog(`link ${id}`)
+      if (!(await $.ui.panes()).some(pane => pane.id === PANE && pane.isShown)) {
+        await $.ui.open({ id: PANE, title: 'Ledger', focus: true })
+      }
+      await update($, search, () => '')
+      await update($, view, () => 'chrono')
+      if (!(await read($, inspected)).includes(id)) await inspectItem($, id)
+      const key = currentLedger?.closed.some(item => item.id === id) ? `closed:${id}` : `ask:${id}`
+      const press = ++panePressVersion
+      for (const ms of [0, ...REANCHOR_SCHEDULE]) {
+        if (ms) await $.clock.sleep(ms)
+        if (press !== panePressVersion) break
+        try { await $.ui.scroll({ to: { key }, in: PANE, block: 'start' }) } catch { /* Pane no longer placed. */ }
+      }
+    }} />
   })
 
   on('ui.render', { component: 'InfoNotice' }, ($, e, next) => {
