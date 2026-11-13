@@ -2288,6 +2288,23 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await pane.unmount()
   })
 
+  test(`${surface} either Threads turn row toggles prompt and reply together`, async ($, on) => {
+    const snapshot = binarySnapshot()
+    await start($, on, {}, { binary: command => ({ stdout: command === 'show'
+      ? JSON.stringify(snapshot) : '## #7 prompt\nFull prompt body\n\n## reply\nFull reply body' }) })
+    const pane = await $.ui.mount({ ...PANE, surface })
+    await pane.press({ key: 'x:7' })
+    for (const part of ['prompt', 'reply']) {
+      await pane.press({ key: `turn:7:1:${part}` })
+      expect((await pane.findAll({ type: 'Text' })).some(node => node.text === 'Full prompt body')).toBe(true)
+      expect(await pane.find({ key: 'turn-panel:7:1:reply' })).not.toBeUndefined()
+      await pane.press({ key: `turn:7:1:${part}` })
+      expect((await pane.findAll({ type: 'Text' })).some(node => node.text === 'Full prompt body')).toBe(false)
+      expect(await pane.find({ key: 'turn-panel:7:1:reply' })).toBeUndefined()
+    }
+    await pane.unmount()
+  })
+
   test(`${surface} turn panels fetch independently, use per-turn colours, and jump to the selected message`, async ($, on) => {
     const scrolls: unknown[] = []
     on('ui.scroll', (_, event) => {
