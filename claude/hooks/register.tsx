@@ -402,6 +402,7 @@ const itemPreviewPrompt = (data: ExchangeJson, k: number) => k !== 1 ? null : {
 
 /** Forget everything the module holds about the drawn ledger: on a new session, or `/ledger reload`. */
 function resetModuleState() {
+  if (drawnMessages.size) modLog(`reset drops ${drawnMessages.size} drawn prompts`)
   titleFailuresNotified.clear()
   backfillRunning = false
   backfillProgress = null
@@ -1524,6 +1525,8 @@ export const register: Register = on => {
 
   on('ui.render', { component: 'UserMessage' }, ($, e, next) => {
     if (!drawnMessages.has(e.requestId)) {
+      // Diagnostic while ↖j is unverified on this host: the first ids each load records.
+      if (drawnMessages.size < 3) modLog(`usermsg ${drawnMessages.size} ${e.requestId}`)
       drawnMessages.add(e.requestId)
       if (!drawnMessagesTimer) drawnMessagesTimer = $.clock.every(250, () => {
         drawnMessagesTimer?.cancel()
