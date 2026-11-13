@@ -181,14 +181,14 @@ export type ExchangeJson = {
   n: number
   k?: number
   prompt: string
-  inputs: { kind: 'you' | 'notification'; uuid: string; text: string }[]
+  inputs: { kind: 'you' | 'notification'; uuid: string; text: string; at?: string }[]
   reply: string
   anchors: { line: number; start: number; end: number }[]
   /** Heuristic reply spans, distinct from author-authored item anchors. */
   guesses?: { id: string; line: number; start: number; end: number; score: number }[]
   placements?: { id: string; line: number; anchor: 'placed' | 'quoted' | 'corrected'; by?: 'you' | 'agent' }[]
   /** Optional tool-aware reply pieces; offsets remain relative to `reply`. */
-  replyBlocks?: { id: string; text: string; toolsBefore: number }[]
+  replyBlocks?: { id: string; text: string; toolsBefore: number; at?: string }[]
 }
 
 export type Ledger = {

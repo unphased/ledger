@@ -1942,6 +1942,69 @@ test('guessed anchors mark un-authored reply blocks with a dotted rail in item p
   await pane.unmount()
 })
 
+for (const view of ['threads', 'inspector'] as const) for (const variant of ['ordered', 'shuffled', 'unmatched', 'undated', 'tied'] as const) {
+  test(`${view} interleaves ${variant} mid-turn inputs outside reply boxes`, async ($, on) => {
+    const snapshot = ontologySnapshot()
+    const at = (minute: number) => `2025-01-01T12:0${minute}:00Z`
+    snapshot.exchanges.at(-1)!.turns![0]!.inputs = [{ uuid: 'mid', kind: 'you', text: 'MID INPUT' }]
+    snapshot.items = [{ id: 'b', on: 'agent', text: 'Ship it', n: 7, changedN: 7, nodes: ['pane'],
+      history: [{ n: 7, k: 1, on: 'agent', text: 'Ship it' }] }]
+    const payload = { n: 7, k: 1, prompt: 'Prompt\n---\nMID INPUT\n',
+      inputs: [{ uuid: 'mid', kind: 'you', text: 'MID INPUT', at: at(2) }],
+      reply: 'FIRST BLOCK\nSECOND BLOCK\nTHIRD BLOCK', anchors: [],
+      replyBlocks: [
+        { id: 'a', text: 'FIRST BLOCK', toolsBefore: 0, at: at(0) },
+        { id: 'b', text: 'SECOND BLOCK', toolsBefore: 0, at: at(1) },
+        { id: 'c', text: 'THIRD BLOCK', toolsBefore: 2, at: at(3) },
+      ] }
+    if (variant === 'shuffled') payload.replyBlocks = [payload.replyBlocks[1]!, payload.replyBlocks[0]!, payload.replyBlocks[2]!]
+    if (variant === 'unmatched') payload.reply = 'legacy stale reply'
+    if (variant === 'undated') {
+      for (const block of payload.replyBlocks) delete (block as { at?: string }).at
+      delete (payload.inputs[0] as { at?: string }).at
+    }
+    if (variant === 'tied') payload.inputs[0]!.at = at(1)
+    await start($, on, {}, { snapshot, binary: command => command === 'show'
+      ? { stdout: JSON.stringify(snapshot) } : { stdout: JSON.stringify(payload) } })
+    const pane = await $.ui.mount(PANE)
+    if (view === 'threads') {
+      await pane.press({ key: 'x:7' })
+      await pane.press({ key: 'turn:7:1:reply' })
+    } else await pane.press({ key: 'ask:b' })
+    const serialized = await serializedTree(pane)
+    const tree = visitTree(serialized)
+    const root = tree.find(node => node.props?.key ===
+      (view === 'threads' ? 'exchange-children:7' : 'item-event:b:7:preview'))!
+    const contentText = (node: RenderNode): string => node.type === 'Markdown' ? String(node.props?.text ?? '')
+      : node.children?.length ? node.children.map(child => typeof child === 'string' ? child : contentText(child)).join('') : textContent(node)
+    const text = contentText(root)
+    const boxes = visitTree(root).filter(node => node.type === 'Box' && node.props?.borderColor === '#67e8f9')
+    expect(boxes.length).toBe(variant === 'undated' ? 1 : 2)
+    expect(contentText(boxes.at(-1)!)).toContain('THIRD BLOCK')
+    if (variant === 'ordered' || variant === 'shuffled' || variant === 'unmatched') expect(contentText(boxes[0]!)).toContain('SECOND BLOCK')
+    for (const box of boxes) {
+      expect(contentText(box)).not.toContain('MID INPUT')
+      expect(textContent(box)).not.toContain('you (mid-turn)')
+    }
+    expect(text.indexOf('FIRST BLOCK')).toBeGreaterThanOrEqual(0)
+    expect(text.indexOf('SECOND BLOCK')).toBeGreaterThan(text.indexOf('FIRST BLOCK'))
+    if (variant === 'undated') expect(text.indexOf('MID INPUT')).toBeLessThan(text.indexOf('FIRST BLOCK'))
+    else if (variant === 'tied') {
+      expect(text.indexOf('MID INPUT')).toBeGreaterThan(text.indexOf('FIRST BLOCK'))
+      expect(text.indexOf('MID INPUT')).toBeLessThan(text.indexOf('SECOND BLOCK'))
+    } else expect(text.indexOf('MID INPUT')).toBeGreaterThan(text.indexOf('SECOND BLOCK'))
+    expect(text.indexOf('── 2 tool calls')).toBeGreaterThan(text.indexOf('MID INPUT'))
+    expect(text.indexOf('THIRD BLOCK')).toBeGreaterThan(text.indexOf('── 2 tool calls'))
+    if (view === 'threads') {
+      await pane.press({ key: 'turn:7:1:input:0' })
+      expect(await pane.find({ key: 'turn:7:1:input:0' })).toBeDefined()
+      await pane.press({ key: 'turn:7:1:input:0' })
+      expect(await pane.find({ key: 'turn:7:1:input:0' })).toBeDefined()
+    }
+    await pane.unmount()
+  })
+}
+
 test('a guessed block names every item it is guessed for', async ($, on) => {
   const snapshot = ontologySnapshot()
   snapshot.items = ['a', 'b'].map(id => ({ id, on: 'agent' as const, text: `Item ${id}`, n: 7, changedN: 7, nodes: ['pane'],
