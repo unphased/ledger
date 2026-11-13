@@ -1681,6 +1681,27 @@ test('item and exchange presses reveal their off-screen band chip', async ($, on
   await band.unmount()
 })
 
+for (const press of ['ask:b', 'turn:7:1:reply', 'item-event:b:7', 'x:7', 'open-section-collapse']) {
+  test(`topic row press ${press} reveals without section controls revealing`, async ($, on) => {
+    engineBand(on)
+    let offset = 0
+    on('state.set', async (_, e, next) => {
+      if (e.plugin === 'ledger' && e.key === 'bandOffset') offset = e.value as number
+      return next(e)
+    })
+    await start($, on, {}, { snapshot: wideBandSnapshot() })
+    const band = await $.ui.mount(BAND)
+    const pane = await $.ui.mount(PANE)
+    await pane.press({ key: press.startsWith('turn:') || press === 'x:7' ? 'x:7' : 'ask:b' })
+    while (offset > 0) await band.press({ key: 'band-scroll-left' })
+    expect(await pane.find({ key: press })).not.toBeUndefined()
+    await pane.press({ key: press })
+    expect(offset).toBe(press === 'open-section-collapse' ? 0 : 65)
+    await pane.unmount()
+    await band.unmount()
+  })
+}
+
 test('hovering a clipped chip reveals it with six columns of context then stops', async ($, on) => {
   engineBand(on)
   const clock = mock.clock(on)
