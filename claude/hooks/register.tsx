@@ -3090,20 +3090,22 @@ export const register: Register = on => {
       <Button key="view-priority" label={paneView === 'priority' ? `● ${VIEW_GLYPHS.priority} priority` : `${VIEW_GLYPHS.priority} priority`}
         onPress={() => update($, view, () => 'priority')} />
     </Box>
+    // The node's tinted text colour, as the semantic tab draws it; fg is for text on its chip.
+    const topicText = (node: TreeNode) => node.color.text ?? node.color.fg
     const miniMap = <Box key="chrono-minimap" flexDirection="column">
-      <Button key="chrono-minimap-toggle" plain label={`${topicsExpanded ? '▾' : '▸'} Topics (${l.tree.length})`}
+      <Button key="chrono-minimap-toggle" plain label={`${topicsExpanded ? '▼' : '▶'} Topics (${l.tree.length})`}
         onPress={() => update($, minimapOpen, value => !value)} />
       {topicsExpanded && l.tree.filter(node => node.parent === null).map(branch => {
         const children = l.tree.filter(node => node.parent === branch.id)
         return <Box key={`chrono-minimap-branch:${branch.id}`} flexDirection="row" flexWrap="wrap">
-          <Text key={`chrono-minimap-node:${branch.id}`} weight="bold" color={branch.color.fg}
+          <Text key={`chrono-minimap-node:${branch.id}`} weight="bold" color={topicText(branch)}
             hover={{ scope: nodeScope(branch.id), inverse: true }}>{branch.label}</Text>
           {children.flatMap((child, index) => [
             <Text key={`chrono-minimap-separator:${child.id}`} dimColor>{`${index === 0 ? ' ' : ' · '}`}</Text>,
-            <Text key={`chrono-minimap-node:${child.id}`} weight="bold" color={child.color.fg}
+            <Text key={`chrono-minimap-node:${child.id}`} weight="bold" color={topicText(child)}
               hover={{ scope: nodeScope(child.id), inverse: true }}>{child.label}</Text>,
             ...l.tree.filter(node => node.parent === child.id).map(grandchild => <Text key={`chrono-minimap-node:${grandchild.id}`}
-              weight="bold" color={grandchild.color.fg} hover={{ scope: nodeScope(grandchild.id), inverse: true }}>
+              weight="bold" color={topicText(grandchild)} hover={{ scope: nodeScope(grandchild.id), inverse: true }}>
               {` (${grandchild.label})`}
             </Text>),
           ])}
@@ -3498,7 +3500,7 @@ export const register: Register = on => {
         <Text> </Text>
         <Box key="threads-header" flexDirection="row" flexWrap="nowrap" columnGap={1}>
           <Text weight="bold" wrap="truncate-end">── Threads </Text>
-          <Button key="threads-section-toggle" plain label={threadsExpanded ? '▾' : '▸'}
+          <Button key="threads-section-toggle" plain label={threadsExpanded ? '▼' : '▶'}
             onPress={() => update($, threadsOpen, value => !value)} />
           {ruleFiller()}
           {query && <Text color="#f9e2af" weight="bold">{`(filtered: "${query}")`}</Text>}

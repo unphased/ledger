@@ -1870,10 +1870,23 @@ test('band height and column scroll controls clamp and persist', async ($, on) =
   await band.unmount()
 })
 
+test('chrono topics draw each label in its tinted text colour, bold', async ($, on) => {
+  // fg is the white text for a chip background; the semantic tab colours labels with color.text.
+  const snapshot = deepTreeSnapshot()
+  snapshot.tree!.find(node => node.id === 'topic')!.color = { fg: '#ffffff', bg: '#31506a', text: '#9fc4e6' } as never
+  await start($, on, {}, { snapshot, view: 'chrono' })
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'chrono-minimap-toggle' })
+  const label = visitTree(await serializedTree(pane)).find(node => node.type === 'Text' && node.hover?.scope === 'node:topic')
+  expect(label?.props?.color).toBe('#9fc4e6')
+  expect(label?.props?.weight).toBe('bold')
+  await pane.unmount()
+})
+
 test('chrono section toggles default closed topics and open threads and persist on remount', async ($, on) => {
   await start($, on, {}, { snapshot: deepTreeSnapshot(), view: 'chrono' })
   let pane = await $.ui.mount(PANE)
-  expect((await pane.find({ key: 'chrono-minimap-toggle' }))?.props.label).toBe('▸ Topics (5)')
+  expect((await pane.find({ key: 'chrono-minimap-toggle' }))?.props.label).toBe('▶ Topics (5)')
   expect(await pane.find({ key: 'chrono-minimap-branch:topic' })).toBeUndefined()
   expect(await pane.find({ key: 'thread:1' })).not.toBeUndefined()
   await pane.press({ key: 'chrono-minimap-toggle' })
@@ -1881,7 +1894,7 @@ test('chrono section toggles default closed topics and open threads and persist 
   expect(await pane.find({ key: 'thread:1' })).toBeUndefined()
   await pane.unmount()
   pane = await $.ui.mount(PANE)
-  expect((await pane.find({ key: 'chrono-minimap-toggle' }))?.props.label).toBe('▾ Topics (5)')
+  expect((await pane.find({ key: 'chrono-minimap-toggle' }))?.props.label).toBe('▼ Topics (5)')
   expect(await pane.find({ key: 'chrono-minimap-branch:topic' })).not.toBeUndefined()
   expect(await pane.find({ key: 'thread:1' })).toBeUndefined()
   await pane.press({ key: 'threads-section-toggle' })
