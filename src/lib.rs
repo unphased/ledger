@@ -185,6 +185,7 @@ struct Turn {
 
 #[derive(Debug)]
 struct ReplyBlock {
+    at: Option<String>,
     id: String,
     text: String,
     tools_before: usize,
@@ -1761,8 +1762,14 @@ fn reply_blocks(rows: &[Row]) -> Vec<ReplyBlock> {
     for row in rows {
         match row {
             Row::ToolCalls(count) => tools_before += count,
-            Row::Assistant { id, full, .. } => {
+            Row::Assistant {
+                id,
+                full,
+                timestamp,
+                ..
+            } => {
                 blocks.push(ReplyBlock {
+                    at: timestamp.clone(),
                     id: id.clone(),
                     text: strip_reply_block(full, &mut fenced),
                     tools_before: if blocks.is_empty() { 0 } else { tools_before },
@@ -3202,14 +3209,22 @@ impl Ledger {
             "n": n,
             "prompt": format!("{prompt}\n"),
             "reply": format!("{reply}\n"),
-            "inputs": turn.inputs.iter().map(|input| json!({"kind":input.kind,"uuid":input.uuid,"text":input.text})).collect::<Vec<_>>(),
+            "inputs": turn.inputs.iter().map(|input| {
+                let mut value = json!({"kind":input.kind,"uuid":input.uuid,"text":input.text});
+                if let Some(at) = &input.ts { value["at"] = json!(at); }
+                value
+            }).collect::<Vec<_>>(),
             "anchors": anchors,
             "guesses": guesses,
             "placements": placements,
             "replyBlocks": turn
                 .reply_blocks
                 .iter()
-                .map(|block| json!({"id":block.id,"text":block.text,"toolsBefore":block.tools_before}))
+                .map(|block| {
+                    let mut value = json!({"id":block.id,"text":block.text,"toolsBefore":block.tools_before});
+                    if let Some(at) = &block.at { value["at"] = json!(at); }
+                    value
+                })
                 .collect::<Vec<_>>(),
         });
         if let Some(k) = selected_k {
