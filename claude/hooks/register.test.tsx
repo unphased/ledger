@@ -4510,7 +4510,7 @@ test(`open threads, exchanges and items collapse from their bottoms on ${surface
 })
 }
 
-test('exchange jumps require a drawn UserMessage and preserve the host drawing', async ($, on) => {
+test('every exchange jump starts dim and drawn prompts mark a reachable suffix without changing the host drawing', async ($, on) => {
   on('ui.render', { component: 'UserMessage' }, ($, e) => {
     const { Text } = $.ui.resolve(e)
     return <Text>Host drawing: {e.props.text}</Text>
@@ -4519,13 +4519,20 @@ test('exchange jumps require a drawn UserMessage and preserve the host drawing',
   await start($, on, {}, { view: 'chrono' })
   const pane = await $.ui.mount(PANE)
   await pane.press({ key: 'expand-all' })
-  for (let n = 1; n <= 7; n++) expect(await pane.find({ key: `exchange-jump:${n}` })).toBeUndefined()
-  const prompt = await $.ui.mount({ plugin: 'ledger', component: 'UserMessage', requestId: 'p3', surface: 'terminal',
-    props: { text: 'Prompt 3', origin: { kind: 'composer' }, isExpanded: true } })
-  expect((await prompt.find({ type: 'Text', text: 'Host drawing: Prompt 3' }))?.text).toBe('Host drawing: Prompt 3')
+  for (let n = 1; n <= 7; n++) {
+    const jump = await pane.find({ key: `exchange-jump:${n}` })
+    expect(jump?.props.label).toBe('↖j')
+    expect(jump?.props.dimColor).toBe(true)
+  }
+  const prompt = await $.ui.mount({ plugin: 'ledger', component: 'UserMessage', requestId: 'p5', surface: 'terminal',
+    props: { text: 'Prompt 5', origin: { kind: 'composer' }, isExpanded: true } })
+  expect((await prompt.find({ type: 'Text', text: 'Host drawing: Prompt 5' }))?.text).toBe('Host drawing: Prompt 5')
   await clock.advance(250)
-  expect((await pane.find({ key: 'exchange-jump:3' }))?.props.label).toBe('↖j')
-  for (const n of [1, 2, 4, 5, 6, 7]) expect(await pane.find({ key: `exchange-jump:${n}` })).toBeUndefined()
+  for (let n = 1; n <= 7; n++) expect(!!(await pane.find({ key: `exchange-jump:${n}` }))?.props.dimColor).toBe(n < 5)
+  await pane.unmount()
+  const remount = await $.ui.mount(PANE)
+  for (let n = 5; n <= 7; n++) expect(!!(await remount.find({ key: `exchange-jump:${n}` }))?.props.dimColor).toBe(false)
+  await remount.unmount()
   await prompt.unmount()
   await pane.unmount()
 })
