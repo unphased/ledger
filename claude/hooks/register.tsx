@@ -2114,6 +2114,8 @@ export const register: Register = on => {
     const sortedOpen = sortMode === 'alpha'
       ? [...searched.open]
         .sort((a, b) => a.id.toLowerCase().localeCompare(b.id.toLowerCase()))
+      : sortMode === 'recent'
+      ? [...searched.open].sort((a, b) => lastTouched(a.id) - lastTouched(b.id) || a.id.localeCompare(b.id))
       : [...searched.open].sort((a, b) => itemEventCount(b.id) - itemEventCount(a.id) ||
         lastTouched(b.id) - lastTouched(a.id) || a.id.localeCompare(b.id))
     const knownStatuses = Object.keys(CLOSED_STATUS_GLYPHS) as ClosedAsk['status'][]
@@ -3744,7 +3746,7 @@ export const register: Register = on => {
         {searched.closed.length > 0 && <Text> </Text>}
         {searched.closed.length > 0 && (
           <Box key="archived-header" flexDirection="row" flexWrap="nowrap" columnGap={1}>
-            <Text weight="bold" wrap="truncate-end">{`── Archived (${searched.closed.length}) · ${legendStatuses.map(status => `${closedAskStatusGlyph(status)} ${status}`).join(' ')} `}</Text>
+            <Text weight="bold" wrap="truncate-end">{`── Archived items (${searched.closed.length}) · ${legendStatuses.map(status => `${closedAskStatusGlyph(status)} ${status}`).join(' ')} `}</Text>
             {ruleFiller()}
             <Button key="archived-sort-toggle" plain label={archivedMode === 'alpha' ? '[sort: a–z]' : '[sort: recent]'}
               onPress={() => update($, archivedSort, mode => mode === 'recent' ? 'alpha' : 'recent')} />
@@ -3797,7 +3799,7 @@ export const register: Register = on => {
         {closedOpen && searched.closed.length > 0 && <Button
           key="archived-section-collapse"
           plain
-          label={`▲ collapse Archived (${searched.closed.filter(item => inspectedIds.includes(item.id)).length} of ${searched.closed.length} expanded)`}
+          label={`▲ collapse Archived items (${searched.closed.filter(item => inspectedIds.includes(item.id)).length} of ${searched.closed.length} expanded)`}
           hover={rowHover('archived-section-collapse')}
           onPress={async () => {
             closedLimit = ARCHIVED_PAGE
@@ -3816,8 +3818,8 @@ export const register: Register = on => {
             {' '}
           </Text>
           {ruleFiller()}
-          <Button key="open-sort-toggle" plain label={sortMode === 'alpha' ? '[sort: a–z]' : '[sort: count]'}
-            onPress={() => update($, openSort, mode => mode === 'count' ? 'alpha' : 'count')} />
+          <Button key="open-sort-toggle" plain label={sortMode === 'alpha' ? '[sort: a–z]' : sortMode === 'recent' ? '[sort: recent]' : '[sort: count]'}
+            onPress={() => update($, openSort, mode => mode === 'count' ? 'alpha' : mode === 'alpha' ? 'recent' : 'count')} />
           {inspectedIds.length > 0 && <Button key="open-collapse-all" plain label="[collapse all]" onPress={async () => {
             itemPreviews.clear()
             await update($, inspected, () => [])

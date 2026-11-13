@@ -238,7 +238,7 @@ declare module 'claude-code' {
       minimapOpen: boolean
       threadsOpen: boolean
       priorityMetric: 'events' | 'exchanges' | 'family' | 'lifetime'
-      openSort: 'count' | 'alpha'
+      openSort: 'count' | 'alpha' | 'recent'
       archivedSort: 'recent' | 'alpha'
       /** Explicit per-node expansion overrides for the provenance forest. */
       provenanceStates: Record<string, boolean>

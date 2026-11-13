@@ -4614,7 +4614,7 @@ test(`the ${surface} pane lists open asks, collapses older threads and expands t
   expect(buttons.some(t => t.includes('▼') && t.includes('Now'))).toBe(true)
   expect(buttons.some(t => t.includes('Build the mod'))).toBe(true)
   expect(buttons.some(t => t.includes('More old'))).toBe(false)
-  expect((await ui.find({ type: 'Text', text: 'Archived' }))).toBeUndefined()
+  expect((await ui.find({ type: 'Text', text: 'Archived items' }))).toBeUndefined()
   await ui.unmount()
 })
 
@@ -4852,7 +4852,7 @@ test('archived sorting is independent, paged, persisted, and retains inspected i
   const keys = async () => visitTree(await serializedTree(pane)).flatMap(node =>
     /^closed:[^:]+$/.test(String(node.props?.key)) ? [node.props?.key] : [])
   const label = async (key: string) => String((await pane.find({ key }))?.props.label)
-  expect((await texts(pane)).some(text => text.includes('── Archived items (300)'))).toBe(true)
+  expect((await pane.findAll({ type: 'Text' })).some(node => node.text?.includes('Archived items (300)'))).toBe(true)
   // The more control sits where the list continues: above the rows (older) in recent order, below them in a–z.
   const moreIndex = async () => {
     const order = visitTree(await serializedTree(pane)).map(node => String(node.props?.key))
@@ -4926,7 +4926,7 @@ test('the pane lists closed asks dimmed oldest first under a collapsed header', 
 
   const header = await ui.find({ type: 'Button', key: 'archived-section-toggle' })
   expect(header?.text).toBe('[▶]')
-  expect((await ui.findAll({ type: 'Text' })).some(node => node.text?.includes('Archived (2) · ✓ done'))).toBe(true)
+  expect((await ui.findAll({ type: 'Text' })).some(node => node.text?.includes('Archived items (2) · ✓ done'))).toBe(true)
   expect(await ui.find({ type: 'Button', key: 'closed:older:text' })).toBeUndefined()
   await ui.press({ key: 'archived-section-toggle' })
   const expandedHeader = await ui.find({ type: 'Button', key: 'archived-section-toggle' })
@@ -5366,7 +5366,7 @@ test(`archiving an open item as ${state} uses the CLI, reloads and toasts the re
   expect(calls.find(argv => argv[1] === 'amend')).toEqual([
     'agent-ledger', 'amend', TRANSCRIPT, '--log', FILE, '--by', 'you', '--item', `open=${state}`,
   ])
-  expect((await pane.findAll({ type: 'Text' })).some(node => node.text?.includes('Archived ('))).toBe(true)
+  expect((await pane.findAll({ type: 'Text' })).some(node => node.text?.includes('Archived items ('))).toBe(true)
   expect((await pane.find({ type: 'Button', key: 'closed:open:text' }))?.text).toContain('Edited task')
   expect((await pane.findAll({ type: 'Text' })).some(node => node.text === (state === 'done' ? '✓ ' : '✗ '))).toBe(true)
   expect(started.toasts).toEqual([`archived open as ${state}`])
@@ -5982,7 +5982,7 @@ test('open user items render last with one return marker and dropped items use t
   expect(labels.indexOf('agent #1 ×1 Agent work')).toBeLessThan(labels.indexOf('user-first #1 ×1 User call'))
   expect(labels).toContain('waiting #1 ×2 Wait for user')
   expect(paneText.some(text => text.includes('Open items (3)'))).toBe(true)
-  expect(paneText.some(text => text.includes('Archived (1) · ✗ dropped'))).toBe(true)
+  expect(paneText.some(text => text.includes('Archived items (1) · ✗ dropped'))).toBe(true)
   await pane.unmount()
 })
 
