@@ -227,6 +227,8 @@ declare module 'claude-code' {
       /** Semantic, chronological, or provenance pane topology, persisted per session. */
       view: 'semantic' | 'chrono' | 'provenance' | 'priority'
       /** Effort metric used for the priority plot and ranking. */
+      minimapOpen: boolean
+      threadsOpen: boolean
       priorityMetric: 'events' | 'exchanges' | 'family' | 'lifetime'
       openSort: 'count' | 'alpha'
       archivedSort: 'recent' | 'alpha'
