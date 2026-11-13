@@ -285,6 +285,23 @@ async function pathsFor($: EngineInterface) {
 // $.fs has no append, so the ring is rewritten whole.
 const MOD_LOG_LINES = 400
 let modLogPending: string[] = []
+let renderTiming = { since: Date.now(), invalidates: 0, assistant: 0, assistantMs: 0, user: 0, userMs: 0 }
+function invalidateRender($: EngineInterface) {
+  renderTiming.invalidates++
+  $.ui.invalidate('ui.render')
+}
+function timeTranscript<T>(kind: 'assistant' | 'user', draw: () => T): T {
+  const start = performance.now()
+  try { return draw() } finally {
+    renderTiming[kind]++
+    renderTiming[kind === 'assistant' ? 'assistantMs' : 'userMs'] += performance.now() - start
+    if (Date.now() - renderTiming.since >= 1000) {
+      const t = renderTiming
+      modLog(`render timing hover-invalidates=${t.invalidates} AssistantMessage=${t.assistant}/${t.assistantMs.toFixed(2)}ms UserMessage=${t.user}/${t.userMs.toFixed(2)}ms (since last summary)`)
+      renderTiming = { since: Date.now(), invalidates: 0, assistant: 0, assistantMs: 0, user: 0, userMs: 0 }
+    }
+  }
+}
 // Terminal buttons draw as slim "[label]" chips: the host's "[ label ]" chrome costs two columns a button.
 // A plain Button still inverts under the focus and the pointer; desktop keeps its native buttons.
 function slimButton<B>(Button: B, terminal: boolean): B {
@@ -1380,14 +1397,14 @@ export const register: Register = on => {
     try { event = JSON.parse(String(e.data)) } catch { return {} }
     if (!event || typeof event !== 'object') return {}
     if (event.type === 'leave') {
-      if (plotHover !== undefined) { plotHover = undefined; $.ui.invalidate('ui.render') }
+      if (plotHover !== undefined) { plotHover = undefined; invalidateRender($) }
       return {}
     }
     if ((event.type !== 'move' && event.type !== 'down') || !Number.isFinite(event.x) || !Number.isFinite(event.y)) return {}
     const x = event.fx ?? (event.x! + 0.5), y = event.fy ?? (event.y! + 0.5)
     if (!Number.isFinite(x) || !Number.isFinite(y)) return {}
     const id = nearestPoint(plotLocations, x * 8, y * 16)
-    if (event.type === 'move' && id !== plotHover) { plotHover = id; $.ui.invalidate('ui.render') }
+    if (event.type === 'move' && id !== plotHover) { plotHover = id; invalidateRender($) }
     if (event.type === 'down' && event.button === 'left' && id && plotPivot) {
       const press = ++panePressVersion
       await plotPivot(id, () => press === panePressVersion)
@@ -1499,7 +1516,7 @@ export const register: Register = on => {
     return result
   })
 
-  on('ui.render', { component: 'AssistantMessage' }, ($, e, next) => {
+  on('ui.render', { component: 'AssistantMessage' }, ($, e, next) => timeTranscript('assistant', () => {
     const text = stripLedgerTrailer(e.props.text)
     const forward = () => text === e.props.text ? next(e) : next({ ...e, props: { ...e.props, text } })
     if (e.props.isSummary || !currentLedger || !currentItemIds.size || !text.includes('`')) return forward()
@@ -1539,14 +1556,14 @@ export const register: Register = on => {
         try { await $.ui.scroll({ to: { key }, in: PANE, block: 'start' }) } catch { /* Pane no longer placed. */ }
       }
     }} />
-  })
+  }))
 
   on('ui.render', { component: 'InfoNotice' }, ($, e, next) => {
     const text = stripLedgerTrailer(e.props.text)
     return text === e.props.text ? next(e) : next({ ...e, props: { ...e.props, text } })
   })
 
-  on('ui.render', { component: 'UserMessage' }, ($, e, next) => {
+  on('ui.render', { component: 'UserMessage' }, ($, e, next) => timeTranscript('user', () => {
     if (!drawnMessages.has(e.requestId)) {
       drawnMessages.add(e.requestId)
       if (!drawnMessagesTimer) drawnMessagesTimer = $.clock.every(250, () => {
@@ -1558,7 +1575,7 @@ export const register: Register = on => {
     }
     const text = stripLedgerTrailer(e.props.text)
     return text === e.props.text ? next(e) : next({ ...e, props: { ...e.props, text } })
-  })
+  }))
 
   // The band's open/hide label follows the pane, however it was opened or closed.
   on('ui.open', async ($, e, next) => {
@@ -1784,6 +1801,7 @@ export const register: Register = on => {
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     await flushModLog($)
+    const renderStart = performance.now()
     try {
       return await drawPane()
     } catch (error) {
@@ -1794,6 +1812,10 @@ export const register: Register = on => {
       modLog(`render error: ${reason}${frame ? ` ${frame}` : ''}`)
       await flushModLog($)
       return <Text dimColor wrap="truncate-end">{`ledger: render error — ${reason} (see mod.log)`}</Text>
+    }
+    finally {
+      const ms = performance.now() - renderStart
+      if (ms > 30) modLog(`pane render ${ms.toFixed(2)}ms`)
     }
     // The pane's whole drawing; kept at the handler's indentation to keep this diff small.
     async function drawPane() {
