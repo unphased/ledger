@@ -1579,6 +1579,8 @@ export const register: Register = on => {
   })
 
   on('ui.scroll', { component: 'AbovePrompt' }, async ($, e, next) => {
+    // Diagnostic: does the host route wheel ticks to a band that fits its space?
+    modLog(`band wheel by=${e.by} origin=${e.origin.kind} pointer=${e.pointer ? `${e.pointer.row},${e.pointer.column}` : 'none'}`)
     const band = bandWindows.get(e.requestId)
     const pointer = e.pointer
     if (!band || !pointer || e.origin.kind !== 'person' ||
@@ -1629,9 +1631,10 @@ export const register: Register = on => {
     )
     const context = await read($, bandContext)
     const maxDepth = Math.max(1, ...l.tree.map(node => node.depth))
-    const topLevel = Math.max(0, Math.min(maxDepth - 1, await read($, bandLevel)))
-    const maxHeight = maxDepth - topLevel
+    // Height is the person's choice; the level window slides so it always fills that many rows.
+    const maxHeight = maxDepth
     const height = Math.max(1, Math.min(maxHeight, await read($, bandHeight)))
+    const topLevel = Math.max(0, Math.min(maxDepth - height, await read($, bandLevel)))
     const ordered: TreeNode[] = []
     const visit = (parent: string | null) => {
       for (const node of l.tree.filter(node => node.parent === parent)) {
@@ -1700,15 +1703,18 @@ export const register: Register = on => {
       if (level === topLevel) return
       await update($, bandLevel, () => level)
       await update($, bandOffset, () => 0)
-      await update($, bandHeight, () => Math.min(height, maxDepth - level))
     }
     const levelControls = <Box flexDirection="row" height={1}>
       <Button key="band-level-up" plain label="▲" onPress={() => changeLevel(Math.max(0, topLevel - 1))} />
-      <Button key="band-level-down" plain label="▼" onPress={() => changeLevel(Math.min(maxDepth - 1, topLevel + 1))} />
+      <Button key="band-level-down" plain label="▼" onPress={() => changeLevel(Math.min(maxDepth - height, topLevel + 1))} />
     </Box>
     const heightControls = <Box flexDirection="row" height={1}>
       <Button key="band-height-less" plain label="−" onPress={() => update($, bandHeight, () => Math.max(1, height - 1))} />
-      <Button key="band-height-more" plain label="+" onPress={() => update($, bandHeight, () => Math.min(maxHeight, height + 1))} />
+      <Button key="band-height-more" plain label="+" onPress={async () => {
+        const grown = Math.min(maxHeight, height + 1)
+        await update($, bandHeight, () => grown)
+        await update($, bandLevel, () => Math.min(topLevel, maxDepth - grown))
+      }} />
     </Box>
     const contextControl = <Button key="band-context-toggle" plain label={`ctx:${context}`}
       onPress={() => update($, bandContext, value => value === 'chain' ? 'full' : value === 'full' ? 'off' : 'chain')} />
