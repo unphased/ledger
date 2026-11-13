@@ -19,6 +19,7 @@ const search = atom({ plugin: 'ledger', key: 'search' } as const, '')
 const view = atom({ plugin: 'ledger', key: 'view' } as const, 'chrono')
 const priorityMetric = atom({ plugin: 'ledger', key: 'priorityMetric' } as const, 'events')
 const openSort = atom({ plugin: 'ledger', key: 'openSort' } as const, 'count')
+const archivedSort = atom({ plugin: 'ledger', key: 'archivedSort' } as const, 'recent')
 const semanticMembers = atom({ plugin: 'ledger', key: 'semanticMembers' } as const, 'exchanges')
 const itemStateFilter = atom({ plugin: 'ledger', key: 'itemStateFilter' } as const, 'all')
 const collapsedNodes = atom({ plugin: 'ledger', key: 'collapsedNodes' } as const, [])
@@ -1572,12 +1573,13 @@ export const register: Register = on => {
     try {
       return await drawPane()
     } catch (error) {
-      // Never leave the pane blank: say what broke and how to recover.
+      // Never leave the pane blank: report the failure in the pane and mod.log.
       const { Text } = $.ui.resolve(e)
       const reason = (error instanceof Error ? error.message : String(error)).replace(/\s+/g, ' ').trim()
-      modLog(`render failed: ${error instanceof Error ? error.stack ?? error.message : String(error)}`)
+      const frame = error instanceof Error ? error.stack?.split('\n').find(line => line.trim().startsWith('at '))?.trim() : undefined
+      modLog(`render error: ${reason}${frame ? ` ${frame}` : ''}`)
       await flushModLog($)
-      return <Text dimColor wrap="truncate-end">{`ledger pane failed: ${reason} — run /ledger reload`}</Text>
+      return <Text dimColor wrap="truncate-end">{`ledger: render error — ${reason} (see mod.log)`}</Text>
     }
     // The pane's whole drawing; kept at the handler's indentation to keep this diff small.
     async function drawPane() {
@@ -1631,17 +1633,21 @@ export const register: Register = on => {
     const baseThreadOpen = (thread: Thread) => isOpen(l, thread, threadOpenValue)
     const threadOpen = (thread: Thread) => !!query || thread.exchanges.some(exchange => exchangeNs.includes(exchange.n)) || baseThreadOpen(thread)
     const itemEventCount = (id: string) => l.items?.find(item => item.id === id)?.events?.length ?? 0
-    const sortedClosed = [...searched.closed].sort((a, b) => a.closedN - b.closedN || a.n - b.n)
+    const archivedMode = await read($, archivedSort)
+    const archivedOrder = (a: ClosedAsk, b: ClosedAsk) => archivedMode === 'alpha'
+      ? a.id.toLowerCase().localeCompare(b.id.toLowerCase()) : a.closedN - b.closedN || a.n - b.n
+    const archivedPageLimit = (index: number, length: number) => Math.ceil((archivedMode === 'alpha' ? index + 1 : length - index) / ARCHIVED_PAGE) * ARCHIVED_PAGE
+    const sortedClosed = [...searched.closed].sort(archivedOrder)
     // Keep inspected archives in view even when new closures push them off a page.
     if (!query) for (const [index, item] of sortedClosed.entries()) {
-      if (inspectedIds.includes(item.id)) closedLimit = Math.max(closedLimit, Math.ceil((sortedClosed.length - index) / ARCHIVED_PAGE) * ARCHIVED_PAGE)
+      if (inspectedIds.includes(item.id)) closedLimit = Math.max(closedLimit, archivedPageLimit(index, sortedClosed.length))
     }
-    const visibleClosed = query ? sortedClosed : sortedClosed.slice(-closedLimit)
+    const visibleClosed = query ? sortedClosed : archivedMode === 'alpha' ? sortedClosed.slice(0, closedLimit) : sortedClosed.slice(-closedLimit)
     const openOrder = { agent: 0, working: 1, user: 2 }
     const sortMode = await read($, openSort)
-    // Count keeps the priority order; alphabetical includes archives in the same row renderer.
+    // Count keeps the priority order; alphabetical only reorders open items.
     const sortedOpen = sortMode === 'alpha'
-      ? [...searched.open, ...searched.closed.map(item => ({ ...item, on: item.status }))]
+      ? [...searched.open]
         .sort((a, b) => a.id.toLowerCase().localeCompare(b.id.toLowerCase()))
       : [...searched.open].sort((a, b) => itemEventCount(b.id) - itemEventCount(a.id) ||
         openOrder[a.on] - openOrder[b.on] || a.n - b.n)
@@ -1714,10 +1720,10 @@ export const register: Register = on => {
     }
     const revealItem = async (id: string, origin: string, n: number, k: number) => {
       const version = panePressVersion
-      const archived = [...l.closed].sort((a, b) => a.closedN - b.closedN || a.n - b.n)
+      const archived = [...l.closed].sort(archivedOrder)
       const index = archived.findIndex(item => item.id === id)
       if (index >= 0) {
-        closedLimit = Math.max(closedLimit, Math.ceil((archived.length - index) / ARCHIVED_PAGE) * ARCHIVED_PAGE)
+        closedLimit = Math.max(closedLimit, archivedPageLimit(index, archived.length))
         await update($, toggled, list => [...new Set([...list, 0])])
       }
       if (query) await searchItems($, '')
@@ -2562,9 +2568,9 @@ export const register: Register = on => {
       }
       const pivotLedger = currentLedger ?? l
       if (targetView === 'chrono' && itemId && pivotLedger.closed.some(item => item.id === itemId)) {
-        const sorted = [...pivotLedger.closed].sort((a, b) => a.closedN - b.closedN || a.n - b.n)
+        const sorted = [...pivotLedger.closed].sort(archivedOrder)
         const index = sorted.findIndex(item => item.id === itemId)
-        if (index >= 0) closedLimit = Math.max(closedLimit, Math.ceil((sorted.length - index) / ARCHIVED_PAGE) * ARCHIVED_PAGE)
+        if (index >= 0) closedLimit = Math.max(closedLimit, archivedPageLimit(index, sorted.length))
         await update($, toggled, list => [...new Set([...list, 0])])
       }
       if (owns()) await update($, view, current => owns() ? targetView : current)
@@ -3156,6 +3162,8 @@ export const register: Register = on => {
           <Box key="archived-header" flexDirection="row" flexWrap="nowrap" columnGap={1}>
             <Text weight="bold" wrap="truncate-end">{`── Archived (${searched.closed.length}) · ${legendStatuses.map(status => `${closedAskStatusGlyph(status)} ${status}`).join(' ')} `}</Text>
             {ruleFiller()}
+            <Button key="archived-sort-toggle" plain label={archivedMode === 'alpha' ? '[sort: a–z]' : '[sort: recent]'}
+              onPress={() => update($, archivedSort, mode => mode === 'recent' ? 'alpha' : 'recent')} />
             <Button key="archived-section-toggle" label={closedOpen ? '▼' : '▶'} onPress={async () => {
                 if (closedOpen) {
                   closedLimit = ARCHIVED_PAGE
@@ -3166,7 +3174,7 @@ export const register: Register = on => {
           </Box>
         )}
         {closedOpen && !query && visibleClosed.length < sortedClosed.length && <Button key="archived-older" plain
-          label={`≡ ${Math.min(ARCHIVED_PAGE, sortedClosed.length - visibleClosed.length)} older (${sortedClosed.length - visibleClosed.length} more)`}
+          label={`≡ ${Math.min(ARCHIVED_PAGE, sortedClosed.length - visibleClosed.length)} ${archivedMode === 'alpha' ? 'more' : 'older'} (${sortedClosed.length - visibleClosed.length} more)`}
           onPress={() => { closedLimit += ARCHIVED_PAGE; $.ui.invalidate('ui.render') }} />}
         {closedOpen && visibleClosed.map(ask => {
           const onPress = () => inspectItem($, ask.id)
@@ -3217,7 +3225,7 @@ export const register: Register = on => {
         {sortedOpen.length > 0 && <Text> </Text>}
         {(searched.open.length > 0 || searched.closed.length > 0 || inspectedIds.length > 0) && <Box key="open-items-header" flexDirection="row" flexWrap="nowrap" columnGap={1}>
           <Text weight="bold" wrap="truncate-end">
-            {sortMode === 'alpha' ? `── All items (${sortedOpen.length}) · ` : `── Open items (${searched.open.length}) · `}
+            {`── Open items (${searched.open.length}) · `}
             {openLegend.flatMap(({ state, segment }, index) => [
               ...(index > 0 ? [' · '] : []),
               <Text key={`open-legend:${state}`} color={STATE_COLORS[state]}>{segment}</Text>,
@@ -3274,7 +3282,7 @@ export const register: Register = on => {
         {inspectedIds.some(id => sortedOpen.some(item => item.id === id)) && <Button
           key="open-section-collapse"
           plain
-          label={`▲ collapse ${sortMode === 'alpha' ? 'All items' : 'Open items'} (${sortedOpen.filter(item => inspectedIds.includes(item.id)).length} of ${sortedOpen.length} expanded)`}
+          label={`▲ collapse Open items (${sortedOpen.filter(item => inspectedIds.includes(item.id)).length} of ${sortedOpen.length} expanded)`}
           hover={rowHover('open-section-collapse')}
           onPress={async () => {
             itemPreviews.clear()

@@ -4015,7 +4015,7 @@ test('open items sort by event count, most worked-on first, then state and age',
   await ui.unmount()
 })
 
-test('open sort toggles count and case-insensitive all-item order, filters, and persists across remount', async ($, on) => {
+test('open sort toggles count and case-insensitive open-only order, filters, and persists across remount', async ($, on) => {
   const snapshot = snapshotCopy()
   snapshot.items = [
     { id: 'Zebra', on: 'agent', text: 'Matching work', n: 1, changedN: 3,
@@ -4036,17 +4036,10 @@ test('open sort toggles count and case-insensitive all-item order, filters, and 
   expect(await label()).toBe('[sort: count]')
   await pane.press({ key: 'open-sort-toggle' })
   expect(await label()).toBe('[sort: a–z]')
-  expect(await keys()).toEqual(['ask:apple', 'ask:Banana', 'ask:cherry', 'ask:Zebra'])
-  expect(textContent(await pane.find({ key: 'open-items-header' }) as RenderNode)).toContain('All items (4)')
-  for (const [id, glyph] of [['Banana', '✓'], ['cherry', '✗']]) {
-    const header = await pane.find({ key: `item-header:${id}` })
-    expect(textContent(header as RenderNode)).toContain(glyph)
-    await pane.press({ key: `ask:${id}` })
-    expect(await pane.find({ key: `item-inline:${id}` })).not.toBeUndefined()
-  }
-  await pane.press({ key: 'open-collapse-all' })
+  expect(await keys()).toEqual(['ask:apple', 'ask:Zebra'])
+  expect(textContent(await pane.find({ key: 'open-items-header' }) as RenderNode)).toContain('Open items (2)')
   await $.ui.input({ plugin: 'ledger', key: 'search', text: 'Matching' })
-  expect(await keys()).toEqual(['ask:apple', 'ask:Banana', 'ask:Zebra'])
+  expect(await keys()).toEqual(['ask:apple', 'ask:Zebra'])
   await pane.press({ key: 'open-sort-toggle' })
   expect(await label()).toBe('[sort: count]')
   expect(await keys()).toEqual(['ask:Zebra', 'ask:apple'])
@@ -4055,9 +4048,53 @@ test('open sort toggles count and case-insensitive all-item order, filters, and 
   await pane.unmount()
   pane = await $.ui.mount(PANE)
   expect(await label()).toBe('[sort: a–z]')
-  expect(await keys()).toEqual(['ask:apple', 'ask:Banana', 'ask:cherry', 'ask:Zebra'])
+  expect(await keys()).toEqual(['ask:apple', 'ask:Zebra'])
   await pane.press({ key: 'open-sort-toggle' })
   expect(await keys()).toEqual(['ask:Zebra', 'ask:apple'])
+  await pane.unmount()
+})
+
+test('archived sorting is independent, paged, persisted, and retains inspected items', async ($, on) => {
+  const snapshot = snapshotCopy()
+  snapshot.exchanges = Array.from({ length: 301 }, (_, index) => {
+    const n = index + 1
+    return { n, promptId: `p${n}`, finalId: `f${n}`, prompt: 'Prompt', gist: 'Archive work', pending: false,
+      turns: [{ k: 1, trigger: 'you', startId: `p${n}`, finalId: `f${n}` }] }
+  })
+  snapshot.items = [
+    ...Array.from({ length: 300 }, (_, index) => ({ id: `closed-${String(299 - index).padStart(3, '0')}`, on: 'done', text: `Finished ${index}`, n: index + 1, changedN: index + 2,
+      history: [{ n: index + 1, k: 1, on: 'agent', text: `Finished ${index}` }, { n: index + 2, k: 1, on: 'done' }] })),
+    ...['aaa-open', 'zzz-open'].map(id => ({ id, on: 'agent', text: id, n: 1, changedN: 1,
+      history: [{ n: 1, k: 1, on: 'agent', text: id }] })),
+  ] as never
+  await start($, on, {}, { snapshot, view: 'chrono' })
+  let pane = await $.ui.mount(PANE)
+  const keys = async () => visitTree(await serializedTree(pane)).flatMap(node =>
+    /^closed:[^:]+$/.test(String(node.props?.key)) ? [node.props?.key] : [])
+  const label = async (key: string) => String((await pane.find({ key }))?.props.label)
+  await pane.press({ key: 'archived-section-toggle' })
+  expect(await keys()).toEqual(snapshot.items.slice(275, 300).map(item => `closed:${item.id}`))
+  expect(await label('archived-sort-toggle')).toBe('[sort: recent]')
+  await pane.press({ key: 'archived-sort-toggle' })
+  expect(await label('archived-sort-toggle')).toBe('[sort: a–z]')
+  expect(await label('open-sort-toggle')).toBe('[sort: count]')
+  const alphabetical = snapshot.items.slice(0, 300).map(item => `closed:${item.id}`).sort()
+  expect(await keys()).toEqual(alphabetical.slice(0, 25))
+  await pane.press({ key: 'open-sort-toggle' })
+  expect(await keys()).toEqual(alphabetical.slice(0, 25))
+  await pane.press({ key: 'archived-older' })
+  expect(await keys()).toEqual(alphabetical.slice(0, 50))
+  await pane.unmount()
+  pane = await $.ui.mount(PANE)
+  expect(await label('archived-sort-toggle')).toBe('[sort: a–z]')
+  expect(await label('open-sort-toggle')).toBe('[sort: a–z]')
+  await $.ui.input({ plugin: 'ledger', key: 'search', text: 'closed-299' })
+  await pane.press({ key: 'closed:closed-299:text' })
+  await $.ui.input({ plugin: 'ledger', key: 'search', text: '' })
+  expect(await pane.find({ key: 'item-inline:closed-299' })).not.toBeUndefined()
+  await pane.press({ key: 'archived-sort-toggle' })
+  expect(await label('archived-sort-toggle')).toBe('[sort: recent]')
+  expect(await label('open-sort-toggle')).toBe('[sort: a–z]')
   await pane.unmount()
 })
 
@@ -4068,7 +4105,7 @@ test('open sort is available when all items are archived', async ($, on) => {
   await start($, on, {}, { snapshot, view: 'chrono' })
   const pane = await $.ui.mount(PANE)
   await pane.press({ key: 'open-sort-toggle' })
-  expect(await pane.find({ key: 'ask:finished' })).not.toBeUndefined()
+  expect(await pane.find({ key: 'ask:finished' })).toBeUndefined()
   await pane.unmount()
 })
 
@@ -5512,17 +5549,19 @@ test('turns without images draw no preview rows and a failed images call stays q
 
 test('a pane that fails to draw says why and how to recover instead of going blank', async ($, on) => {
   // An engine answer the pane does not expect (an image entry without its PNG) breaks the terminal drawing.
-  await start($, on, {}, { binary: (command, argv) => ({ stdout: command === 'show' ? JSON.stringify(binarySnapshot())
+  const started = await start($, on, {}, { binary: (command, argv) => ({ stdout: command === 'show' ? JSON.stringify(binarySnapshot())
     : command === 'images' ? JSON.stringify([{ k: 1, role: 'reply', svg: { path: '/missing.svg', width: 1, height: 1 } }]) : argv.at(-1) === 'prompt' ? 'Prompt' : 'Reply' }) })
   const pane = await $.ui.mount(PANE)
   await openReply(pane, 7)
   const lines = (await pane.findAll({ type: 'Text' })).map(node => node.text ?? '')
   expect(lines).toHaveLength(1)
-  expect(lines[0]).toContain('ledger pane failed')
-  expect(lines[0]).toContain('/ledger reload')
+  expect(lines[0]).toMatch(/^ledger: render error — .+ \(see mod\.log\)$/)
+  expect((await pane.find({ type: 'Text' }))?.props.dimColor).toBe(true)
+  const log = Object.entries(started.files).find(([path]) => path.endsWith('/mod.log'))?.[1] ?? ''
+  expect(log).toMatch(/s1 render error: .+ at /)
   // The relief valve forgets the broken panel and draws the ledger again.
   await $.command.run({ command: 'ledger', args: 'reload' } as never)
-  expect((await pane.findAll({ type: 'Text' })).some(node => node.text?.includes('ledger pane failed'))).toBe(false)
+  expect((await pane.findAll({ type: 'Text' })).some(node => node.text?.includes('ledger: render error'))).toBe(false)
   await pane.unmount()
 })
 
