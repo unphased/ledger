@@ -18,6 +18,7 @@ const interactive = atom({ plugin: 'ledger', key: 'interactive' } as const, fals
 const search = atom({ plugin: 'ledger', key: 'search' } as const, '')
 const view = atom({ plugin: 'ledger', key: 'view' } as const, 'chrono')
 const priorityMetric = atom({ plugin: 'ledger', key: 'priorityMetric' } as const, 'events')
+const openSort = atom({ plugin: 'ledger', key: 'openSort' } as const, 'count')
 const semanticMembers = atom({ plugin: 'ledger', key: 'semanticMembers' } as const, 'exchanges')
 const itemStateFilter = atom({ plugin: 'ledger', key: 'itemStateFilter' } as const, 'all')
 const collapsedNodes = atom({ plugin: 'ledger', key: 'collapsedNodes' } as const, [])
@@ -1637,9 +1638,13 @@ export const register: Register = on => {
     }
     const visibleClosed = query ? sortedClosed : sortedClosed.slice(-closedLimit)
     const openOrder = { agent: 0, working: 1, user: 2 }
-    // Most worked-on first: events stand in for priority (sunk refinement worth finishing), then state, then age.
-    const sortedOpen = [...searched.open].sort((a, b) => itemEventCount(b.id) - itemEventCount(a.id) ||
-      openOrder[a.on] - openOrder[b.on] || a.n - b.n)
+    const sortMode = await read($, openSort)
+    // Count keeps the priority order; alphabetical includes archives in the same row renderer.
+    const sortedOpen = sortMode === 'alpha'
+      ? [...searched.open, ...searched.closed.map(item => ({ ...item, on: item.status }))]
+        .sort((a, b) => a.id.toLowerCase().localeCompare(b.id.toLowerCase()))
+      : [...searched.open].sort((a, b) => itemEventCount(b.id) - itemEventCount(a.id) ||
+        openOrder[a.on] - openOrder[b.on] || a.n - b.n)
     const knownStatuses = Object.keys(CLOSED_STATUS_GLYPHS) as ClosedAsk['status'][]
     const statuses = [...new Set(l.closed.map(ask => ask.status))]
     const legendStatuses = [
@@ -1786,8 +1791,7 @@ export const register: Register = on => {
       }
       return rows
     }
-    const estimateItem = (id: string) => {
-      const open = l.open.some(item => item.id === id)
+    const estimateItem = (id: string, open = l.open.some(item => item.id === id)) => {
       rowHeaders.push({ key: open ? `ask:${id}` : `closed:${id}:raised`, row: estimatedRows })
       const rows = itemEstimatedRows(id)
       if (inspectedIds.includes(id)) itemRows.set(open ? `ask:${id}` : `closed:${id}`, rows)
@@ -1801,8 +1805,9 @@ export const register: Register = on => {
         estimatedRows++ // Footer collapse.
       }
     }
-    if (searched.open.length) estimatedRows += 2
-    for (const item of sortedOpen) estimateItem(item.id)
+    if (sortedOpen.length) estimatedRows++ // Spacer.
+    if (searched.open.length || searched.closed.length || inspectedIds.length) estimatedRows++ // Header.
+    for (const item of sortedOpen) estimateItem(item.id, true)
     if (sortedOpen.some(item => inspectedIds.includes(item.id))) estimatedRows++ // Footer collapse.
     if (paneView === 'priority') {
       // Estimate the inspector before switching views, then remeasure on each chrono render.
@@ -3209,10 +3214,10 @@ export const register: Register = on => {
             await update($, toggled, list => list.filter(n => n !== 0))
           }}
         />}
-        {searched.open.length > 0 && <Text> </Text>}
-        {(searched.open.length > 0 || inspectedIds.length > 0) && <Box key="open-items-header" flexDirection="row" flexWrap="nowrap" columnGap={1}>
+        {sortedOpen.length > 0 && <Text> </Text>}
+        {(searched.open.length > 0 || searched.closed.length > 0 || inspectedIds.length > 0) && <Box key="open-items-header" flexDirection="row" flexWrap="nowrap" columnGap={1}>
           <Text weight="bold" wrap="truncate-end">
-            {`── Open items (${searched.open.length}) · `}
+            {sortMode === 'alpha' ? `── All items (${sortedOpen.length}) · ` : `── Open items (${searched.open.length}) · `}
             {openLegend.flatMap(({ state, segment }, index) => [
               ...(index > 0 ? [' · '] : []),
               <Text key={`open-legend:${state}`} color={STATE_COLORS[state]}>{segment}</Text>,
@@ -3220,6 +3225,8 @@ export const register: Register = on => {
             {' '}
           </Text>
           {ruleFiller()}
+          <Button key="open-sort-toggle" plain label={sortMode === 'alpha' ? '[sort: a–z]' : '[sort: count]'}
+            onPress={() => update($, openSort, mode => mode === 'count' ? 'alpha' : 'count')} />
           {inspectedIds.length > 0 && <Button key="open-collapse-all" plain label="[collapse all]" onPress={async () => {
             itemPreviews.clear()
             await update($, inspected, () => [])
@@ -3264,10 +3271,10 @@ export const register: Register = on => {
           const backWidth = back ? 1 + [...`[← back to #${back.n}·${back.k}]`].length : 0
           return itemInspector(ask.id, item, { width: headerWidth + backWidth + insertColumns, columns })
         })}
-        {inspectedIds.some(id => searched.open.some(item => item.id === id)) && <Button
+        {inspectedIds.some(id => sortedOpen.some(item => item.id === id)) && <Button
           key="open-section-collapse"
           plain
-          label={`▲ collapse Open items (${searched.open.filter(item => inspectedIds.includes(item.id)).length} of ${searched.open.length} expanded)`}
+          label={`▲ collapse ${sortMode === 'alpha' ? 'All items' : 'Open items'} (${sortedOpen.filter(item => inspectedIds.includes(item.id)).length} of ${sortedOpen.length} expanded)`}
           hover={rowHover('open-section-collapse')}
           onPress={async () => {
             itemPreviews.clear()

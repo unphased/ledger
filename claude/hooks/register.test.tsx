@@ -4037,8 +4037,8 @@ test('open sort toggles count and case-insensitive all-item order, filters, and 
   await pane.press({ key: 'open-sort-toggle' })
   expect(await label()).toBe('[sort: a–z]')
   expect(await keys()).toEqual(['ask:apple', 'ask:Banana', 'ask:cherry', 'ask:Zebra'])
-  expect((await texts(pane)).some(text => text.includes('All items (4)'))).toBe(true)
-  for (const [id, glyph] of [['Banana', '✓'], ['cherry', '×']]) {
+  expect(textContent(await pane.find({ key: 'open-items-header' }) as RenderNode)).toContain('All items (4)')
+  for (const [id, glyph] of [['Banana', '✓'], ['cherry', '✗']]) {
     const header = await pane.find({ key: `item-header:${id}` })
     expect(textContent(header as RenderNode)).toContain(glyph)
     await pane.press({ key: `ask:${id}` })

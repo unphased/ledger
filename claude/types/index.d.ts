@@ -228,6 +228,7 @@ declare module 'claude-code' {
       view: 'semantic' | 'chrono' | 'provenance' | 'priority'
       /** Effort metric used for the priority plot and ranking. */
       priorityMetric: 'events' | 'exchanges' | 'family' | 'lifetime'
+      openSort: 'count' | 'alpha'
       /** Explicit per-node expansion overrides for the provenance forest. */
       provenanceStates: Record<string, boolean>
       /** Shared all/open/closed item-state filter for semantic and provenance views. */
