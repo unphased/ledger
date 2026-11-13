@@ -1461,9 +1461,9 @@ test('band icicle aligns child spans, clips columns, and scrolls horizontally by
   snapshot.tree = [
     { ...base, id: 'A', label: 'A', parent: null, depth: 1 },
     { ...base, id: 'a1', label: '界', parent: 'A', depth: 2 },
-    { ...base, id: 'a2', label: 'a2', parent: 'A', depth: 2 },
+    { ...base, id: 'a2', label: '𛀀', parent: 'A', depth: 2 },
     { ...base, id: 'B', label: 'A parent label much longer than eighteen columns', parent: null, depth: 1 },
-    { ...base, id: 'b1', label: 'b1', parent: 'B', depth: 2 },
+    { ...base, id: 'b1', label: '𗀀', parent: 'B', depth: 2 },
   ]
   await start($, on, {}, { snapshot })
   let band = await $.ui.mount(BAND)
@@ -1483,6 +1483,8 @@ test('band icicle aligns child spans, clips columns, and scrolls horizontally by
   const cell = (cells: typeof top, id: string) => cells.find(node => node.key === `minimap-segment:${id}`)!
   expect(cell(bottom, 'a1').column).toBe(cell(top, 'A').column)
   expect(cell(bottom, 'a1').width).toBe(5) // › + two-column CJK label + space + count.
+  expect(cell(bottom, 'a2').width).toBe(5) // Kana Supplement.
+  expect(cell(bottom, 'b1').width).toBe(5) // Tangut.
   expect(cell(bottom, 'a2').column).toBe(cell(bottom, 'a1').width + 1)
   expect(cell(top, 'A').width).toBe(cell(bottom, 'a1').width + 1 + cell(bottom, 'a2').width)
   expect(cell(top, 'B').column).toBe(cell(top, 'A').width + 1)
@@ -1497,6 +1499,7 @@ test('band icicle aligns child spans, clips columns, and scrolls horizontally by
   const before = (await rowCells('minimap'))[0]!.text
   await band.press({ key: 'band-scroll-right' })
   expect((await rowCells('minimap'))[0]!.text).not.toBe(before)
+  expect(cell(await rowCells('minimap-level:2'), 'a1').text).toBe('  0') // Left edge cuts the wide glyph.
   await band.press({ key: 'band-scroll-left' })
   const scroll = ($.ui as unknown as { scroll: (e: unknown) => Promise<unknown> }).scroll
   expect(await scroll({ component: 'AbovePrompt', requestId: BAND.requestId, offset: 1, by: 1,
@@ -1521,6 +1524,10 @@ test('band icicle aligns child spans, clips columns, and scrolls horizontally by
   await scroll({ ...wheel, by: -1, pointer: { row: 0, column: 13 } })
   expect(verticalOffsets.at(-1)).toBe(1)
   expect(horizontalOffset).toBe(18)
+  await band.unmount()
+  band = await $.ui.mount({ ...BAND, props: { ...BAND.props, bodyColumns: 15 } })
+  await scroll({ ...wheel, by: -100, pointer: { row: 1, column: 13 } })
+  expect(cell(await rowCells('minimap-level:2'), 'a1').text).toBe('› ') // Right edge cuts the wide glyph.
   await band.unmount()
 })
 
