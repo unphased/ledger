@@ -1219,6 +1219,7 @@ async function editTree($: EngineInterface, input: string) {
 }
 
 export const register: Register = on => {
+  const bandWindows = new Map<string, { left: number; width: number; height: number; offset: number; max: number }>()
   on('session.start', async ($, e, next) => {
     modLog(`load surface=${e.surface ?? 'none'} interactive=${e.isInteractive}`)
     const isTopInteractive = e.isInteractive && e.surface !== null
@@ -1574,9 +1575,22 @@ export const register: Register = on => {
     return result
   })
 
+  on('ui.scroll', { component: 'AbovePrompt' }, async ($, e, next) => {
+    const band = bandWindows.get(e.requestId)
+    const pointer = e.pointer
+    if (!band || !pointer || e.origin.kind !== 'person' ||
+        pointer.row + band.offset < 1 || pointer.row + band.offset >= 1 + band.height ||
+        pointer.column < band.left || pointer.column >= band.left + band.width) return next(e)
+    await update($, bandOffset, value => Math.max(0, Math.min(band.max, value + e.by * 4)))
+    return next({ ...e, offset: band.offset })
+  })
+
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const l = currentLedger
-    if (e.props.hasSurvey || !l) return next(e)
+    if (e.props.hasSurvey || !l) {
+      bandWindows.delete(e.requestId)
+      return next(e)
+    }
     const { Box, Text } = $.ui.resolve(e)
     const Button = slimButton($.ui.resolve(e).Button, e.surface === 'terminal')
     // Other mods (image-view's paste thumbnails) draw here too: keep theirs below ours.
@@ -1624,42 +1638,60 @@ export const register: Register = on => {
     }
     visit(null)
     const branches = ordered.filter(node => node.depth === topLevel + 1)
-    const offset = Math.max(0, Math.min(Math.max(0, branches.length - 1), await read($, bandOffset)))
     const controlWidth = (height === 1 ? 9 : 3) + `ctx:${context}`.length
     const bandWidth = Math.max(0, (e.props.bodyColumns > 0 ? e.props.bodyColumns : 80) - controlWidth - 1)
-    const visibleRoots = new Set<string>()
-    const chipRows = Array.from({ length: height }, (_, index) => {
-      const level = topLevel + index + 1
-      const nodes = index === 0 ? branches.slice(offset) : ordered.filter(node =>
-        node.depth === level && [...visibleRoots].some(root => isDescendant(l.tree, node, root)))
-      const chips = nodes.map(node => {
-        const descendants = new Set(l.tree.filter(candidate => candidate.id === node.id || isDescendant(l.tree, candidate, node.id))
-          .map(candidate => candidate.id))
-        const members = new Set([
-          ...(l.items ?? []).flatMap(item => item.nodes?.some(id => descendants.has(id)) ? [`item:${item.id}`] : []),
-          ...l.threads.flatMap(thread => thread.exchanges.flatMap(exchange =>
-            exchange.nodes?.some(id => descendants.has(id)) ? [`exchange:${exchange.n}`] : [])),
-        ])
-        const label = `${node.depth > 1 ? '›' : ''}${node.label} ${members.size}`
-        return { node, label, width: [...label].length }
-      })
-      let chipCount = chips.length
-      while (chipCount > 0) {
-        const omitted = chips.length - chipCount
-        const separators = index === 0 ? 0 : chips.slice(0, chipCount).filter((chip, i) =>
-          i > 0 && chip.node.parent !== chips[i - 1]!.node.parent).length
-        const width = chips.slice(0, chipCount).reduce((sum, chip) => sum + chip.width, 0) +
-          Math.max(0, chipCount - 1) + separators * 2 + (omitted > 0 ? 1 + `+${omitted}`.length : 0)
-        if (width <= bandWidth) break
-        chipCount--
-      }
-      const shown = chips.slice(0, chipCount)
-      if (index === 0) for (const chip of shown) visibleRoots.add(chip.node.id)
-      return { level, chips: shown, overflow: chips.length - chipCount }
+    // One entry per display column; '' is the second cell of a wide grapheme.
+    const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+    const cellsFor = (label: string) => [...graphemes.segment(label)].flatMap(({ segment }) => {
+      if (/^[\p{Mark}\p{Control}\p{Format}]+$/u.test(segment)) return []
+      const wide = /[\u1100-\u115f\u2329\u232a\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe10-\ufe19\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6\u{16fe0}-\u{18dff}\u{1aff0}-\u{1b2ff}\u{1f200}-\u{1f251}\u{20000}-\u{3fffd}]|\p{Emoji_Presentation}|\ufe0f/u.test(segment)
+      return wide ? [segment, ''] : [segment]
     })
+    const sliceCells = (cells: string[], start: number, end: number) => {
+      const sliced = cells.slice(start, end)
+      // A half-visible wide glyph becomes a blank cell, never spills past the window.
+      if (sliced.length && cells[start] === '') sliced[0] = ' '
+      if (sliced.length && cells[end] === '') sliced[sliced.length - 1] = ' '
+      return sliced
+    }
+    type Chip = { node: TreeNode; cells: string[]; width: number; start: number; children: Chip[] }
+    const layout = (node: TreeNode): Chip => {
+      const descendants = new Set(l.tree.filter(candidate => candidate.id === node.id || isDescendant(l.tree, candidate, node.id))
+        .map(candidate => candidate.id))
+      const members = new Set([
+        ...(l.items ?? []).flatMap(item => item.nodes?.some(id => descendants.has(id)) ? [`item:${item.id}`] : []),
+        ...l.threads.flatMap(thread => thread.exchanges.flatMap(exchange =>
+          exchange.nodes?.some(id => descendants.has(id)) ? [`exchange:${exchange.n}`] : [])),
+      ])
+      let cells = cellsFor(`${node.depth > 1 ? '›' : ''}${node.label.replace(/\s+/g, ' ')} ${members.size}`)
+      if (cells.length > 18) cells = [...sliceCells(cells, 0, 17), '…']
+      const children = node.depth < topLevel + height ? ordered.filter(child => child.parent === node.id).map(layout) : []
+      const width = Math.max(cells.length, children.reduce((sum, child) => sum + child.width, 0) + Math.max(0, children.length - 1))
+      cells.push(...Array<string>(width - cells.length).fill(' '))
+      return { node, cells, width, start: 0, children }
+    }
+    const roots = branches.map(layout)
+    const chipRows = Array.from({ length: height }, (_, index) => ({ level: topLevel + index + 1, chips: [] as Chip[] }))
+    const position = (chips: Chip[], start: number) => {
+      for (const chip of chips) {
+        chip.start = start
+        chipRows[chip.node.depth - topLevel - 1]!.chips.push(chip)
+        position(chip.children, start)
+        start += chip.width + 1
+      }
+    }
+    position(roots, 0)
+    const totalWidth = roots.reduce((sum, chip) => sum + chip.width, 0) + Math.max(0, roots.length - 1)
+    const maxOffset = Math.max(0, totalWidth - bandWidth)
+    const storedOffset = await read($, bandOffset)
+    const offset = Math.max(0, Math.min(maxOffset, storedOffset))
+    if (offset !== storedOffset) await update($, bandOffset, () => offset)
+    bandWindows.set(e.requestId, { left: controlWidth + 1, width: bandWidth,
+      height: branches.length ? height : 0, offset: e.props.scroll.offset, max: maxOffset })
+    const page = Math.max(1, Math.floor(bandWidth / 3))
     const scrollControls = <Box flexDirection="row" height={1}>
-      <Button key="band-scroll-left" plain label="◀" onPress={() => update($, bandOffset, () => Math.max(0, offset - 1))} />
-      <Button key="band-scroll-right" plain label="▶" onPress={() => update($, bandOffset, () => Math.min(Math.max(0, branches.length - 1), offset + 1))} />
+      <Button key="band-scroll-left" plain label="◀" onPress={() => update($, bandOffset, () => Math.max(0, offset - page))} />
+      <Button key="band-scroll-right" plain label="▶" onPress={() => update($, bandOffset, () => Math.min(maxOffset, offset + page))} />
     </Box>
     const changeLevel = async (level: number) => {
       if (level === topLevel) return
@@ -1693,19 +1725,28 @@ export const register: Register = on => {
             </Box>)}
           </Box>
           <Box key="band-chips" flexDirection="column" width={bandWidth} flexShrink={0}>
-          {chipRows.map(({ level, chips, overflow }, rowIndex) => <Box
-          key={rowIndex === 0 ? 'minimap' : `minimap-level:${level}`} flexDirection="row" flexWrap="nowrap"
-          alignItems="flex-start" height={1} columnGap={1}>
-          {chips.flatMap(({ node, label }, index) => [
-            ...(rowIndex > 0 && index > 0 && node.parent !== chips[index - 1]!.node.parent
-              ? [<Text key={`minimap-separator:${node.id}`} dimColor>│</Text>] : []),
-            <Box key={`minimap-segment:${node.id}`}
-            backgroundColor={node.color.bg} hover={context === 'off' ? undefined : { scope: nodeScope(node.id), backgroundColor: node.color.bg }}>
-            <Text key={`minimap-node:${node.id}`} color={node.color.fg}
-              hover={context === 'off' ? undefined : { scope: nodeScope(node.id), inverse: true }}>{label}</Text>
-          </Box>])}
-          {overflow > 0 && <Text key="minimap-overflow" dimColor>{`+${overflow}`}</Text>}
-        </Box>)}
+          {chipRows.map(({ level, chips }, rowIndex) => {
+            let cursor = offset
+            return <Box key={rowIndex === 0 ? 'minimap' : `minimap-level:${level}`}
+              flexDirection="row" flexWrap="nowrap" alignItems="flex-start" height={1}>
+              {chips.filter(chip => chip.start + chip.width > offset && chip.start < offset + bandWidth)
+                .flatMap(({ node, cells, start, width }) => {
+                  const left = Math.max(start, offset)
+                  const right = Math.min(start + width, offset + bandWidth)
+                  const gap = left - cursor
+                  cursor = right
+                  const text = sliceCells(cells, left - start, right - start).join('')
+                  return [
+                    ...(gap > 0 ? [<Text key={`minimap-gap:${node.id}`}>{' '.repeat(gap)}</Text>] : []),
+                    <Box key={`minimap-segment:${node.id}`} width={right - left} flexShrink={0}
+                      backgroundColor={node.color.bg} hover={context === 'off' ? undefined : { scope: nodeScope(node.id), backgroundColor: node.color.bg }}>
+                      <Text key={`minimap-node:${node.id}`} color={node.color.fg}
+                        hover={context === 'off' ? undefined : { scope: nodeScope(node.id), inverse: true }}>{text}</Text>
+                    </Box>,
+                  ]
+                })}
+            </Box>
+          })}
           </Box>
         </Box>}
         {context === 'chain' && l.tree.map(node => {
