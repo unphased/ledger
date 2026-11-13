@@ -1573,10 +1573,31 @@ test('band level scrolls its top row and descendants and persists with height', 
   expect(await chips()).toEqual(['minimap-segment:pane', 'minimap-segment:engine', 'minimap-segment:receipts'])
   await band.press({ key: 'band-scroll-left' })
   expect(await chips()).toEqual(['minimap-segment:pane', 'minimap-segment:engine', 'minimap-segment:receipts'])
+  // Height is the person's: ▼ stops once the bottom row reaches the deepest level, and growing
+  // past the bottom shifts the window up rather than dropping rows.
   await band.press({ key: 'band-level-down' })
   await band.press({ key: 'band-level-down' })
+  expect(await chips()).toEqual(['minimap-segment:pane', 'minimap-segment:engine', 'minimap-segment:receipts'])
   await band.press({ key: 'band-height-more' })
-  expect(await chips()).toEqual(['minimap-segment:receipts'])
+  expect(await chips()).toEqual(['minimap-segment:topic', 'minimap-segment:archive', 'minimap-segment:pane',
+    'minimap-segment:engine', 'minimap-segment:receipts'])
+  await band.unmount()
+})
+
+test('band level down keeps the chosen height', async ($, on) => {
+  engineBand(on)
+  await start($, on, {}, { snapshot: deepTreeSnapshot() })
+  const band = await $.ui.mount(BAND)
+  const rows = async () => visitTree(await serializedTree(band))
+    .filter(node => node.props?.key === 'minimap' || String(node.props?.key).startsWith('minimap-level:')).length
+  await band.press({ key: 'band-height-more' })
+  expect(await rows()).toBe(2)
+  await band.press({ key: 'band-level-down' })
+  expect(await rows()).toBe(2)
+  await band.press({ key: 'band-level-down' })
+  expect(await rows()).toBe(2)
+  await band.press({ key: 'band-level-up' })
+  expect(await rows()).toBe(2)
   await band.unmount()
 })
 
