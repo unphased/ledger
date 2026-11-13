@@ -4534,7 +4534,6 @@ test('every exchange jump starts dim and drawn prompts mark a reachable suffix w
   for (let n = 5; n <= 7; n++) expect(!!(await remount.find({ key: `exchange-jump:${n}` }))?.props.dimColor).toBe(false)
   await remount.unmount()
   await prompt.unmount()
-  await pane.unmount()
 })
 
 test('exchange jumps match the host row id, which zeroes the UUID tail, and scroll to it', async ($, on) => {
@@ -4567,15 +4566,13 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const snapshot = snapshotCopy()
     snapshot.exchanges[6]!.gist = 'Long exchange label '.repeat(20)
     await start($, on, {}, { snapshot, view: 'chrono' })
-    const prompt = await $.ui.mount({ plugin: 'ledger', component: 'UserMessage', requestId: 'p7', surface,
-      props: { text: 'Prompt 7', origin: { kind: 'composer' }, isExpanded: true } })
-    await prompt.unmount()
     const pane = await $.ui.mount({ ...PANE, surface, props: { ...PANE.props, bodyColumns: 48 } })
     for (const open of [false, true]) {
       if (open) await pane.press({ key: 'x:7' })
       const jump = await pane.find({ key: 'exchange-jump:7' })
       expect(jump?.props.plain).toBe(true)
       expect(jump?.props.label).toBe('↖j')
+      expect(jump?.props.dimColor).toBe(true)
       const row = visitTree(await serializedTree(pane)).find(node => node.props?.key === (open ? 'exchange-header:7' : 'exchange-row:7'))!
       // Right-aligned in its own end box, like item rows' ↙p.
       expect(row.children?.at(-1)?.props?.key).toBe('exchange-jump-end:7')

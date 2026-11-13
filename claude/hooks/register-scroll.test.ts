@@ -111,7 +111,7 @@ const snapshot = (gist = 'First', { exchanges: exchangeCount = 2, items: itemCou
 }
 
 for (const surface of ['terminal', 'desktop'] as const) {
-  test(`${surface} exchange jumps target only prompts drawn by the host`, async () => {
+  test(`${surface} exchange jumps are always shown and try host-drawn prompt ids`, async () => {
     const h = await harness(surface)
     const value = JSON.parse(snapshot('First', { exchanges: 4 })) as Snapshot
     value.compactions = [
@@ -196,7 +196,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
 
 for (const surface of ['terminal', 'desktop'] as const) {
   test(`${surface} learns jump boundaries, retries history and persists across reload`, async () => {
-    const h = await harness(surface)
+    const h = await harness(surface, 30, 60, true)
     h.setSnapshot(snapshot('First', { exchanges: 7 }))
     await h.invoke('turn.complete', {})
     const props = (n: number) => h.buttonLabel(`exchange-jump:${n}`, true)
@@ -206,7 +206,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     h.failScroll(true)
     await h.press('exchange-jump:3')
     expect(h.scrolls.at(-1)).toEqual({ to: { requestId: 'p3' }, block: 'start' })
-    expect(h.processCalls.some(argv => argv.some(arg => arg.includes('agent-history')) && argv.some(arg => arg.includes('p3')))).toBe(true)
+    expect(h.historyEntries).toEqual(['p3'])
     expect(await h.state('jumpReach')).toEqual({ reachableFrom: 5, historyThrough: 3 })
     for (let n = 1; n <= 3; n++) expect((await props(n)).color).toBe('#b48ead')
     expect((await props(4)).dimColor).toBe(true)
@@ -238,7 +238,7 @@ type Hook = (engine: EngineInterface, event: any, next: (event: any) => Promise<
 type StateKey = 'jumpReach' | 'openExchanges' | 'openTurns' | 'inspected' | 'toggled' | 'search' | 'threadStates' | 'sessionId' | 'view' | 'semanticMembers' | 'collapsedNodes'
 
 // The native test kit's ui.scroll notification cannot observe direct $.ui.scroll calls.
-async function harness(surface: 'terminal' | 'desktop', bodyRows = 30, bodyColumns = 60) {
+async function harness(surface: 'terminal' | 'desktop', bodyRows = 30, bodyColumns = 60, historyAvailable = false) {
   const hooks = new Map<string, Hook>()
   const transcriptHooks = new Map<string, Hook>()
   const values = new Map<string, unknown>()
@@ -246,6 +246,7 @@ async function harness(surface: 'terminal' | 'desktop', bodyRows = 30, bodyColum
   const scrolls: unknown[] = []
   const placedAtScroll: boolean[] = []
   const processCalls: string[][] = []
+  const historyEntries: string[] = []
   const promptFills: { text: string; mode: string }[] = []
   let currentSnapshot = snapshot()
   let sessionId = 's1'
@@ -277,14 +278,18 @@ async function harness(surface: 'terminal' | 'desktop', bodyRows = 30, bodyColum
         return { isSet: true, version: version + 1 }
       },
     },
-    env: { get: async (name: string) => ({ HOME: '/h', CLAUDE_CONFIG_DIR: '/cfg' } as Record<string, string>)[name] },
+    env: { get: async (name: string) => ({ HOME: '/h', CLAUDE_CONFIG_DIR: '/cfg',
+      ...(historyAvailable ? { HERDR_ENV: '1', HERDR_BIN_PATH: '/bin/herdr' } : {}) } as Record<string, string>)[name] },
     session: { id: async () => sessionId, cwd: async () => '/work/demo' },
     prompt: { fill: async (input: { text: string; mode: string }) => { promptFills.push(input); return { isFilled: true } } },
     fs: { read: async () => '', exists: async () => true, list: async () => [] },
-    process: { run: async (argv: readonly string[]) => {
+    process: { run: async (argv: readonly string[], options?: { env?: Record<string, string> }) => {
       processCalls.push([...argv])
+      if (argv[0] === '/history/open-history.py') historyEntries.push(options!.env!.AGHIST_SELECT_ENTRY!)
       let stdout: string
-      if (argv[1] === 'show') stdout = currentSnapshot
+      if (historyAvailable && argv[2] === 'command -v agent-history') stdout = '/bin/agent-history'
+      else if (historyAvailable && argv[0] === '/bin/herdr') stdout = '- local.agent-history [local:/history]'
+      else if (argv[1] === 'show') stdout = currentSnapshot
       else if (argv[1] === 'exchange' && argv.includes('--json')) {
         const n = Number(argv[3])
         const k = Number(argv[argv.indexOf('--turn') + 1])
@@ -353,7 +358,10 @@ async function harness(surface: 'terminal' | 'desktop', bodyRows = 30, bodyColum
           if (found) return found
         }
       }
-      return props ? find(tree)?.props : find(tree)?.props?.label
+      const button = find(tree)
+      const children = button?.props?.children ?? button?.children
+      const text = Array.isArray(children) ? children[0] : children
+      return props ? { ...button?.props, color: text?.props?.color } : button?.props?.label
     },
     text: async () => {
       const tree = await render()
@@ -368,6 +376,7 @@ async function harness(surface: 'terminal' | 'desktop', bodyRows = 30, bodyColum
     scrolls,
     placedAtScroll,
     processCalls,
+    historyEntries,
     promptFills,
     invoke,
     press: async (key: string, beforePress?: () => void) => {

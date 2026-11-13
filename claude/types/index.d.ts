@@ -222,6 +222,8 @@ declare module 'claude-code' {
       sessionId: string | null
       /** Prompt rows already drawn by the host, retained across plugin reloads. */
       drawnPrompts: string[]
+      /** Learned contiguous transcript suffix and history prefix for exchange jumps. */
+      jumpReach: { reachableFrom: number | null; historyThrough: number | null }
       appliedTitle: string | null
       interactive: boolean
       /** The pane's search text; empty shows everything. */
