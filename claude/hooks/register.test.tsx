@@ -4165,6 +4165,30 @@ test('exchange jumps require a drawn UserMessage and preserve the host drawing',
   await pane.unmount()
 })
 
+test('exchange jumps match the host row id, which zeroes the UUID tail, and scroll to it', async ($, on) => {
+  // Claude Code 2.1.323 draws a prompt row under its message UUID with the last group zeroed.
+  const scrolls: unknown[] = []
+  on('ui.scroll', (_, event) => {
+    scrolls.push(event)
+    return {}
+  })
+  const clock = mock.clock(on)
+  const snapshot = snapshotCopy()
+  snapshot.exchanges[2]!.promptId = '8ccbb175-2361-470b-8945-65b53953f324'
+  await start($, on, {}, { snapshot, view: 'chrono' })
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'expand-all' })
+  const hostId = '8ccbb175-2361-470b-8945-000000000000'
+  const prompt = await $.ui.mount({ plugin: 'ledger', component: 'UserMessage', requestId: hostId, surface: 'terminal',
+    props: { text: 'Prompt 3', origin: { kind: 'composer' }, isExpanded: true } })
+  await clock.advance(250)
+  expect((await pane.find({ key: 'exchange-jump:3' }))?.props.label).toBe('↖j')
+  await pane.press({ key: 'exchange-jump:3' })
+  expect(JSON.stringify(scrolls)).toContain(hostId)
+  await prompt.unmount()
+  await pane.unmount()
+})
+
 for (const surface of ['terminal', 'desktop'] as const) {
   test(`${surface} exchange jump reserves label columns in collapsed and open headers`, async ($, on) => {
     const snapshot = snapshotCopy()
