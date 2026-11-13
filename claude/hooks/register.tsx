@@ -17,6 +17,8 @@ const appliedTitle = atom({ plugin: 'ledger', key: 'appliedTitle' } as const, nu
 const interactive = atom({ plugin: 'ledger', key: 'interactive' } as const, false)
 const search = atom({ plugin: 'ledger', key: 'search' } as const, '')
 const view = atom({ plugin: 'ledger', key: 'view' } as const, 'chrono')
+const minimapOpen = atom({ plugin: 'ledger', key: 'minimapOpen' } as const, false)
+const threadsOpen = atom({ plugin: 'ledger', key: 'threadsOpen' } as const, true)
 const priorityMetric = atom({ plugin: 'ledger', key: 'priorityMetric' } as const, 'events')
 const openSort = atom({ plugin: 'ledger', key: 'openSort' } as const, 'count')
 const archivedSort = atom({ plugin: 'ledger', key: 'archivedSort' } as const, 'recent')
@@ -1599,6 +1601,8 @@ export const register: Register = on => {
     const threadOpenValue = (await read($, threadStates)) ?? {}
     const query = (await read($, search)).trim()
     const paneView = await read($, view)
+    const topicsExpanded = await read($, minimapOpen)
+    const threadsExpanded = await read($, threadsOpen)
     if (paneView !== 'priority') { plotHover = undefined; plotLocations = []; plotPivot = undefined }
     const memberKind = await read($, semanticMembers)
     const stateFilter = await read($, itemStateFilter)
@@ -1751,8 +1755,9 @@ export const register: Register = on => {
     const pendingAtTop = l.threads.some(thread => thread.exchanges.some(exchange => exchange.pending)) && !backfillRunning
     let estimatedRows = (l.title ? 1 : 0) + 1 + (Input ? 1 : 0) + (query ? 1 : 0) + 1 +
       (pendingAtTop ? 1 : 0) + 1 + 1 + l.compactions.filter(compact => compact.n === 0).length + l.titles.filter(title => title.n === 0).length
+    estimatedRows += l.tree.length > 0 ? 1 + (topicsExpanded ? l.tree.filter(node => node.parent === null).length : 0) : 0
     const rowHeaders: { key: string; row: number }[] = []
-    for (const thread of searched.threads) {
+    for (const thread of threadsExpanded ? searched.threads : []) {
       rowHeaders.push({ key: `thread:${thread.exchanges[0]!.n}`, row: estimatedRows })
       estimatedRows++
       if (!threadOpen(thread)) continue
@@ -1772,7 +1777,7 @@ export const register: Register = on => {
         estimatedRows += l.compactions.filter(c => c.n === exchange.n).length + l.titles.filter(t => t.n === exchange.n).length
       }
     }
-    if (!query && searched.threads.some(threadOpen)) estimatedRows++ // Footer collapse.
+    if (threadsExpanded && !query && searched.threads.some(threadOpen)) estimatedRows++ // Footer collapse.
     const itemRows = new Map<string, number>()
     const itemEstimatedRows = (id: string, forceOpen = false) => {
       let rows = 1 // Each item header occupies exactly one row.
@@ -2590,7 +2595,9 @@ export const register: Register = on => {
         onPress={() => update($, view, () => 'priority')} />
     </Box>
     const miniMap = <Box key="chrono-minimap" flexDirection="column">
-      {l.tree.filter(node => node.parent === null).map(branch => {
+      <Button key="chrono-minimap-toggle" plain label={`${topicsExpanded ? '▾' : '▸'} Topics (${l.tree.length})`}
+        onPress={() => update($, minimapOpen, value => !value)} />
+      {topicsExpanded && l.tree.filter(node => node.parent === null).map(branch => {
         const children = l.tree.filter(node => node.parent === branch.id)
         return <Box key={`chrono-minimap-branch:${branch.id}`} flexDirection="row" flexWrap="wrap">
           <Text key={`chrono-minimap-node:${branch.id}`} weight="bold" color={branch.color.fg}
@@ -2986,6 +2993,8 @@ export const register: Register = on => {
         <Text> </Text>
         <Box key="threads-header" flexDirection="row" flexWrap="nowrap" columnGap={1}>
           <Text weight="bold" wrap="truncate-end">── Threads </Text>
+          <Button key="threads-section-toggle" plain label={threadsExpanded ? '▾' : '▸'}
+            onPress={() => update($, threadsOpen, value => !value)} />
           {ruleFiller()}
           {query && <Text color="#f9e2af" weight="bold">{`(filtered: "${query}")`}</Text>}
           <Button
@@ -3004,7 +3013,7 @@ export const register: Register = on => {
         </Box>
         {l.compactions.flatMap((compact, index) => compact.n === 0 ? [<Text key={`compact:${index}`} dimColor>{compactLabel(compact)}</Text>] : [])}
         {l.titles.flatMap((change, index) => change.n === 0 ? [<Text key={`title:${index}`} dimColor wrap="truncate-end">{titleLabel(change).replace(/[\r\n\t]+/g, ' ')}</Text>] : [])}
-        {searched.threads.flatMap(thread => {
+        {threadsExpanded && searched.threads.flatMap(thread => {
           const first = thread.exchanges[0]!.n
           const header = row(
             `thread:${first}`,
@@ -3151,7 +3160,7 @@ export const register: Register = on => {
             }),
           ]
         })}
-        {!query && searched.threads.some(threadOpen) && <Button key="threads-section-collapse" plain
+        {threadsExpanded && !query && searched.threads.some(threadOpen) && <Button key="threads-section-collapse" plain
           label={(() => {
             // Count every open level under open threads: threads, exchanges, and turn panels in open exchanges.
             const shown = searched.threads.filter(threadOpen).flatMap(thread => thread.exchanges.map(exchange => exchange.n))

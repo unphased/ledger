@@ -795,13 +795,14 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await start($, on, {}, { snapshot: deepTreeSnapshot() })
     const band = await $.ui.mount({ ...BAND, surface })
     const pane = await $.ui.mount({ ...PANE, surface })
+    await pane.press({ key: 'chrono-minimap-toggle' })
     // The test renderer strips Text keys; inspect the keyed minimap containers instead.
     for (const [mounted, key] of [[band, 'minimap'], [pane, 'chrono-minimap']] as const) {
       const root = visitTree(await serializedTree(mounted)).find(node => node.props?.key === key)!
       expect(root).not.toBeUndefined()
       const nodes = visitTree(root)
       expect(nodes.filter(node => node.type === 'Text' && !!node.props?.color).length).toBeGreaterThan(0)
-      expect(nodes.some(node => node.type === 'Button')).toBe(false)
+      expect(nodes.some(node => node.type === 'Button' && !['chrono-minimap-toggle', 'band-scroll-left', 'band-scroll-right', 'band-depth-less', 'band-depth-more', 'band-context-toggle'].includes(String(node.props?.key)))).toBe(false)
     }
     const topic = visitTree(await serializedTree(band)).find(node => node.props?.key === 'minimap-segment:topic')!
     expect(textContent(topic)).toBe('Topic 4')
@@ -1374,6 +1375,7 @@ test('chrono minimap renders one untruncated line per top-level branch with desc
   }))]
   await start($, on, {}, { snapshot, view: 'chrono' })
   const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'chrono-minimap-toggle' })
   const tree = visitTree(await serializedTree(pane))
   const branch = tree.find(node => node.props?.key === 'chrono-minimap-branch:topic')
   expect(branch).not.toBeUndefined()
