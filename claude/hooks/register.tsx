@@ -111,6 +111,8 @@ const isDescendant = (tree: readonly TreeNode[], node: TreeNode, ancestor: strin
 const REPLY_BORDER = '#67e8f9'
 // Not neutral #262626: that is the host's own sidebar background, so the tint vanished in a docked pane.
 const ITEM_BLOCK_HOVER = '#1c1e22'
+const THREAD_PAGE = 25
+const threadLimits = new Map<number, number>()
 const ARCHIVED_PAGE = 25
 // Re-anchor delays after a press: no API reports the redrawn frame, and a big pane can take
 // longer than one short delay to lay out, so repeat (an anchored row re-anchors as a no-op).
@@ -562,6 +564,7 @@ function resetModuleState(resetDrawn = false) {
   plotLocations = []
   plotPivot = undefined
   closedLimit = ARCHIVED_PAGE
+  threadLimits.clear()
   paneLayout = null
   priorityItemRows.clear()
 }
@@ -1048,7 +1051,25 @@ const isOpen = (l: Ledger, thread: Thread, states: ThreadOpenStates) => {
   return states[String(first)] ?? thread === l.threads.at(-1)
 }
 
-export async function scrollTo($: { ui: Pick<EngineInterface['ui'], 'scroll'> }, _n: number, messageId: string, fallbackId?: string): Promise<boolean> {
+function revealThreadExchange(n: number, ledger = currentLedger) {
+  const thread = ledger?.threads.find(thread => thread.exchanges.some(exchange => exchange.n === n))
+  if (!thread) return
+  const first = thread.exchanges[0]!.n
+  const index = thread.exchanges.findIndex(exchange => exchange.n === n)
+  const limit = Math.ceil((thread.exchanges.length - index) / THREAD_PAGE) * THREAD_PAGE
+  threadLimits.set(first, Math.max(threadLimits.get(first) ?? THREAD_PAGE, limit))
+  return thread
+}
+
+async function openThreadExchange($: EngineInterface, n: number) {
+  const thread = revealThreadExchange(n)
+  if (thread && currentLedger && !isOpen(currentLedger, thread, (await read($, threadStates)) ?? {})) {
+    await update($, threadStates, states => ({ ...states, [String(thread.exchanges[0]!.n)]: true }))
+  }
+}
+
+export async function scrollTo($: { ui: Pick<EngineInterface['ui'], 'scroll'> }, n: number, messageId: string, fallbackId?: string): Promise<boolean> {
+  revealThreadExchange(n)
   const scroll = async (requestId: string) => {
     try {
       return !(await $.ui.scroll({ to: { requestId }, block: 'start' })).deny
@@ -1143,6 +1164,7 @@ async function closeInspector($: EngineInterface, id: string) {
 }
 
 async function inspectItem($: EngineInterface, id: string, selectedN?: number, selectedK = 1) {
+  if (selectedN !== undefined) await openThreadExchange($, selectedN)
   await revealBandNode($, currentLedger?.items?.find(item => item.id === id)?.nodes?.[0])
   const openIds = await read($, inspected)
   if (selectedN === undefined && openIds.includes(id)) return closeInspector($, id)
@@ -1606,12 +1628,18 @@ export const register: Register = on => {
         : e.element === 'open-section-collapse' ? 'open-items-header'
         : e.element === 'threads-section-collapse' ? 'threads-header'
         : footer ? `x:${footer[1]}`
-        : /^(x:|thread:|turn:|turn-text:|ask:|closed:|item-event:|item-insert:|item-expand-all:|item-archive-(done|drop|confirm|cancel):|anchor-(above|below):)/.test(e.element) ||
+        : /^(x:|thread:|thread-older:|turn:|turn-text:|ask:|closed:|item-event:|item-insert:|item-expand-all:|item-archive-(done|drop|confirm|cancel):|anchor-(above|below):)/.test(e.element) ||
           ['expand-all', 'collapse-all', 'open-collapse-all', 'archived-section-toggle', 'archived-older'].includes(e.element) ? e.element : null)
       // Disappearing controls anchor real headers, not blank Text (whose keys the native renderer drops).
       const archiveId = /^item-archive-(?:done|drop|confirm|cancel):(.+)$/.exec(e.element)?.[1]
       if (archiveId) key = currentLedger?.open.some(item => item.id === archiveId) ? `ask:${archiveId}` : 'open-items-header'
       if (key === 'archived-older' && closedLimit >= (currentLedger?.closed.length ?? 0)) key = 'archived-section-toggle'
+      const olderThread = /^thread-older:(\d+)$/.exec(key ?? '')
+      if (olderThread) {
+        const first = Number(olderThread[1])
+        const thread = currentLedger?.threads.find(thread => thread.exchanges[0]?.n === first)
+        if (thread && (threadLimits.get(first) ?? THREAD_PAGE) >= thread.exchanges.length) key = `thread:${first}`
+      }
       if (key === 'open-collapse-all' && currentLedger) {
         const visible = filterLedger(currentLedger, (await read($, search)).trim())
         key = visible.open.length > 0 ? 'open-items-header' : visible.closed.length > 0 ? 'archived-section-toggle' : 'threads-header'
@@ -2059,6 +2087,9 @@ export const register: Register = on => {
     const treeOnly = await read($, semanticTreeOnly)
     const provenanceState = await read($, provenanceStates)
     const exchangeNs = await read($, openExchanges)
+    for (const n of exchangeNs) revealThreadExchange(n, l)
+    const visibleThreadExchanges = (thread: Thread) => query ? thread.exchanges
+      : thread.exchanges.slice(-(threadLimits.get(thread.exchanges[0]!.n) ?? THREAD_PAGE))
     const turnKeys = await read($, openTurns)
     const inspectedIds = await read($, inspected)
     // A search shows only matching rows, with every section holding a match opened.
@@ -2220,7 +2251,9 @@ export const register: Register = on => {
       rowHeaders.push({ key: `thread:${thread.exchanges[0]!.n}`, row: estimatedRows })
       estimatedRows++
       if (!threadOpen(thread)) continue
-      for (const exchange of thread.exchanges) {
+      const visible = visibleThreadExchanges(thread)
+      if (visible.length < thread.exchanges.length) estimatedRows++
+      for (const exchange of visible) {
         rowHeaders.push({ key: `x:${exchange.n}`, row: estimatedRows })
         estimatedRows++
         if (exchangeNs.includes(exchange.n)) estimatedRows += 2 // Outer border.
@@ -2580,6 +2613,7 @@ export const register: Register = on => {
     }
     const itemJump = (id: string, n: number, k: number) => (
       <Button key={`item-jump:${id}:${n}${k > 1 ? `·${k}` : ''}`} label="jump" onPress={async () => {
+        await openThreadExchange($, n)
         const exchange = l.threads.flatMap(thread => thread.exchanges).find(exchange => exchange.n === n)
         const turn = exchange && turnsOf(exchange).find(turn => turn.k === k)
         const item = l.items?.find(item => item.id === id)
@@ -2587,6 +2621,7 @@ export const register: Register = on => {
         const target = turn && (lineId ?? turn.finalId ?? turn.startId)
         const fallbackId = turn && (lineId ? turn.finalId ?? turn.startId : turn.startId)
         if (!turn || !target || !await scrollTo($, n, target, fallbackId)) await openHistoryFallback($, n, target ?? '')
+        $.ui.invalidate('ui.render')
       }} />
     )
     const landingFor = (id: string) => landing?.target === `ask:${id}` || landing?.target === `closed:${id}`
@@ -3085,6 +3120,7 @@ export const register: Register = on => {
         await update($, search, () => '')
       }
       if (targetView === 'chrono' && n !== undefined) {
+        revealThreadExchange(n, l)
         const thread = l.threads.find(thread => thread.exchanges.some(exchange => exchange.n === n))
         if (thread) {
           const first = String(thread.exchanges[0]!.n)
@@ -3556,9 +3592,19 @@ export const register: Register = on => {
             },
           )
           if (!threadOpen(thread)) return [header]
+          const visible = visibleThreadExchanges(thread)
+          const remaining = thread.exchanges.length - visible.length
           return [
             header,
-            ...thread.exchanges.flatMap(exchange => {
+            ...(remaining > 0 ? [
+              <Button key={`thread-older:${first}`} plain
+                label={`≡ ${Math.min(THREAD_PAGE, remaining)} older (${remaining} more)`}
+                onPress={() => {
+                  threadLimits.set(first, (threadLimits.get(first) ?? THREAD_PAGE) + THREAD_PAGE)
+                  $.ui.invalidate('ui.render')
+                }} />,
+            ] : []),
+            ...visible.flatMap(exchange => {
               const reason = exchange as Exchange & { pendingReason?: 'interrupted' | 'no-trailer'; interruptedBy?: number }
               const pendingLabel = reason.pendingReason === 'interrupted' && reason.interruptedBy != null
                 ? ` (interrupted → #${reason.interruptedBy})` : reason.pendingReason === 'no-trailer' ? ' (no trailer)' : ''
