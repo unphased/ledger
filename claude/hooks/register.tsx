@@ -1643,6 +1643,10 @@ export const register: Register = on => {
       if (inspectedIds.includes(item.id)) closedLimit = Math.max(closedLimit, archivedPageLimit(index, sortedClosed.length))
     }
     const visibleClosed = query ? sortedClosed : archivedMode === 'alpha' ? sortedClosed.slice(0, closedLimit) : sortedClosed.slice(-closedLimit)
+    // Paging reveals where the list continues: older items above in recent order, later letters below in a–z.
+    const archivedMore = closedOpen && !query && visibleClosed.length < sortedClosed.length && <Button key="archived-older" plain
+      label={`≡ ${Math.min(ARCHIVED_PAGE, sortedClosed.length - visibleClosed.length)} ${archivedMode === 'alpha' ? 'more' : 'older'} (${sortedClosed.length - visibleClosed.length} more)`}
+      onPress={() => { closedLimit += ARCHIVED_PAGE; $.ui.invalidate('ui.render') }} />
     const openOrder = { agent: 0, working: 1, user: 2 }
     const sortMode = await read($, openSort)
     // Count keeps the priority order; alphabetical only reorders open items.
@@ -3173,9 +3177,7 @@ export const register: Register = on => {
               }} />
           </Box>
         )}
-        {closedOpen && !query && visibleClosed.length < sortedClosed.length && <Button key="archived-older" plain
-          label={`≡ ${Math.min(ARCHIVED_PAGE, sortedClosed.length - visibleClosed.length)} ${archivedMode === 'alpha' ? 'more' : 'older'} (${sortedClosed.length - visibleClosed.length} more)`}
-          onPress={() => { closedLimit += ARCHIVED_PAGE; $.ui.invalidate('ui.render') }} />}
+        {archivedMode !== 'alpha' && archivedMore}
         {closedOpen && visibleClosed.map(ask => {
           const onPress = () => inspectItem($, ask.id)
           const marked = landingFor(ask.id)
@@ -3211,6 +3213,7 @@ export const register: Register = on => {
             </Box>, { width: headerWidth + backWidth + insertColumns, columns })}
           </Box>
         })}
+        {archivedMode === 'alpha' && archivedMore}
         {closedOpen && searched.closed.length > 0 && <Button
           key="archived-section-collapse"
           plain
