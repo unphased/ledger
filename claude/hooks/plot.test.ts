@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { nearestPoint, plotLayout, priorityPoints, rasterPlot } from './plot'
+import { createPlotRasterCache, nearestPoint, plotLayout, priorityPoints, rasterPlot } from './plot'
 import type { SnapshotItem } from '../types'
 
 const item = (id: string, on: SnapshotItem['on'], ns: number[]): SnapshotItem => ({
@@ -147,6 +147,25 @@ test('highlight adds a bright ring without changing the dot center', () => {
   expect(pixel(highlighted, center.x - 5, center.y)).not.toEqual(pixel(normal, center.x - 5, center.y))
   expect(pixel(highlighted, center.x - 5, center.y)).toEqual([255, 255, 255, 255])
   expect(rasterPlot(points, 100, 80, colors, 'missing')).toEqual(normal)
+})
+
+test('hover patches a cached base without rebuilding, including overlapping dots', () => {
+  const colors = { agent: [255, 0, 0, 255], working: [0, 255, 0, 255], user: [0, 0, 255, 255] } as const
+  const points = ['a', 'b'].map((id, i) => ({ id, state: 'agent' as const, effort: 1, age: 0, score: 1, rank: i + 1 }))
+  const cache = createPlotRasterCache()
+  const base = cache.render(points, 100, 80, colors, 'events')
+  for (const id of ['a', 'b', undefined]) {
+    const image = cache.render([...points], 100, 80, colors, 'events', id)
+    expect(image).toEqual(rasterPlot(points, 100, 80, colors, id))
+    expect(cache.rebuilds).toBe(1)
+  }
+  expect(base).toEqual(rasterPlot(points, 100, 80, colors))
+  expect(cache.render(points, 100, 80, colors, 'events')).toBe(base)
+  cache.render(points, 101, 80, colors, 'events')
+  cache.render(points, 101, 80, colors, 'lifetime')
+  cache.render([{ ...points[0]!, effort: 2 }], 101, 80, colors, 'lifetime')
+  cache.render(points, 101, 80, { ...colors, agent: [1, 2, 3, 255] }, 'lifetime')
+  expect(cache.rebuilds).toBe(5)
 })
 
 test('nearest point respects the distance threshold', () => {

@@ -97,6 +97,37 @@ export function nearestPoint(layout: readonly PlotLocation[], px: number, py: nu
   return nearest
 }
 
+/** One base image per pane geometry/data/metric; hover only copies and patches ring pixels. */
+export function createPlotRasterCache() {
+  let key: string | undefined, base = new Uint8Array(0), layout: PlotLocation[] = []
+  let hovered: string | undefined, image = base, rebuilds = 0
+  return {
+    get rebuilds() { return rebuilds },
+    render(points: readonly PriorityPoint[], width: number, height: number, colors: Record<OpenState, Color>, metric: EffortMetric, highlight?: string): Uint8Array {
+      width = Math.max(0, Math.floor(width)); height = Math.max(0, Math.floor(height))
+      const nextKey = JSON.stringify([points, width, height, colors, metric])
+      if (key !== nextKey) {
+        key = nextKey
+        base = rasterPlot(points, width, height, colors)
+        layout = plotLayout(points, width, height)
+        hovered = undefined; image = base; rebuilds++
+      }
+      if (hovered === highlight) return image
+      hovered = highlight
+      const selected = layout.find(point => point.id === highlight)
+      image = selected ? base.slice() : base
+      if (selected) for (let dy = -5; dy <= 5; dy++) for (let dx = -5; dx <= 5; dx++) {
+        const d = dx * dx + dy * dy, x = selected.x + dx, y = selected.y + dy
+        // Dots are above the ring, including neighbors that overlap it.
+        if (d < 16 || d > 25 || x < 0 || y < 0 || x >= width || y >= height ||
+          layout.some(point => (point.x - x) ** 2 + (point.y - y) ** 2 <= 4)) continue
+        image.set([255, 255, 255, 255], (y * width + x) * 4)
+      }
+      return image
+    },
+  }
+}
+
 /** Paint a standalone RGBA image. Effort is sqrt-scaled rightwards; older points are lower. */
 export function rasterPlot(points: readonly PriorityPoint[], width: number, height: number,
   colors: Record<OpenState, Color>, highlight?: string): Uint8Array {
