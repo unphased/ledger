@@ -1604,53 +1604,71 @@ export const register: Register = on => {
       }
     }
     visit(null)
-    const visibleNodes = ordered.filter(node => node.depth <= depth)
-    const offset = Math.max(0, Math.min(Math.max(0, visibleNodes.length - 1), await read($, bandOffset)))
-    const minimapChips = visibleNodes.slice(offset).map(node => {
-      const descendants = new Set(l.tree.filter(candidate => candidate.id === node.id || isDescendant(l.tree, candidate, node.id))
-        .map(candidate => candidate.id))
-      const members = new Set([
-        ...(l.items ?? []).flatMap(item => item.nodes?.some(id => descendants.has(id)) ? [`item:${item.id}`] : []),
-        ...l.threads.flatMap(thread => thread.exchanges.flatMap(exchange =>
-          exchange.nodes?.some(id => descendants.has(id)) ? [`exchange:${exchange.n}`] : [])),
-      ])
-      const label = `${node.depth > 1 ? '›' : ''}${node.label} ${members.size}`
-      return { node, label, width: [...label].length }
+    const offset = Math.max(0, Math.min(Math.max(0, branches.length - 1), await read($, bandOffset)))
+    // Controls occupy the same columns on every level; only row one draws them.
+    const indent = 9 + `ctx:${context}`.length
+    const bandWidth = Math.max(0, (e.props.bodyColumns > 0 ? e.props.bodyColumns : 80) - indent)
+    const visibleRoots = new Set<string>()
+    const chipRows = Array.from({ length: depth }, (_, index) => {
+      const level = index + 1
+      const nodes = level === 1 ? branches.slice(offset) : ordered.filter(node =>
+        node.depth === level && [...visibleRoots].some(root => isDescendant(l.tree, node, root)))
+      const chips = nodes.map(node => {
+        const descendants = new Set(l.tree.filter(candidate => candidate.id === node.id || isDescendant(l.tree, candidate, node.id))
+          .map(candidate => candidate.id))
+        const members = new Set([
+          ...(l.items ?? []).flatMap(item => item.nodes?.some(id => descendants.has(id)) ? [`item:${item.id}`] : []),
+          ...l.threads.flatMap(thread => thread.exchanges.flatMap(exchange =>
+            exchange.nodes?.some(id => descendants.has(id)) ? [`exchange:${exchange.n}`] : [])),
+        ])
+        const label = `${node.depth > 1 ? '›' : ''}${node.label} ${members.size}`
+        return { node, label, width: [...label].length }
+      })
+      let chipCount = chips.length
+      while (chipCount > 0) {
+        const omitted = chips.length - chipCount
+        const separators = level === 1 ? 0 : chips.slice(0, chipCount).filter((chip, i) =>
+          i > 0 && chip.node.parent !== chips[i - 1]!.node.parent).length
+        const width = chips.slice(0, chipCount).reduce((sum, chip) => sum + chip.width, 0) +
+          Math.max(0, chipCount - 1) + separators * 2 + (omitted > 0 ? 1 + `+${omitted}`.length : 0)
+        if (width <= bandWidth) break
+        chipCount--
+      }
+      const shown = chips.slice(0, chipCount)
+      if (level === 1) for (const chip of shown) visibleRoots.add(chip.node.id)
+      return { level, chips: shown, overflow: chips.length - chipCount }
     })
-    // Four glyph controls, context label, and their row gaps.
-    const bandWidth = Math.max(0, (e.props.bodyColumns > 0 ? e.props.bodyColumns : 80) - 9 - `ctx:${context}`.length)
-    let chipCount = minimapChips.length
-    while (chipCount > 0) {
-      const omitted = minimapChips.length - chipCount
-      const width = minimapChips.slice(0, chipCount).reduce((sum, chip) => sum + chip.width, 0) +
-        Math.max(0, chipCount - 1) + (omitted > 0 ? 1 + `+${omitted}`.length : 0)
-      if (width <= bandWidth) break
-      chipCount--
-    }
-    const overflow = minimapChips.length - chipCount
     return (
       <Box flexDirection="column">
         {row}
-        {branches.length > 0 && <Box key="minimap" flexDirection="row" flexWrap="nowrap" columnGap={1}>
+        {branches.length > 0 && chipRows.map(({ level, chips, overflow }) => <Box
+          key={level === 1 ? 'minimap' : `minimap-level:${level}`} flexDirection="row" flexWrap="nowrap" columnGap={1}>
+          {level > 1 ? <Text>{' '.repeat(Math.max(0, indent - 1))}</Text> : <>
           <Button key="band-scroll-left" plain label="◀" onPress={() => update($, bandOffset, () => Math.max(0, offset - 1))} />
-          <Button key="band-scroll-right" plain label="▶" onPress={() => update($, bandOffset, () => Math.min(Math.max(0, visibleNodes.length - 1), offset + 1))} />
+          <Button key="band-scroll-right" plain label="▶" onPress={() => update($, bandOffset, () => Math.min(Math.max(0, branches.length - 1), offset + 1))} />
           <Button key="band-depth-less" plain label="−" onPress={async () => {
+            if (depth === 1) return
             await update($, bandDepth, () => Math.max(1, depth - 1))
             await update($, bandOffset, () => 0)
           }} />
           <Button key="band-depth-more" plain label="+" onPress={async () => {
+            if (depth === maxDepth) return
             await update($, bandDepth, () => Math.min(maxDepth, depth + 1))
             await update($, bandOffset, () => 0)
           }} />
           <Button key="band-context-toggle" plain label={`ctx:${context}`}
             onPress={() => update($, bandContext, value => value === 'chain' ? 'full' : value === 'full' ? 'off' : 'chain')} />
-          {minimapChips.slice(0, chipCount).map(({ node, label }) => <Box key={`minimap-segment:${node.id}`}
+          </>}
+          {chips.flatMap(({ node, label }, index) => [
+            ...(level > 1 && index > 0 && node.parent !== chips[index - 1]!.node.parent
+              ? [<Text key={`minimap-separator:${node.id}`} dimColor>│</Text>] : []),
+            <Box key={`minimap-segment:${node.id}`}
             backgroundColor={node.color.bg} hover={context === 'off' ? undefined : { scope: nodeScope(node.id), backgroundColor: node.color.bg }}>
             <Text key={`minimap-node:${node.id}`} color={node.color.fg}
               hover={context === 'off' ? undefined : { scope: nodeScope(node.id), inverse: true }}>{label}</Text>
-          </Box>)}
+          </Box>])}
           {overflow > 0 && <Text key="minimap-overflow" dimColor>{`+${overflow}`}</Text>}
-        </Box>}
+        </Box>)}
         {context === 'chain' && l.tree.map(node => {
           const chain = [node]
           const seen = new Set([node.id])
