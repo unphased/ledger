@@ -161,6 +161,30 @@ for (const surface of ['terminal', 'desktop'] as const) {
   })
 }
 
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`${surface} restores drawn prompt jumps after a plugin reload`, async () => {
+    const h = await harness(surface)
+    await h.invoke('ui.render', { component: 'UserMessage', requestId: 'p2', props: { text: 'Question 2' }, surface })
+    h.advance(250)
+    for (let i = 0; i < 20; i++) await Promise.resolve()
+    await h.reload()
+    expect(await h.hasKey('exchange-jump:2')).toBe(true)
+    await h.invoke('command.run', { command: 'ledger', args: 'reload' })
+    expect(await h.hasKey('exchange-jump:2')).toBe(true)
+    h.failScroll(true)
+    await h.press('exchange-jump:2')
+    await h.reload()
+    expect(await h.hasKey('exchange-jump:2')).toBe(false)
+    h.failScroll(false)
+    await h.invoke('ui.render', { component: 'UserMessage', requestId: 'p2', props: { text: 'Question 2' }, surface })
+    h.advance(250)
+    for (let i = 0; i < 20; i++) await Promise.resolve()
+    await h.restart('s2')
+    await h.reload()
+    expect(await h.hasKey('exchange-jump:2')).toBe(false)
+  })
+}
+
 type Hook = (engine: EngineInterface, event: any, next: (event: any) => Promise<any>) => any
 type StateKey = 'openExchanges' | 'openTurns' | 'inspected' | 'toggled' | 'search' | 'threadStates' | 'sessionId' | 'view' | 'semanticMembers' | 'collapsedNodes'
 
@@ -321,6 +345,10 @@ async function harness(surface: 'terminal' | 'desktop', bodyRows = 30, bodyColum
     viewport: (offset: number, rows = bodyRows) => { scrollOffset = offset; paneBodyRows = rows },
     restart: async (id: string) => {
       sessionId = id
+      await invoke('session.start', { cwd: '/work/demo', surface, isInteractive: true }, { cwd: '/work/demo' })
+    },
+    reload: async () => {
+      register(on, {} as never)
       await invoke('session.start', { cwd: '/work/demo', surface, isInteractive: true }, { cwd: '/work/demo' })
     },
     time: () => now,
