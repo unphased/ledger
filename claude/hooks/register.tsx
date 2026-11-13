@@ -3053,10 +3053,13 @@ export const register: Register = on => {
               const semanticTarget = semanticKey('exchange', String(exchange.n), exchange.nodes?.[0])
               const pivotButton = <Button key={`pivot:exchange:${exchange.n}`} plain dimColor label={VIEW_GLYPHS.semantic}
                 onPress={() => pivotTo('semantic', semanticTarget, exchange.n)} />
-              const jumpButton = jumpable && <Button key={`exchange-jump:${exchange.n}`} plain label={JUMP_LABEL} onPress={async () => {
-                const target = exchange.promptId
-                if (!target || !await scrollTo($, exchange.n, target)) await openHistoryFallback($, exchange.n, target ?? '')
-              }} />
+              // Right-aligned like item rows' ↙p, so the jumps form one column.
+              const jumpButton = jumpable && <Box key={`exchange-jump-end:${exchange.n}`} flexGrow={1} flexShrink={0} flexDirection="row" justifyContent="flex-end">
+                <Button key={`exchange-jump:${exchange.n}`} plain label={JUMP_LABEL} onPress={async () => {
+                  const target = exchange.promptId
+                  if (!target || !await scrollTo($, exchange.n, target)) await openHistoryFallback($, exchange.n, target ?? '')
+                }} />
+              </Box>
               const childKeys = turnsOf(exchange).flatMap(turn => [...turnParts(exchange.n, turn).map(part => `turn:${exchange.n}:${turn.k}:${part}`),
                 ...turnItems(exchange.n, turn.k).map(item => item.key)])
               const children = exchangeOpen ? turnsOf(exchange).flatMap(turn => {

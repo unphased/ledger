@@ -4009,7 +4009,9 @@ for (const surface of ['terminal', 'desktop'] as const) {
       expect(jump?.props.plain).toBe(true)
       expect(jump?.props.label).toBe('↖j')
       const row = visitTree(await serializedTree(pane)).find(node => node.props?.key === (open ? 'exchange-header:7' : 'exchange-row:7'))!
-      expect(row.children?.at(-1)?.props?.key).toBe('exchange-jump:7')
+      // Right-aligned in its own end box, like item rows' ↙p.
+      expect(row.children?.at(-1)?.props?.key).toBe('exchange-jump-end:7')
+      expect(row.children?.at(-1)?.props?.justifyContent).toBe('flex-end')
       const label = String((await pane.find({ key: 'x:7' }))?.props.label)
       // Includes the jump's two columns and its gap; open frames also reserve borders and pivot.
       expect([...label].length + 3).toBeLessThanOrEqual(open ? (surface === 'terminal' ? 43 : 45) : 48)
