@@ -986,6 +986,25 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await h.buttonLabel('thread-older:1')).toBe('≡ 25 older (35 more)')
   })
 
+  test(`thread limits are independent and paging leaves collapse footer counts unchanged on ${surface}`, async () => {
+    const h = await harness(surface, 2)
+    const value = JSON.parse(snapshot('First', { exchanges: 120, items: 0 })) as Snapshot
+    value.exchanges.forEach(exchange => { if (exchange.n > 60) exchange.thread = 'Latest' })
+    h.setSnapshot(JSON.stringify(value))
+    await h.invoke('turn.complete', turn('answer'))
+    await h.press('expand-all')
+    const footer = await h.buttonLabel('threads-section-collapse')
+    expect(await h.buttonLabel('thread-older:1')).toBe('≡ 25 older (35 more)')
+    expect(await h.buttonLabel('thread-older:61')).toBe('≡ 25 older (35 more)')
+    await h.press('thread-older:1')
+    expect(await h.buttonLabel('thread-older:1')).toBe('≡ 10 older (10 more)')
+    expect(await h.buttonLabel('thread-older:61')).toBe('≡ 25 older (35 more)')
+    expect(await h.hasKey('x:11')).toBe(true)
+    expect(await h.hasKey('x:95')).toBe(false)
+    expect(await h.hasKey('x:96')).toBe(true)
+    expect(await h.buttonLabel('threads-section-collapse')).toBe(footer)
+  })
+
   test(`item jump and numbered event presses reveal old thread exchanges on ${surface}`, async () => {
     const h = await harness(surface, 2)
     const value = JSON.parse(snapshot('First', { exchanges: 60, items: 2 })) as Snapshot
