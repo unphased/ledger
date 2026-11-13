@@ -4683,7 +4683,7 @@ test(`open threads, exchanges and items collapse from their bottoms on ${surface
   await ui.press({ key: 'ask:open' })
   expect(String((await ui.find({ type: 'Button', key: 'open-section-collapse' }))?.props.label)).toMatch(/^▲ collapse Open items \(1 of \d+ expanded\)$/)
   await ui.press({ key: 'archived-section-toggle' })
-  expect(String((await ui.find({ type: 'Button', key: 'archived-section-collapse' }))?.props.label)).toMatch(/^▲ collapse Archived \(0 of \d+ expanded\)$/)
+  expect(String((await ui.find({ type: 'Button', key: 'archived-section-collapse' }))?.props.label)).toMatch(/^▲ collapse Archived items \(0 of \d+ expanded\)$/)
   await ui.press({ key: 'open-section-collapse' })
   expect(await ui.find({ type: 'Box', key: 'item-inline:open' })).toBeUndefined()
   expect(await ui.find({ type: 'Button', key: 'open-section-collapse' })).toBeUndefined()
@@ -4782,10 +4782,14 @@ test('open items sort by event count, then latest touch and id', async ($, on) =
   const ui = await $.ui.mount(PANE)
   const keys = visitTree(await serializedTree(ui)).flatMap(node => node.type === 'Button' && /^ask:[^:]+$/.test(String(node.props?.key)) ? [node.props?.key] : [])
   expect(keys).toEqual(['ask:three', 'ask:two-agent', 'ask:two-user', 'ask:recent', 'ask:one'])
+  await ui.press({ key: 'open-sort-toggle' })
+  await ui.press({ key: 'open-sort-toggle' })
+  const recentKeys = visitTree(await serializedTree(ui)).flatMap(node => node.type === 'Button' && /^ask:[^:]+$/.test(String(node.props?.key)) ? [node.props?.key] : [])
+  expect(recentKeys).toEqual(['ask:one', 'ask:two-agent', 'ask:two-user', 'ask:three', 'ask:recent'])
   await ui.unmount()
 })
 
-test('open sort toggles count and case-insensitive open-only order, filters, and persists across remount', async ($, on) => {
+test('open sort cycles count, a–z, recent, filters, and persists across remount', async ($, on) => {
   const snapshot = snapshotCopy()
   snapshot.items = [
     { id: 'Zebra', on: 'agent', text: 'Matching work', n: 1, changedN: 3,
@@ -4811,6 +4815,9 @@ test('open sort toggles count and case-insensitive open-only order, filters, and
   await $.ui.input({ plugin: 'ledger', key: 'search', text: 'Matching' })
   expect(await keys()).toEqual(['ask:apple', 'ask:Zebra'])
   await pane.press({ key: 'open-sort-toggle' })
+  expect(await label()).toBe('[sort: recent]')
+  expect(await keys()).toEqual(['ask:apple', 'ask:Zebra'])
+  await pane.press({ key: 'open-sort-toggle' })
   expect(await label()).toBe('[sort: count]')
   expect(await keys()).toEqual(['ask:Zebra', 'ask:apple'])
   await $.ui.input({ plugin: 'ledger', key: 'search', text: '' })
@@ -4818,6 +4825,9 @@ test('open sort toggles count and case-insensitive open-only order, filters, and
   await pane.unmount()
   pane = await $.ui.mount(PANE)
   expect(await label()).toBe('[sort: a–z]')
+  expect(await keys()).toEqual(['ask:apple', 'ask:Zebra'])
+  await pane.press({ key: 'open-sort-toggle' })
+  expect(await label()).toBe('[sort: recent]')
   expect(await keys()).toEqual(['ask:apple', 'ask:Zebra'])
   await pane.press({ key: 'open-sort-toggle' })
   expect(await keys()).toEqual(['ask:Zebra', 'ask:apple'])
@@ -4842,6 +4852,7 @@ test('archived sorting is independent, paged, persisted, and retains inspected i
   const keys = async () => visitTree(await serializedTree(pane)).flatMap(node =>
     /^closed:[^:]+$/.test(String(node.props?.key)) ? [node.props?.key] : [])
   const label = async (key: string) => String((await pane.find({ key }))?.props.label)
+  expect((await texts(pane)).some(text => text.includes('── Archived items (300)'))).toBe(true)
   // The more control sits where the list continues: above the rows (older) in recent order, below them in a–z.
   const moreIndex = async () => {
     const order = visitTree(await serializedTree(pane)).map(node => String(node.props?.key))
