@@ -3265,7 +3265,7 @@ test(`${surface} provenance inspector links, event rows, hover follows, and arch
 }
 
 for (const surface of ['terminal', 'desktop'] as const) {
-  test(`${surface} each effective turn item event gets its own indented dim row and ID link`, async ($, on) => {
+  test(`${surface} each effective turn item event gets its own indented row and ID link`, async ($, on) => {
     const scrolls = itemScrollSpy(on)
     const snapshot = binarySnapshot()
     snapshot.exchanges.at(-1)!.turns = [
@@ -3289,7 +3289,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     for (const key of keys) {
       const button = buttons.find(item => item.key === key)!
       expect(button.props.plain).toBe(true)
-      expect(button.props.dimColor).toBe(true)
+      expect(button.props.dimColor).toBeUndefined()
     }
     expect(keys.map(key => buttons.find(button => button.key === key)?.props.label)).toEqual(surface === 'terminal'
       ? ['raised', 'waiting', 'waiting', 'done', 'dropped', 'edited']
@@ -3303,7 +3303,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
       expect(row.props?.flexDirection).toBe('row')
       expect(row.props?.paddingLeft).toBeUndefined()
       expect(visitTree(row).filter(node => node.type === 'Button')).toHaveLength(1)
-      expect(row.children?.filter(node => node.type === 'Text').slice(1).every(node => node.props?.dimColor === true)).toBe(true)
+      // Glyph and state draw in their state colour at full strength, as in the item inspector.
+      expect(row.children?.filter(node => node.type === 'Text').slice(1).some(node => node.props?.dimColor === true)).toBe(false)
       expect(['├ ', '└ ']).toContain(textContent(row.children?.[0]))
     }
     const glyphs = rows.map(row => row.children?.[1]?.children?.join(''))
@@ -3427,7 +3428,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await band.unmount()
   })
 
-  test(`${surface} colours only the state glyph in dim turn-item rows`, async ($, on) => {
+  test(`${surface} turn-item rows colour their glyph and state like the inspector`, async ($, on) => {
     const snapshot = snapshotCopy()
     snapshot.items = [{ id: 'active', on: 'agent', text: 'Active', n: 7, changedN: 7, history: [
       { n: 7, k: 1, on: 'working', text: 'Active' }, { n: 7, k: 1, on: 'agent' },
@@ -3439,12 +3440,14 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const itemRow = nodes.find(node => node.props?.key === 'turn-item:7:1:active:event:1:row')!
     const glyph = visitTree(itemRow).find(node => node.type === 'Text' && textContent(node).trim() === '○')
     expect(glyph?.props?.color).toBe('#93c5fd')
-    expect(glyph?.props?.dimColor).toBe(true)
+    expect(glyph?.props?.dimColor).toBeUndefined()
     const itemButton = nodes.find(node => node.type === 'Button' && node.props?.key === 'turn-item:7:1:active:event:1')
-    expect(itemButton?.props?.dimColor).toBe(true)
-    const stateLabel = nodes.find(node => node.type === 'Text' && textContent(node).includes('[agent]'))
-    expect(stateLabel?.props?.dimColor).toBe(true)
-    expect(stateLabel?.props?.color).toBeUndefined()
+    expect(itemButton?.props?.dimColor).toBeUndefined()
+    if (surface === 'terminal') {
+      const stateLabel = nodes.find(node => node.type === 'Text' && textContent(node) === ' [agent]')
+      expect(stateLabel?.props?.dimColor).toBeUndefined()
+      expect(stateLabel?.props?.color).toBe('#93c5fd')
+    }
     await pane.unmount()
   })
 

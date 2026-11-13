@@ -3674,18 +3674,19 @@ export const register: Register = on => {
                         {items.map(item => {
                           const itemHover = { scope: `item:${item.id}` }
                           const suffix = item.on ? ` [${item.on}]` : ''
-                          const label: string | LabelPart[] = terminal ? item.id : [{ text: item.id, dim: true }, { text: suffix, dim: true }]
+                          // State colours as the item inspector draws them; the id reads at normal strength.
+                          const label: string | LabelPart[] = terminal ? item.id : [{ text: item.id }, { text: suffix, color: item.on ? STATE_COLORS[item.on] : undefined }]
                           const sourceItem = (l.items ?? []).find(candidate => candidate.id === item.id)
                           const itemPress = () => revealItem(item.id, item.key, exchange.n, turn.k)
                           const labelRow = coloredMember('turn-item', item.key, sourceItem?.nodes, label,
-                            itemPress, true, itemHover, itemFollow(item.id), Math.max(1, childWidth - 4 - suffix.length),
+                            itemPress, false, itemHover, itemFollow(item.id), Math.max(1, childWidth - 4 - suffix.length),
                             [{ key: item.key, start: 0, end: Math.max(1, childWidth - 4 - suffix.length),
                               onPress: itemPress, hover: itemHover }])
                           return <Box key={`${item.key}:row`} flexDirection="row">
                             <Text>{`${childKeys.at(-1) === item.key ? '└' : '├'} `}</Text>
-                            <Text color={item.on ? STATE_COLORS[item.on] : undefined} weight={item.on === 'user' ? 'bold' : undefined} dimColor>{`${item.glyph} `}</Text>
+                            <Text color={item.on ? STATE_COLORS[item.on] : undefined} weight={item.on === 'user' ? 'bold' : undefined}>{`${item.glyph} `}</Text>
                             {labelRow}
-                            {terminal && item.on && <Text dimColor>{` [${item.on}]`}</Text>}
+                            {terminal && item.on && <Text color={STATE_COLORS[item.on]} weight={item.on === 'user' ? 'bold' : undefined}>{` [${item.on}]`}</Text>}
                           </Box>
                         })}
                       </Box>}
