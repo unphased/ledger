@@ -1347,6 +1347,35 @@ test('band minimap shows counted top-level colour chips and fits 80 columns', as
   await band.unmount()
 })
 
+test('band context exposes one scoped ancestry row per node and cycles persistently', async ($, on) => {
+  engineBand(on)
+  await start($, on, {}, { snapshot: deepTreeSnapshot() })
+  let band = await $.ui.mount(BAND)
+  const rows = async () => visitTree(await serializedTree(band)).filter(node => String(node.props?.key).startsWith('band-chain:'))
+  expect(await rows()).toHaveLength(5)
+  const chain = (await rows()).find(node => node.props?.key === 'band-chain:receipts')!
+  expect(chain.props?.display).toBe('none')
+  expect(chain.hover).toMatchObject({ scope: 'node:receipts', display: 'flex' })
+  expect(textContent(chain)).toBe('Topic › Engine › Receipts')
+  const segments = visitTree(chain).filter(node => node.type === 'Text' && node.props?.weight === 'bold')
+  expect(segments).toHaveLength(3)
+  expect(segments.at(-1)?.props?.inverse).toBe(true)
+  expect((await band.find({ key: 'band-context-toggle' }))?.props.label).toBe('ctx:chain')
+  await band.press({ key: 'band-context-toggle' })
+  expect(await rows()).toHaveLength(0)
+  expect((await band.find({ key: 'band-context-toggle' }))?.props.label).toBe('ctx:full')
+  await band.press({ key: 'band-context-toggle' })
+  expect(await rows()).toHaveLength(0)
+  await band.unmount()
+  band = await $.ui.mount(BAND)
+  expect((await band.find({ key: 'band-context-toggle' }))?.props.label).toBe('ctx:off')
+  const chip = visitTree(await serializedTree(band)).find(node => node.props?.key === 'minimap-segment:topic')!
+  expect(chip.hover).toBeUndefined()
+  await band.press({ key: 'band-context-toggle' })
+  expect(await rows()).toHaveLength(5)
+  await band.unmount()
+})
+
 test('band depth and one-chip scroll controls clamp and persist', async ($, on) => {
   engineBand(on)
   await start($, on, {}, { snapshot: deepTreeSnapshot() })
