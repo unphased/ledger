@@ -98,6 +98,44 @@ const ARCHIVED_PAGE = 25
 // longer than one short delay to lay out, so repeat (an anchored row re-anchors as a no-op).
 const REANCHOR_MS = 50
 const REANCHOR_SCHEDULE = [50, 150, 400]
+let bandScrollTimer: { cancel: () => void } | null = null
+let bandScrollSide: 'left' | 'right' | null = null
+let bandScrollElement: string | null = null
+let bandScrollVersion = 0
+let bandPointerLogs = 0
+let bandGeometry: { requestId: string; width: number; max: number; spans: Map<string, { start: number; width: number }>; zones: Map<string, { side: 'left' | 'right'; nodeId?: string }> } | null = null
+
+function stopBandScroll() {
+  bandScrollVersion++
+  bandScrollTimer?.cancel()
+  bandScrollTimer = null
+  bandScrollSide = null
+  bandScrollElement = null
+}
+
+function bandRevealTarget(span: { start: number; width: number }, width: number, side: 'left' | 'right') {
+  const context = Math.min(6, Math.max(0, width - span.width))
+  return side === 'left' || span.width > width ? span.start - context : span.start + span.width - width + context
+}
+
+async function revealBandNode($: EngineInterface, id?: string) {
+  const geometry = bandGeometry
+  const tree = currentLedger?.tree
+  if (!geometry || !tree?.length || !id || geometry.width <= 0) return
+  let node = tree.find(node => node.id === id)
+  while (node && !geometry.spans.has(node.id)) node = tree.find(parent => parent.id === node!.parent)
+  const span = node && geometry.spans.get(node.id)
+  if (!span) return
+  await update($, bandOffset, offset => {
+    const end = span.start + span.width
+    if (span.start >= offset && end <= offset + geometry.width) return offset
+    stopBandScroll()
+    // Oversize chips cannot fit: show their leading edge rather than hide their label.
+    const target = bandRevealTarget(span, geometry.width, span.start < offset ? 'left' : 'right')
+    return Math.max(0, Math.min(geometry.max, target))
+  })
+}
+
 let ageTimer: { cancel: () => void } | null = null
 let ageTimerPeriod = 0
 type PaneLayout = { offset: number; bodyRows: number; totalRows: number; headers: { key: string; row: number }[] }
@@ -417,6 +455,8 @@ const itemPreviewPrompt = (data: ExchangeJson, k: number) => k !== 1 ? null : {
 
 /** Forget everything the module holds about the drawn ledger: on a new session, or `/ledger reload`. */
 function resetModuleState(resetDrawn = false) {
+  stopBandScroll()
+  bandGeometry = null
   titleFailuresNotified.clear()
   backfillRunning = false
   backfillProgress = null
@@ -1023,6 +1063,7 @@ async function closeInspector($: EngineInterface, id: string) {
 }
 
 async function inspectItem($: EngineInterface, id: string, selectedN?: number, selectedK = 1) {
+  await revealBandNode($, currentLedger?.items?.find(item => item.id === id)?.nodes?.[0])
   const openIds = await read($, inspected)
   if (selectedN === undefined && openIds.includes(id)) return closeInspector($, id)
   const item = currentLedger?.items?.find(item => item.id === id)
@@ -1375,6 +1416,41 @@ export const register: Register = on => {
   // Pane presses own their content anchor; hover never changes view state.
   // The press handler runs first: a transcript scroll is honoured only while it answers the person's input.
   on('ui.message', async ($, e, next) => {
+    if (e.element.startsWith('band-edge-')) {
+      let event: { source?: string; type?: string; side?: string; x?: number; y?: number; fx?: number; fy?: number }
+      try { event = JSON.parse(String(e.data)) } catch { return {} }
+      if (!event || event.source !== 'band-edge' || (event.side !== 'left' && event.side !== 'right')) return {}
+      if (bandPointerLogs++ < 20) modLog(`band pointer ${event.type} ${event.side} ${event.x},${event.y} fine=${event.fx !== undefined && event.fy !== undefined ? `${event.fx},${event.fy}` : 'none'}`)
+      if (event.type === 'leave') {
+        if (bandScrollElement === e.element) stopBandScroll()
+      } else if (event.type === 'enter') {
+        stopBandScroll()
+        if (!bandGeometry || bandGeometry.requestId !== e.requestId) return {}
+        const zone = bandGeometry.zones.get(e.element)
+        if (!zone || zone.side !== event.side) return {}
+        const side = event.side
+        const generation = bandScrollVersion
+        bandScrollSide = side
+        bandScrollElement = e.element
+        bandScrollTimer = $.clock.every(60, async () => {
+          if (generation !== bandScrollVersion) return
+          const geometry = bandGeometry
+          if (!geometry || !currentLedger?.tree.length) { stopBandScroll(); return }
+          await update($, bandOffset, value => {
+            if (generation !== bandScrollVersion) return value
+            const span = zone.nodeId ? geometry.spans.get(zone.nodeId) : undefined
+            if (zone.nodeId && !span) { stopBandScroll(); return value }
+            const target = span ? bandRevealTarget(span, geometry.width, side) : side === 'left' ? 0 : geometry.max
+            const limit = Math.max(0, Math.min(geometry.max, target))
+            if (side === 'left' ? value <= limit : value >= limit) { stopBandScroll(); return value }
+            const offset = side === 'left' ? Math.max(limit, value - 3) : Math.min(limit, value + 3)
+            if (offset === limit || offset === 0 || offset === geometry.max) stopBandScroll()
+            return offset
+          })
+        })
+      }
+      return {}
+    }
     if (e.element !== 'plot-overlay') return next(e)
     let event: { type?: string; x?: number; y?: number; fx?: number; fy?: number; button?: string }
     try { event = JSON.parse(String(e.data)) } catch { return {} }
@@ -1579,8 +1655,6 @@ export const register: Register = on => {
   })
 
   on('ui.scroll', { component: 'AbovePrompt' }, async ($, e, next) => {
-    // Diagnostic: does the host route wheel ticks to a band that fits its space?
-    modLog(`band wheel by=${e.by} origin=${e.origin.kind} pointer=${e.pointer ? `${e.pointer.row},${e.pointer.column}` : 'none'}`)
     const band = bandWindows.get(e.requestId)
     const pointer = e.pointer
     if (!band || !pointer || e.origin.kind !== 'person' ||
@@ -1594,9 +1668,13 @@ export const register: Register = on => {
     const l = currentLedger
     if (e.props.hasSurvey || !l) {
       bandWindows.delete(e.requestId)
+      stopBandScroll()
+      bandGeometry = null
       return next(e)
     }
-    const { Box, Text } = $.ui.resolve(e)
+    const elements = $.ui.resolve(e)
+    const { Box, Text } = elements
+    const Client = 'Client' in elements ? elements.Client : undefined
     const Button = slimButton($.ui.resolve(e).Button, e.surface === 'terminal')
     // Other mods (image-view's paste thumbnails) draw here too: keep theirs below ours.
     const below = await next(e)
@@ -1645,7 +1723,7 @@ export const register: Register = on => {
     visit(null)
     const branches = ordered.filter(node => node.depth === topLevel + 1)
     const controlWidth = (height === 1 ? 9 : 3) + `ctx:${context}`.length
-    const bandWidth = Math.max(0, (e.props.bodyColumns > 0 ? e.props.bodyColumns : 80) - controlWidth - 1)
+    const bandWidth = Math.max(0, (e.props.bodyColumns > 0 ? e.props.bodyColumns : 80) - controlWidth - 3)
     // One entry per display column; '' is the second cell of a wide grapheme.
     const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
     const cellsFor = (label: string) => [...graphemes.segment(label)].flatMap(({ segment }) => {
@@ -1695,13 +1773,25 @@ export const register: Register = on => {
     if (offset !== storedOffset) await update($, bandOffset, () => offset)
     bandWindows.set(e.requestId, { left: controlWidth + 1, width: bandWidth,
       height: branches.length ? height : 0, offset: e.props.scroll.offset, max: maxOffset })
-    const page = Math.max(1, Math.floor(bandWidth / 3))
+    const zones = new Map<string, { side: 'left' | 'right'; nodeId?: string }>([
+      ['band-edge-left', { side: 'left' }], ['band-edge-right', { side: 'right' }],
+    ])
+    for (const { chips } of chipRows) for (const chip of chips) {
+      if (chip.start + chip.width <= offset || chip.start >= offset + bandWidth) continue
+      const side = chip.start < offset ? 'left' : chip.start + chip.width > offset + bandWidth ? 'right' : null
+      if (side) zones.set(`band-edge-${side}:${chip.node.id}`, { side, nodeId: chip.node.id })
+    }
+    bandGeometry = branches.length ? { requestId: e.requestId, width: bandWidth, max: maxOffset, zones,
+      spans: new Map(chipRows.flatMap(row => row.chips.map(chip => [chip.node.id, { start: chip.start, width: chip.width }] as const))) } : null
+    if (!bandGeometry || (bandScrollSide === 'left' && offset === 0) || (bandScrollSide === 'right' && offset === maxOffset)) stopBandScroll()
+    const page = 8
     const scrollControls = <Box flexDirection="row" height={1}>
       <Button key="band-scroll-left" plain label="◀" onPress={() => update($, bandOffset, () => Math.max(0, offset - page))} />
       <Button key="band-scroll-right" plain label="▶" onPress={() => update($, bandOffset, () => Math.min(maxOffset, offset + page))} />
     </Box>
     const changeLevel = async (level: number) => {
       if (level === topLevel) return
+      stopBandScroll()
       await update($, bandLevel, () => level)
       await update($, bandOffset, () => 0)
     }
@@ -1734,6 +1824,8 @@ export const register: Register = on => {
               ])}
             </Box>)}
           </Box>
+          <Box key="band-chip-window" flexDirection="row" columnGap={0}>
+          {Client ? <Client key="band-edge-left" module="./band-edge.tsx" props={{ side: 'left', active: offset > 0 }} width={1} height={height} /> : <Text> </Text>}
           <Box key="band-chips" flexDirection="column" width={bandWidth} flexShrink={0}>
           {chipRows.map(({ level, chips }, rowIndex) => {
             let cursor = offset
@@ -1746,9 +1838,15 @@ export const register: Register = on => {
                   const gap = left - cursor
                   cursor = right
                   const text = sliceCells(cells, left - start, right - start).join('')
+                  const side = bandScrollSide && bandScrollElement === `band-edge-${bandScrollSide}:${node.id}`
+                    ? bandScrollSide : start < offset ? 'left' : start + width > offset + bandWidth ? 'right' : null
                   return [
                     ...(gap > 0 ? [<Text key={`minimap-gap:${node.id}`}>{' '.repeat(gap)}</Text>] : []),
-                    <Box key={`minimap-segment:${node.id}`} width={right - left} flexShrink={0}
+                    side && Client ? <Box key={`minimap-segment:${node.id}`} width={right - left} flexShrink={0}>
+                      <Client key={`band-edge-${side}:${node.id}`} module="./band-edge.tsx"
+                        props={{ side, active: true, text, fg: node.color.fg, bg: node.color.bg, width: right - left }}
+                        width={right - left} height={1} />
+                    </Box> : <Box key={`minimap-segment:${node.id}`} width={right - left} flexShrink={0}
                       backgroundColor={node.color.bg} hover={context === 'off' ? undefined : { scope: nodeScope(node.id), backgroundColor: node.color.bg }}>
                       <Text key={`minimap-node:${node.id}`} color={node.color.fg}
                         hover={context === 'off' ? undefined : { scope: nodeScope(node.id), inverse: true }}>{text}</Text>
@@ -1757,6 +1855,8 @@ export const register: Register = on => {
                 })}
             </Box>
           })}
+          </Box>
+          {Client ? <Client key="band-edge-right" module="./band-edge.tsx" props={{ side: 'right', active: offset < maxOffset }} width={1} height={height} /> : <Text> </Text>}
           </Box>
         </Box>}
         {context === 'chain' && l.tree.map(node => {
@@ -3259,6 +3359,7 @@ export const register: Register = on => {
               const indent = exchangeOpen ? 0 : terminal ? 3 : 2
               const exchangeLabel = `${' '.repeat(indent)}#${exchange.n} ${label}`
               const onPress = async () => {
+                if (!exchangeOpen) await revealBandNode($, exchange.nodes?.[0])
                 await update($, openExchanges, list => list.includes(exchange.n)
                   ? list.filter(n => n !== exchange.n)
                   : currentLedger?.threads.some(thread => thread.exchanges.some(e => e.n === exchange.n)) ? [...list, exchange.n] : list)
