@@ -6652,6 +6652,49 @@ for (const surface of ['terminal', 'desktop'] as const) {
   })
 }
 
+for (const surface of ['terminal', 'desktop'] as const) for (const view of ['threads', 'inspector'] as const) {
+  test(`tool images sit inside reply boxes at their rule on ${surface} in ${view}`, async ($, on) => {
+    const snapshot = ontologySnapshot()
+    snapshot.items = [{ id: 'b', on: 'agent', text: 'Ship it', n: 7, changedN: 7, nodes: ['pane'],
+      history: [{ n: 7, k: 1, on: 'agent', text: 'Ship it' }] }]
+    const at = (minute: number) => `2025-01-01T12:0${minute}:00Z`
+    const payload = { n: 7, k: 1, prompt: 'Prompt', anchors: [],
+      inputs: [{ uuid: 'mid', kind: 'you', text: 'MID INPUT', at: at(2) }],
+      reply: 'FIRST BLOCK\nSECOND BLOCK', replyBlocks: [
+        { id: 'a', text: 'FIRST BLOCK', toolsBefore: 1, at: at(1) },
+        { id: 'b', text: 'SECOND BLOCK', toolsBefore: 2, at: at(4) },
+      ] }
+    const images = [0, 1, 3, 5, undefined].map((minute, index) => ({ ...IMAGES[1],
+      png: { ...IMAGES[1]!.png, path: `/cache/${index}.png` },
+      ...(minute === undefined ? {} : { at: at(minute) }),
+      ...(index === 2 ? { tool: 'Read', input: '68.png' } : {}),
+    }))
+    await start($, on, { '/cache/images/b.svg': imageSvg('B') }, { snapshot, binary: command => ({ stdout: JSON.stringify(
+      command === 'show' ? snapshot : command === 'images' ? images : payload) }) })
+    const pane = await $.ui.mount({ ...PANE, surface })
+    if (view === 'threads') await openReply(pane, 7)
+    else await pane.press({ key: 'ask:b' })
+    const tree = visitTree(await serializedTree(pane))
+    const root = tree.find(node => node.props?.key === (view === 'threads' ? 'exchange-children:7' : 'item-event:b:7:preview'))!
+    const boxes = visitTree(root).filter(node => node.type === 'Box' && node.props?.borderColor === '#67e8f9')
+    const pictures = (node: RenderNode) => visitTree(node).filter(child => child.type === (surface === 'terminal' ? 'Image' : 'Svg'))
+    expect(boxes).toHaveLength(2)
+    expect(pictures(boxes[0]!)).toHaveLength(1)
+    expect(pictures(boxes[1]!)).toHaveLength(3) // tied timestamp precedes the next, strictly later block
+    expect(pictures(root)).toHaveLength(5) // legacy undated image is outside, never duplicated
+    const nodes = visitTree(boxes[1]!)
+    const rule = nodes.findIndex(node => node.type === 'Text' && textContent(node).startsWith('── 2 tool calls'))
+    const caption = nodes.findIndex(node => node.type === 'Text' && textContent(node) === '↳ image from Read 68.png')
+    const secondBlock = nodes.findIndex(node => node.type === 'Markdown' && String(node.props?.text).includes('SECOND BLOCK'))
+    expect(rule).toBeGreaterThanOrEqual(0)
+    expect(caption).toBeGreaterThan(rule)
+    expect(secondBlock).toBeGreaterThan(caption)
+    expect(nodes[caption]!.props?.dimColor).toBe(true)
+    expect(visitTree(root).filter(node => node.type === 'Text' && textContent(node) === '↳ image from a tool call')).toHaveLength(4)
+    await pane.unmount()
+  })
+}
+
 test('turns without images draw no preview rows and a failed images call stays quiet', async ($, on) => {
   const started = await start($, on, {}, {
     binary: (command, argv) => command === 'show' ? { stdout: JSON.stringify(binarySnapshot()) }

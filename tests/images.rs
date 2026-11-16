@@ -142,6 +142,44 @@ fn pasted_and_read_images_list_by_role_with_cached_png_and_svg() {
 }
 
 #[test]
+fn reply_images_include_result_time_and_matching_tool_labels_only() {
+    let data = picture(2, 2, image::ImageFormat::Png);
+    let mut rows = vec![pasted("p1", "Look", &data)];
+    rows[0]["timestamp"] = json!("2025-01-01T12:00:00Z");
+    rows.extend(read_image("read", &data));
+    rows[2]["timestamp"] = json!("2025-01-01T12:01:00Z");
+    rows.push(json!({"type":"assistant","uuid":"other-call","message":{"role":"assistant","content":[
+        {"type":"tool_use","id":"other","name":"Screenshot","input":{"file_path":"/not/a/label.png"}}
+    ]}}));
+    for id in ["other", "missing"] {
+        rows.push(json!({"type":"user","uuid":format!("{id}-result"),"message":{"role":"user","content":[
+            {"type":"tool_result","tool_use_id":id,"content":[block("image/png", &data)]}
+        ]}}));
+    }
+    rows.push(reply("a1", "Seen"));
+    // Reusing an id in another turn must not borrow the old tool's label.
+    rows.push(prompt("p2", "Again"));
+    rows.push(json!({"type":"user","uuid":"orphan","message":{"role":"user","content":[
+        {"type":"tool_result","tool_use_id":"read","content":[block("image/png", &data)]}
+    ]}}));
+    rows.push(reply("a2", "Done"));
+    let s = Session::new(rows);
+    let images = s.json(&["1"]);
+    for key in ["at", "tool", "input"] {
+        assert!(images[0].get(key).is_none(), "you images stay unchanged");
+    }
+    assert_eq!(images[1]["at"], "2025-01-01T12:01:00Z");
+    assert_eq!(images[1]["tool"], "Read");
+    assert_eq!(images[1]["input"], "shot.jpg");
+    assert_eq!(images[2]["tool"], "Screenshot");
+    assert!(images[2].get("input").is_none());
+    for key in ["at", "tool", "input"] {
+        assert!(images[3].get(key).is_none());
+        assert!(s.json(&["2"])[0].get(key).is_none());
+    }
+}
+
+#[test]
 fn images_belong_to_their_own_exchange_and_turn() {
     let first = picture(2, 2, image::ImageFormat::Png);
     let second = picture(5, 3, image::ImageFormat::Png);
