@@ -56,12 +56,14 @@ export function formatPerf(perf: ReturnType<typeof createPerf>, width: number): 
   }
   last('parse ', 'parse'); last(' · pane ', 'pane')
   last(' (prep ', 'prep'); last(' open ', 'open'); last(' arch ', 'archived'); last(' thr ', 'threads')
-  last(' sem ', 'semantic'); last(' plot ', 'plot'); last(' chars ', 'treeChars'); text(')')
+  last(' sem ', 'semantic'); last(' plot ', 'plot'); last('/raster ', 'raster'); last(' chars ', 'treeChars'); text(')')
   last(' · band ', 'band')
   const assistant = perf.get('assistant'), user = perf.get('user')
   text(` · hooks ${Number((assistant.rate + user.rate).toFixed(1))}/s `)
   ms(assistant.total + user.total)
-  text(`ms (A ${assistant.count} U ${user.count}/5s) · inv ${Number(perf.get('invalidate').rate.toFixed(1))}/s`)
+  text(`ms (A ${assistant.count}/`); ms(assistant.total)
+  text(`ms U ${user.count}/`); ms(user.total)
+  text(`ms per 5s) · inv ${Number(perf.get('invalidate').rate.toFixed(1))}/s`)
   let remaining = Math.max(0, Math.floor(width))
   return parts.flatMap(part => {
     const clipped = part.text.slice(0, remaining)
