@@ -1,0 +1,71 @@
+/** Passive five-second rolling measurements. No timers, I/O or invalidation. */
+const WINDOW_MS = 5000
+type Sample = { at: number; ms: number }
+type Span = { last: number; bytes?: number; samples: Sample[] }
+export function createPerf(now: () => number = () => performance.now()) {
+  const spans = new Map<string, Span>()
+  function prune(span: Span) {
+    const cutoff = now() - WINDOW_MS
+    let expired = 0
+    while (expired < span.samples.length && span.samples[expired]!.at <= cutoff) expired++
+    if (expired) span.samples.splice(0, expired)
+  }
+  function add(name: string, ms: number, bytes?: number) {
+    const span = spans.get(name) ?? { last: 0, samples: [] }
+    span.last = ms
+    if (bytes !== undefined) span.bytes = bytes
+    prune(span)
+    span.samples.push({ at: now(), ms })
+    spans.set(name, span)
+  }
+  return {
+    add,
+    time<T>(name: string, fn: () => T): T {
+      const start = now()
+      try { return fn() } finally { add(name, now() - start) }
+    },
+    async timeAsync<T>(name: string, fn: () => Promise<T>): Promise<T> {
+      const start = now()
+      try { return await fn() } finally { add(name, now() - start) }
+    },
+    get(name: string) {
+      const span = spans.get(name)
+      if (span) prune(span)
+      const samples = span?.samples ?? []
+      return { last: span?.last ?? 0, bytes: span?.bytes, count: samples.length,
+        total: samples.reduce((sum, s) => sum + s.ms, 0),
+        max: samples.reduce((max, s) => Math.max(max, s.ms), 0), rate: samples.length / (WINDOW_MS / 1000) }
+    },
+    names: () => [...spans.keys()],
+  }
+}
+export const perfColor = (ms: number) => ms > 200 ? 'red' : ms > 50 ? 'yellow' : undefined
+export type PerfPart = { text: string; color?: 'red' | 'yellow' }
+export function formatPerf(perf: ReturnType<typeof createPerf>, width: number): PerfPart[] {
+  const parts: PerfPart[] = []
+  const text = (text: string) => parts.push({ text })
+  const ms = (value: number) => parts.push({ text: String(Math.round(value)), color: perfColor(value) })
+  const last = (label: string, name: string) => { text(label); ms(perf.get(name).last) }
+  text('perf  ')
+  for (const name of perf.names().filter(n => n.startsWith('engine:'))) {
+    last(`engine ${name.slice(7)} `, name)
+    text('ms')
+    const bytes = perf.get(name).bytes
+    if (name === 'engine:show' && bytes !== undefined) text(bytes >= 1_000_000 ? ` ${(bytes / 1_000_000).toFixed(1)}MB` : ` ${(bytes / 1000).toFixed(1)}kB`)
+    text(' · ')
+  }
+  last('parse ', 'parse'); last(' · pane ', 'pane')
+  last(' (prep ', 'prep'); last(' open ', 'open'); last(' arch ', 'archived'); last(' thr ', 'threads')
+  last(' sem ', 'semantic'); last(' plot ', 'plot'); last(' chars ', 'treeChars'); text(')')
+  last(' · band ', 'band')
+  const assistant = perf.get('assistant'), user = perf.get('user')
+  text(` · hooks ${Number((assistant.rate + user.rate).toFixed(1))}/s `)
+  ms(assistant.total + user.total)
+  text(`ms (A ${assistant.count} U ${user.count}/5s) · inv ${Number(perf.get('invalidate').rate.toFixed(1))}/s`)
+  let remaining = Math.max(0, Math.floor(width))
+  return parts.flatMap(part => {
+    const clipped = part.text.slice(0, remaining)
+    remaining -= clipped.length
+    return clipped ? [{ ...part, text: clipped }] : []
+  })
+}
