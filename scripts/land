@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Land a finished job worktree on master as a merge commit, then clean it up.
+#
+#   scripts/land ~/ledger-wt/<item-id>
+#
+#   1. merge --no-ff the job branch into master in a staging worktree (master untouched)
+#   2. make test on that merge
+#   3. cargo install from it: the engine goes first, because the live mod reloads as soon as
+#      master's files change and a new engine is safe with an old mod, but not the reverse
+#   4. fast-forward master to the merge commit, push, remove the job worktree and branch
+#
+# The job's commits keep their original parents, so history shows where each job forked.
+# Back a job out with: git revert -m 1 <its "Land job-…" commit>
+# On a conflict nothing lands: merge master into the job branch in its worktree, rerun.
+set -euo pipefail
+
+die() { echo "land: $*" >&2; exit 1; }
+[[ $# -eq 1 ]] || die "usage: scripts/land <job worktree>"
+job=$(cd "$1" && pwd) || die "no worktree at $1"
+# The main checkout, even when this script runs from a job worktree.
+repo=$(dirname "$(git -C "$job" rev-parse --path-format=absolute --git-common-dir)")
+branch=$(git -C "$job" rev-parse --abbrev-ref HEAD)
+[[ $branch == job-* ]] || die "$job is on '$branch', not a job-* branch"
+[[ $(git -C "$repo" rev-parse --abbrev-ref HEAD) == master ]] || die "$repo is not on master"
+[[ -z $(git -C "$job" status --porcelain --untracked-files=no) ]] || die "$job has uncommitted changes"
+[[ -n $(git -C "$repo" rev-list "master..$branch") ]] || die "$branch has nothing to land"
+
+# A long-lived staging worktree keeps its cargo target dir between lands.
+stage="$(dirname "$job")/.land"
+if [[ -d $stage ]]; then
+  git -C "$stage" merge --abort 2>/dev/null || true
+  git -C "$stage" checkout -q --detach master
+  git -C "$stage" reset -q --hard master
+else
+  git -C "$repo" worktree add -q --detach "$stage" master
+fi
+mkdir -p "$stage/claude/.claude-plugin"
+rm -rf "$stage/claude/.claude-plugin/types"
+cp -R "$repo/claude/.claude-plugin/types" "$stage/claude/.claude-plugin/" 2>/dev/null || true
+
+if ! git -C "$stage" merge -q --no-ff --log -m "Land $branch" "$branch"; then
+  git -C "$stage" merge --abort
+  die "$branch conflicts with master: in $job run 'git merge master', resolve, commit, rerun"
+fi
+make -C "$stage" test
+cargo install -q --path "$stage" --locked
+git -C "$repo" merge -q --ff-only "$(git -C "$stage" rev-parse HEAD)"
+git -C "$repo" push -q || echo "land: push failed; landed locally" >&2
+git -C "$repo" worktree remove --force "$job"
+git -C "$repo" branch -q -d "$branch"
+git -C "$repo" log --oneline -1

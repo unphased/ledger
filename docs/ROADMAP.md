@@ -47,7 +47,7 @@ UI reuse 2c's multi-view framework. The time-travel core only needs 2a's positio
 
 ## Landing rule
 
-`make land WT=<worktree>`: job tests, then install that worktree's binary, then fast-forward
-master. The binary goes first because the mod reloads itself on file change and a new engine
+`scripts/land <worktree>`: merge --no-ff into master in a staging worktree, test the merge,
+install its binary, then fast-forward master to the merge commit. The binary goes first because the mod reloads itself on file change and a new engine
 is safe with an old mod, but not the reverse. Bump `API_LEVEL` and the pane's `ENGINE_API`
 together.

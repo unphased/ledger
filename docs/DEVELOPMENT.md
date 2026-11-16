@@ -9,4 +9,9 @@ make test
 
 CI runs `cargo fmt --check` and `cargo test --locked`; it cannot run the plugin suite or typecheck without the Claude CLI and its generated declarations.
 
-The `land` target is the worktree integration path: `make land WT=/path/to/worktree` runs that worktree's tests, installs its binary, then fast-forward merges its branch into `master`. Keep the binary install before the merge because the Claude mod can reload as soon as its files change.
+`scripts/land <worktree>` lands a job: it merges the job branch into `master` with `--no-ff` in a staging worktree (`<worktree dir>/.land`), runs `make test` on the merge, installs that binary, fast-forwards `master` to the merge commit, pushes, and removes the job worktree and branch. The binary goes first because the Claude mod reloads as soon as its files change. Back a job out with `git revert -m 1 <Land commit>`.
+
+```mermaid
+flowchart LR
+  J[job-x worktree] -->|merge --no-ff| S[staging .land] --> T[make test] --> I[cargo install] --> M[master ff to merge] --> P[push, remove job]
+```
