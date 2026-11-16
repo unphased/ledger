@@ -2067,7 +2067,9 @@ for (const view of ['threads', 'inspector'] as const) for (const variant of ['or
   test(`${view} interleaves ${variant} mid-turn inputs outside reply boxes`, async ($, on) => {
     const snapshot = ontologySnapshot()
     const at = (minute: number) => `2025-01-01T12:0${minute}:00Z`
-    snapshot.exchanges.at(-1)!.turns![0]!.inputs = [{ uuid: 'mid', kind: 'you', text: 'MID INPUT' }]
+    Object.assign(snapshot.exchanges.at(-1)!.turns![0]!, { startTs: '2025-01-01T11:59:00Z', finalTs: at(4),
+      inputs: [{ uuid: 'mid', kind: 'you', text: 'MID INPUT' }] })
+    on('clock.now', () => ({ value: Date.parse('2025-01-01T13:00:00Z') }))
     snapshot.items = [{ id: 'b', on: 'agent', text: 'Ship it', n: 7, changedN: 7, nodes: ['pane'],
       history: [{ n: 7, k: 1, on: 'agent', text: 'Ship it' }] }]
     const payload = { n: 7, k: 1, prompt: 'Prompt\n---\nMID INPUT\n',
@@ -2106,6 +2108,16 @@ for (const view of ['threads', 'inspector'] as const) for (const variant of ['or
     for (const box of boxes) {
       expect(contentText(box)).not.toContain('MID INPUT')
       expect(textContent(box)).not.toContain('you (mid-turn)')
+    }
+    if (variant === 'ordered') {
+      expect(textContent(root)).toContain('── 2 tool calls · 57m ago ')
+      if (view === 'inspector') {
+        expect(textContent(boxes[0]!)).toContain('reply · 1h0m ago')
+        const prompt = visitTree(root).find(node => node.props?.key === 'item-event:b:7:prompt')!
+        expect(textContent(prompt)).toContain('#7·1 you · 1h1m agoPrompt')
+        expect(textContent(boxes[0]!)).not.toContain('#7·1 you')
+        expect(text.indexOf('#7·1 you · 1h1m ago')).toBeLessThan(text.indexOf('FIRST BLOCK'))
+      }
     }
     expect(text.indexOf('FIRST BLOCK')).toBeGreaterThanOrEqual(0)
     expect(text.indexOf('SECOND BLOCK')).toBeGreaterThan(text.indexOf('FIRST BLOCK'))
@@ -2202,7 +2214,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
   for (const source of ['snapshot', 'exchange', 'absent'] as const) {
     test(`${surface} item notification preview labels its turn with ${source} summary before the reply`, async ($, on) => {
       const snapshot = ontologySnapshot()
-      snapshot.exchanges.at(-1)!.turns!.push({ k: 2, trigger: 'notification', startId: 'notice', finalId: 'answer',
+      on('clock.now', () => ({ value: Date.parse('2025-01-01T13:00:00Z') }))
+      snapshot.exchanges.at(-1)!.turns!.push({ k: 2, trigger: 'notification', startId: 'notice', finalId: 'answer', finalTs: '2025-01-01T12:00:00Z',
         inputs: source === 'snapshot' ? [{ uuid: 'notice', kind: 'notification', text: 'Build completed\nHidden second line' }] : [] })
       snapshot.items = [{ id: 'notice-item', on: 'agent', text: 'Check build', n: 7, changedN: 7,
         history: [{ n: 7, k: 2, on: 'agent', text: 'Check build' }] }]
@@ -2213,11 +2226,12 @@ for (const surface of ['terminal', 'desktop'] as const) {
       const pane = await $.ui.mount({ ...PANE, surface })
       await pane.press({ key: 'ask:notice-item' })
       const preview = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'item-event:notice-item:7:2:preview')!
-      const header = visitTree(preview).find(node => node.type === 'Text' && textContent(node).startsWith('turn 2 · notification'))!
+      const header = visitTree(preview).find(node => node.props?.key === 'item-event:notice-item:7:2:reply-heading')!
       expect(textContent(preview)).toContain('turn 2 · notification')
       expect(header).toBeDefined()
-      expect(header.props?.dimColor).toBe(true)
-      expect(textContent(header)).toBe(source === 'absent' ? 'turn 2 · notification' : 'turn 2 · notification · Build completed')
+      expect(textContent(header)).toBe(`reply · turn 2 · notification · 1h0m ago${source === 'absent' ? '' : ' · Build completed'}`)
+      expect(visitTree(header).some(node => node.props?.bold && textContent(node) === 'reply')).toBe(true)
+      expect(visitTree(preview).some(node => node.props?.key === 'item-event:notice-item:7:2:trigger')).toBe(false)
       const nodes = visitTree(preview)
       expect(nodes.indexOf(header)).toBeLessThan(nodes.findIndex(node => node.type === 'Markdown' && node.props?.text === 'Notification reply'))
       expect(textContent(preview)).not.toContain('Hidden second line')
