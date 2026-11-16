@@ -320,6 +320,7 @@ const BAND = {
   surface: 'terminal',
   props: {
     hasSurvey: false,
+    isCollapsed: false,
     isWorking: false,
     maxRows: 10,
     bodyColumns: 60,
@@ -5841,7 +5842,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(markdown?.props.text).toBe('see [`known-id`](https://ledger.invalid/item/known-id) and `unknown` and [`closed`](https://ledger.invalid/item/closed)')
     expect(markdown?.props.pressableLinks).toEqual(['https://ledger.invalid/item/known-id', 'https://ledger.invalid/item/closed'])
     // The host draws a link it would not open (not https:, http: or file:) as plain text, which no click reaches.
-    expect(markdown?.props.pressableLinks?.every(href => /^(https?|file):/.test(href))).toBe(true)
+    expect((markdown?.props.pressableLinks as string[] | undefined)?.every(href => /^(https?|file):/.test(href))).toBe(true)
     expect(await reply.findAll({ type: 'Text' })).toHaveLength(0)
     await $.ui.press({ plugin: 'ledger', key: markdown!.key!, surface, link: { href: 'https://ledger.invalid/item/known-id' } })
     expect(started.panes.has('ledger')).toBe(true)

@@ -2883,7 +2883,7 @@ export const register: Register = on => {
               </Box>
               {eventExpansion.rest}
               {preview && <Box key={`${key}:preview`} flexDirection="column">
-                {parts ? <>
+                {parts ? <Box key={`${key}:parts`} flexDirection="column">
                   {parts.prompt !== null && <Box key={`${key}:prompt`} flexDirection="column" paddingX={1}>
                     {parts.prompt.text !== '' && <>
                       <Text><Text bold>{`#${line.n}·${line.k} you`}</Text>{(() => {
@@ -2957,7 +2957,7 @@ export const register: Register = on => {
                       </Box>
                     })()}
                   </Box>}
-                </> : <Text dimColor>{preview?.data === null ? 'exchange text unavailable' : 'loading exchange…'}</Text>}
+                </Box> : <Text dimColor>{preview?.data === null ? 'exchange text unavailable' : 'loading exchange…'}</Text>}
               </Box>}
             </Box>
           })}
@@ -3829,7 +3829,7 @@ export const register: Register = on => {
                           </Box>
                         })}
                       </Box>}
-                      {expanded && !prompt && interleaved && panelData ? <>{renderReplyStream(panelData, `turn-panel:${key}`,
+                      {expanded && !prompt && interleaved && panelData ? <Box key={`turn-stream:${key}`} flexDirection="column">{renderReplyStream(panelData, `turn-panel:${key}`,
                         () => turnRequests.get(key) === request && turnText.get(key) === text,
                         turnAnchors(exchange.n, turn.k), Math.max(1, contentWidth - 1),
                         (turn.inputs ?? []).flatMap((input, i) => input.kind === 'you' ? [{
@@ -3838,7 +3838,7 @@ export const register: Register = on => {
                         }] : []), (content, _first, index) => <Box key={`turn-panel:${key}:${index}`} flexDirection="column" paddingX={1}
                           borderStyle="round" borderColor={REPLY_BORDER} borderDimColor={turn.k > 1 || undefined}>
                           {content}
-                        </Box>)}{imagePreviews(exchange.n, turn.k, 'reply')}</> : expanded && !prompt && <Box key={`turn-panel:${key}`} flexDirection="column" paddingX={1}
+                        </Box>)}{imagePreviews(exchange.n, turn.k, 'reply')}</Box> : expanded && !prompt && <Box key={`turn-panel:${key}`} flexDirection="column" paddingX={1}
                         borderStyle="round" borderColor={REPLY_BORDER} borderDimColor={turn.k > 1 || undefined}>
                         {text != null ? panelData
                           ? renderReplyBlocks(panelData, `turn-panel:${key}`, () => turnRequests.get(key) === request && turnText.get(key) === text,

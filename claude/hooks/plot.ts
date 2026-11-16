@@ -107,7 +107,7 @@ export function nearestPoint(layout: readonly PlotLocation[], px: number, py: nu
 
 /** One base image per pane geometry/data/metric; hover only copies and patches ring pixels. */
 export function createPlotRasterCache() {
-  let key: string | undefined, base = new Uint8Array(0), layout: PlotLocation[] = []
+  let key: string | undefined, base: Uint8Array = new Uint8Array(0), layout: PlotLocation[] = []
   let hovered: string | undefined, image = base, rebuilds = 0
   return {
     get rebuilds() { return rebuilds },
