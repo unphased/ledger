@@ -1,4 +1,4 @@
-.PHONY: all test install land
+.PHONY: all test install
 
 all: test
 
