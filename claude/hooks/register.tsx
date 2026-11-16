@@ -6,7 +6,7 @@ import { buildBackfillPrompt, filterLedger, fromSnapshot, ledgerPath, stripLedge
 import { plotQuadrants, createPlotRasterCache, nearestPoint, plotLayout, priorityPoints } from './plot'
 import type { EffortMetric, PlotLocation } from './plot'
 export { stripLedgerTrailer } from './ledger'
-import { createPerf, formatPerf } from './perf'
+import { createPerf, formatPerf, utf8Bytes } from './perf'
 
 const perf = createPerf()
 let perfEnabled = false
@@ -491,7 +491,7 @@ async function runLedger($: EngineInterface, args: string[], stdin?: string) {
   } finally {
     // Capture process wall time before measuring UTF-8 output size.
     const ms = performance.now() - start
-    const bytes = args[0] === 'show' && result ? new TextEncoder().encode(result.stdout).byteLength : undefined
+    const bytes = args[0] === 'show' && result ? utf8Bytes(result.stdout) : undefined
     perf.add(`engine:${args[0] ?? 'unknown'}`, ms, bytes)
     perfSummary()
   }
@@ -2065,6 +2065,8 @@ export const register: Register = on => {
     } finally {
       perf.add('band', performance.now() - bandStart)
       perfSummary()
+      // ui.render can write files even with the pane closed; keep summaries durable there too.
+      if (perfEnabled) await flushModLog($)
     }
   })
 

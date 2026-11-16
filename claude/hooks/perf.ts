@@ -39,6 +39,20 @@ export function createPerf(now: () => number = () => performance.now()) {
     names: () => [...spans.keys()],
   }
 }
+/** TextEncoder-compatible UTF-8 size without allocating a snapshot-sized byte array. */
+export function utf8Bytes(text: string) {
+  let bytes = 0
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i)
+    if (code < 0x80) bytes++
+    else if (code < 0x800) bytes += 2
+    else if (code >= 0xd800 && code <= 0xdbff && text.charCodeAt(i + 1) >= 0xdc00 && text.charCodeAt(i + 1) <= 0xdfff) {
+      bytes += 4
+      i++
+    } else bytes += 3
+  }
+  return bytes
+}
 export const perfColor = (ms: number) => ms > 200 ? 'red' : ms > 50 ? 'yellow' : undefined
 export type PerfPart = { text: string; color?: 'red' | 'yellow' }
 export function formatPerf(perf: ReturnType<typeof createPerf>, width: number): PerfPart[] {

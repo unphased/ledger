@@ -1,5 +1,11 @@
 import { expect, test } from 'claude-code/testing'
-import { createPerf, formatPerf, perfColor } from './perf'
+import { createPerf, formatPerf, perfColor, utf8Bytes } from './perf'
+
+test('show byte size counts UTF-8 without an encoded copy, including lone surrogates', () => {
+  expect(utf8Bytes('show')).toBe(4)
+  expect(utf8Bytes('é中😀')).toBe(9)
+  expect(utf8Bytes('\ud800x\udc00')).toBe(7)
+})
 
 test('rolling spans retain last but expire counts, totals and max at five seconds', () => {
   let now = 0
