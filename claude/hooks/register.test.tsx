@@ -3878,7 +3878,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     let calls = 0
     await start($, on, {}, { binary: async (command, argv) => {
       if (command === 'show') return itemBinary(command, argv)
-      if (argv[3] === '1') {
+      if (command === 'exchange' && argv[3] === '1') {
         if (++calls === 1) { notify(); await waiting; return { stdout: 'stale first event' } }
         return { stdout: 'fresh first event' }
       }
@@ -6635,6 +6635,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const reply = await pane.find({ key: 'turn-images:7:1:reply' })
     expect(you).not.toBeUndefined()
     expect(reply).not.toBeUndefined()
+    expect((await pane.findAll({ type: 'Text' })).some(node => node.text === '↳ image from a tool call')).toBe(true)
     if (surface === 'terminal') {
       const images = await pane.findAll({ type: 'Image' })
       expect(images.map(node => (node.props.source as { file: string }).file)).toEqual(['/cache/images/a.png', '/cache/images/b.png'])
@@ -6652,8 +6653,9 @@ for (const surface of ['terminal', 'desktop'] as const) {
   })
 }
 
-for (const surface of ['terminal', 'desktop'] as const) for (const view of ['threads', 'inspector'] as const) {
-  test(`tool images sit inside reply boxes at their rule on ${surface} in ${view}`, async ($, on) => {
+for (const surface of ['terminal', 'desktop'] as const) for (const view of ['threads', 'inspector'] as const) for (const order of ['ordered', 'shuffled'] as const) {
+  test(`${order} tool images sit inside reply boxes at their rule on ${surface} in ${view}`, async ($, on) => {
+    on('clock.now', () => ({ value: Date.parse('2025-01-01T13:00:00Z') }))
     const snapshot = ontologySnapshot()
     snapshot.items = [{ id: 'b', on: 'agent', text: 'Ship it', n: 7, changedN: 7, nodes: ['pane'],
       history: [{ n: 7, k: 1, on: 'agent', text: 'Ship it' }] }]
@@ -6662,8 +6664,12 @@ for (const surface of ['terminal', 'desktop'] as const) for (const view of ['thr
       inputs: [{ uuid: 'mid', kind: 'you', text: 'MID INPUT', at: at(2) }],
       reply: 'FIRST BLOCK\nSECOND BLOCK', replyBlocks: [
         { id: 'a', text: 'FIRST BLOCK', toolsBefore: 1, at: at(1) },
+        { id: 'ledger-mid', text: '', toolsBefore: 0, at: at(2) },
         { id: 'b', text: 'SECOND BLOCK', toolsBefore: 2, at: at(4) },
+        { id: 'ledger-final', text: '', toolsBefore: 0, at: at(6) },
       ] }
+    if (order === 'shuffled') payload.replyBlocks.reverse()
+    snapshot.exchanges.at(-1)!.turns![0]!.inputs = [{ uuid: 'mid', kind: 'you', text: 'MID INPUT' }]
     const images = [0, 1, 3, 5, undefined].map((minute, index) => ({ ...IMAGES[1],
       png: { ...IMAGES[1]!.png, path: `/cache/${index}.png` },
       ...(minute === undefined ? {} : { at: at(minute) }),
@@ -6676,6 +6682,7 @@ for (const surface of ['terminal', 'desktop'] as const) for (const view of ['thr
     else await pane.press({ key: 'ask:b' })
     const tree = visitTree(await serializedTree(pane))
     const root = tree.find(node => node.props?.key === (view === 'threads' ? 'exchange-children:7' : 'item-event:b:7:preview'))!
+    expect(tree.map(node => node.props?.key).filter(Boolean)).toContain(view === 'threads' ? 'exchange-children:7' : 'item-event:b:7:preview')
     const boxes = visitTree(root).filter(node => node.type === 'Box' && node.props?.borderColor === '#67e8f9')
     const pictures = (node: RenderNode) => visitTree(node).filter(child => child.type === (surface === 'terminal' ? 'Image' : 'Svg'))
     expect(boxes).toHaveLength(2)
@@ -6689,8 +6696,33 @@ for (const surface of ['terminal', 'desktop'] as const) for (const view of ['thr
     expect(rule).toBeGreaterThanOrEqual(0)
     expect(caption).toBeGreaterThan(rule)
     expect(secondBlock).toBeGreaterThan(caption)
+    expect(nodes.findLastIndex(node => node.type === (surface === 'terminal' ? 'Image' : 'Svg'))).toBeGreaterThan(secondBlock)
     expect(nodes[caption]!.props?.dimColor).toBe(true)
     expect(visitTree(root).filter(node => node.type === 'Text' && textContent(node) === '↳ image from a tool call')).toHaveLength(4)
+    await pane.unmount()
+  })
+}
+
+for (const view of ['threads', 'inspector'] as const) for (const variant of ['empty', 'whitespace', 'unmatched'] as const) {
+  test(`${view} retains tool images with ${variant} reply blocks`, async ($, on) => {
+    const snapshot = ontologySnapshot()
+    snapshot.items = [{ id: 'b', on: 'agent', text: 'Ship it', n: 7, changedN: 7, nodes: ['pane'],
+      history: [{ n: 7, k: 1, on: 'agent', text: 'Ship it' }] }]
+    const payload = { n: 7, k: 1, prompt: 'Prompt', inputs: [], anchors: [],
+      reply: variant === 'unmatched' ? 'stale reply' : '', replyBlocks: [
+        { id: 'a', text: variant === 'unmatched' ? 'fresh reply' : variant === 'whitespace' ? '  \n' : '', toolsBefore: 0 },
+      ] }
+    const images = [{ ...IMAGES[1], at: '2025-01-01T12:00:00Z' }, IMAGES[1]]
+    await start($, on, {}, { binary: command => ({ stdout: JSON.stringify(
+      command === 'show' ? snapshot : command === 'images' ? images : payload) }) })
+    const pane = await $.ui.mount(PANE)
+    if (view === 'threads') await openReply(pane, 7)
+    else await pane.press({ key: 'ask:b' })
+    const tree = visitTree(await serializedTree(pane))
+    const box = tree.find(node => node.type === 'Box' && node.props?.borderColor === '#67e8f9')!
+    expect(visitTree(box).filter(node => node.type === 'Image')).toHaveLength(1)
+    expect(tree.filter(node => node.type === 'Image')).toHaveLength(2)
+    expect(tree.filter(node => node.type === 'Text' && textContent(node) === '↳ image from a tool call')).toHaveLength(2)
     await pane.unmount()
   })
 }

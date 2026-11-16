@@ -104,6 +104,9 @@ const turnData = new Map<string, ExchangeJson | null>()
 type TurnImage = {
   k: number
   role: 'you' | 'reply'
+  at?: string
+  tool?: string
+  input?: string
   png: { path: string; width: number; height: number }
   svg: { path: string; width: number; height: number }
   svgSource?: string
@@ -1212,6 +1215,7 @@ async function inspectItem($: EngineInterface, id: string, selectedN?: number, s
   $.ui.invalidate('ui.render')
   if (!openIds.includes(id)) await update($, inspected, list => currentLedger?.items?.some(item => item.id === id)
     ? [...new Set([...list, id])] : list)
+  void fetchTurnImages($, n, k)
   let data: ExchangeJson | null = null
   try {
     data = await exchangeJson($, n, k)
@@ -2454,20 +2458,26 @@ export const register: Register = on => {
     // Always called inside an outer Text. Only that outer Text/its Button heats a row.
     // The host guarantees nested follow-only Text on terminal, not desktop.
     /** A turn's pictures for one side: the cached PNG on the terminal, the SVG thumbnail elsewhere. */
-    const imagePreviews = (n: number, k: number, role: TurnImage['role']) => {
-      const images = (turnImages.get(`${n}:${k}`) ?? []).filter(image => image.role === role)
+    const imagePreviews = (n: number, k: number, role: TurnImage['role'],
+      images = (turnImages.get(`${n}:${k}`) ?? []).filter(image => image.role === role), suffix = '') => {
       if (images.length === 0) return null
       const columns = Math.max(1, Math.min(contentWidth - 2, 60))
-      return <Box key={`turn-images:${n}:${k}:${role}`} flexDirection="column" rowGap={1}>
-        {images.map((image, index) => Image
+      return <Box key={`turn-images:${n}:${k}:${role}${suffix}`} flexDirection="column" rowGap={1}>
+        {images.map((image, index) => <Box key={`image-preview:${index}`} flexDirection="column">
+          {role === 'reply' && <Text dimColor>{image.tool
+            ? `↳ image from ${image.tool}${image.input ? ` ${image.input}` : ''}` : '↳ image from a tool call'}</Text>}
+          {Image
           // Terminal cells are about twice as tall as they are wide.
-          ? <Image key={`turn-image:${n}:${k}:${role}:${index}`} source={{ file: image.png.path, format: 'png' }} columns={columns}
+          ? <Image key={`turn-image:${n}:${k}:${role}${suffix}:${index}`} source={{ file: image.png.path, format: 'png' }} columns={columns}
             rows={Math.max(1, Math.min(255, Math.round(columns * image.png.height / image.png.width / 2)))} alt="image" />
           : Svg && image.svgSource
-            ? <Svg key={`turn-image:${n}:${k}:${role}:${index}`} source={image.svgSource} alt="image" width={Math.min(image.svg.width, 480)} />
-            : null)}
+            ? <Svg key={`turn-image:${n}:${k}:${role}${suffix}:${index}`} source={image.svgSource} alt="image" width={Math.min(image.svg.width, 480)} />
+            : null}
+        </Box>)}
       </Box>
     }
+    const trailingReplyImages = (n: number, k: number, data?: ExchangeJson | null, suffix = '') => imagePreviews(n, k, 'reply',
+      (turnImages.get(`${n}:${k}`) ?? []).filter(image => image.role === 'reply' && (!image.at || !data?.replyBlocks?.length)), suffix)
     const collapseThreads = async () => {
       // A full collapse: expanded exchanges and turn panels would otherwise hold their threads open.
       await update($, openExchanges, () => [])
@@ -2624,8 +2634,12 @@ export const register: Register = on => {
     }
     const renderReplyBlocks = (data: ExchangeJson, key: string, isCurrent: () => boolean,
       events: AnchoredEvent[] = [], bodyWidth = contentWidth, selected?: string[]) => {
-      const blocks = data.replyBlocks
-      if (!blocks?.length) return anchoredReply(data.reply, key, isCurrent, events, bodyWidth)
+      const blocks = data.replyBlocks?.filter(block => block.text.trim())
+      if (!blocks?.length) return <Box flexDirection="column">
+        {anchoredReply(data.reply, key, isCurrent, events, bodyWidth)}
+        {!!data.replyBlocks?.length && imagePreviews(data.n, data.k ?? 1, 'reply',
+          (turnImages.get(`${data.n}:${data.k ?? 1}`) ?? []).filter(image => image.role === 'reply' && !!image.at), `:${key}:empty`)}
+      </Box>
       const lineAt = (offset: number) => data.reply.slice(0, Math.max(0, offset)).split(/\r?\n/).length - 1
       let cursor = 0
       const positioned = blocks.map(block => {
@@ -2636,12 +2650,20 @@ export const register: Register = on => {
         cursor = startChar + block.text.length
         return { block, start, end }
       })
-      if (positioned.some(block => block === null)) return anchoredReply(data.reply, key, isCurrent, events, bodyWidth)
+      const images = (turnImages.get(`${data.n}:${data.k ?? 1}`) ?? []).filter(image => image.role === 'reply' && image.at)
+      if (positioned.some(block => block === null)) return <Box flexDirection="column">
+        {anchoredReply(data.reply, key, isCurrent, events, bodyWidth)}
+        {imagePreviews(data.n, data.k ?? 1, 'reply', images, `:${key}:fallback`)}
+      </Box>
+      const dated = blocks.filter(block => block.at).sort((a, b) => Date.parse(a.at!) - Date.parse(b.at!))
+      let datedIndex = 0
+      const imageBlocks = selected ? blocks.map(block => block.at ? dated[datedIndex++]! : block) : blocks
+      const target = (image: TurnImage) => imageBlocks.find(block => block.at && Date.parse(block.at) > Date.parse(image.at!))
       const rendered: JSX.Element[] = []
       const ordered = selected ? selected.map(id => positioned.find(entry => entry?.block.id === id)!) : positioned
       for (const entry of ordered) {
         const { block, start, end } = entry!
-        const index = blocks.indexOf(block)
+        const index = imageBlocks.indexOf(block)
         if (index > 0 && block.toolsBefore > 0) {
           const ago = block.at ? formatAgo(block.at, now) : ''
           const calls = `${block.toolsBefore} tool ${block.toolsBefore === 1 ? 'call' : 'calls'}${ago ? ` · ${ago}` : ''}`
@@ -2649,6 +2671,8 @@ export const register: Register = on => {
             <Text dimColor>{`── ${calls} `}</Text>{ruleFiller()}<Text dimColor>──</Text>
           </Box>)
         }
+        const previews = imagePreviews(data.n, data.k ?? 1, 'reply', images.filter(image => target(image) === block), `:${key}:${block.id}`)
+        if (previews) rendered.push(previews)
         const localEvents = events.flatMap(event => {
           if (event.line < start || event.line > end) return []
           return [{ ...event, line: event.line - start,
@@ -2657,6 +2681,11 @@ export const register: Register = on => {
         })
         const content = anchoredReply(block.text, `${key}:block:${block.id}`, isCurrent, localEvents, bodyWidth)
         rendered.push(...(Array.isArray(content) ? content : [content]))
+        if (block === imageBlocks.at(-1)) {
+          const after = images.filter(image => !target(image))
+          // End-of-turn pictures follow the last text, rather than preceding it.
+          if (after.length) rendered.push(imagePreviews(data.n, data.k ?? 1, 'reply', after, `:${key}:end`)!)
+        }
       }
       return rendered
     }
@@ -2666,6 +2695,10 @@ export const register: Register = on => {
       events: AnchoredEvent[], bodyWidth: number,
       inputs: { at?: string; render: () => JSX.Element }[],
       box: (content: JSX.Element | JSX.Element[], first: boolean, index: number, at?: string) => JSX.Element) => {
+      if (!data.replyBlocks?.some(block => block.text.trim())) return [
+        ...inputs.map(input => input.render()),
+        box(renderReplyBlocks(data, key, isCurrent, events, bodyWidth), true, 0),
+      ]
       const entries: { at?: string; input?: typeof inputs[number]; block?: NonNullable<ExchangeJson['replyBlocks']>[number] }[] = [
         ...inputs.map(input => ({ at: input.at, input })),
         ...(data.replyBlocks ?? []).map(block => ({ at: block.at, block })),
@@ -2957,6 +2990,7 @@ export const register: Register = on => {
                       </Box>
                     })()}
                   </Box>}
+                  {trailingReplyImages(line.n, line.k, data, `:${key}`)}
                 </Box> : <Text dimColor>{preview?.data === null ? 'exchange text unavailable' : 'loading exchange…'}</Text>}
               </Box>}
             </Box>
@@ -3838,7 +3872,7 @@ export const register: Register = on => {
                         }] : []), (content, _first, index) => <Box key={`turn-panel:${key}:${index}`} flexDirection="column" paddingX={1}
                           borderStyle="round" borderColor={REPLY_BORDER} borderDimColor={turn.k > 1 || undefined}>
                           {content}
-                        </Box>)}{imagePreviews(exchange.n, turn.k, 'reply')}</Box> : expanded && !prompt && <Box key={`turn-panel:${key}`} flexDirection="column" paddingX={1}
+                        </Box>)}{trailingReplyImages(exchange.n, turn.k, panelData)}</Box> : expanded && !prompt && <Box key={`turn-panel:${key}`} flexDirection="column" paddingX={1}
                         borderStyle="round" borderColor={REPLY_BORDER} borderDimColor={turn.k > 1 || undefined}>
                         {text != null ? panelData
                           ? renderReplyBlocks(panelData, `turn-panel:${key}`, () => turnRequests.get(key) === request && turnText.get(key) === text,
@@ -3846,7 +3880,7 @@ export const register: Register = on => {
                           : anchoredReply(text, `turn-panel:${key}`, () => turnRequests.get(key) === request && turnText.get(key) === text,
                             turnAnchors(exchange.n, turn.k), Math.max(1, contentWidth - 1))
                           : <Text dimColor>{text === null ? 'exchange text unavailable' : 'loading exchange…'}</Text>}
-                        {imagePreviews(exchange.n, turn.k, 'reply')}
+                        {trailingReplyImages(exchange.n, turn.k, panelData)}
                       </Box>}
                     </Box>
                   }
