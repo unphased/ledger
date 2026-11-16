@@ -1671,6 +1671,27 @@ const wideBandSnapshot = () => {
   return snapshot
 }
 
+test('a band wide enough to need no scroll draws without writing its stored offset', async ($, on) => {
+  engineBand(on)
+  const writes: number[] = []
+  on('state.set', async (_, e, next) => {
+    if (e.plugin === 'ledger' && e.key === 'bandOffset') writes.push(e.value as number)
+    return next(e)
+  })
+  await start($, on, {}, { snapshot: wideBandSnapshot() })
+  const narrow = await $.ui.mount(BAND)
+  await narrow.press({ key: 'band-scroll-right' })
+  expect(writes).toEqual([8])
+  await narrow.unmount()
+  // Wide enough that every chip fits: the offset clamps to 0 for drawing only.
+  const wide = await $.ui.mount({ ...BAND, requestId: 'above-prompt-wide', props: { ...BAND.props, bodyColumns: 2000 } })
+  const text = visitTree(await serializedTree(wide)).map(node => node.type === 'Text' ? textContent(node) : '').join('\n')
+  expect(text).not.toContain('render error')
+  expect(await wide.find({ key: 'band-chips' })).toBeTruthy()
+  expect(writes).toEqual([8])
+  await wide.unmount()
+})
+
 test('band edges tick by three, stop on leave/end/reset, and buttons step eight', async ($, on) => {
   engineBand(on)
   const clock = mock.clock(on)

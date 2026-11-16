@@ -1938,7 +1938,8 @@ export const register: Register = on => {
     const maxOffset = Math.max(0, totalWidth - bandWidth)
     const storedOffset = await read($, bandOffset)
     const offset = Math.max(0, Math.min(maxOffset, storedOffset))
-    if (offset !== storedOffset) await update($, bandOffset, () => offset)
+    // Clamp for drawing only: a render may not write state (the host throws), and a wider band
+    // must not lose the stored offset it will want again when narrowed.
     const geometryLine = `band cols=${e.props.bodyColumns} width=${bandWidth} total=${totalWidth} height=${height} branches=${branches.length} offset=${offset}`
     if (geometryLine !== lastBandGeometryLine) { lastBandGeometryLine = geometryLine; modLog(geometryLine) }
     bandWindows.set(e.requestId, { left: controlWidth + 1, width: bandWidth,
