@@ -320,6 +320,7 @@ const BAND = {
   surface: 'terminal',
   props: {
     hasSurvey: false,
+    isCollapsed: false,
     isWorking: false,
     maxRows: 10,
     bodyColumns: 60,
@@ -5838,19 +5839,21 @@ for (const surface of ['terminal', 'desktop'] as const) {
       props: { text: 'see `known-id` and `unknown` and `closed`', isFirstOfReply: true },
     })
     const markdown = await reply.find({ type: 'Markdown' })
-    expect(markdown?.props.text).toBe('see [`known-id`](ledger:item/known-id) and `unknown` and [`closed`](ledger:item/closed)')
-    expect(markdown?.props.pressableLinks).toEqual(['ledger:item/known-id', 'ledger:item/closed'])
+    expect(markdown?.props.text).toBe('see [`known-id`](https://ledger.invalid/item/known-id) and `unknown` and [`closed`](https://ledger.invalid/item/closed)')
+    expect(markdown?.props.pressableLinks).toEqual(['https://ledger.invalid/item/known-id', 'https://ledger.invalid/item/closed'])
+    // The host draws a link it would not open (not https:, http: or file:) as plain text, which no click reaches.
+    expect((markdown?.props.pressableLinks as string[] | undefined)?.every(href => /^(https?|file):/.test(href))).toBe(true)
     expect(await reply.findAll({ type: 'Text' })).toHaveLength(0)
-    await $.ui.press({ plugin: 'ledger', key: markdown!.key!, surface, link: { href: 'ledger:item/known-id' } })
+    await $.ui.press({ plugin: 'ledger', key: markdown!.key!, surface, link: { href: 'https://ledger.invalid/item/known-id' } })
     expect(started.panes.has('ledger')).toBe(true)
     expect(inspected.at(-1)).toEqual(['known-id'])
     const pane = await $.ui.mount(PANE)
     expect(started.viewChoice()).toBe('chrono')
     expect(await pane.find({ key: 'item-event:known-id:1:fields' })).not.toBeUndefined()
     // Pressing again keeps the inspector expanded instead of toggling it shut.
-    await $.ui.press({ plugin: 'ledger', key: markdown!.key!, surface, link: { href: 'ledger:item/known-id' } })
+    await $.ui.press({ plugin: 'ledger', key: markdown!.key!, surface, link: { href: 'https://ledger.invalid/item/known-id' } })
     expect(inspected.at(-1)).toEqual(['known-id'])
-    await $.ui.press({ plugin: 'ledger', key: markdown!.key!, surface, link: { href: 'ledger:item/closed' } })
+    await $.ui.press({ plugin: 'ledger', key: markdown!.key!, surface, link: { href: 'https://ledger.invalid/item/closed' } })
     expect(inspected.at(-1)).toEqual(['known-id', 'closed'])
     expect(await pane.find({ key: 'item-event:closed:1:fields' })).not.toBeUndefined()
     await pane.unmount()
@@ -5888,7 +5891,7 @@ test('assistant item links reuse their element and rewrite only when text change
   expect(drawings[1]).toEqual(drawings[0])
   await second.unmount()
   const changed = await $.ui.mount({ ...args, props: { ...args.props, text: 'now `closed`' } })
-  expect((await changed.find({ type: 'Markdown' }))?.props.text).toContain('ledger:item/closed')
+  expect((await changed.find({ type: 'Markdown' }))?.props.text).toContain('https://ledger.invalid/item/closed')
   await changed.unmount()
 })
 
@@ -5910,7 +5913,7 @@ test('assistant item links skip fenced code and preserve untouched blocks', asyn
   const text = '```\n`open`\n```\nsee `open`\n~~~\n`closed`\n~~~'
   const reply = await $.ui.mount({ plugin: 'ledger', component: 'AssistantMessage', requestId: 'reply', surface: 'terminal',
     props: { text, isFirstOfReply: false } })
-  expect((await reply.find({ type: 'Markdown' }))?.props.text).toBe('```\n`open`\n```\nsee [`open`](ledger:item/open)\n~~~\n`closed`\n~~~')
+  expect((await reply.find({ type: 'Markdown' }))?.props.text).toBe('```\n`open`\n```\nsee [`open`](https://ledger.invalid/item/open)\n~~~\n`closed`\n~~~')
   await reply.unmount()
   const summary = await $.ui.mount({ plugin: 'ledger', component: 'AssistantMessage', requestId: 'summary', surface: 'terminal',
     props: { text: '`open`', isFirstOfReply: true, isSummary: true } })

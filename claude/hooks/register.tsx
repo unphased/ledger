@@ -332,6 +332,7 @@ const itemEventRows = (item: SnapshotItem) => {
   return { n: event.n, k: event.k, changes, anchors }
   })
 }
+const ITEM_LINK = 'https://ledger.invalid/item/'
 const mermaidCache = new Map<string, { path: string; width: number; height: number; source?: string } | null>()
 const mermaidRunning = new Set<string>()
 type TableCell = { text: string; bold?: boolean; italic?: boolean; code?: boolean }
@@ -1748,7 +1749,8 @@ export const register: Register = on => {
           return span
         }
         if (fence || !currentItemIds.has(id)) return span
-        const href = `ledger:item/${id}`
+        // The host draws only https:, http: and file: links; .invalid never resolves should a cmd-click open it.
+        const href = `${ITEM_LINK}${id}`
         if (href.length > 2048 || (!hrefs.has(href) && hrefs.size >= 256)) return span
         hrefs.add(href)
         return `[${ticks}${id}${ticks}](${href})`
@@ -1757,7 +1759,7 @@ export const register: Register = on => {
     // next() props are plain data; a link callback must live on our own Markdown.
     const { Markdown } = $.ui.resolve(e)
     return cached.element = <Markdown key="ledger-item-links" text={rewritten} pressableLinks={[...hrefs]} onLinkPress={async link => {
-      const id = link.href.startsWith('ledger:item/') ? link.href.slice('ledger:item/'.length) : ''
+      const id = link.href.startsWith(ITEM_LINK) ? link.href.slice(ITEM_LINK.length) : ''
       if (!currentItemIds.has(id)) return
       modLog(`link ${id}`)
       if (!(await $.ui.panes()).some(pane => pane.id === PANE && pane.isShown)) {
@@ -2881,7 +2883,7 @@ export const register: Register = on => {
               </Box>
               {eventExpansion.rest}
               {preview && <Box key={`${key}:preview`} flexDirection="column">
-                {parts ? <>
+                {parts ? <Box key={`${key}:parts`} flexDirection="column">
                   {parts.prompt !== null && <Box key={`${key}:prompt`} flexDirection="column" paddingX={1}>
                     {parts.prompt.text !== '' && <>
                       <Text><Text bold>{`#${line.n}·${line.k} you`}</Text>{(() => {
@@ -2955,7 +2957,7 @@ export const register: Register = on => {
                       </Box>
                     })()}
                   </Box>}
-                </> : <Text dimColor>{preview?.data === null ? 'exchange text unavailable' : 'loading exchange…'}</Text>}
+                </Box> : <Text dimColor>{preview?.data === null ? 'exchange text unavailable' : 'loading exchange…'}</Text>}
               </Box>}
             </Box>
           })}
@@ -3827,7 +3829,7 @@ export const register: Register = on => {
                           </Box>
                         })}
                       </Box>}
-                      {expanded && !prompt && interleaved && panelData ? <>{renderReplyStream(panelData, `turn-panel:${key}`,
+                      {expanded && !prompt && interleaved && panelData ? <Box key={`turn-stream:${key}`} flexDirection="column">{renderReplyStream(panelData, `turn-panel:${key}`,
                         () => turnRequests.get(key) === request && turnText.get(key) === text,
                         turnAnchors(exchange.n, turn.k), Math.max(1, contentWidth - 1),
                         (turn.inputs ?? []).flatMap((input, i) => input.kind === 'you' ? [{
@@ -3836,7 +3838,7 @@ export const register: Register = on => {
                         }] : []), (content, _first, index) => <Box key={`turn-panel:${key}:${index}`} flexDirection="column" paddingX={1}
                           borderStyle="round" borderColor={REPLY_BORDER} borderDimColor={turn.k > 1 || undefined}>
                           {content}
-                        </Box>)}{imagePreviews(exchange.n, turn.k, 'reply')}</> : expanded && !prompt && <Box key={`turn-panel:${key}`} flexDirection="column" paddingX={1}
+                        </Box>)}{imagePreviews(exchange.n, turn.k, 'reply')}</Box> : expanded && !prompt && <Box key={`turn-panel:${key}`} flexDirection="column" paddingX={1}
                         borderStyle="round" borderColor={REPLY_BORDER} borderDimColor={turn.k > 1 || undefined}>
                         {text != null ? panelData
                           ? renderReplyBlocks(panelData, `turn-panel:${key}`, () => turnRequests.get(key) === request && turnText.get(key) === text,
