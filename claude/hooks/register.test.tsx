@@ -5858,6 +5858,18 @@ for (const surface of ['terminal', 'desktop'] as const) {
   })
 }
 
+test('assistant item links leave a reply with a Mermaid fence to the host renderer', async ($, on) => {
+  const snapshot = itemSnapshot()
+  snapshot.items[0]!.id = 'known-id'
+  await start($, on, {}, { snapshot })
+  const reply = await $.ui.mount({
+    plugin: 'ledger', component: 'AssistantMessage', requestId: 'diagram-reply', surface: 'terminal',
+    props: { text: 'see `known-id`\n\n```mermaid\nflowchart LR\n  A --> B\n```\n', isFirstOfReply: true },
+  })
+  expect(await reply.find({ key: 'ledger-item-links' })).toBeUndefined()
+  await reply.unmount()
+})
+
 test('assistant item links reuse their element and rewrite only when text changes', async ($, on) => {
   const drawings: unknown[] = []
   on('ui.render', { component: 'AssistantMessage' }, async (_, e, next) => {
