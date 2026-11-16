@@ -2185,12 +2185,14 @@ export const register: Register = on => {
       if (!turn || turn.trigger === 'you') return null
       const summary = (data.inputs.find(input => input.kind === 'notification')?.text ??
         turn.inputs?.find(input => input.kind === 'notification')?.text)?.split(/\r?\n/)[0]
-      return `turn ${k} · ${turn.trigger}${summary ? ` · ${summary}` : ''}`
+      return { label: `turn ${k} · ${turn.trigger}`, summary }
     }
     // Item event preview labels keep the age timer alive too.
     const previewTimestamps = inspectedIds.flatMap(id => [...(itemPreviews.get(id)?.values() ?? [])]
-      .flatMap(preview => [turnAt(preview.n, preview.k)?.finalTs, ...(preview.k === 1 && preview.data
-        ? turnAt(preview.n, preview.k)?.inputs?.filter(input => input.kind === 'you').map(input => input.ts) ?? [] : [])]
+      .flatMap(preview => [turnAt(preview.n, preview.k)?.startTs, turnAt(preview.n, preview.k)?.finalTs,
+        ...(preview.data?.replyBlocks?.map(block => block.at) ?? []),
+        ...(preview.data?.inputs.map(input => input.at) ?? []),
+        ...(turnAt(preview.n, preview.k)?.inputs?.filter(input => input.kind === 'you').map(input => input.ts) ?? [])]
         .filter((ts): ts is string => !!ts)))
     const timestamps = [...openPreviewTimestamps(visibleExchangeNs, turnKeys), ...previewTimestamps]
     const now = timestamps.length > 0 ? await $.clock.now() : 0
@@ -2301,7 +2303,7 @@ export const register: Register = on => {
         else {
           const header = itemTurnHeader(preview.n, preview.k, preview.data)
           const prompt = header === null ? itemPreviewPrompt(preview.data, preview.k) : null
-          if (header !== null) rows += 1
+          if (prompt?.text) rows += 1 // Originating prompt header.
           if (preview.data.replyBlocks?.length && preview.data.inputs.some(input => input.kind === 'you')) rows = Infinity
           if (prompt) {
             if (prompt.text) rows += panelRows(prompt.text, true)
@@ -2582,7 +2584,8 @@ export const register: Register = on => {
         const { block, start, end } = entry!
         const index = blocks.indexOf(block)
         if (index > 0 && block.toolsBefore > 0) {
-          const calls = `${block.toolsBefore} tool ${block.toolsBefore === 1 ? 'call' : 'calls'}`
+          const ago = block.at ? formatAgo(block.at, now) : ''
+          const calls = `${block.toolsBefore} tool ${block.toolsBefore === 1 ? 'call' : 'calls'}${ago ? ` · ${ago}` : ''}`
           rendered.push(<Box key={`${key}:tools:${index}`} flexDirection="row">
             <Text dimColor>{`── ${calls} `}</Text>{ruleFiller()}<Text dimColor>──</Text>
           </Box>)
@@ -2603,7 +2606,7 @@ export const register: Register = on => {
     const renderReplyStream = (data: ExchangeJson, key: string, isCurrent: () => boolean,
       events: AnchoredEvent[], bodyWidth: number,
       inputs: { at?: string; render: () => JSX.Element }[],
-      box: (content: JSX.Element | JSX.Element[], first: boolean, index: number) => JSX.Element) => {
+      box: (content: JSX.Element | JSX.Element[], first: boolean, index: number, at?: string) => JSX.Element) => {
       const entries: { at?: string; input?: typeof inputs[number]; block?: NonNullable<ExchangeJson['replyBlocks']>[number] }[] = [
         ...inputs.map(input => ({ at: input.at, input })),
         ...(data.replyBlocks ?? []).map(block => ({ at: block.at, block })),
@@ -2617,7 +2620,7 @@ export const register: Register = on => {
       const flush = () => {
         if (!run.length) return
         const content = renderReplyBlocks(data, `${key}:run:${boxIndex}`, isCurrent, events, bodyWidth, run)
-        rendered.push(box(content, boxIndex === 0, boxIndex++))
+        rendered.push(box(content, boxIndex === 0, boxIndex++, data.replyBlocks?.find(block => block.id === run[0])?.at))
         run = []
       }
       for (const entry of ordered) {
@@ -2787,6 +2790,12 @@ export const register: Register = on => {
             const hasReplyText = !!parts && (parts.reply.trim().length > 0 ||
               !!data?.replyBlocks?.some(block => block.text.trim().length > 0))
             const previewBodyWidth = Math.max(1, contentWidth - 2)
+            const replyHeading = (at?: string) => {
+              const ts = at ?? turnAt(line.n, line.k)?.finalTs
+              const metadata = `${turnHeader ? ` · ${turnHeader.label}` : ''}${ts ? ` · ${formatAgo(ts, now)}` : ''}`
+              const summary = turnHeader?.summary ? clip(` · ${turnHeader.summary}`, Math.max(0, previewBodyWidth - [...`reply${metadata}`].length)) : ''
+              return <Text key={`${key}:reply-heading`}><Text bold>reply</Text><Text dimColor>{metadata}{summary}</Text></Text>
+            }
             const previewAnchorEvents: AnchoredEvent[] = [
               ...line.anchors.map(anchor => {
                 const span = data?.anchors.find(candidate => candidate.line === anchor.line)
@@ -2816,9 +2825,14 @@ export const register: Register = on => {
               {eventExpansion.rest}
               {preview && <Box key={`${key}:preview`} flexDirection="column">
                 {parts ? <>
-                  {turnHeader !== null && <Box paddingX={1}><Text key={`${key}:trigger`} dimColor>{rowLabel(turnHeader, previewBodyWidth)}</Text></Box>}
                   {parts.prompt !== null && <Box key={`${key}:prompt`} flexDirection="column" paddingX={1}>
-                    {parts.prompt.text !== '' && <Text color={USER_TURN_FG}>{parts.prompt.text}</Text>}
+                    {parts.prompt.text !== '' && <>
+                      <Text><Text bold>{`#${line.n}·${line.k} you`}</Text>{(() => {
+                        const ts = turnAt(line.n, line.k)?.startTs
+                        return ts ? <Text dimColor>{` · ${formatAgo(ts, now)}`}</Text> : null
+                      })()}</Text>
+                      <Text color={USER_TURN_FG}>{parts.prompt.text}</Text>
+                    </>}
                     {!data?.replyBlocks?.length && parts.prompt.inputs.map((input, i) => {
                       const ts = turnAt(line.n, line.k)?.inputs?.find(item => item.uuid === input.uuid)?.ts
                       const ago = ts ? formatAgo(ts, now) : ''
@@ -2836,20 +2850,13 @@ export const register: Register = on => {
                         <Text><Text bold>{`#${line.n}·${line.k} you (mid-turn)`}</Text>{ago && <Text dimColor>{` · ${ago}`}</Text>}</Text>
                         <Text color={USER_TURN_FG}>{input.text.trimEnd()}</Text>
                       </Box>
-                    } })), (content, first, index) => <Box key={`${key}:reply:${index}`} flexDirection="column"
+                    } })), (content, first, index, at) => <Box key={`${key}:reply:${index}`} flexDirection="column"
                       borderStyle="round" borderColor={REPLY_BORDER} borderDimColor={line.k > 1 || undefined} paddingX={1}>
-                      {first && <Text key={`${key}:reply-heading`}><Text bold>reply</Text>{(() => {
-                        const ts = turnAt(line.n, line.k)?.finalTs
-                        return ts ? <Text dimColor>{` · ${formatAgo(ts, now)}`}</Text> : null
-                      })()}</Text>}
+                      {first && replyHeading(at)}
                       {content}
                     </Box>) : <Box key={`${key}:reply`} flexDirection="column" borderStyle="round" borderColor={REPLY_BORDER}
                     borderDimColor={line.k > 1 || undefined} paddingX={1}>
-                    {(() => {
-                      const finalTs = turnAt(line.n, line.k)?.finalTs
-                      const ago = finalTs ? formatAgo(finalTs, now) : ''
-                      return <Text key={`${key}:reply-heading`}><Text bold>reply</Text>{ago && <Text dimColor>{` · ${ago}`}</Text>}</Text>
-                    })()}
+                    {replyHeading()}
                     {!hasReplyText ? <Text dimColor>exchange text unavailable</Text> : data?.replyBlocks?.length
                       ? renderReplyBlocks(data, `${key}:reply`, isCurrent, previewAnchorEvents, previewBodyWidth)
                       : previewLine === undefined ? exchangeBody(parts.reply, `${key}:reply`, isCurrent, previewBodyWidth) : (() => {

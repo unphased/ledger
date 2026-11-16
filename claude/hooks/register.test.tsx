@@ -2109,6 +2109,7 @@ for (const view of ['threads', 'inspector'] as const) for (const variant of ['or
       expect(contentText(box)).not.toContain('MID INPUT')
       expect(textContent(box)).not.toContain('you (mid-turn)')
     }
+    if (variant === 'undated' && view === 'inspector') expect(textContent(boxes[0]!)).toContain('reply · 56m ago')
     if (variant === 'ordered') {
       expect(textContent(root)).toContain('── 2 tool calls · 57m ago ')
       if (view === 'inspector') {
@@ -2222,14 +2223,16 @@ for (const surface of ['terminal', 'desktop'] as const) {
       await start($, on, {}, { snapshot, binary: command => ({ stdout: JSON.stringify(command === 'show' ? snapshot : {
         n: 7, k: 2, prompt: '', inputs: source === 'exchange' ? [{ uuid: 'notice', kind: 'notification', text: 'Build completed\nHidden second line' }] : [],
         reply: 'Notification reply', anchors: [],
+        ...(source === 'exchange' ? { replyBlocks: [{ id: 'notice-reply', text: 'Notification reply', toolsBefore: 0, at: '2025-01-01T11:59:00Z' }] } : {}),
       }) }) })
       const pane = await $.ui.mount({ ...PANE, surface })
       await pane.press({ key: 'ask:notice-item' })
       const preview = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'item-event:notice-item:7:2:preview')!
-      const header = visitTree(preview).find(node => node.props?.key === 'item-event:notice-item:7:2:reply-heading')!
+      const header = visitTree(preview).find(node => node.type === 'Text' && textContent(node).startsWith('reply · turn 2 · notification'))!
       expect(textContent(preview)).toContain('turn 2 · notification')
       expect(header).toBeDefined()
-      expect(textContent(header)).toBe(`reply · turn 2 · notification · 1h0m ago${source === 'absent' ? '' : ' · Build completed'}`)
+      expect(textContent(header)).toBe(`reply · turn 2 · notification · ${source === 'exchange' ? '1h1m' : '1h0m'} ago${source === 'absent' ? '' : ' · Build co…'}`)
+      expect(visitTree(preview).some(node => node.props?.key === 'item-event:notice-item:7:2:prompt')).toBe(false)
       expect(visitTree(header).some(node => node.props?.bold && textContent(node) === 'reply')).toBe(true)
       expect(visitTree(preview).some(node => node.props?.key === 'item-event:notice-item:7:2:trigger')).toBe(false)
       const nodes = visitTree(preview)
