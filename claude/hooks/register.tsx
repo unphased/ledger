@@ -332,6 +332,7 @@ const itemEventRows = (item: SnapshotItem) => {
   return { n: event.n, k: event.k, changes, anchors }
   })
 }
+const ITEM_LINK = 'https://ledger.invalid/item/'
 const mermaidCache = new Map<string, { path: string; width: number; height: number; source?: string } | null>()
 const mermaidRunning = new Set<string>()
 type TableCell = { text: string; bold?: boolean; italic?: boolean; code?: boolean }
@@ -1748,7 +1749,8 @@ export const register: Register = on => {
           return span
         }
         if (fence || !currentItemIds.has(id)) return span
-        const href = `ledger:item/${id}`
+        // The host draws only https:, http: and file: links; .invalid never resolves should a cmd-click open it.
+        const href = `${ITEM_LINK}${id}`
         if (href.length > 2048 || (!hrefs.has(href) && hrefs.size >= 256)) return span
         hrefs.add(href)
         return `[${ticks}${id}${ticks}](${href})`
@@ -1757,7 +1759,7 @@ export const register: Register = on => {
     // next() props are plain data; a link callback must live on our own Markdown.
     const { Markdown } = $.ui.resolve(e)
     return cached.element = <Markdown key="ledger-item-links" text={rewritten} pressableLinks={[...hrefs]} onLinkPress={async link => {
-      const id = link.href.startsWith('ledger:item/') ? link.href.slice('ledger:item/'.length) : ''
+      const id = link.href.startsWith(ITEM_LINK) ? link.href.slice(ITEM_LINK.length) : ''
       if (!currentItemIds.has(id)) return
       modLog(`link ${id}`)
       if (!(await $.ui.panes()).some(pane => pane.id === PANE && pane.isShown)) {
