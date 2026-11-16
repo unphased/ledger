@@ -27,7 +27,18 @@ pub fn list(ledger: &Ledger, source: &str, n: usize, k: Option<usize>) -> Result
         .filter_map(|(k, image)| {
             let data = block_data(&lines, image)?;
             let files = cached(&dir, &data)?;
-            Some(json!({"k": k, "role": image.role, "png": files["png"], "svg": files["svg"]}))
+            let mut entry =
+                json!({"k": k, "role": image.role, "png": files["png"], "svg": files["svg"]});
+            for (key, value) in [
+                ("at", &image.at),
+                ("tool", &image.tool),
+                ("input", &image.input),
+            ] {
+                if let Some(value) = value {
+                    entry[key] = json!(value);
+                }
+            }
+            Some(entry)
         })
         .collect();
     serde_json::to_string(&entries).map_err(|e| e.to_string())

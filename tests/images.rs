@@ -152,16 +152,20 @@ fn reply_images_include_result_time_and_matching_tool_labels_only() {
         {"type":"tool_use","id":"other","name":"Screenshot","input":{"file_path":"/not/a/label.png"}}
     ]}}));
     for id in ["other", "missing"] {
-        rows.push(json!({"type":"user","uuid":format!("{id}-result"),"message":{"role":"user","content":[
-            {"type":"tool_result","tool_use_id":id,"content":[block("image/png", &data)]}
-        ]}}));
+        rows.push(
+            json!({"type":"user","uuid":format!("{id}-result"),"message":{"role":"user","content":[
+                {"type":"tool_result","tool_use_id":id,"content":[block("image/png", &data)]}
+            ]}}),
+        );
     }
     rows.push(reply("a1", "Seen"));
     // Reusing an id in another turn must not borrow the old tool's label.
     rows.push(prompt("p2", "Again"));
-    rows.push(json!({"type":"user","uuid":"orphan","message":{"role":"user","content":[
-        {"type":"tool_result","tool_use_id":"read","content":[block("image/png", &data)]}
-    ]}}));
+    rows.push(
+        json!({"type":"user","uuid":"orphan","message":{"role":"user","content":[
+            {"type":"tool_result","tool_use_id":"read","content":[block("image/png", &data)]}
+        ]}}),
+    );
     rows.push(reply("a2", "Done"));
     let s = Session::new(rows);
     let images = s.json(&["1"]);
