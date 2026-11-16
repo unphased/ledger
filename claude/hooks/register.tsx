@@ -2131,17 +2131,19 @@ export const register: Register = on => {
     const itemEventCount = (id: string) => l.items?.find(item => item.id === id)?.events?.length ?? 0
     const archivedMode = await read($, archivedSort)
     const archivedOrder = (a: ClosedAsk, b: ClosedAsk) => archivedMode === 'alpha'
-      ? a.id.toLowerCase().localeCompare(b.id.toLowerCase()) : a.closedN - b.closedN || a.n - b.n
-    const archivedPageLimit = (index: number, length: number) => Math.ceil((archivedMode === 'alpha' ? index + 1 : length - index) / ARCHIVED_PAGE) * ARCHIVED_PAGE
+      ? a.id.toLowerCase().localeCompare(b.id.toLowerCase())
+      : archivedMode === 'count' ? itemEventCount(b.id) - itemEventCount(a.id) || b.closedN - a.closedN || b.n - a.n
+      : a.closedN - b.closedN || a.n - b.n
+    const archivedPageLimit = (index: number, length: number) => Math.ceil((archivedMode === 'recent' ? length - index : index + 1) / ARCHIVED_PAGE) * ARCHIVED_PAGE
     const sortedClosed = [...searched.closed].sort(archivedOrder)
     // Keep inspected archives in view even when new closures push them off a page.
     if (!query) for (const [index, item] of sortedClosed.entries()) {
       if (inspectedIds.includes(item.id)) closedLimit = Math.max(closedLimit, archivedPageLimit(index, sortedClosed.length))
     }
-    const visibleClosed = query ? sortedClosed : archivedMode === 'alpha' ? sortedClosed.slice(0, closedLimit) : sortedClosed.slice(-closedLimit)
-    // Paging reveals where the list continues: older items above in recent order, later letters below in a–z.
+    const visibleClosed = query ? sortedClosed : archivedMode === 'recent' ? sortedClosed.slice(-closedLimit) : sortedClosed.slice(0, closedLimit)
+    // Paging reveals where the list continues: above in recent order, below in count and a–z.
     const archivedMore = closedOpen && !query && visibleClosed.length < sortedClosed.length && <Button key="archived-older" plain
-      label={`≡ ${Math.min(ARCHIVED_PAGE, sortedClosed.length - visibleClosed.length)} ${archivedMode === 'alpha' ? 'more' : 'older'} (${sortedClosed.length - visibleClosed.length} more)`}
+      label={`≡ ${Math.min(ARCHIVED_PAGE, sortedClosed.length - visibleClosed.length)} ${archivedMode === 'recent' ? 'older' : 'more'} (${sortedClosed.length - visibleClosed.length} more)`}
       onPress={() => { closedLimit += ARCHIVED_PAGE; $.ui.invalidate('ui.render') }} />
     const lastTouched = (id: string) => l.items?.find(item => item.id === id)?.changedN ?? 0
     const sortMode = await read($, openSort)
@@ -3816,8 +3818,8 @@ export const register: Register = on => {
           <Box key="archived-header" flexDirection="row" flexWrap="nowrap" columnGap={1}>
             <Text weight="bold" wrap="truncate-end">{`── Archived items (${searched.closed.length}) · ${legendStatuses.map(status => `${closedAskStatusGlyph(status)} ${status}`).join(' ')} `}</Text>
             {ruleFiller()}
-            <Button key="archived-sort-toggle" plain label={archivedMode === 'alpha' ? '[sort: a–z]' : '[sort: recent]'}
-              onPress={() => update($, archivedSort, mode => mode === 'recent' ? 'alpha' : 'recent')} />
+            <Button key="archived-sort-toggle" plain label={archivedMode === 'alpha' ? '[sort: a–z]' : archivedMode === 'count' ? '[sort: count]' : '[sort: recent]'}
+              onPress={() => update($, archivedSort, mode => mode === 'recent' ? 'count' : mode === 'count' ? 'alpha' : 'recent')} />
             <Button key="archived-section-toggle" label={closedOpen ? '▼' : '▶'} onPress={async () => {
                 if (closedOpen) {
                   closedLimit = ARCHIVED_PAGE
@@ -3827,7 +3829,7 @@ export const register: Register = on => {
               }} />
           </Box>
         )}
-        {archivedMode !== 'alpha' && archivedMore}
+        {archivedMode === 'recent' && archivedMore}
         {closedOpen && visibleClosed.map(ask => {
           const onPress = () => inspectItem($, ask.id)
           const marked = landingFor(ask.id)
@@ -3863,7 +3865,7 @@ export const register: Register = on => {
             </Box>, { width: headerWidth + backWidth + insertColumns, columns })}
           </Box>
         })}
-        {archivedMode === 'alpha' && archivedMore}
+        {archivedMode !== 'recent' && archivedMore}
         {closedOpen && searched.closed.length > 0 && <Button
           key="archived-section-collapse"
           plain
