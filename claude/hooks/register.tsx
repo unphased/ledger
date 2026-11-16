@@ -3584,19 +3584,19 @@ export const register: Register = on => {
             onPress={() => update($, threadsOpen, value => !value)} />
           {ruleFiller()}
           {query && <Text color="#f9e2af" weight="bold">{`(filtered: "${query}")`}</Text>}
-          <Button
+          {threadsExpanded && <Button
             key="expand-all"
             label="▼"
             onPress={() => void update($, threadStates, states => ({
               ...states,
               ...Object.fromEntries(l.threads.map(thread => [String(thread.exchanges[0]!.n), true])),
             }))}
-          />
-          <Button
+          />}
+          {threadsExpanded && <Button
             key="collapse-all"
             label="▶"
             onPress={collapseThreads}
-          />
+          />}
         </Box>
         {l.compactions.flatMap((compact, index) => compact.n === 0 ? [<Text key={`compact:${index}`} dimColor>{compactLabel(compact)}</Text>] : [])}
         {l.titles.flatMap((change, index) => change.n === 0 ? [<Text key={`title:${index}`} dimColor wrap="truncate-end">{titleLabel(change).replace(/[\r\n\t]+/g, ' ')}</Text>] : [])}
