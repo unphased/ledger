@@ -142,6 +142,9 @@ pub struct ImageRef {
     pub line: usize,
     pub path: Vec<usize>,
     pub role: &'static str,
+    pub at: Option<String>,
+    pub tool: Option<String>,
+    pub input: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -1263,6 +1266,9 @@ fn image_refs(line: usize, blocks: &[Value]) -> Vec<ImageRef> {
                     line,
                     path: vec![b],
                     role: "you",
+                    at: None,
+                    tool: None,
+                    input: None,
                 }]
             } else if block["type"] == "tool_result" {
                 let inner = block["content"]
@@ -1277,6 +1283,9 @@ fn image_refs(line: usize, blocks: &[Value]) -> Vec<ImageRef> {
                         line,
                         path: vec![b, c],
                         role: "reply",
+                        at: None,
+                        tool: None,
+                        input: None,
                     })
                     .collect()
             } else {
@@ -1288,6 +1297,7 @@ fn image_refs(line: usize, blocks: &[Value]) -> Vec<ImageRef> {
 
 fn rows(transcript: &str) -> Vec<Row> {
     let mut result = vec![];
+    let mut tools = HashMap::<String, (Option<String>, Option<String>)>::new();
     for (line, raw) in transcript.lines().enumerate() {
         let Ok(v) = serde_json::from_str::<Value>(raw) else {
             continue;
@@ -1353,8 +1363,19 @@ fn rows(transcript: &str) -> Vec<Row> {
             let attachment = blocks
                 .iter()
                 .any(|b| matches!(b["type"].as_str(), Some("image" | "document")));
-            let images = image_refs(line, blocks);
+            let mut images = image_refs(line, blocks);
             if blocks.iter().any(|b| b["type"] == "tool_result") {
+                for image in &mut images {
+                    if image.role != "reply" {
+                        continue;
+                    }
+                    image.at = string(&v, "timestamp");
+                    let tool_id = blocks[image.path[0]]["tool_use_id"].as_str();
+                    if let Some((tool, input)) = tool_id.and_then(|id| tools.get(id)) {
+                        image.tool = tool.clone();
+                        image.input = input.clone();
+                    }
+                }
                 result.extend(images.into_iter().map(Row::Image));
                 continue;
             }
@@ -1420,6 +1441,7 @@ fn rows(transcript: &str) -> Vec<Row> {
             } else {
                 "other"
             };
+            tools.clear();
             result.push(Row::Prompt {
                 id,
                 prompt_id: string(&v, "promptId"),
@@ -1430,6 +1452,18 @@ fn rows(transcript: &str) -> Vec<Row> {
             });
             result.extend(images.into_iter().map(Row::Image));
         } else if kind == "assistant" && message["role"] == "assistant" {
+            for block in blocks.iter().filter(|block| block["type"] == "tool_use") {
+                if let Some(id) = block["id"].as_str() {
+                    let tool = string(block, "name");
+                    let input = (tool.as_deref() == Some("Read"))
+                        .then(|| block["input"]["file_path"].as_str())
+                        .flatten()
+                        .and_then(|path| std::path::Path::new(path).file_name())
+                        .and_then(|name| name.to_str())
+                        .map(str::to_owned);
+                    tools.insert(id.to_owned(), (tool, input));
+                }
+            }
             let tool_calls = blocks
                 .iter()
                 .filter(|block| block["type"] == "tool_use")
