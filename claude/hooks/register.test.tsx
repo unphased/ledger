@@ -573,11 +573,16 @@ const expectInFlowExpansion = (root: RenderNode, rowKey: string | RenderNode, te
   if (row.props?.key !== 'item-header:long' && row.props?.key !== undefined) expect(row.props?.flexWrap).toBeUndefined()
   expect(continuation.props?.width).toBe('100%')
   expect(continuation.props?.backgroundColor).toBe(docked ? '#e0e0e0' : 'text')
-  // One unpadded Text per line; the Box supplies the solid background.
-  const texts = visitTree(continuation).filter(node => node.type === 'Text')
+  // One clickable line per Button; the Box supplies the solid background.
+  const texts = visitTree(continuation).filter(node => node.type === 'Button')
+  texts.forEach((node, i) => {
+    expect(node.props?.key).toBe(`${head.props?.key}:more:${i}`)
+    expect(node.props?.plain).toBe(true)
+    expect(node.hover?.scope).toBe(head.hover?.scope)
+  })
   expect(texts.length).toBeGreaterThan(0)
   expect(texts.every(node => node.props?.color === (docked ? '#262626' : 'inverseText') && !node.props?.inverse)).toBe(true)
-  const lines = texts.map(node => textContent(node))
+  const lines = texts.map(node => String(node.props?.label))
   expect(lines.every(line => !line.includes('\n'))).toBe(true)
   expect(lines.every(line => line === line.trimEnd())).toBe(true)
   // A word longer than the available width is hard-wrapped, introducing line breaks.
@@ -676,7 +681,7 @@ test('Threads exchange row expands its clipped gist in flow', async ($, on) => {
   await start($, on, {}, { snapshot })
   const pane = await $.ui.mount(PANE)
   expectInFlowExpansion(await serializedTree(pane), 'exchange-row:7', expansionText)
-  await pane.press({ key: 'x:7' })
+  await pane.press({ key: 'x:7:more:0' })
   expectInFlowExpansion(await serializedTree(pane), 'exchange-header:7', expansionText)
   await pane.unmount()
 })
@@ -697,7 +702,7 @@ test('exchange continuation retains ordinary word boundaries', async ($, on) => 
   const remaining = text.slice(consumed.lastIndexOf(' ') + 1)
   const parent = visitTree(root).find(node => node.children?.includes(row))!
   const continuation = parent.children!.find(node => node.props?.display === 'none')!
-  expect(visitTree(continuation).filter(node => node.type === 'Text').map(textContent).join(' ')).toBe(remaining)
+  expect(visitTree(continuation).filter(node => node.type === 'Button').map(node => node.props?.label).join(' ')).toBe(remaining)
   await pane.unmount()
 })
 
@@ -726,7 +731,8 @@ test('archived item header expands in flow before and during inspection', async 
     expectInFlowExpansion(root, row, expansionText)
   }
   await check()
-  await pane.press({ key: 'closed:long:text' })
+  await pane.press({ key: 'closed:long:text:more:0' })
+  expect(await pane.find({ key: 'item-inline:long' })).toBeDefined()
   await check()
   await pane.unmount()
 })
@@ -4913,6 +4919,15 @@ test('archived sorting is independent, paged, persisted, and retains inspected i
   expect(await moreIndex()).toBe('above')
   expect(await label('archived-sort-toggle')).toBe('[sort: recent]')
   await pane.press({ key: 'archived-sort-toggle' })
+  expect(await label('archived-sort-toggle')).toBe('[sort: count]')
+  expect(await keys()).toEqual(snapshot.items.slice(275, 300).reverse().map(item => `closed:${item.id}`))
+  expect(await moreIndex()).toBe('below')
+  expect(await label('archived-older')).toBe('≡ 25 more (275 more)')
+  await $.ui.input({ plugin: 'ledger', key: 'search', text: 'closed-' })
+  expect((await keys()).length).toBe(300)
+  expect(await pane.find({ key: 'archived-older' })).toBeUndefined()
+  await $.ui.input({ plugin: 'ledger', key: 'search', text: '' })
+  await pane.press({ key: 'archived-sort-toggle' })
   expect(await label('archived-sort-toggle')).toBe('[sort: a–z]')
   expect(await label('open-sort-toggle')).toBe('[sort: count]')
   const alphabetical = snapshot.items.slice(0, 300).map(item => `closed:${item.id}`).sort()
@@ -4933,6 +4948,38 @@ test('archived sorting is independent, paged, persisted, and retains inspected i
   await pane.press({ key: 'archived-sort-toggle' })
   expect(await label('archived-sort-toggle')).toBe('[sort: recent]')
   expect(await label('open-sort-toggle')).toBe('[sort: a–z]')
+  await pane.unmount()
+})
+
+test('archived count sorts by event count before recency', async ($, on) => {
+  const snapshot = snapshotCopy()
+  snapshot.items = [
+    { id: 'busy', on: 'done', text: 'Busy', n: 1, changedN: 2,
+      history: [{ n: 1, k: 1, on: 'agent', text: 'Busy' }, { n: 1, k: 2, on: 'user' }, { n: 2, k: 1, on: 'done' }] },
+    { id: 'quiet', on: 'done', text: 'Quiet', n: 1, changedN: 3,
+      history: [{ n: 1, k: 1, on: 'agent', text: 'Quiet' }, { n: 3, k: 1, on: 'done' }] },
+  ] as never
+  await start($, on, {}, { snapshot })
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'archived-section-toggle' })
+  await pane.press({ key: 'archived-sort-toggle' })
+  const keys = visitTree(await serializedTree(pane)).flatMap(node =>
+    /^closed:[^:]+$/.test(String(node.props?.key)) ? [node.props?.key] : [])
+  expect(keys).toEqual(['closed:busy', 'closed:quiet'])
+  await pane.unmount()
+})
+
+test('hidden Threads omit expand/collapse-all without changing thread state', async ($, on) => {
+  await start($, on)
+  const pane = await $.ui.mount(PANE)
+  expect(await pane.find({ key: 'expand-all' })).toBeDefined()
+  expect(await pane.find({ key: 'collapse-all' })).toBeDefined()
+  await pane.press({ key: 'threads-section-toggle' })
+  expect(await pane.find({ key: 'expand-all' })).toBeUndefined()
+  expect(await pane.find({ key: 'collapse-all' })).toBeUndefined()
+  await pane.press({ key: 'threads-section-toggle' })
+  expect(await pane.find({ key: 'expand-all' })).toBeDefined()
+  expect(await pane.find({ key: 'collapse-all' })).toBeDefined()
   await pane.unmount()
 })
 
