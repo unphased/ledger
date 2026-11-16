@@ -1733,7 +1733,10 @@ export const register: Register = on => {
     }
     const text = cached.stripped
     const forward = () => text === e.props.text ? next(e) : next({ ...e, props: { ...e.props, text } })
-    if (e.props.isSummary || !currentLedger || !currentItemIds.size || !text.includes('`')) return forward()
+    // Linking swaps the reply for our own Markdown element, which lacks the host's diagram drawing:
+    // a reply with a Mermaid fence keeps the host renderer and goes without links.
+    if (e.props.isSummary || !currentLedger || !currentItemIds.size || !text.includes('`') ||
+      /^ {0,3}(`{3,}|~{3,})\s*mermaid\b/im.test(text)) return forward()
     const hrefs = new Set<string>()
     let fence = ''
     transcriptRenderStats.rewrites++
