@@ -1479,6 +1479,31 @@ test('band context overlays depth-ordered ancestry on one fixed line and cycles 
   await band.unmount()
 })
 
+test('performance bar is opt-in, persists across mounts and never invalidates on render', async ($, on) => {
+  engineBand(on)
+  let invalidations = 0
+  on('ui.invalidate', async (_, e, next) => { invalidations++; return next(e) })
+  await start($, on, {}, { snapshot: deepTreeSnapshot() })
+  let band = await $.ui.mount(BAND)
+  expect(await band.find({ key: 'perf-bar' })).toBeUndefined()
+  await band.press({ key: 'perf-toggle' })
+  expect(textContent(await band.find({ key: 'perf-bar' }) as RenderNode)).toContain('perf  ')
+  await band.unmount()
+  invalidations = 0
+  band = await $.ui.mount(BAND)
+  expect(await band.find({ key: 'perf-bar' })).toBeDefined()
+  expect(invalidations).toBe(0)
+  await band.unmount()
+  await $.command.run({ command: 'ledger', args: 'perf' } as never)
+  band = await $.ui.mount(BAND)
+  expect(await band.find({ key: 'perf-bar' })).toBeUndefined()
+  await $.command.run({ command: 'ledger', args: 'perf' } as never)
+  await band.unmount()
+  band = await $.ui.mount({ ...BAND, props: { ...BAND.props, bodyColumns: 24 } })
+  expect(textContent(await band.find({ key: 'perf-bar' }) as RenderNode).length).toBeLessThanOrEqual(24)
+  await band.unmount()
+})
+
 test('band height renders aligned tree levels scoped to visible top-level chips', async ($, on) => {
   engineBand(on)
   const snapshot = deepTreeSnapshot()

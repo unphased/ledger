@@ -231,6 +231,7 @@ declare module 'claude-code' {
       /** Semantic, chronological, or provenance pane topology, persisted per session. */
       view: 'semantic' | 'chrono' | 'provenance' | 'priority'
       /** Effort metric used for the priority plot and ranking. */
+      perfBar: boolean
       bandContext: 'chain' | 'full' | 'off'
       bandHeight: number
       bandLevel: number

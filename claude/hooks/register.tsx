@@ -6,6 +6,18 @@ import { buildBackfillPrompt, filterLedger, fromSnapshot, ledgerPath, stripLedge
 import { plotQuadrants, createPlotRasterCache, nearestPoint, plotLayout, priorityPoints } from './plot'
 import type { EffortMetric, PlotLocation } from './plot'
 export { stripLedgerTrailer } from './ledger'
+import { createPerf, formatPerf, utf8Bytes } from './perf'
+
+const perf = createPerf()
+let perfEnabled = false
+let perfLoggedAt = performance.now()
+// Event-driven only: an idle session neither redraws nor writes a summary.
+function perfSummary() {
+  const now = performance.now()
+  if (!perfEnabled || now - perfLoggedAt < 5000) return
+  perfLoggedAt = now
+  modLog(formatPerf(perf, 1900).map(part => part.text).join(''))
+}
 
 const PANE = 'ledger'
 /** Minimum engine snapshot `api` level this pane relies on (agent_ledger::API_LEVEL). */
@@ -23,6 +35,7 @@ const appliedTitle = atom({ plugin: 'ledger', key: 'appliedTitle' } as const, nu
 const interactive = atom({ plugin: 'ledger', key: 'interactive' } as const, false)
 const search = atom({ plugin: 'ledger', key: 'search' } as const, '')
 const view = atom({ plugin: 'ledger', key: 'view' } as const, 'chrono')
+const perfBar = atom({ plugin: 'ledger', key: 'perfBar' } as const, false)
 const bandContext = atom({ plugin: 'ledger', key: 'bandContext' } as const, 'chain')
 const bandHeight = atom({ plugin: 'ledger', key: 'bandHeight' } as const, 1)
 const bandLevel = atom({ plugin: 'ledger', key: 'bandLevel' } as const, 0)
@@ -345,22 +358,11 @@ async function pathsFor($: EngineInterface) {
 // $.fs has no append, so the ring is rewritten whole.
 const MOD_LOG_LINES = 400
 let modLogPending: string[] = []
-let renderTiming = { since: Date.now(), invalidates: 0, assistant: 0, assistantMs: 0, user: 0, userMs: 0 }
 function invalidateRender($: EngineInterface) {
-  renderTiming.invalidates++
   $.ui.invalidate('ui.render')
 }
 function timeTranscript<T>(kind: 'assistant' | 'user', draw: () => T): T {
-  const start = performance.now()
-  try { return draw() } finally {
-    renderTiming[kind]++
-    renderTiming[kind === 'assistant' ? 'assistantMs' : 'userMs'] += performance.now() - start
-    if (Date.now() - renderTiming.since >= 1000) {
-      const t = renderTiming
-      modLog(`render timing hover-invalidates=${t.invalidates} AssistantMessage=${t.assistant}/${t.assistantMs.toFixed(2)}ms UserMessage=${t.user}/${t.userMs.toFixed(2)}ms (since last summary)`)
-      renderTiming = { since: Date.now(), invalidates: 0, assistant: 0, assistantMs: 0, user: 0, userMs: 0 }
-    }
-  }
+  try { return perf.time(kind, draw) } finally { perfSummary() }
 }
 // Terminal buttons draw as slim "[label]" chips: the host's "[ label ]" chrome costs two columns a button.
 // A plain Button still inverts under the focus and the pointer; desktop keeps its native buttons.
@@ -381,6 +383,7 @@ function modLog(event: string) {
 let lastTreeCharsBucket = 0
 const lastGuardLog: Record<string, number> = {}
 function treeChars(tree: unknown) {
+  return perf.time('treeChars', () => {
   let total = 0, hidden = 0
   const walk = (node: unknown, inHidden: boolean) => {
     if (typeof node === 'string' || typeof node === 'number') {
@@ -398,6 +401,7 @@ function treeChars(tree: unknown) {
   }
   walk(tree, false)
   return { total, hidden }
+  })
 }
 function logTreeChars(tree: unknown, action?: string) {
   const { total, hidden } = treeChars(tree)
@@ -480,7 +484,17 @@ async function transcriptFile($: EngineInterface) {
 
 async function runLedger($: EngineInterface, args: string[], stdin?: string) {
   const binary = (await $.env.get('AGENT_LEDGER_BIN')) || 'agent-ledger'
-  const result = await $.process.run([binary, ...args], { timeoutMs: 30_000, ...(stdin === undefined ? {} : { stdin }) })
+  let result
+  const start = performance.now()
+  try {
+    result = await $.process.run([binary, ...args], { timeoutMs: 30_000, ...(stdin === undefined ? {} : { stdin }) })
+  } finally {
+    // Capture process wall time before measuring UTF-8 output size.
+    const ms = performance.now() - start
+    const bytes = args[0] === 'show' && result ? utf8Bytes(result.stdout) : undefined
+    perf.add(`engine:${args[0] ?? 'unknown'}`, ms, bytes)
+    perfSummary()
+  }
   if (result.exitCode !== 0) throw new Error(`${binary} exited ${result.exitCode}: ${result.stderr.trim()}`)
   if (result.isStdoutTruncated) throw new Error(`${binary} output was truncated`)
   return result.stdout
@@ -591,7 +605,8 @@ async function load($: EngineInterface) {
   let parsed: Ledger
   let reason: string | null = null
   try {
-    snapshot = JSON.parse(await runLedger($, ['show', '--json', transcript, '--log', ledgerFile])) as Snapshot
+    const json = await runLedger($, ['show', '--json', transcript, '--log', ledgerFile])
+    snapshot = perf.time('parse', () => JSON.parse(json) as Snapshot)
     // The binary updates on `make install`, the mod on file change: say so when they disagree.
     if (!((snapshot.api ?? 0) >= ENGINE_API)) throw new Error(`agent-ledger is older than this pane needs (api ${snapshot.api ?? 0} < ${ENGINE_API})`)
     parsed = fromSnapshot(snapshot)
@@ -1456,7 +1471,17 @@ export const register: Register = on => {
     return result
   })
 
+  on('ui.invalidate', async (_, e, next) => {
+    perf.add('invalidate', 0)
+    perfSummary()
+    return next(e)
+  })
+
   on('command.run', { command: 'ledger' }, async ($, e) => {
+    if (e.args.trim() === 'perf') {
+      perfEnabled = await update($, perfBar, value => !value)
+      return { text: `Ledger performance bar ${perfEnabled ? 'on' : 'off'} (passive, 5s window).` }
+    }
     // The relief valve for a wedged or blank pane: drop all held state, refetch, reopen.
     if (e.args.trim() === 'reload') {
       resetModuleState()
@@ -1801,6 +1826,9 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    const bandStart = performance.now()
+    try {
+    perfEnabled = await read($, perfBar)
     const l = currentLedger
     if (e.props.hasSurvey || !l) {
       bandWindows.delete(e.requestId)
@@ -1833,6 +1861,8 @@ export const register: Register = on => {
           ] : null}
           {backfillProgress ? ` · backfilling ${backfillProgress.done}/${backfillProgress.total}` : ''}{questionHint ? ' · untracked question?' : ''}{changeSummary}{' '}
         </Text>
+        <Button key="perf-toggle" label={perfEnabled ? '⏱●' : '⏱'}
+          onPress={async () => { perfEnabled = await update($, perfBar, value => !value) }} />
         <Button
           key="open"
           label={paneUp ? 'hide' : 'open'}
@@ -2025,9 +2055,19 @@ export const register: Register = on => {
           {Client ? <Client key="band-edge-right" module="./band-edge.tsx" props={{ side: 'right', active: offset < maxOffset }} width={1} height={height} /> : <Text> </Text>}
           </Box>
         </Box>}
+        {perfEnabled && <Box key="perf-bar" height={1} overflow="hidden">
+          <Text wrap="truncate-end">{formatPerf(perf, e.props.bodyColumns > 0 ? e.props.bodyColumns : 80)
+            .map((part, index) => <Text key={`perf:${index}`} color={part.color}>{part.text}</Text>)}</Text>
+        </Box>}
         {below}
       </Box>
     )
+    } finally {
+      perf.add('band', performance.now() - bandStart)
+      perfSummary()
+      // ui.render can write files even with the pane closed; keep summaries durable there too.
+      if (perfEnabled) await flushModLog($)
+    }
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
@@ -2061,11 +2101,12 @@ export const register: Register = on => {
       return <Text dimColor wrap="truncate-end">{`ledger: render error — ${reason} (see mod.log)`}</Text>
     }
     finally {
-      const ms = performance.now() - renderStart
-      if (ms > 30) modLog(`pane render ${ms.toFixed(2)}ms`)
+      perf.add('pane', performance.now() - renderStart)
+      perfSummary()
     }
     // The pane's whole drawing; kept at the handler's indentation to keep this diff small.
     async function drawPane() {
+    const prepStart = performance.now()
     const elements = $.ui.resolve(e)
     const { Box, Markdown, Text } = elements
     const terminal = e.surface === 'terminal'
@@ -3484,7 +3525,8 @@ export const register: Register = on => {
       </Box>
     }
 
-    if (paneView === 'priority') {
+    perf.add('prep', performance.now() - prepStart)
+    if (paneView === 'priority') return perf.timeAsync('plot', async () => {
       const metric = await read($, priorityMetric)
       const points = priorityPoints(l.items ?? [], Math.max(0, ...allExchanges.map(exchange => exchange.n)), 20, metric)
       const openPriorityItem = async (id: string, owns: () => boolean) => {
@@ -3511,7 +3553,7 @@ export const register: Register = on => {
       const colors = { agent: rgba(STATE_COLORS.agent!), working: rgba(STATE_COLORS.working!), user: rgba(STATE_COLORS.user!) }
       // Every changed selection also changes the caption and bold row, so it needs a render
       // anyway. Reuse the base raster rather than sending a second image payload via blit.
-      const pixels = Image ? plotRaster.render(points, pixelWidth, pixelHeight, colors, metric, plotHover) : undefined
+      const pixels = Image ? perf.time('raster', () => plotRaster.render(points, pixelWidth, pixelHeight, colors, metric, plotHover)) : undefined
       if (pixels && plotImage?.pixels !== pixels) plotImage = { pixels, rgba: (pixels as Uint8Array & { toBase64(): string }).toBase64() }
       const plot = Image && <Image key="priority-plot" columns={columns} rows={rows} alt={`priority plot of ${points.length} open items`}
         source={{ rgba: plotImage!.rgba, width: pixelWidth, height: pixelHeight }} />
@@ -3555,8 +3597,8 @@ export const register: Register = on => {
         })}
         {points.length === 0 && <Text dimColor>No open items.</Text>}
       </Box>
-    }
-    if (paneView === 'semantic') return renderSemantic()
+    })
+    if (paneView === 'semantic') return perf.time('semantic', renderSemantic)
     if (paneView === 'provenance') return renderProvenance()
 
     return (
@@ -3609,7 +3651,7 @@ export const register: Register = on => {
         </Box>
         {l.compactions.flatMap((compact, index) => compact.n === 0 ? [<Text key={`compact:${index}`} dimColor>{compactLabel(compact)}</Text>] : [])}
         {l.titles.flatMap((change, index) => change.n === 0 ? [<Text key={`title:${index}`} dimColor wrap="truncate-end">{titleLabel(change).replace(/[\r\n\t]+/g, ' ')}</Text>] : [])}
-        {threadsExpanded && searched.threads.flatMap(thread => {
+        {threadsExpanded && perf.time('threads', () => searched.threads.flatMap(thread => {
           const first = thread.exchanges[0]!.n
           const header = row(
             `thread:${first}`,
@@ -3809,7 +3851,7 @@ export const register: Register = on => {
               ]
             }),
           ]
-        })}
+        }))}
         {threadsExpanded && !query && searched.threads.some(threadOpen) && <Button key="threads-section-collapse" plain
           label={(() => {
             // Count every open level under open threads: threads, exchanges, and turn panels in open exchanges.
@@ -3837,7 +3879,7 @@ export const register: Register = on => {
           </Box>
         )}
         {archivedMode === 'recent' && archivedMore}
-        {closedOpen && visibleClosed.map(ask => {
+        {closedOpen && perf.time('archived', () => visibleClosed.map(ask => {
           const onPress = () => inspectItem($, ask.id)
           const marked = landingFor(ask.id)
           const glyph = `${closedAskStatusGlyph(ask.status)} `
@@ -3871,7 +3913,7 @@ export const register: Register = on => {
               {expanded.rest}
             </Box>, { width: headerWidth + backWidth + insertColumns, columns })}
           </Box>
-        })}
+        }))}
         {archivedMode !== 'recent' && archivedMore}
         {closedOpen && searched.closed.length > 0 && <Button
           key="archived-section-collapse"
@@ -3902,7 +3944,7 @@ export const register: Register = on => {
             await update($, inspected, () => [])
           }} />}
         </Box>}
-        {sortedOpen.map(ask => {
+        {perf.time('open', () => sortedOpen.map(ask => {
           const key = `ask:${ask.id}`
           const marked = landingFor(ask.id)
           const stateGlyph = STATE_GLYPHS[ask.on]
@@ -3940,7 +3982,7 @@ export const register: Register = on => {
           const back = landingFor(ask.id) ? landing : null
           const backWidth = back ? 1 + [...`[← back to #${back.n}·${back.k}]`].length : 0
           return itemInspector(ask.id, item, { width: headerWidth + backWidth + insertColumns, columns })
-        })}
+        }))}
         {inspectedIds.some(id => sortedOpen.some(item => item.id === id)) && <Button
           key="open-section-collapse"
           plain
