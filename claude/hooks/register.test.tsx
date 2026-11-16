@@ -581,7 +581,7 @@ const expectInFlowExpansion = (root: RenderNode, rowKey: string | RenderNode, te
     expect(node.hover?.scope).toBe(head.hover?.scope)
   })
   expect(texts.length).toBeGreaterThan(0)
-  expect(texts.every(node => node.props?.color === (docked ? '#262626' : 'inverseText') && !node.props?.inverse)).toBe(true)
+  expect(texts.every(node => node.children?.some(child => child.type === 'Text' && child.props?.color === (docked ? '#262626' : 'inverseText') && !child.props?.inverse))).toBe(true)
   const lines = texts.map(node => String(node.props?.label))
   expect(lines.every(line => !line.includes('\n'))).toBe(true)
   expect(lines.every(line => line === line.trimEnd())).toBe(true)
@@ -2381,7 +2381,7 @@ test('terminal colored clipped exchanges keep one target and node scopes without
   await start($, on, {}, { snapshot })
   const pane = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 26 } })
   const tree = visitTree(await serializedTree(pane))
-  const buttons = tree.filter(node => node.type === 'Button' && String(node.props?.key).startsWith('x:7'))
+  const buttons = tree.filter(node => node.type === 'Button' && node.props?.key === 'x:7')
   expect(buttons).toHaveLength(1)
   const label = String(buttons[0]!.props?.label)
   expect(label).not.toContain('\n')
@@ -3904,7 +3904,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const pane = await $.ui.mount({ ...PANE, surface })
     await pane.press({ key: 'archived-section-toggle' })
     await pane.press({ key: 'closed:multi:text' })
-    const events = (await pane.findAll({ type: 'Button' })).filter(button => button.key?.startsWith('item-event:multi:'))
+    const events = (await pane.findAll({ type: 'Button' })).filter(button => button.key?.startsWith('item-event:multi:') && !/:more:\d+$/.test(button.key))
     expect(events.map(button => button.key)).toEqual([
       'item-event:multi:1', 'item-event:multi:1:2', 'item-event:multi:7:2',
     ])
@@ -3946,7 +3946,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const pane = await $.ui.mount({ ...PANE, surface })
     await pane.press({ key: 'archived-section-toggle' })
     await pane.press({ key: 'closed:timeline:text' })
-    const lines = (await pane.findAll({ type: 'Button' })).filter(button => button.key?.startsWith('item-event:timeline:'))
+    const lines = (await pane.findAll({ type: 'Button' })).filter(button => button.key?.startsWith('item-event:timeline:') && !/:more:\d+$/.test(button.key))
     expect(lines.map(button => button.key)).toEqual(['item-event:timeline:1', 'item-event:timeline:6', 'item-event:timeline:7'])
     expect(await Promise.all(lines.map(button => itemRowText(pane, String(button.key))))).toEqual(surface === 'terminal'
       ? ['#1 ○ raised [agent] Original, ✎ "Original" →…', '#6 ↩ user, ✎ "First edit" → "Edited", ✗ drop…', '#7 ○ agent, ✓ done']
@@ -3992,7 +3992,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
       const pane = await $.ui.mount({ ...PANE, surface })
       await pane.press({ key: 'ask:single' })
       const buttons = await pane.findAll({ type: 'Button' })
-      expect(buttons.filter(button => button.key?.startsWith('item-event:single:')).map(button => button.key))
+      expect(buttons.filter(button => button.key?.startsWith('item-event:single:') && !/:more:\d+$/.test(button.key)).map(button => button.key))
         .toEqual(['item-event:single:7'])
       expect(await pane.find({ type: 'Button', key: 'item-jump:single:7' })).not.toBeUndefined()
       expect(await pane.find({ type: 'Button', key: 'item-jump:single' })).toBeUndefined()
@@ -4954,9 +4954,9 @@ test('archived sorting is independent, paged, persisted, and retains inspected i
 test('archived count sorts by event count before recency', async ($, on) => {
   const snapshot = snapshotCopy()
   snapshot.items = [
-    { id: 'busy', on: 'done', text: 'Busy', n: 1, changedN: 2,
+    { id: 'z-busy', on: 'done', text: 'Busy', n: 1, changedN: 2,
       history: [{ n: 1, k: 1, on: 'agent', text: 'Busy' }, { n: 1, k: 2, on: 'user' }, { n: 2, k: 1, on: 'done' }] },
-    { id: 'quiet', on: 'done', text: 'Quiet', n: 1, changedN: 3,
+    { id: 'a-quiet', on: 'done', text: 'Quiet', n: 1, changedN: 3,
       history: [{ n: 1, k: 1, on: 'agent', text: 'Quiet' }, { n: 3, k: 1, on: 'done' }] },
   ] as never
   await start($, on, {}, { snapshot })
@@ -4965,12 +4965,12 @@ test('archived count sorts by event count before recency', async ($, on) => {
   await pane.press({ key: 'archived-sort-toggle' })
   const keys = visitTree(await serializedTree(pane)).flatMap(node =>
     /^closed:[^:]+$/.test(String(node.props?.key)) ? [node.props?.key] : [])
-  expect(keys).toEqual(['closed:busy', 'closed:quiet'])
+  expect(keys).toEqual(['closed:z-busy', 'closed:a-quiet'])
   await pane.unmount()
 })
 
 test('hidden Threads omit expand/collapse-all without changing thread state', async ($, on) => {
-  await start($, on)
+  await start($, on, {})
   const pane = await $.ui.mount(PANE)
   expect(await pane.find({ key: 'expand-all' })).toBeDefined()
   expect(await pane.find({ key: 'collapse-all' })).toBeDefined()
@@ -5027,7 +5027,7 @@ test('the pane lists closed asks dimmed oldest first under a collapsed header', 
   const expandedHeader = await ui.find({ type: 'Button', key: 'archived-section-toggle' })
   expect(expandedHeader?.text).toBe('[▼]')
   const closedButtons = (await ui.findAll({ type: 'Button' })).filter(button =>
-    typeof button.props.key === 'string' && (button.props.key.startsWith('closed:newer:') || button.props.key.startsWith('closed:older:')),
+    typeof button.props.key === 'string' && /^closed:(newer|older):text$/.test(button.props.key),
   )
   // One row per item, read as open rows are: id, raising→closing exchange, then text.
   expect(closedButtons.map(button => button.text?.replace(/\s+/g, ' ').trim())).toEqual([

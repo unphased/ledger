@@ -1615,25 +1615,27 @@ export const register: Register = on => {
       return { element: e.element }
     }
     if (e.plugin === 'ledger' && e.component === 'Pane') {
-      if (e.element.startsWith('priority:item:') && pressVersion !== panePressVersion) return result
+      // Dispatch keeps the continuation key; all row matching and scroll targets use its head.
+      const element = e.element.replace(/:more:\d+$/, '')
+      if (element.startsWith('priority:item:') && pressVersion !== panePressVersion) return result
       // Only content rows reveal topics; footers, jumps and other controls are not targets.
-      const itemId = /^(?:ask:|closed:|item-event:|priority:item:|provenance:item:|semantic-(?:untagged-)?member:item:)([^:]+)/.exec(e.element)?.[1]
-      const exchangeN = /^(?:x:|turn:|turn-text:|semantic-(?:untagged-)?member:exchange:)(\d+)(?::|$)/.exec(e.element)?.[1]
+      const itemId = /^(?:ask:|closed:|item-event:|priority:item:|provenance:item:|semantic-(?:untagged-)?member:item:)([^:]+)/.exec(element)?.[1]
+      const exchangeN = /^(?:x:|turn:|turn-text:|semantic-(?:untagged-)?member:exchange:)(\d+)(?::|$)/.exec(element)?.[1]
       const node = itemId ? currentLedger?.items?.find(item => item.id === itemId)?.nodes?.[0]
         : exchangeN ? currentLedger?.threads.flatMap(thread => thread.exchanges).find(exchange => exchange.n === Number(exchangeN))?.nodes?.[0]
         : undefined
       await revealBandNode($, node)
       // Keep a content toggle where it was pressed; fetching or rendering never scrolls.
-      const pivot = pressPivotTarget(e.element, pivotTarget)
-      const footer = /^exchange-collapse:(\d+)$/.exec(e.element)
-      let key = pivot ?? (e.element === 'archived-section-collapse' ? 'archived-section-toggle'
-        : e.element === 'open-section-collapse' ? 'open-items-header'
-        : e.element === 'threads-section-collapse' ? 'threads-header'
+      const pivot = pressPivotTarget(element, pivotTarget)
+      const footer = /^exchange-collapse:(\d+)$/.exec(element)
+      let key = pivot ?? (element === 'archived-section-collapse' ? 'archived-section-toggle'
+        : element === 'open-section-collapse' ? 'open-items-header'
+        : element === 'threads-section-collapse' ? 'threads-header'
         : footer ? `x:${footer[1]}`
-        : /^(x:|thread:|thread-older:|turn:|turn-text:|ask:|closed:|item-event:|item-insert:|item-expand-all:|item-archive-(done|drop|confirm|cancel):|anchor-(above|below):)/.test(e.element) ||
-          ['expand-all', 'collapse-all', 'open-collapse-all', 'archived-section-toggle', 'archived-older'].includes(e.element) ? e.element : null)
+        : /^(x:|thread:|thread-older:|turn:|turn-text:|ask:|closed:|item-event:|item-insert:|item-expand-all:|item-archive-(done|drop|confirm|cancel):|anchor-(above|below):)/.test(element) ||
+          ['expand-all', 'collapse-all', 'open-collapse-all', 'archived-section-toggle', 'archived-older'].includes(element) ? element : null)
       // Disappearing controls anchor real headers, not blank Text (whose keys the native renderer drops).
-      const archiveId = /^item-archive-(?:done|drop|confirm|cancel):(.+)$/.exec(e.element)?.[1]
+      const archiveId = /^item-archive-(?:done|drop|confirm|cancel):(.+)$/.exec(element)?.[1]
       if (archiveId) key = currentLedger?.open.some(item => item.id === archiveId) ? `ask:${archiveId}` : 'open-items-header'
       if (key === 'archived-older' && closedLimit >= (currentLedger?.closed.length ?? 0)) key = 'archived-section-toggle'
       const olderThread = /^thread-older:(\d+)$/.exec(key ?? '')
@@ -1648,14 +1650,14 @@ export const register: Register = on => {
       }
       // Anchor again once the host has redrawn: the first scroll meets the stale frame, where the
       // row is still visible, so rows inserted above it (an inspector closing) would push it off.
-      const block = () => e.element.startsWith('priority:item:') && pivot ? priorityBlock(pivot)
-        : pivot || /^(ask:|closed:|item-expand-all:)/.test(e.element) ? 'start' : 'nearest'
+      const block = () => element.startsWith('priority:item:') && pivot ? priorityBlock(pivot)
+        : pivot || /^(ask:|closed:|item-expand-all:)/.test(element) ? 'start' : 'nearest'
       if (key) try {
         const press = panePressVersion
         for (const ms of [0, ...REANCHOR_SCHEDULE]) {
           if (ms) await $.clock.sleep(ms)
           if (press !== panePressVersion) break // a newer press owns the scroll now
-          if (e.element.startsWith('priority:item:')) {
+          if (element.startsWith('priority:item:')) {
             const alignment = block()
             try { await $.ui.scroll({ to: { key: priorityScrollKey(key, alignment) }, in: PANE, block: alignment }) } catch { /* Frame may not be ready yet. */ }
           } else await $.ui.scroll({ to: { key }, in: PANE, block: block() })
@@ -2419,7 +2421,8 @@ export const register: Register = on => {
     const docked = (e.props as { placement?: string }).placement === 'dock'
     const concealColor = docked ? '#e0e0e0' : 'text'
     const expansionColor = docked ? '#262626' : 'inverseText'
-    const expansion = (text: string, firstWidth: number, restWidth: number, scope: string, fullText = text) => {
+    const expansion = (text: string, firstWidth: number, restWidth: number, scope: string, fullText = text,
+      press?: { key: string; onPress: () => void }) => {
       const flat = text.replace(/[\r\n\t]+/g, ' ')
       if (!terminal || flat.length <= firstWidth) return { head: terminal ? flat : text, rest: null, truncated: false }
       const cut = Math.max(0, firstWidth - 1)
@@ -2431,8 +2434,10 @@ export const register: Register = on => {
       const wordStart = full[cut] === ' ' ? cut + 1 : full.lastIndexOf(' ', cut - 1) + 1
       const remainder = full.slice(wordStart > 0 ? wordStart : cut)
       return { head, scope, hideFrom: wordStart > 0 && wordStart <= cut ? wordStart : undefined, rest: <Box width="100%" backgroundColor={concealColor} flexDirection="column" display="none" hover={{ scope, display: 'flex' }}>
-        {/* One Text per line avoids the host's multi-line style propagation bug. */}
-        {wrapLine(remainder, Math.max(1, restWidth)).map((line, index) => <Text key={`${scope}:more:${index}`} color={expansionColor}>{line}</Text>)}
+        {/* One element per line avoids the host's multi-line style propagation bug. */}
+        {wrapLine(remainder, Math.max(1, restWidth)).map((line, index) => press
+          ? <Button key={`${press.key}:more:${index}`} plain label={line} hover={{ scope }} onPress={press.onPress}><Text color={expansionColor}>{line}</Text></Button>
+          : <Text key={`${scope}:more:${index}`} color={expansionColor}>{line}</Text>)}
       </Box>, truncated: true }
     }
     const expandedParts = (parts: LabelPart[], result: { head: string; truncated: boolean; scope?: string; hideFrom?: number }): LabelPart[] => {
@@ -2790,7 +2795,8 @@ export const register: Register = on => {
             const isCurrent = () => itemPreviews.get(id)?.get(eventKey(line.n, line.k)) === preview && preview?.data === data
             const eventColumns = Math.max(1, innerWidth - (terminal ? 12 : 14) - (line.anchors.length > 0 ? 2 : 0) - (terminal ? 1 : 0))
             const eventLabel = itemEventLabel(line)
-            const eventExpansion = expansion(eventLabel.map(part => part.text).join(''), eventColumns, Math.max(1, innerWidth - 2), rowHover(key).scope!)
+            const eventExpansion = expansion(eventLabel.map(part => part.text).join(''), eventColumns, Math.max(1, innerWidth - 2), rowHover(key).scope!, undefined,
+              { key, onPress: () => inspectItem($, id, line.n, line.k) })
             const related = itemRelated(id).map(other => `item:${other}`)
             const subscriptions = follows([`x:${line.n}`, `t:${line.n}:${line.k}`], related)
             return <Box key={`${key}:block`} flexDirection="column">
@@ -3245,7 +3251,8 @@ export const register: Register = on => {
         { text: ` ${terminal ? exchangeText(exchange) : exchange.pending ? exchange.promptText ?? '' : exchange.gist}` },
       ]
       const columns = Math.max(1, width - indent - memberControlsWidth('exchange') - 1)
-      const expanded = expansion(rawLabel.map(part => part.text).join(''), columns, Math.max(1, width - indent), key)
+      const expanded = expansion(rawLabel.map(part => part.text).join(''), columns, Math.max(1, width - indent), key, undefined,
+        { key, onPress: () => pivotTo('chrono', `x:${exchange.n}`, exchange.n) })
       const label = expandedParts(rawLabel, expanded)
       const target = `x:${exchange.n}`
       return <Box key={key} flexDirection="column" paddingLeft={indent}>
@@ -3642,7 +3649,7 @@ export const register: Register = on => {
                 await refreshAgeTimer($)
               }
               const subscriptions = exchangeFollow(exchange.n)
-              const expandedLabel = expansion(exchangeLabel, Math.max(1, columns - 1), columns, key)
+              const expandedLabel = expansion(exchangeLabel, Math.max(1, columns - 1), columns, key, undefined, { key, onPress })
               const clippedLabel = terminal ? expandedParts([{ text: exchangeLabel }], expandedLabel)
                 : [{ text: clip(exchangeLabel, Math.max(1, columns - 1)) }]
               const highlighted = coloredMember('exchange', key, exchange.nodes, clippedLabel, onPress, exchange.pending === true,
@@ -3711,7 +3718,7 @@ export const register: Register = on => {
                     const inlineText = prompt && expanded && text != null
                       ? inlinePromptText(text, bodyWidth, childWidth, terminal) : null
                     const expandedPreview = expansion(preview, bodyWidth, childWidth, hover.scope!,
-                      input ? input.text : part === 'prompt' ? exchange.prompt : preview)
+                      input ? input.text : part === 'prompt' ? exchange.prompt : preview, { key: `turn-text:${key}`, onPress: toggle })
                     if (expandedPreview.truncated) hover.inverse = true
                     const body = inlineText ? inlineText.first : terminal ? expandedPreview.head : rowLabel(preview, bodyWidth)
                     return <Box key={`turn-row:${key}`} flexDirection="column">
@@ -3828,7 +3835,7 @@ export const register: Register = on => {
           const prefix = `${marked ? '➜ ' : ''}${glyph}`
           const columns = inspectedIds.includes(ask.id) ? innerWidth : width
           const rawLabel = itemLabel(ask.id, `#${ask.n}→#${ask.closedN} ×${itemEventCount(ask.id)}`, ask.text, ask.status === 'done' ? STATE_COLORS.done : undefined)
-          const expanded = expansion(rawLabel.map(part => part.text).join(''), Math.max(1, columns - [...prefix].length - insertColumns), Math.max(1, columns - insertColumns), `item:${ask.id}`)
+          const expanded = expansion(rawLabel.map(part => part.text).join(''), Math.max(1, columns - [...prefix].length - insertColumns), Math.max(1, columns - insertColumns), `item:${ask.id}`, undefined, { key: `closed:${ask.id}:text`, onPress })
           const label = expandedParts(rawLabel, expanded)
           const headerWidth = [...prefix].length + label.reduce((sum, part) => sum + [...part.text].length, 0)
           const back = marked ? landing : null
@@ -3897,7 +3904,7 @@ export const register: Register = on => {
           const itemTextHover = { ...itemHover, underline: true as const }
           const subscriptions = itemFollow(ask.id)
           const columns = inspectedIds.includes(ask.id) ? innerWidth : width
-          const expanded = expansion(rawLabel.map(part => part.text).join(''), Math.max(1, columns - [...prefix].length - insertColumns), Math.max(1, columns - insertColumns), itemHover.scope)
+          const expanded = expansion(rawLabel.map(part => part.text).join(''), Math.max(1, columns - [...prefix].length - insertColumns), Math.max(1, columns - insertColumns), itemHover.scope, undefined, { key, onPress })
           const label = expandedParts(rawLabel, expanded)
           const item = (actions: JSX.Element | null) => <Box flexDirection="column">
           <Box key={`item-header:${ask.id}`} flexDirection="row"
