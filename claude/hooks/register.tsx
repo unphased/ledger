@@ -358,6 +358,7 @@ async function pathsFor($: EngineInterface) {
 // $.fs has no append, so the ring is rewritten whole.
 const MOD_LOG_LINES = 400
 let modLogPending: string[] = []
+let lastBandGeometryLine = ''
 function invalidateRender($: EngineInterface) {
   $.ui.invalidate('ui.render')
 }
@@ -1938,6 +1939,8 @@ export const register: Register = on => {
     const storedOffset = await read($, bandOffset)
     const offset = Math.max(0, Math.min(maxOffset, storedOffset))
     if (offset !== storedOffset) await update($, bandOffset, () => offset)
+    const geometryLine = `band cols=${e.props.bodyColumns} width=${bandWidth} total=${totalWidth} height=${height} branches=${branches.length} offset=${offset}`
+    if (geometryLine !== lastBandGeometryLine) { lastBandGeometryLine = geometryLine; modLog(geometryLine) }
     bandWindows.set(e.requestId, { left: controlWidth + 1, width: bandWidth,
       height: branches.length ? height : 0, offset: e.props.scroll.offset, max: maxOffset })
     const zones = new Map<string, { side: 'left' | 'right'; nodeId?: string }>([
@@ -2063,6 +2066,14 @@ export const register: Register = on => {
         {below}
       </Box>
     )
+    } catch (error) {
+      // A throw would make the host skip the band silently: report it there and in mod.log.
+      const reason = (error instanceof Error ? error.message : String(error)).replace(/\s+/g, ' ').trim()
+      const frame = error instanceof Error ? error.stack?.split('\n').find(line => line.trim().startsWith('at '))?.trim() : undefined
+      modLog(`band render error (cols=${e.props.bodyColumns}): ${reason}${frame ? ` ${frame}` : ''}`)
+      await flushModLog($)
+      const { Text } = $.ui.resolve(e)
+      return <Text dimColor wrap="truncate-end">{`ledger band: render error — ${reason} (see mod.log)`}</Text>
     } finally {
       perf.add('band', performance.now() - bandStart)
       perfSummary()
