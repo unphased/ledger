@@ -222,7 +222,7 @@ export function pressPivotTarget(element: string, target: string | null): string
 /** Members whose "move to node" input is open (semantic view). */
 const movingMembers = new Set<string>()
 /** One glyph per view: the view switch spells them out, pivot buttons use them alone. */
-const VIEW_GLYPHS = { semantic: '◇', chrono: '◷', provenance: '↖', priority: '◎' } as const
+const VIEW_GLYPHS = { semantic: '◇', chrono: '◷', provenance: '↑', priority: '◎' } as const
 let panePressVersion = 0
 
 // Older snapshots have just one turn.
@@ -2689,7 +2689,7 @@ export const register: Register = on => {
         </Box>
       }
       const relations = [
-        ...(item.parents ?? []).map((parent, index) => relationLine(`parent-${index}`, `↖ ${parent.rel === 'followup' ? 'followup of ' : 'split from '}`, [parent.id])),
+        ...(item.parents ?? []).map((parent, index) => relationLine(`parent-${index}`, `↑ ${parent.rel === 'followup' ? 'followup of ' : 'split from '}`, [parent.id])),
         // Children are labelled by relation, like parent lines: one line per relation present.
         relationLine('child-split', '↘ split into ', (item.children ?? []).filter(child => child.rel !== 'followup').map(child => child.id)),
         relationLine('child-followup', '↘ followed by ', (item.children ?? []).filter(child => child.rel === 'followup').map(child => child.id)),
@@ -2741,7 +2741,7 @@ export const register: Register = on => {
               $.ui.invalidate('ui.render')
             }} />))
       const chronoTarget = item.on === 'done' || item.on === 'dropped' ? `closed:${id}:text` : `ask:${id}`
-      // Labelled, not bare glyphs: the action row has room, and a lone ◇ or ↖ did not say where it goes.
+      // Labelled, not bare glyphs: the action row has room, and a lone ◇ or ↑ did not say where it goes.
       const pivots: [key: string, view: 'semantic' | 'chrono' | 'provenance', go: () => void][] = paneView === 'provenance' ? [
         [`pivot:provenance:${id}:semantic`, 'semantic', () => pivotTo('semantic', semanticKey('item', id, item.nodes?.[0]), item.n, id)],
         [`pivot:provenance:${id}:chrono`, 'chrono', () => pivotTo('chrono', chronoTarget, item.n, id)],

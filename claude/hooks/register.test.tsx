@@ -3304,7 +3304,7 @@ test(`${surface} provenance inspector links, event rows, hover follows, and arch
   await pane.press({ key: 'relation-link:parent:child-split:child' })
 
   const childTree = visitTree(await serializedTree(pane))
-  expect(childTree.some(node => node.type === 'Text' && node.props?.dimColor === true && textContent(node).includes('↖ split from '))).toBe(true)
+  expect(childTree.some(node => node.type === 'Text' && node.props?.dimColor === true && textContent(node).includes('↑ split from '))).toBe(true)
   expect(childTree.some(node => node.type === 'Button' && node.props?.key === 'relation-link:child:parent-0:parent' && node.props?.dimColor === true)).toBe(true)
   expect(childTree.some(node => node.type === 'Text' && node.props?.dimColor === true && textContent(node).includes('→ absorbed into '))).toBe(true)
   expect(await itemRowText(pane, 'item-event:child:1')).toBe('#1 ○ raised [agent] Child ← parent')
@@ -6673,7 +6673,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(buttons.some(node => node.props?.hotkey)).toBe(false)
     // Item pivots say where they go.
     expect(buttons.find(node => node.props?.key === 'pivot:item:open')?.props?.label).toBe('◇ semantic')
-    expect(buttons.find(node => node.props?.key === 'pivot:provenance:item:open')?.props?.label).toBe('↖ provenance')
+    expect(buttons.find(node => node.props?.key === 'pivot:provenance:item:open')?.props?.label).toBe('↑ provenance')
     if (surface === 'terminal') {
       expect(buttons.filter(node => !node.props?.plain).map(node => node.props?.key)).toEqual([])
       expect(textContent(jump)).toBe('[jump]')
