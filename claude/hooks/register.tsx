@@ -1860,8 +1860,8 @@ export const register: Register = on => {
             ]),
           ] : null}
           {backfillProgress ? ` · backfilling ${backfillProgress.done}/${backfillProgress.total}` : ''}{questionHint ? ' · untracked question?' : ''}{changeSummary}{' '}
-        {/* ⏱ draws two cells wide in most terminals but is measured as one: the space gives it its second cell. */}
         </Text>
+        {/* ⏱ draws two cells wide in most terminals but is measured as one: the space gives it its second cell. */}
         <Button key="perf-toggle" label={perfEnabled ? '⏱ ●' : '⏱ '}
           onPress={async () => { perfEnabled = await update($, perfBar, value => !value) }} />
         <Button
