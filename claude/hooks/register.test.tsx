@@ -14,7 +14,7 @@ test('v3 display strips item and turn forms without touching prose or code', () 
     expect(strip(`Before «${marker}» after`)).toBe('Before after')
   }
   for (const text of ['«quotes»', '«task z Nope»', '«+bad»', '«task working»', '`‹code›«task w»`',
-    '``‹code›«task w»``', '```ts\n‹code›«task w»\n```', '~~~\n«=gist»\n~~~', '```\n«task w»']) {
+    '``‹code›«task w»``', '```ts\n‹code›«task w»\n```', '~~~\n«=gist»\n~~~', '```\n«task w»', '> ~~~\n> «task w»\n> ~~~']) {
     expect(strip(text)).toBe(text)
   }
   expect(strip('‹Passage across\nlines›«task w»')).toBe('Passage across\nlines')
@@ -23,16 +23,18 @@ test('v3 display strips item and turn forms without touching prose or code', () 
   expect(strip('Before\n«=gist» «~thread» «#Title»\nAfter')).toBe('Before\nAfter')
   expect(strip('Before «task w»\nAfter')).toBe('Before\nAfter')
   expect(strip('Keep  spacing\n\nNext')).toBe('Keep  spacing\n\nNext')
-  expect(strip('‹orphan\n\nNext')).toBe('orphan\n\nNext')
+  expect(strip('‹orphan\n\nNext')).toBe('‹orphan\n\nNext')
+  expect(strip('‹orphan\n\nNext «task w»')).toBe('‹orphan\n\nNext')
+  expect(strip('›«task w»')).toBe('›')
   expect(strip('plain › and «quotes»')).toBe('plain › and «quotes»')
+  expect(strip('A literal ` character.\n\nVisible «task w»')).toBe('A literal ` character.\n\nVisible')
+  expect(strip('Unmatched ` then «task w»')).toBe('Unmatched ` then')
+  expect(strip('`first\n\nVisible «task w»\n`')).toBe('`first\n\nVisible\n`')
 })
 
-test('v3 display hides streaming prefixes only if they could become markers', () => {
+test('v3 display leaves partial markers and unpaired span delimiters visible', () => {
   for (const tail of ['', '+', '+ta', '+task ', '+task w', 'task', 'task ', 'task w', '=', '~th', '#Ti', '{"i":']) {
-    expect(strip(`Visible «${tail}`)).toBe('Visible')
-  }
-  for (const tail of ['ordinary quote', 'task z', '+BAD', 'task working']) {
-    expect(strip(`Visible «${tail}`)).toBe(`Visible «${tail}`)
+    expect(strip(`Visible ‹passage›«${tail}`)).toBe(`Visible ‹passage›«${tail}`)
   }
 })
 
