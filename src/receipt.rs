@@ -45,6 +45,17 @@ struct Delivered {
 /// How often (in exchanges) a receipt also lists open items untouched for that long.
 const STALE_DIGEST_EVERY: usize = 25;
 
+fn normalize_topic(text: &str) -> String {
+    text.to_lowercase()
+        .chars()
+        .filter(|c| c.is_alphanumeric() || c.is_whitespace())
+        .collect::<String>()
+        .split_whitespace()
+        .filter(|word| !matches!(*word, "a" | "an" | "the"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Anomaly lines one receipt shows (~1k tokens); the rest are summarised in one line. Permanent.
 const ANOMALY_BUDGET_BYTES: usize = 4000;
 
@@ -286,6 +297,30 @@ pub fn deliver(
         let digest_due = last_n >= current.digest_n + STALE_DIGEST_EVERY;
         if digest_due {
             current.digest_n = last_n;
+            let exchanges = snapshot["exchanges"].as_array().unwrap();
+            if let Some(thread) = exchanges
+                .last()
+                .and_then(|e| e["thread"].as_str())
+                .filter(|s| !s.trim().is_empty())
+            {
+                let run = exchanges
+                    .iter()
+                    .rev()
+                    .take_while(|e| e["thread"] == thread)
+                    .count();
+                let normalized = normalize_topic(thread);
+                let matches_title = !normalized.is_empty()
+                    && snapshot["session"]["title"]
+                        .as_str()
+                        .is_some_and(|title| normalize_topic(title) == normalized);
+                if matches_title || run >= STALE_DIGEST_EVERY {
+                    lines.push(format!(
+                        "Thread \"{thread}\" has run #{}–#{last_n}{}; if the work narrowed, set a sub-topic thread; retitle if the session moved. Regroup earlier exchanges with the ledger tool action \"amend\" (at, thread).",
+                        last_n - run + 1,
+                        if matches_title { " and matches the title" } else { "" },
+                    ));
+                }
+            }
             let stale = stale_item_lines(items, last_n);
             if !stale.is_empty() {
                 lines.push(format!(

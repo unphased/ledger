@@ -13,7 +13,7 @@ Assistant turns can carry hidden trailer lines:
 | Field | Meaning |
 | --- | --- |
 | `gist` | at most 20 words: what this turn did or answered |
-| `thread` | short topic label, reused while the topic continues |
+| `thread` | the current sub-topic, narrower than the title; reused while it continues |
 | `items` | each new item and each change to an existing one |
 | `title` | the session title, at most 6 words, only when the topic clearly shifts |
 

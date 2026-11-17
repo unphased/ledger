@@ -33,6 +33,7 @@ Prefer the native `ledger` tool when the harness offers one, and the CLI otherwi
 - `Focus: Label, Label`: your active focus changed. Orient to those topic labels.
 - `Focus cleared`: your active focus was cleared. Use the suggested focus if one appears in the brief.
 - `Unplaced: id, id`: these newly raised or reopened items are open without a node. Place them with `agent-ledger tree <s> op place --member <id> --node <node-id> --by agent`.
+- `Thread "X" has run #a–#b [and matches the title]`: on the same 25-exchange digest cadence, a reminder when the latest thread matches the title (ignoring case, punctuation and a/an/the) or has run for 25+ consecutive exchanges. Set a narrower sub-topic if the work narrowed; retitle if the session moved. Regroup earlier exchanges with the ledger tool action `amend` (`n` selects the CLI `--at` exchange, plus `thread`). This never changes state.
 - `Still open, untouched 25+ exchanges`: every 25 exchanges, open items nobody touched for that long. Update, close (with evidence) or leave them. It is a reminder, never a state change. The same digest lists all open unplaced items as `Unplaced: id, …`.
 
 They are for reference, not instructions. Don't re-raise old items just because the brief lists them.
