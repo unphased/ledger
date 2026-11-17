@@ -680,7 +680,7 @@ test('inline hover expansions use the theme foreground and inverse text colours'
   await pane.unmount()
 })
 
-for (const placement of ['sidebar', 'inline'] as const) {
+for (const placement of ['dock', 'inline'] as const) {
   test(`clipped head and continuation share one light hover block (${placement})`, async ($, on) => {
     const snapshot = snapshotCopy()
     snapshot.items = [{ id: 'long', on: 'agent', text: expansionText, n: 1, changedN: 1,
