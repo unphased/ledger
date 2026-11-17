@@ -1443,10 +1443,15 @@ test('band context overlays depth-ordered ancestry on one fixed line and cycles 
   expect(chain.hover).toMatchObject({ scope: 'node:receipts', display: 'flex' })
   const tree = visitTree(await serializedTree(band))
   const chips = tree.find(node => node.props?.key === 'band-chips')!
-  const line = chips.children!.at(-1)!
-  const width = Number(chips.props?.width)
+  expect(chips.children!.every(node => node.props?.key === 'minimap' || String(node.props?.key).startsWith('minimap-level:'))).toBe(true)
+  // The ctx control leaves the controls column and leads the chain's own full-width row.
+  const chainRow = tree.find(node => node.props?.key === 'band-chain-row')!
+  expect(chainRow.props).toMatchObject({ flexDirection: 'row', height: 1, columnGap: 1 })
+  expect(chainRow.children![0]!.props?.key).toBe('band-context-toggle')
+  const line = chainRow.children![1]!
+  const width = BAND.props.bodyColumns - 'ctx:chain'.length - 1
   expect(line.props).toMatchObject({ key: 'band-chain-line', position: 'relative', height: 1, width })
-  expect(chips.children!.filter(node => node.props?.key !== 'minimap')).toEqual([line])
+  expect(tree.find(node => node.props?.key === 'band-controls')!.children!.some(child => visitTree(child).some(node => node.props?.key === 'band-context-toggle'))).toBe(false)
   expect(line.children![0]!.props?.dimColor).toBe(true)
   expect(textContent(line.children![0])).toBe('hover a row for its topic path')
   const chainRows = await rows()
@@ -1867,20 +1872,31 @@ test('band controls use a fixed left column and one-line chip rows', async ($, o
   const controlLines = async () => (await nodes()).filter(node => String(node.props?.key).startsWith('band-controls-line:'))
   const controlText = (node: RenderNode): string => node.type === 'Button' ? String(node.props?.label)
     : (node.children ?? []).map(child => typeof child === 'string' ? child : controlText(child)).join('')
-  expect((await controlLines()).map(controlText)).toEqual(['◀▶ ▲▼ −+ ctx:chain'])
+  const controlsWidth = async () => (await nodes()).find(node => node.props?.key === 'band-controls')?.props?.width
+  // ctx:chain rides on the chain row, so the column holds only the arrows.
+  expect((await controlLines()).map(controlText)).toEqual(['◀▶ ▲▼ −+'])
   expect((await nodes()).find(node => node.props?.key === 'band-chips')?.props?.flexDirection).toBe('column')
-  expect((await nodes()).find(node => node.props?.key === 'band-controls')?.props?.width).toBe(18)
+  expect(await controlsWidth()).toBe(8)
   await band.press({ key: 'band-height-more' })
-  expect((await controlLines()).map(controlText)).toEqual(['◀▶ ▲▼', '−+ ctx:chain'])
+  expect((await controlLines()).map(controlText)).toEqual(['◀▶ ▲▼', '−+'])
+  expect(await controlsWidth()).toBe(5)
   await band.press({ key: 'band-height-more' })
-  expect((await controlLines()).map(controlText)).toEqual(['◀▶', '▲▼', '−+ ctx:chain'])
-  expect((await nodes()).find(node => node.props?.key === 'band-controls')?.props?.width).toBe(12)
+  expect((await controlLines()).map(controlText)).toEqual(['◀▶', '▲▼', '−+'])
+  expect(await controlsWidth()).toBe(2)
   const rows = (await nodes()).filter(node => node.props?.key === 'minimap' || String(node.props?.key).startsWith('minimap-level:'))
   expect(rows).toHaveLength(3)
   for (const row of rows) {
     expect(row.props).toMatchObject({ height: 1, alignItems: 'flex-start', flexDirection: 'row' })
     expect(visitTree(row).filter(node => node.type === 'Button')).toHaveLength(0)
   }
+  // Without a chain row the ctx control returns to the column.
+  await band.press({ key: 'band-context-toggle' })
+  expect((await controlLines()).map(controlText)).toEqual(['◀▶', '▲▼', '−+ ctx:full'])
+  expect(await controlsWidth()).toBe(11)
+  await band.press({ key: 'band-height-less' })
+  await band.press({ key: 'band-height-less' })
+  expect((await controlLines()).map(controlText)).toEqual(['◀▶ ▲▼ −+ ctx:full'])
+  expect(await controlsWidth()).toBe(17)
   await band.unmount()
 })
 
