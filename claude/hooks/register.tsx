@@ -2508,8 +2508,10 @@ export const register: Register = on => {
       const remainder = full.slice(wordStart > 0 ? wordStart : cut)
       return { head, scope, hideFrom: wordStart > 0 && wordStart <= cut ? wordStart : undefined, rest: <Box width="100%" backgroundColor={concealColor} flexDirection="column" display="none" hover={{ scope, display: 'flex' }}>
         {/* One element per line avoids the host's multi-line style propagation bug. */}
+        {/* A Button takes clicks only over its label: pad to the row so its blank tail is clickable too. */}
         {wrapLine(remainder, Math.max(1, restWidth)).map((line, index) => press
-          ? <Button key={`${press.key}:more:${index}`} plain label={line} hover={{ scope }} onPress={press.onPress}><Text color={expansionColor}>{line}</Text></Button>
+          ? <Button key={`${press.key}:more:${index}`} plain label={line.padEnd(restWidth)} hover={{ scope }} onPress={press.onPress}>
+            <Text color={expansionColor} wrap="truncate-end">{line.padEnd(restWidth)}</Text></Button>
           : <Text key={`${scope}:more:${index}`} color={expansionColor}>{line}</Text>)}
       </Box>, truncated: true }
     }
