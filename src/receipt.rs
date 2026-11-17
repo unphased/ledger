@@ -151,6 +151,11 @@ pub fn deliver(
             .iter()
             .zip(&current.anomalies)
             .filter(|(_, key)| !old_anomalies.contains(key))
+            // A nudge is for raises since the last receipt, never a replay of history.
+            .filter(|(a, _)| {
+                a["kind"] != "unanchored-raise"
+                    || a["n"].as_u64().is_some_and(|n| n as usize >= previous.last_n)
+            })
             .map(|(a, _)| format!("! #{}: {}", a["n"], a["detail"].as_str().unwrap()))
             .collect();
         let receipt_start = lines.len();
