@@ -1230,7 +1230,7 @@ fn thread_nudge_uses_the_stale_digest_clock_and_latest_consecutive_run() {
         ("The", "", 24, None),
     ] {
         let s = Session::new(vec![]);
-        s.event(1, json!({"title":title,"thread":thread}));
+        s.event(1, json!({"title":title,"thread":"Other"}));
         let state = s.dir.join("delivered.json");
         let args = ["--state", state.to_str().unwrap()];
         assert_eq!(stdout(s.run("delta", &args)), "");
