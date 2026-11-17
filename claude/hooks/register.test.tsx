@@ -6781,11 +6781,12 @@ for (const surface of ['terminal', 'desktop'] as const) for (const view of ['thr
 }
 
 for (const view of ['threads', 'inspector'] as const) for (const variant of ['empty', 'whitespace', 'unmatched'] as const) {
-  test(`${view} retains tool images with ${variant} reply blocks`, async ($, on) => {
+  test(`${view} retains tool images and skill markers with ${variant} reply blocks`, async ($, on) => {
     const snapshot = ontologySnapshot()
     snapshot.items = [{ id: 'b', on: 'agent', text: 'Ship it', n: 7, changedN: 7, nodes: ['pane'],
       history: [{ n: 7, k: 1, on: 'agent', text: 'Ship it' }] }]
     const payload = { n: 7, k: 1, prompt: 'Prompt', inputs: [], anchors: [],
+      skills: [{ name: 'example' }],
       reply: variant === 'unmatched' ? 'stale reply' : '', replyBlocks: [
         { id: 'a', text: variant === 'unmatched' ? 'fresh reply' : variant === 'whitespace' ? '  \n' : '', toolsBefore: 0 },
       ] }
@@ -6799,6 +6800,9 @@ for (const view of ['threads', 'inspector'] as const) for (const variant of ['em
     const box = tree.find(node => node.type === 'Box' && node.props?.borderColor === '#67e8f9')!
     expect(visitTree(box).filter(node => node.type === 'Image')).toHaveLength(1)
     expect(tree.filter(node => node.type === 'Image')).toHaveLength(2)
+    const markers = tree.filter(node => node.type === 'Text' && textContent(node) === '↳ loaded skill example')
+    expect(markers).toHaveLength(1)
+    expect(markers[0]!.props?.dimColor).toBe(true)
     expect(tree.filter(node => node.type === 'Text' && textContent(node) === '↳ image from a tool call')).toHaveLength(2)
     await pane.unmount()
   })
@@ -6806,6 +6810,7 @@ for (const view of ['threads', 'inspector'] as const) for (const variant of ['em
 
 for (const view of ['threads', 'inspector'] as const) {
   test(`${view} places dim skill markers by timestamp without bodies`, async ($, on) => {
+    on('clock.now', () => ({ value: Date.parse('2025-01-01T13:00:00Z') }))
     const snapshot = ontologySnapshot()
     snapshot.items = [{ id: 'b', on: 'agent', text: 'Ship it', n: 7, changedN: 7, nodes: ['pane'],
       history: [{ n: 7, k: 1, on: 'agent', text: 'Ship it' }] }]

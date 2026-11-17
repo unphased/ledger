@@ -38,6 +38,7 @@ export type Turn = {
   gist?: string
   finalLast?: string
   inputs?: { uuid: string; kind: 'you' | 'notification'; text: string; ts?: string }[]
+  skills?: { name: string; at?: string }[]
   /** Whether the pane should offer this turn's reply panel. */
   hasTrailer?: boolean
   /** Effective item changes in this turn, in item/event order. */
@@ -187,6 +188,8 @@ export type ExchangeJson = {
   /** Heuristic reply spans, distinct from author-authored item anchors. */
   guesses?: { id: string; line: number; start: number; end: number; score: number }[]
   placements?: { id: string; line: number; anchor: 'placed' | 'quoted' | 'corrected'; by?: 'you' | 'agent' }[]
+  /** Loaded skill names, never their bodies. */
+  skills?: { name: string; at?: string }[]
   /** Optional tool-aware reply pieces; offsets remain relative to `reply`. */
   replyBlocks?: { id: string; text: string; toolsBefore: number; at?: string }[]
 }

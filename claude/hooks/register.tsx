@@ -2652,7 +2652,11 @@ export const register: Register = on => {
     const renderReplyBlocks = (data: ExchangeJson, key: string, isCurrent: () => boolean,
       events: AnchoredEvent[] = [], bodyWidth = contentWidth, selected?: string[]) => {
       const blocks = data.replyBlocks?.filter(block => block.text.trim())
+      const skills = data.skills ?? []
+      const skillMarkers = (loads: typeof skills) => loads.map(skill =>
+        <Text key={`${key}:skill:${skills.indexOf(skill)}`} dimColor>{`↳ loaded skill ${skill.name}`}</Text>)
       if (!blocks?.length) return <Box flexDirection="column">
+        {skillMarkers(skills)}
         {anchoredReply(data.reply, key, isCurrent, events, bodyWidth)}
         {!!data.replyBlocks?.length && imagePreviews(data.n, data.k ?? 1, 'reply',
           (turnImages.get(`${data.n}:${data.k ?? 1}`) ?? []).filter(image => image.role === 'reply' && !!image.at), `:${key}:empty`)}
@@ -2669,13 +2673,15 @@ export const register: Register = on => {
       })
       const images = (turnImages.get(`${data.n}:${data.k ?? 1}`) ?? []).filter(image => image.role === 'reply' && image.at)
       if (positioned.some(block => block === null)) return <Box flexDirection="column">
+        {skillMarkers(skills)}
         {anchoredReply(data.reply, key, isCurrent, events, bodyWidth)}
         {imagePreviews(data.n, data.k ?? 1, 'reply', images, `:${key}:fallback`)}
       </Box>
       const dated = blocks.filter(block => block.at).sort((a, b) => Date.parse(a.at!) - Date.parse(b.at!))
       let datedIndex = 0
       const imageBlocks = selected ? blocks.map(block => block.at ? dated[datedIndex++]! : block) : blocks
-      const target = (image: TurnImage) => imageBlocks.find(block => block.at && Date.parse(block.at) > Date.parse(image.at!))
+      const target = (entry: { at?: string }) => !entry.at ? imageBlocks[0]
+        : imageBlocks.find(block => block.at && Date.parse(block.at) > Date.parse(entry.at!))
       const rendered: JSX.Element[] = []
       const ordered = selected ? selected.map(id => positioned.find(entry => entry?.block.id === id)!) : positioned
       for (const entry of ordered) {
@@ -2690,6 +2696,7 @@ export const register: Register = on => {
         }
         const previews = imagePreviews(data.n, data.k ?? 1, 'reply', images.filter(image => target(image) === block), `:${key}:${block.id}`)
         if (previews) rendered.push(previews)
+        rendered.push(...skillMarkers(skills.filter(skill => target(skill) === block)))
         const localEvents = events.flatMap(event => {
           if (event.line < start || event.line > end) return []
           return [{ ...event, line: event.line - start,
@@ -2702,6 +2709,7 @@ export const register: Register = on => {
           const after = images.filter(image => !target(image))
           // End-of-turn pictures follow the last text, rather than preceding it.
           if (after.length) rendered.push(imagePreviews(data.n, data.k ?? 1, 'reply', after, `:${key}:end`)!)
+          rendered.push(...skillMarkers(skills.filter(skill => !target(skill))))
         }
       }
       return rendered
@@ -2951,7 +2959,7 @@ export const register: Register = on => {
                       </Box>
                     })}
                   </Box>}
-                  {data?.replyBlocks?.length ? renderReplyStream(data, `${key}:reply`, isCurrent, previewAnchorEvents, previewBodyWidth,
+                  {data && (data.replyBlocks?.length || data.skills?.length) ? renderReplyStream(data, `${key}:reply`, isCurrent, previewAnchorEvents, previewBodyWidth,
                     data.inputs.filter(input => input.kind === 'you').map((input, i) => ({ at: input.at, render: () => {
                       const ts = input.at ?? turnAt(line.n, line.k)?.inputs?.find(item => item.uuid === input.uuid)?.ts
                       const ago = ts ? formatAgo(ts, now) : ''
