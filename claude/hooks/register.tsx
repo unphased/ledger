@@ -2224,9 +2224,12 @@ export const register: Register = on => {
     const threadOpen = (thread: Thread) => !!query || thread.exchanges.some(exchange => exchangeNs.includes(exchange.n)) || baseThreadOpen(thread)
     const itemEventCount = (id: string) => l.items?.find(item => item.id === id)?.events?.length ?? 0
     const archivedMode = await read($, archivedSort)
+    // State sort groups the list by what each row is waiting on; ties fall back to most recent first.
+    const stateRank = (state: string) => { const rank = ['working', 'user', 'agent', 'done', 'dropped'].indexOf(state); return rank < 0 ? 99 : rank }
     const archivedOrder = (a: ClosedAsk, b: ClosedAsk) => archivedMode === 'alpha'
       ? a.id.toLowerCase().localeCompare(b.id.toLowerCase())
       : archivedMode === 'count' ? itemEventCount(b.id) - itemEventCount(a.id) || b.closedN - a.closedN || b.n - a.n
+      : archivedMode === 'state' ? stateRank(a.status) - stateRank(b.status) || b.closedN - a.closedN || b.n - a.n
       : a.closedN - b.closedN || a.n - b.n
     const archivedPageLimit = (index: number, length: number) => Math.ceil((archivedMode === 'recent' ? length - index : index + 1) / ARCHIVED_PAGE) * ARCHIVED_PAGE
     const sortedClosed = [...searched.closed].sort(archivedOrder)
@@ -2247,6 +2250,8 @@ export const register: Register = on => {
         .sort((a, b) => a.id.toLowerCase().localeCompare(b.id.toLowerCase()))
       : sortMode === 'recent'
       ? [...searched.open].sort((a, b) => lastTouched(a.id) - lastTouched(b.id) || a.id.localeCompare(b.id))
+      : sortMode === 'state'
+      ? [...searched.open].sort((a, b) => stateRank(a.on) - stateRank(b.on) || lastTouched(b.id) - lastTouched(a.id) || a.id.localeCompare(b.id))
       : [...searched.open].sort((a, b) => itemEventCount(b.id) - itemEventCount(a.id) ||
         lastTouched(b.id) - lastTouched(a.id) || a.id.localeCompare(b.id))
     const knownStatuses = Object.keys(CLOSED_STATUS_GLYPHS) as ClosedAsk['status'][]
@@ -3965,8 +3970,8 @@ export const register: Register = on => {
           <Box key="archived-header" flexDirection="row" flexWrap="nowrap" columnGap={1}>
             <Text weight="bold" wrap="truncate-end">{`── Archived items (${searched.closed.length}) · ${legendStatuses.map(status => `${closedAskStatusGlyph(status)} ${status}`).join(' ')} `}</Text>
             {ruleFiller()}
-            <Button key="archived-sort-toggle" plain label={archivedMode === 'alpha' ? '[sort: a–z]' : archivedMode === 'count' ? '[sort: count]' : '[sort: recent]'}
-              onPress={() => update($, archivedSort, mode => mode === 'recent' ? 'count' : mode === 'count' ? 'alpha' : 'recent')} />
+            <Button key="archived-sort-toggle" plain label={`[sort: ${archivedMode === 'alpha' ? 'a–z' : archivedMode}]`}
+              onPress={() => update($, archivedSort, mode => mode === 'recent' ? 'count' : mode === 'count' ? 'alpha' : mode === 'alpha' ? 'state' : 'recent')} />
             <Button key="archived-section-toggle" label={closedOpen ? '▼' : '▶'} onPress={async () => {
                 if (closedOpen) {
                   closedLimit = ARCHIVED_PAGE
@@ -4037,8 +4042,8 @@ export const register: Register = on => {
           <Button key="open-section-toggle" plain label={openExpanded ? '▼' : '▶'}
             onPress={() => update($, openItemsOpen, value => !value)} />
           {ruleFiller()}
-          {openExpanded && <Button key="open-sort-toggle" plain label={sortMode === 'alpha' ? '[sort: a–z]' : sortMode === 'recent' ? '[sort: recent]' : '[sort: count]'}
-            onPress={() => update($, openSort, mode => mode === 'count' ? 'alpha' : mode === 'alpha' ? 'recent' : 'count')} />}
+          {openExpanded && <Button key="open-sort-toggle" plain label={`[sort: ${sortMode === 'alpha' ? 'a–z' : sortMode}]`}
+            onPress={() => update($, openSort, mode => mode === 'count' ? 'alpha' : mode === 'alpha' ? 'recent' : mode === 'recent' ? 'state' : 'count')} />}
           {openExpanded && inspectedIds.length > 0 && <Button key="open-collapse-all" plain label="[collapse all]" onPress={async () => {
             itemPreviews.clear()
             await update($, inspected, () => [])

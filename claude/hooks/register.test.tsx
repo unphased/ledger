@@ -5033,6 +5033,9 @@ test('open sort cycles count, a–z, recent, filters, and persists across remoun
   expect(await label()).toBe('[sort: recent]')
   expect(await keys()).toEqual(['ask:apple', 'ask:Zebra'])
   await pane.press({ key: 'open-sort-toggle' })
+  expect(await label()).toBe('[sort: state]')
+  expect(await keys()).toEqual(['ask:apple', 'ask:Zebra'])
+  await pane.press({ key: 'open-sort-toggle' })
   expect(await label()).toBe('[sort: count]')
   expect(await keys()).toEqual(['ask:Zebra', 'ask:apple'])
   await $.ui.input({ plugin: 'ledger', key: 'search', text: '' })
@@ -5045,7 +5048,37 @@ test('open sort cycles count, a–z, recent, filters, and persists across remoun
   expect(await label()).toBe('[sort: recent]')
   expect(await keys()).toEqual(['ask:apple', 'ask:Zebra'])
   await pane.press({ key: 'open-sort-toggle' })
+  await pane.press({ key: 'open-sort-toggle' })
   expect(await keys()).toEqual(['ask:Zebra', 'ask:apple'])
+  await pane.unmount()
+})
+
+test('state sort groups open items working, on you, agent and archived done before dropped, most recent first', async ($, on) => {
+  const snapshot = snapshotCopy()
+  const open = (id: string, state: string, changedN: number) => ({ id, on: state, text: id, n: 1, changedN,
+    history: [{ n: 1, k: 1, on: state, text: id }] })
+  const closed = (id: string, state: string, changedN: number) => ({ id, on: state, text: id, n: 1, changedN,
+    history: [{ n: 1, k: 1, on: 'agent', text: id }, { n: changedN, k: 1, on: state }] })
+  snapshot.items = [
+    open('a-agent', 'agent', 9), open('w-old', 'working', 2), open('u-user', 'user', 8), open('w-new', 'working', 7),
+    closed('d-old', 'done', 3), closed('x-drop', 'dropped', 6), closed('d-new', 'done', 5),
+  ] as never
+  await start($, on, {}, { snapshot, view: 'chrono' })
+  const pane = await $.ui.mount(PANE)
+  const keys = async (pattern: RegExp) => visitTree(await serializedTree(pane)).flatMap(node =>
+    pattern.test(String(node.props?.key)) ? [node.props?.key] : [])
+  const label = async (key: string) => String((await pane.find({ key }))?.props.label)
+  for (let press = 0; press < 3; press++) await pane.press({ key: 'open-sort-toggle' })
+  expect(await label('open-sort-toggle')).toBe('[sort: state]')
+  expect(await keys(/^ask:[^:]+$/)).toEqual(['ask:w-new', 'ask:w-old', 'ask:u-user', 'ask:a-agent'])
+  await pane.press({ key: 'archived-section-toggle' })
+  for (let press = 0; press < 3; press++) await pane.press({ key: 'archived-sort-toggle' })
+  expect(await label('archived-sort-toggle')).toBe('[sort: state]')
+  expect(await keys(/^closed:[^:]+$/)).toEqual(['closed:d-new', 'closed:d-old', 'closed:x-drop'])
+  await pane.press({ key: 'open-sort-toggle' })
+  expect(await label('open-sort-toggle')).toBe('[sort: count]')
+  await pane.press({ key: 'archived-sort-toggle' })
+  expect(await label('archived-sort-toggle')).toBe('[sort: recent]')
   await pane.unmount()
 })
 
@@ -5106,6 +5139,8 @@ test('archived sorting is independent, paged, persisted, and retains inspected i
   await pane.press({ key: 'closed:closed-299:text' })
   await $.ui.input({ plugin: 'ledger', key: 'search', text: '' })
   expect(await pane.find({ key: 'item-inline:closed-299' })).not.toBeUndefined()
+  await pane.press({ key: 'archived-sort-toggle' })
+  expect(await label('archived-sort-toggle')).toBe('[sort: state]')
   await pane.press({ key: 'archived-sort-toggle' })
   expect(await label('archived-sort-toggle')).toBe('[sort: recent]')
   expect(await label('open-sort-toggle')).toBe('[sort: a–z]')
