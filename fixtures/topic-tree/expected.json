@@ -1,4 +1,7 @@
 {
+    "anomalies": [
+        {"detail":"Item \"engine-plan\" raised in #1·1 has no anchor; anchor it with the ledger tool action \"anchor\" (id, n, k, at).","id":"engine-plan","kind":"unanchored-raise","n":1}
+    ],
     "api": 4,
     "compactions": [],
     "exchanges": [

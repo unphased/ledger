@@ -6,6 +6,7 @@
             "kind": "invalid-on",
             "n": 1
         },
+        {"detail":"Item \"second\" raised in #1·1 has no anchor; anchor it with the ledger tool action \"anchor\" (id, n, k, at).","id":"second","kind":"unanchored-raise","n":1},
         {
             "detail": "New item \"invalid-no-text\" has an on state but no text.",
             "id": "invalid-no-text",

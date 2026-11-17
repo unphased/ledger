@@ -6,7 +6,17 @@ fn snapshot(reply: &str, log: &str) -> Value {
         json!({"type":"user","uuid":"p1","message":{"role":"user","content":"Question"}}),
         json!({"type":"assistant","uuid":"a1","message":{"role":"assistant","content":[{"type":"text","text":reply}]}}),
     ].iter().map(Value::to_string).collect::<Vec<_>>().join("\n");
-    Ledger::replay(&transcript, log).snapshot("session", "transcript.jsonl")
+    let mut snapshot = Ledger::replay(&transcript, log).snapshot("session", "transcript.jsonl");
+    // These tests isolate validation diagnostics; anchor receipt coverage is in anchors.rs.
+    if let Some(anomalies) = snapshot["anomalies"].as_array_mut() {
+        anomalies.retain(|a| a["kind"] != "unanchored-raise");
+        if anomalies.is_empty() {
+            snapshot.as_object_mut().unwrap().remove("anomalies");
+        }
+    } else {
+        snapshot.as_object_mut().unwrap().remove("anomalies");
+    }
+    snapshot
 }
 
 #[test]

@@ -113,7 +113,13 @@ fn working_replays_as_open_with_brief_priority_show_prefix_and_transitions() {
     );
     let snapshot: Value = serde_json::from_str(&stdout(s.run("show", &["--json"]))).unwrap();
     assert_eq!(snapshot["items"][2]["on"], "working");
-    assert!(snapshot.get("anomalies").is_none());
+    assert!(
+        snapshot["anomalies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|a| a["kind"] == "unanchored-raise")
+    );
     for (n, on) in [
         (2, "agent"),
         (3, "working"),
@@ -129,7 +135,13 @@ fn working_replays_as_open_with_brief_priority_show_prefix_and_transitions() {
     let snapshot: Value = serde_json::from_str(&stdout(s.run("show", &["--json"]))).unwrap();
     assert_eq!(snapshot["items"][2]["on"], "working");
     assert_eq!(snapshot["items"][2]["history"].as_array().unwrap().len(), 9);
-    assert!(snapshot.get("anomalies").is_none());
+    assert!(
+        snapshot["anomalies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|a| a["kind"] == "unanchored-raise")
+    );
     assert!(stdout(s.run("brief", &[])).contains("- active [working] In flight (#9)"));
 }
 

@@ -309,7 +309,13 @@ fn provenance_projection_orders_forest_and_rolls_up_subtrees() {
         provenance[8]["rollup"],
         json!({"open":0,"working":0,"waiting":1,"closed":0,"lastActive":1})
     );
-    assert!(snapshot.get("anomalies").is_none());
+    assert!(
+        snapshot["anomalies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|a| a["kind"] == "unanchored-raise")
+    );
 }
 
 #[test]

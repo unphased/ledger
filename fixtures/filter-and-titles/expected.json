@@ -11,7 +11,8 @@
             "id": "invalid-no-text",
             "kind": "new-id-without-text",
             "n": 5
-        }
+        },
+        {"detail":"Item \"valid-user-item\" raised in #5·1 has no anchor; anchor it with the ledger tool action \"anchor\" (id, n, k, at).","id":"valid-user-item","kind":"unanchored-raise","n":5}
     ],
     "api": 4,
     "compactions": [],

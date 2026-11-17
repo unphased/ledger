@@ -149,7 +149,13 @@ fn amend_accepts_working_for_new_and_existing_items() {
         serde_json::from_str(&stdout(s.run("show", &["--json", "--log", log_path]))).unwrap();
     assert_eq!(snapshot["items"][0]["on"], "working");
     assert_eq!(snapshot["items"][1]["on"], "working");
-    assert!(snapshot.get("anomalies").is_none());
+    assert!(
+        snapshot["anomalies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|a| a["kind"] == "unanchored-raise")
+    );
     assert!(
         stdout(s.run("brief", &["--log", log_path]))
             .contains("- new [working] Background job (#1)")

@@ -84,16 +84,19 @@ and `--into id` for its single `--item`.
 
   ```text
   The `state-colors` item describes this paragraph.
-  <!-- ledger {"items":[{"id":"state-colors","on":"working","text":"Color open item states"}]} -->
+  <!-- ledger {"items":[{"id":"state-colors","on":"working","text":"Color open item states","at":"The `state-colors` item"}]} -->
 
   The reply continues here.
   <!-- ledger {"gist":"Colored the item states","thread":"Ledger pane"} -->
   ```
 
-  An item may instead include `"at":"first words of the paragraph"` to anchor
-  the first stripped-reply line containing that text, with whitespace collapsed
-  and case preserved. A placement anchor wins over `at`; an unresolved quote
-  records an `anchor-not-found` anomaly and leaves the event unanchored.
+  Every raise must include `"at":"first words of the paragraph"` (or list/table
+  row), copied exactly; changes carry `at` too when a paragraph discusses them.
+  It anchors the first stripped-reply line containing that text, with whitespace
+  collapsed, markdown decoration stripped and case preserved. A found `at` wins
+  over placement; otherwise placement is the fallback. An unresolved quote with
+  no placement records `anchor-not-found`; a raise with neither quote nor placement
+  records `unanchored-raise`. The final line carries gist, thread and title.
 - **Correcting anchors later.** An event left unanchored (trailers batched at
   the reply end without `"at"`) can be fixed afterwards. An anchor correction is
   a display annotation on existing events of one item in one turn; it never

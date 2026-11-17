@@ -1,5 +1,8 @@
 {
     "anomalies": [
+        {"detail":"Item \"alpha\" raised in #1·1 has no anchor; anchor it with the ledger tool action \"anchor\" (id, n, k, at).","id":"alpha","kind":"unanchored-raise","n":1},
+        {"detail":"Item \"beta\" raised in #1·1 has no anchor; anchor it with the ledger tool action \"anchor\" (id, n, k, at).","id":"beta","kind":"unanchored-raise","n":1},
+        {"detail":"Item \"gamma\" raised in #1·1 has no anchor; anchor it with the ledger tool action \"anchor\" (id, n, k, at).","id":"gamma","kind":"unanchored-raise","n":1},
         {
             "detail": "Item \"ignored-invalid-state\" has invalid on value \"parked\"; expected agent, working, user, done, or dropped.",
             "id": "ignored-invalid-state",
