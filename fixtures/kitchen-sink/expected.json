@@ -1,5 +1,6 @@
 {
     "anomalies": [
+        {"detail":"Duplicate \"gist\" value \"Not the gist\" ignored; the first value wins within an exchange. Omit \"gist\" in the next trailer unless starting a new exchange.","kind":"duplicate-field","n":1},
         {"detail":"Item \"legacy\" raised in #1·1 has no anchor; anchor it with the ledger tool action \"anchor\" (id, n, k, at).","id":"legacy","kind":"unanchored-raise","n":1}
     ],
     "api": 4,

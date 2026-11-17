@@ -65,6 +65,12 @@ Don't guess from the inserted one-line text alone. It is a handle, not the conte
 | Kind | Meaning, and the fix |
 | --- | --- |
 | `malformed-trailer` | The trailer line wasn't valid JSON. Re-send the intended events. |
+| `unknown-key` | An unrecognised top-level or item key was ignored. Use the suggested spelling (when within two edits), or a documented key, in the next trailer. |
+| `wrong-type` | A field has the wrong JSON type. Use strings for text fields and arrays of objects for `items`, `anchors`, `asks`, `updates`. |
+| `duplicate-field` | A second `gist` or `thread` in an exchange was ignored; the first wins. Omit repeats until the next exchange. |
+| `near-miss-trailer` | A ledger-like comment has the wrong wrapper. Re-send with exact `<!-- ledger {…} -->` syntax on its own line, outside code. |
+| `bad-id` | An id isn't lowercase kebab-case (letters/digits, single hyphens). Accepted unchanged; keep existing ids stable, and use kebab-case for new ones. |
+| `too-long` | `text` exceeds 10 words, `gist` 20, or `title` 6. Accepted unchanged; shorten that field in the next trailer. |
 | `invalid-on` / `missing-on` | Bad or missing state. Re-send with a valid `on`. |
 | `new-id-without-text` | A new id without `text`. Re-send with text, or use the existing id you meant. |
 | `closed-unknown-id` | You closed an id that never existed, but one close to it is open. Use the suggested id. |

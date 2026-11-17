@@ -77,6 +77,20 @@ struct Annotation {
 
 impl Annotation {
     fn merge(&mut self, other: Self) {
+        for (key, first, next) in [
+            ("gist", &self.gist, &other.gist),
+            ("thread", &self.thread, &other.thread),
+        ] {
+            if first.is_some()
+                && let Some(next) = next
+            {
+                self.diagnostics.push(Diagnostic {
+                    kind: "duplicate-field".into(),
+                    id: None,
+                    detail: format!("Duplicate {key:?} value {next:?} ignored; the first value wins within an exchange. Omit {key:?} in the next trailer unless starting a new exchange."),
+                });
+            }
+        }
         if self.gist.is_none() {
             self.gist = other.gist;
         }
@@ -1102,6 +1116,104 @@ fn parse_anchor_entry(
     Ok((id, n, k, how))
 }
 
+// Trailer validation is advisory: do not change annotation/replay, or validate log metadata.
+fn trailer_diagnostics(value: &Value) -> Vec<Diagnostic> {
+    const TOP: &[&str] = &[
+        "gist", "thread", "title", "items", "anchors", "asks", "updates",
+    ];
+    const ITEM: &[&str] = &["id", "on", "text", "from", "rel", "into", "at", "status"];
+    fn fields(value: &Value, known: &[&str], id: Option<String>, out: &mut Vec<Diagnostic>) {
+        let Some(object) = value.as_object() else {
+            return;
+        };
+        for (key, value) in object {
+            let (kind, detail) = if !known.contains(&key.as_str()) {
+                let suggestion = known
+                    .iter()
+                    .map(|candidate| (*candidate, edit_distance(key, candidate)))
+                    .filter(|(_, distance)| *distance <= 2)
+                    .min_by_key(|(_, distance)| *distance)
+                    .map(|(candidate, _)| format!("; did you mean {candidate:?}?"))
+                    .unwrap_or_else(|| "; use only documented keys in the next trailer.".into());
+                (
+                    "unknown-key",
+                    format!("Unknown key {key:?} ignored{suggestion}"),
+                )
+            } else {
+                let array = matches!(key.as_str(), "items" | "anchors" | "asks" | "updates");
+                if (array && !value.is_array()) || (!array && !value.is_string()) {
+                    (
+                        "wrong-type",
+                        format!(
+                            "Key {key:?} has value {value}; use {} in the next trailer.",
+                            if array { "an array" } else { "a string" }
+                        ),
+                    )
+                } else {
+                    continue;
+                }
+            };
+            out.push(Diagnostic {
+                kind: kind.into(),
+                id: id.clone(),
+                detail,
+            });
+        }
+    }
+    fn length(
+        key: &str,
+        value: &Value,
+        limit: usize,
+        id: Option<String>,
+        out: &mut Vec<Diagnostic>,
+    ) {
+        if let Some(text) = value.get(key).and_then(Value::as_str)
+            && text.split_whitespace().count() > limit
+        {
+            out.push(Diagnostic {
+                kind: "too-long".into(), id,
+                detail: format!("Key {key:?} value {text:?} exceeds {limit} words; shorten it to at most {limit} words in the next trailer (accepted unchanged)."),
+            });
+        }
+    }
+    let mut diagnostics = vec![];
+    fields(value, TOP, None, &mut diagnostics);
+    length("gist", value, 20, None, &mut diagnostics);
+    length("title", value, 6, None, &mut diagnostics);
+    for key in ["items", "asks", "updates"] {
+        for entry in array(value, key) {
+            let id = string(entry, "id");
+            if !entry.is_object() {
+                diagnostics.push(Diagnostic {
+                    kind: "wrong-type".into(),
+                    id: None,
+                    detail: format!(
+                        "Key {key:?} contains {entry}; use item objects in the next trailer."
+                    ),
+                });
+                continue;
+            }
+            fields(entry, ITEM, id.clone(), &mut diagnostics);
+            length("text", entry, 10, id.clone(), &mut diagnostics);
+            if let Some(id) = id {
+                let kebab = id.split('-').all(|part| {
+                    !part.is_empty()
+                        && part
+                            .bytes()
+                            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+                });
+                if !kebab {
+                    diagnostics.push(Diagnostic {
+                        kind: "bad-id".into(), id: Some(id.clone()),
+                        detail: format!("Item id {id:?} is not kebab-case; use lowercase letters/digits separated by single hyphens for new ids in the next trailer (accepted unchanged; keep this id stable)."),
+                    });
+                }
+            }
+        }
+    }
+    diagnostics
+}
+
 fn annotation(value: &Value) -> Annotation {
     let mut result = Annotation {
         gist: string(value, "gist"),
@@ -1724,6 +1836,79 @@ fn trailer(
         else {
             continue;
         };
+        // Diagnose wrappers from full text, never from a clipped fenced example.
+        if !full_text_only {
+            let mut fence: Option<(u8, usize)> = None;
+            let mut code_span = None;
+            let mut offset = 0;
+            for source_line in full.split_inclusive('\n') {
+                let line_offset = offset;
+                offset += source_line.len();
+                let line = trim(source_line);
+                if line.is_empty() {
+                    code_span = None;
+                }
+                let marker = line.as_bytes().first().copied().unwrap_or_default();
+                let run = line.bytes().take_while(|b| *b == marker).count();
+                if code_span.is_none() && matches!(marker, b'`' | b'~') && run >= 3 {
+                    match fence {
+                        None if marker != b'`' || !line[run..].contains('`') => {
+                            fence = Some((marker, run));
+                            continue;
+                        }
+                        Some((open, count))
+                            if marker == open && run >= count && line[run..].trim().is_empty() =>
+                        {
+                            fence = None;
+                            continue;
+                        }
+                        _ => {}
+                    }
+                }
+                if fence.is_some() {
+                    continue;
+                }
+                if code_span.is_none()
+                    && let Some(comment) = line.strip_prefix("<!--")
+                {
+                    let word = comment.trim_start().split_whitespace().next().unwrap_or("");
+                    if word.to_ascii_lowercase().starts_with("ledger")
+                        && !(line.starts_with("<!-- ledger ") && line.ends_with(" -->"))
+                    {
+                        diagnostics.push(Diagnostic {
+                            kind: "near-miss-trailer".into(), id: None,
+                            detail: format!("Unrecognised ledger trailer {line:?}; use the exact wrapper <!-- ledger {{…}} --> on its own line in the next trailer."),
+                        });
+                    }
+                    // Backticks inside HTML comments are not Markdown code spans.
+                    continue;
+                }
+                let mut bytes = source_line.bytes().enumerate().peekable();
+                while let Some((start, byte)) = bytes.next() {
+                    if byte != b'`' {
+                        continue;
+                    }
+                    let mut count = 1;
+                    while bytes.peek().is_some_and(|(_, b)| *b == b'`') {
+                        bytes.next();
+                        count += 1;
+                    }
+                    if code_span == Some(count) {
+                        code_span = None;
+                    } else if code_span.is_none()
+                        && full[line_offset + start + count..]
+                            .split('\n')
+                            .enumerate()
+                            .take_while(|(i, line)| *i == 0 || !line.trim().is_empty())
+                            .any(|(_, line)| {
+                                line.split(|c| c != '`').any(|ticks| ticks.len() == count)
+                            })
+                    {
+                        code_span = Some(count);
+                    }
+                }
+            }
+        }
         let mut fenced = false;
         // Keep the clipped fallback for legacy exchange aggregation, but a
         // turn's own gist/validity must not mistake a clipped fenced example
@@ -1766,10 +1951,20 @@ fn trailer(
                 }
             };
             if !value.is_object() {
+                if ledger.is_some() {
+                    diagnostics.push(Diagnostic {
+                        kind: "wrong-type".into(),
+                        id: None,
+                        detail: format!(
+                            "Ledger trailer has value {value}; use a JSON object in the next trailer."
+                        ),
+                    });
+                }
                 continue;
             }
             found = true;
             let mut parsed = annotation(&value);
+            parsed.diagnostics.extend(trailer_diagnostics(&value));
             if let Some(reply) = reply.filter(|_| ledger.is_some())
                 && let Some(position) = reply.positions.get(&(id.clone(), local)).copied()
             {
