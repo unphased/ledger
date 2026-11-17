@@ -1,4 +1,8 @@
 {
+    "anomalies": [
+        {"detail":"Item \"old\" raised in #2·1 has no anchor; anchor it with the ledger tool action \"anchor\" (id, n, k, at).","id":"old","kind":"unanchored-raise","n":2},
+        {"detail":"Item \"keep\" raised in #2·1 has no anchor; anchor it with the ledger tool action \"anchor\" (id, n, k, at).","id":"keep","kind":"unanchored-raise","n":2}
+    ],
     "api": 4,
     "compactions": [],
     "exchanges": [

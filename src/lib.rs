@@ -2360,6 +2360,18 @@ impl Ledger {
 
                 let existing = indices.get(&event.id).copied();
                 let creates = existing.is_none() && event.on.is_some() && event.text.is_some();
+                if creates && event.line.is_none() && event.at.is_none() {
+                    let k = event.k.unwrap_or(1);
+                    e.anomalies.push(Anomaly {
+                        n,
+                        kind: "unanchored-raise".into(),
+                        id: Some(event.id.clone()),
+                        detail: format!(
+                            "Item {:?} raised in #{n}·{k} has no anchor; anchor it with the ledger tool action \"anchor\" (id, n, k, at).",
+                            event.id
+                        ),
+                    });
+                }
                 let index = if let Some(index) = existing {
                     Some(index)
                 } else if creates {

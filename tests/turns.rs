@@ -309,7 +309,13 @@ fn notification_preserves_answer_and_owns_its_gist_and_item_events() {
             {"k":1,"trigger":"you","startId":"p2","finalId":null,"hasTrailer":false,"items":[]}
         ])
     );
-    assert!(s.get("anomalies").is_none());
+    assert_eq!(s["anomalies"][0]["kind"], "unanchored-raise");
+    assert!(
+        s["anomalies"][0]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("#1·2")
+    );
 }
 
 #[test]
@@ -587,7 +593,13 @@ fn replaced_trailers_do_not_leak_anchor_not_found_diagnostics() {
         &annotation.to_string(),
     );
     assert_eq!(s["items"][0]["id"], "from-file");
-    assert!(s.get("anomalies").is_none());
+    assert!(
+        s["anomalies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|a| a["kind"] == "unanchored-raise")
+    );
 }
 
 #[test]
@@ -748,7 +760,13 @@ fn provenance_records_and_derives_item_relations() {
     );
     assert_eq!(child["into"], "parent");
     assert_eq!(parent["absorbed"], json!([{"id":"child","n":3}]));
-    assert!(s.get("anomalies").is_none());
+    assert!(
+        s["anomalies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|a| a["kind"] == "unanchored-raise")
+    );
 }
 
 #[test]
@@ -896,5 +914,11 @@ fn merged_into_text_backfills_only_existing_relation_targets() {
     assert_eq!(s["items"][1]["into"], "root");
     assert_eq!(s["items"][0]["absorbed"], json!([{"id":"merged","n":2}]));
     assert!(s["items"][2].get("into").is_none());
-    assert!(s.get("anomalies").is_none());
+    assert!(
+        s["anomalies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|a| a["kind"] == "unanchored-raise")
+    );
 }

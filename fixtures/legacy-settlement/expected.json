@@ -1,4 +1,17 @@
 {
+    "anomalies": [
+        {"detail":"Item \"open-old\" raised in #1·1 has no anchor; anchor it with the ledger tool action \"anchor\" (id, n, k, at).","id":"open-old","kind":"unanchored-raise","n":1},
+        {"detail":"Item \"aged-closed\" raised in #1·1 has no anchor; anchor it with the ledger tool action \"anchor\" (id, n, k, at).","id":"aged-closed","kind":"unanchored-raise","n":1},
+        {"detail":"Item \"tie-old\" raised in #1·1 has no anchor; anchor it with the ledger tool action \"anchor\" (id, n, k, at).","id":"tie-old","kind":"unanchored-raise","n":1},
+        {"detail":"Item \"done\" raised in #1·1 has no anchor; anchor it with the ledger tool action \"anchor\" (id, n, k, at).","id":"done","kind":"unanchored-raise","n":1},
+        {"detail":"Item \"answered\" raised in #1·1 has no anchor; anchor it with the ledger tool action \"anchor\" (id, n, k, at).","id":"answered","kind":"unanchored-raise","n":1},
+        {"detail":"Item \"declined\" raised in #1·1 has no anchor; anchor it with the ledger tool action \"anchor\" (id, n, k, at).","id":"declined","kind":"unanchored-raise","n":1},
+        {"detail":"Item \"superseded\" raised in #1·1 has no anchor; anchor it with the ledger tool action \"anchor\" (id, n, k, at).","id":"superseded","kind":"unanchored-raise","n":1},
+        {"detail":"Item \"parked\" raised in #1·1 has no anchor; anchor it with the ledger tool action \"anchor\" (id, n, k, at).","id":"parked","kind":"unanchored-raise","n":1},
+        {"detail":"Item \"text-only\" raised in #1·1 has no anchor; anchor it with the ledger tool action \"anchor\" (id, n, k, at).","id":"text-only","kind":"unanchored-raise","n":1},
+        {"detail":"Item \"recent\" raised in #2·1 has no anchor; anchor it with the ledger tool action \"anchor\" (id, n, k, at).","id":"recent","kind":"unanchored-raise","n":2},
+        {"detail":"Item \"tie-new\" raised in #2·1 has no anchor; anchor it with the ledger tool action \"anchor\" (id, n, k, at).","id":"tie-new","kind":"unanchored-raise","n":2}
+    ],
     "api": 4,
     "compactions": [],
     "exchanges": [
