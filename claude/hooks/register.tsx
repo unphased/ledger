@@ -8,6 +8,85 @@ import type { EffortMetric, PlotLocation } from './plot'
 export { stripLedgerTrailer } from './ledger'
 import { createPerf, formatPerf, utf8Bytes } from './perf'
 
+/** Display-only v3 stripping: never parses events or mutates stored messages. */
+export function strip(text: string): string {
+  const removed = new Uint8Array(text.length)
+  const markers = new Set<number>()
+  const openers: number[] = []
+  const erase = (start: number, end: number) => removed.fill(1, start, end)
+  const item = /^\+?[a-z0-9][a-z0-9-]* [awudx](?: |$)/
+  let fence = ''
+  for (let i = 0; i < text.length;) {
+    if (i === 0 || text[i - 1] === '\n') {
+      const lineEnd = text.indexOf('\n', i)
+      const end = lineEnd < 0 ? text.length : lineEnd + 1
+      const line = text.slice(i, end).replace(/\r?\n$/, '')
+      const match = line.match(/^ {0,3}(?:>[ \t]?)*[ \t]*(`{3,}|~{3,})(.*)$/)
+      if (fence) {
+        if (match && match[1]![0] === fence[0] && match[1]!.length >= fence.length && !match[2]!.trim()) fence = ''
+        i = end
+        continue
+      }
+      if (match) { openers.length = 0; fence = match[1]!; i = end; continue }
+      if (!line.trim() || blockStart(line) || /^\s*\|/.test(line)) openers.length = 0
+    }
+    if (text[i] === '`') {
+      const ticks = text.slice(i).match(/^`+/)![0]
+      let close = i + ticks.length
+      while ((close = text.indexOf(ticks, close)) >= 0) {
+        if (text[close - 1] !== '`' && text[close + ticks.length] !== '`') break
+        close += ticks.length
+      }
+      // Unmatched backticks are prose, and code spans cannot cross blocks.
+      const boundary = text.slice(i, close < 0 ? text.length : close).search(/\n[ \t]*\n/)
+      i = close < 0 || boundary >= 0 ? i + ticks.length : close + ticks.length
+      continue
+    }
+    if (text[i] === '‹') { openers.push(i); i++; continue }
+    const start = text[i] === '›' ? i + 1 : i
+    if (text[start] === '«') {
+      const close = text.indexOf('»', start + 1)
+      const contents = close < 0 ? '' : text.slice(start + 1, close)
+      if (close >= 0 && (/^[=~#{]/.test(contents) || item.test(contents))) {
+        const end = close + 1
+        const opener = openers.pop()
+        if (opener !== undefined) {
+          erase(opener, opener + 1)
+          if (start !== i) erase(i, start)
+        }
+        erase(start, end)
+        markers.add(start)
+        i = end
+        continue
+      }
+    }
+    i++
+  }
+  // Tidy only gaps left by markers; preserve all unrelated Markdown spacing.
+  const lines: string[] = []
+  for (let start = 0; start < text.length;) {
+    const newline = text.indexOf('\n', start)
+    const end = newline < 0 ? text.length : newline
+    let line = '', hadMarker = false
+    for (let i = start; i < end;) {
+      if (removed[i] || text[i] === ' ' || text[i] === '\t' || text[i] === '\r') {
+        const from = i
+        let gapMarker = false
+        while (i < end && (removed[i] || /[ \t\r]/.test(text[i]!))) {
+          if (markers.has(i)) gapMarker = true
+          i++
+        }
+        hadMarker ||= gapMarker
+        const gap = text.slice(from, i).split('').filter((_, k) => !removed[from + k]).join('')
+        line += gapMarker ? (line && i < end && gap ? ' ' : '') : gap
+      } else { line += text[i]; i++ }
+    }
+    if (!hadMarker || line.trim()) lines.push(line + (newline < 0 ? '' : '\n'))
+    start = newline < 0 ? text.length : newline + 1
+  }
+  return lines.join('')
+}
+
 const perf = createPerf()
 let perfEnabled = false
 let perfLoggedAt = performance.now()
@@ -1751,7 +1830,7 @@ export const register: Register = on => {
   on('ui.render', { component: 'AssistantMessage' }, ($, e, next) => timeTranscript('assistant', () => {
     let cached = assistantMessages.get(e.requestId)
     if (!cached || cached.text !== e.props.text || cached.version !== itemIdsVersion || cached.surface !== e.surface || cached.summary !== e.props.isSummary) {
-      cached = { text: e.props.text, stripped: stripLedgerTrailer(e.props.text), version: itemIdsVersion, surface: e.surface, summary: e.props.isSummary }
+      cached = { text: e.props.text, stripped: strip(stripLedgerTrailer(e.props.text)), version: itemIdsVersion, surface: e.surface, summary: e.props.isSummary }
       assistantMessages.set(e.requestId, cached)
     } else {
       if (cached.element) return cached.element
