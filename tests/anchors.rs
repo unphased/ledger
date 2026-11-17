@@ -195,13 +195,15 @@ fn unanchored_raise_nudges_once_and_clears_after_correction() {
 /// A receipt state written before the nudge existed holds none of the old raises' anomalies;
 /// the next receipt nudges only raises since that receipt, never the whole history.
 #[test]
-fn unanchored_raise_nudge_skips_raises_before_the_last_receipt() {
+fn receipt_skips_anomalies_before_the_last_receipt() {
     let batched_reply = |id: &str, item: &str| {
         reply(
             id,
             &format!(
-                "Intro\nEnding\n{}",
-                trailer(json!({"items":[{"id":item,"on":"agent","text":"Task"}]}))
+                "Intro\nEnding\n{}\n{}\n{}",
+                trailer(json!({"items":[{"id":item,"on":"agent","text":"Task"}]})),
+                trailer(json!({"gist":format!("{item} first")})),
+                trailer(json!({"gist":format!("{item} second")}))
             ),
         )
     };
@@ -224,6 +226,34 @@ fn unanchored_raise_nudge_skips_raises_before_the_last_receipt() {
         "{receipt}"
     );
     assert!(!receipt.contains("Item \"old\""), "{receipt}");
+    // Every anomaly kind follows the same window, not just the nudge.
+    assert!(receipt.contains("\"new second\""), "{receipt}");
+    assert!(!receipt.contains("\"old second\""), "{receipt}");
+}
+
+/// Flood protection: however many anomalies arrive at once, a receipt spends ~1k tokens on them.
+#[test]
+fn receipt_caps_anomaly_lines() {
+    let s = Session::new(&[]);
+    let state = s.dir.join("receipt.json");
+    let state = state.to_str().unwrap();
+    stdout(s.run("delta", &["--state", state]));
+    let items: Vec<_> = (0..80)
+        .map(|i| json!({"id":format!("flood-{i}"),"on":"agent","text":"Task"}))
+        .collect();
+    let rows = vec![
+        prompt("p1", "Question"),
+        reply("a1", &format!("Intro\nEnding\n{}", trailer(json!({"items":items})))),
+    ];
+    fs::write(&s.transcript, join(&rows)).unwrap();
+    let receipt = stdout(s.run("delta", &["--state", state]));
+    let shown: Vec<_> = receipt.lines().filter(|line| line.starts_with("! #")).collect();
+    let bytes: usize = shown.iter().map(|line| line.len() + 1).sum();
+    assert!(!shown.is_empty() && bytes <= 4000, "{receipt}");
+    assert!(
+        receipt.contains(&format!("! …and {} more anomalies; `agent-ledger show <session> --json` lists them all (.anomalies)", 80 - shown.len())),
+        "{receipt}"
+    );
 }
 
 /// Same reply with a mid-reply trailer after line 0, so the event is placed on line 0.
