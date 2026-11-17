@@ -4505,7 +4505,7 @@ test('anchor delegates an exact event quote to the CLI and reports failures', as
   const calls: string[][] = []
   await start($, on, {}, { binary: (command, argv) => {
     calls.push([...argv])
-    return command === 'anchor' ? (argv.includes('missing') ? { code: 1, stderr: 'quote not found' } : { stdout: 'Anchored open #7·2' })
+    return command === 'anchor' ? (argv.includes('missing') ? { exitCode: 1, stdout: '', stderr: 'quote not found' } : { stdout: 'Anchored open #7·2' })
       : { stdout: JSON.stringify(itemSnapshot()) }
   } })
   const anchored = await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'anchor', id: 'open', n: 7, k: 2, at: 'Exact words' } as never)

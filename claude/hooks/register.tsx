@@ -344,7 +344,7 @@ type TableLine = TableCell[]
 const tableCache = new Map<string, TableLine[] | null>()
 const tableRunning = new Set<string>()
 
-type ToolInput = Omit<Annotation, 'items' | 'asks' | 'updates'> & { items?: Item[]; action?: 'show' | 'brief' | 'exchange' | 'amend'; n?: number }
+type ToolInput = Omit<Annotation, 'items' | 'asks' | 'updates'> & { items?: Item[]; action?: 'show' | 'brief' | 'exchange' | 'amend' | 'anchor'; n?: number; k?: number; id?: string; at?: string }
 
 async function pathsFor($: EngineInterface) {
   const [ledgerDir, xdgStateHome, home, sessionId] = await Promise.all([
@@ -1416,12 +1416,15 @@ export const register: Register = on => {
     if (isTopInteractive) {
       await $.tool.register({
         name: 'ledger',
-        description: 'Session ledger. brief: the state to reload after a compaction (title, thread, open items, recent gists). Show or amend it with item state updates, retrieve full prompt/reply text by exchange n (exchange, including before compaction); topic-tree curation is handled by agent-ledger tree.',
+        description: 'Session ledger. brief: the state to reload after a compaction (title, thread, open items, recent gists). Show or amend it with item state updates, anchor an item event with id, n, k, at, retrieve full prompt/reply text by exchange n (exchange, including before compaction); topic-tree curation is handled by agent-ledger tree.',
         inputSchema: {
           type: 'object',
           properties: {
-            action: { type: 'string', enum: ['show', 'brief', 'exchange', 'amend'] },
-            n: { type: 'integer', minimum: 1, description: 'Exchange number; required for exchange, optional amendment point (latest by default).' },
+            action: { type: 'string', enum: ['show', 'brief', 'exchange', 'amend', 'anchor'] },
+            n: { type: 'integer', minimum: 1, description: 'Exchange number; required for exchange and anchor, optional amendment point (latest by default).' },
+            k: { type: 'integer', minimum: 1, description: 'Turn number; required for anchor.' },
+            id: { type: 'string', description: 'Item id; required for anchor.' },
+            at: { type: 'string', description: 'Exact reply quote; required for anchor.' },
             gist: { type: 'string' },
             thread: { type: 'string' },
             items: { type: 'array', items: { type: 'object', properties: {
@@ -1535,6 +1538,19 @@ export const register: Register = on => {
         return { isError: true, result: `agent-ledger exchange failed: ${error instanceof Error ? error.message : String(error)}` }
       }
     }
+    if (input.action === 'anchor') {
+      if (!input.id?.trim() || !input.at?.trim() || !Number.isInteger(input.n) || input.n! < 1 || !Number.isInteger(input.k) || input.k! < 1) {
+        return { isError: true, result: 'anchor needs id, positive integer n and k, and at (a reply quote).' }
+      }
+      try {
+        const [transcript, path] = await Promise.all([transcriptFile($), pathFor($)])
+        const result = await runLedger($, ['anchor', transcript, '--log', path, '--item', input.id, '--event', `${input.n}·${input.k}`, '--at', input.at, '--by', 'agent'])
+        await load($)
+        return { result }
+      } catch (error) {
+        return { isError: true, result: `agent-ledger anchor failed: ${error instanceof Error ? error.message : String(error)}` }
+      }
+    }
     if (input.action === 'amend') {
       try {
         const [transcript, path] = await Promise.all([transcriptFile($), pathFor($)])
@@ -1552,7 +1568,7 @@ export const register: Register = on => {
       }
     }
     await load($)
-    return { result: 'Use action show, brief, exchange with n, or amend.' }
+    return { result: 'Use action show, brief, exchange with n, amend, or anchor with id, n, k, at.' }
   })
 
   // Pane presses own their content anchor; hover never changes view state.
