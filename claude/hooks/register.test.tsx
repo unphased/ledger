@@ -2052,6 +2052,32 @@ test('chrono section toggles default closed topics and open threads and persist 
   await pane.unmount()
 })
 
+test('open items section hides behind its toggle, persists, and reopens for an item link', async ($, on) => {
+  on('clock.sleep', () => ({ value: undefined }))
+  await start($, on, {}, { snapshot: itemSnapshot() })
+  let pane = await $.ui.mount(PANE)
+  expect((await pane.find({ key: 'open-section-toggle' }))?.props.label).toBe('▼')
+  expect(await pane.find({ key: 'ask:open' })).not.toBeUndefined()
+  await pane.press({ key: 'open-section-toggle' })
+  // Hidden: no rows and no section controls to press unseen, but the header (and its count) stays.
+  expect((await pane.find({ key: 'open-section-toggle' }))?.props.label).toBe('▶')
+  expect(await pane.find({ key: 'ask:open' })).toBeUndefined()
+  expect(await pane.find({ key: 'open-sort-toggle' })).toBeUndefined()
+  expect(await pane.find({ key: 'open-items-header' })).not.toBeUndefined()
+  await pane.unmount()
+  pane = await $.ui.mount(PANE)
+  expect(await pane.find({ key: 'ask:open' })).toBeUndefined()
+  // An item link to an open item shows the section again, so its row can be scrolled to.
+  const reply = await $.ui.mount({ plugin: 'ledger', component: 'AssistantMessage', requestId: 'reply', surface: 'terminal',
+    props: { text: 'see `open`', isFirstOfReply: true } })
+  const markdown = await reply.find({ type: 'Markdown' })
+  await $.ui.press({ plugin: 'ledger', key: markdown!.key!, surface: 'terminal', link: { href: 'https://ledger.invalid/item/open' } })
+  expect(await pane.find({ key: 'ask:open' })).not.toBeUndefined()
+  expect((await pane.find({ key: 'open-section-toggle' }))?.props.label).toBe('▼')
+  await reply.unmount()
+  await pane.unmount()
+})
+
 test('chrono minimap renders one untruncated line per top-level branch with descendant shades', async ($, on) => {
   const snapshot = deepTreeSnapshot()
   snapshot.tree = [...snapshot.tree!.filter(node => node.id !== 'archive'), ...Array.from({ length: 22 }, (_, index) => ({
