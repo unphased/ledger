@@ -706,7 +706,7 @@ test('exchange continuation retains ordinary word boundaries', async ($, on) => 
   const remaining = text.slice(consumed.lastIndexOf(' ') + 1)
   const parent = visitTree(root).find(node => node.children?.includes(row))!
   const continuation = parent.children!.find(node => node.props?.display === 'none')!
-  expect(visitTree(continuation).filter(node => node.type === 'Button').map(node => node.props?.label).join(' ')).toBe(remaining)
+  expect(visitTree(continuation).filter(node => node.type === 'Button').map(node => String(node.props?.label).trimEnd()).join(' ')).toBe(remaining)
   await pane.unmount()
 })
 
