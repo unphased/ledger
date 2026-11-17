@@ -1566,7 +1566,35 @@ impl ReplyText {
 }
 
 fn normalized_whitespace(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+    let plain = text
+        .lines()
+        .map(|line| {
+            let mut line = line.trim_start();
+            loop {
+                let stripped = line.trim_start_matches(['#', '>']).trim_start();
+                let stripped = stripped
+                    .strip_prefix("- ")
+                    .or_else(|| stripped.strip_prefix("* "))
+                    .unwrap_or(stripped);
+                let digits = stripped.trim_start_matches(|c: char| c.is_ascii_digit());
+                let stripped = if digits.len() < stripped.len() {
+                    digits.strip_prefix(". ").unwrap_or(stripped)
+                } else {
+                    stripped
+                };
+                if stripped == line {
+                    break;
+                }
+                line = stripped.trim_start();
+            }
+            line.chars()
+                .filter(|c| !matches!(c, '*' | '_' | '`'))
+                .map(|c| if c == '|' { ' ' } else { c })
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    plain.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Resolve a correction to a stripped-reply line; `None` means clear. A quote matches the
