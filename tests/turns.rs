@@ -110,15 +110,27 @@ fn skill_loads_are_metadata_not_prompt_text() {
         }
         let mut p = prompt("p1", "Question");
         p["promptId"] = json!("request-1");
-        let rows = vec![p, skill, companion("c2", "[Image: note]"), reply("a1", "Answer")];
-        let transcript = rows.iter().map(Value::to_string).collect::<Vec<_>>().join("\n");
+        let rows = vec![
+            p,
+            skill,
+            companion("c2", "[Image: note]"),
+            reply("a1", "Answer"),
+        ];
+        let transcript = rows
+            .iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join("\n");
         let ledger = Ledger::replay(&transcript, "");
         let s = ledger.snapshot("session", "session.jsonl");
         assert_eq!(s["exchanges"].as_array().unwrap().len(), 1);
         assert_eq!(s["exchanges"][0]["turns"].as_array().unwrap().len(), 1);
         let exchange = ledger.exchange_json(1, Some(1)).unwrap();
         assert_eq!(exchange["prompt"], "Question\n[Image: note]\n");
-        assert_eq!(exchange["skills"], json!([{"name":"agent-history","at":"2025-02-03T04:05:08Z"}]));
+        assert_eq!(
+            exchange["skills"],
+            json!([{"name":"agent-history","at":"2025-02-03T04:05:08Z"}])
+        );
         assert!(!s.to_string().contains("SECRET SKILL BODY"));
         assert!(!exchange.to_string().contains("SECRET SKILL BODY"));
     }
