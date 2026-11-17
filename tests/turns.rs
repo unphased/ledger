@@ -97,6 +97,31 @@ fn two_companions_including_skill_context_do_not_split_the_turn() {
     let turns = s["exchanges"][0]["turns"].as_array().unwrap();
     assert_eq!(turns.len(), 1);
     assert_eq!(turns[0]["finalId"], "a1");
+    assert_eq!(turns[0]["skills"], json!([{"name":"example"}]));
+}
+
+#[test]
+fn skill_loads_are_metadata_not_prompt_text() {
+    for model_invoked in [false, true] {
+        let body = "Base directory for this skill: /Users/x/skills/agent-history\n\n# Agent History\nSECRET SKILL BODY";
+        let mut skill = at(companion("c1", body), "2025-02-03T04:05:08Z");
+        if model_invoked {
+            skill["sourceToolUseID"] = json!("toolu_skill");
+        }
+        let mut p = prompt("p1", "Question");
+        p["promptId"] = json!("request-1");
+        let rows = vec![p, skill, companion("c2", "[Image: note]"), reply("a1", "Answer")];
+        let transcript = rows.iter().map(Value::to_string).collect::<Vec<_>>().join("\n");
+        let ledger = Ledger::replay(&transcript, "");
+        let s = ledger.snapshot("session", "session.jsonl");
+        assert_eq!(s["exchanges"].as_array().unwrap().len(), 1);
+        assert_eq!(s["exchanges"][0]["turns"].as_array().unwrap().len(), 1);
+        let exchange = ledger.exchange_json(1, Some(1)).unwrap();
+        assert_eq!(exchange["prompt"], "Question\n[Image: note]\n");
+        assert_eq!(exchange["skills"], json!([{"name":"agent-history","at":"2025-02-03T04:05:08Z"}]));
+        assert!(!s.to_string().contains("SECRET SKILL BODY"));
+        assert!(!exchange.to_string().contains("SECRET SKILL BODY"));
+    }
 }
 
 #[test]
