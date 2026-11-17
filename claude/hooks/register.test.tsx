@@ -585,7 +585,10 @@ const expectInFlowExpansion = (root: RenderNode, rowKey: string | RenderNode, te
   expect(texts.every(node => node.children?.some(child => child.type === 'Text' && child.props?.color === (docked ? '#262626' : 'inverseText') && !child.props?.inverse))).toBe(true)
   const lines = texts.map(node => String(node.props?.label))
   expect(lines.every(line => !line.includes('\n'))).toBe(true)
-  expect(lines.every(line => line === line.trimEnd())).toBe(true)
+  // Padded to the row's width so the blank tail of each line is part of the click target.
+  expect(new Set(lines.map(line => line.length)).size).toBe(1)
+  expect(lines.every(line => line.length >= line.trimEnd().length)).toBe(true)
+  if (lines.at(-1)!.trimEnd().length < lines[0]!.length) expect(lines.at(-1)!.endsWith(' ')).toBe(true)
   // A word longer than the available width is hard-wrapped, introducing line breaks.
   expect(lines.map(line => line.trimEnd()).join('').replace(/\s/g, '')).toBe(remaining.replace(/\s/g, ''))
   expect((continuation.hover as { display?: string } | undefined)?.display).toBe('flex')
