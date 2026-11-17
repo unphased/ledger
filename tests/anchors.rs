@@ -195,13 +195,15 @@ fn unanchored_raise_nudges_once_and_clears_after_correction() {
 /// A receipt state written before the nudge existed holds none of the old raises' anomalies;
 /// the next receipt nudges only raises since that receipt, never the whole history.
 #[test]
-fn unanchored_raise_nudge_skips_raises_before_the_last_receipt() {
+fn receipt_skips_anomalies_before_the_last_receipt() {
     let batched_reply = |id: &str, item: &str| {
         reply(
             id,
             &format!(
-                "Intro\nEnding\n{}",
-                trailer(json!({"items":[{"id":item,"on":"agent","text":"Task"}]}))
+                "Intro\nEnding\n{}\n{}\n{}",
+                trailer(json!({"items":[{"id":item,"on":"agent","text":"Task"}]})),
+                trailer(json!({"gist":format!("{item} first")})),
+                trailer(json!({"gist":format!("{item} second")}))
             ),
         )
     };
@@ -224,6 +226,9 @@ fn unanchored_raise_nudge_skips_raises_before_the_last_receipt() {
         "{receipt}"
     );
     assert!(!receipt.contains("Item \"old\""), "{receipt}");
+    // Every anomaly kind follows the same window, not just the nudge.
+    assert!(receipt.contains("\"new second\""), "{receipt}");
+    assert!(!receipt.contains("\"old second\""), "{receipt}");
 }
 
 /// Same reply with a mid-reply trailer after line 0, so the event is placed on line 0.
