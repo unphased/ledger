@@ -1220,6 +1220,42 @@ fn every_25_exchanges_a_receipt_lists_open_items_untouched_that_long() {
 }
 
 #[test]
+fn thread_nudge_uses_the_stale_digest_clock_and_latest_consecutive_run() {
+    for (title, thread, start, expected) in [
+        ("Ledger as a task engine", "LEDGER as the task engine!", 24, Some((24, true))),
+        ("An engine: the ledger", "Engine ledger", 24, Some((24, true))),
+        ("Session", "Sub-topic", 2, Some((2, false))),
+        ("Session", "Sub-topic", 3, None),
+        ("Session", "Different topic", 24, None),
+        ("The", "", 24, None),
+    ] {
+        let s = Session::new(vec![]);
+        s.event(1, json!({"title":title,"thread":thread}));
+        let state = s.dir.join("delivered.json");
+        let args = ["--state", state.to_str().unwrap()];
+        assert_eq!(stdout(s.run("delta", &args)), "");
+        for n in 2..=26 {
+            s.event(n, json!({"thread":if n < start { "Other" } else { thread }}));
+            let receipt = stdout(s.run("delta", &args));
+            if n < 26 {
+                assert!(!receipt.contains("set a sub-topic thread"), "#{n}: {receipt}");
+            } else if let Some((a, matches)) = expected {
+                let line = format!("Thread \"{thread}\" has run #{a}–#26{}; if the work narrowed, set a sub-topic thread; retitle if the session moved. Regroup earlier exchanges with the ledger tool action \"amend\" (at, thread).", if matches { " and matches the title" } else { "" });
+                assert_eq!(receipt.lines().filter(|line| line.contains("set a sub-topic thread")).collect::<Vec<_>>(), vec![line.as_str()], "{receipt}");
+            } else {
+                assert!(!receipt.contains("set a sub-topic thread"), "{receipt}");
+            }
+        }
+        assert_eq!(stdout(s.run("delta", &args)), "", "no repeat without an exchange");
+        for n in 27..=51 {
+            s.event(n, json!({"thread":thread}));
+            let receipt = stdout(s.run("delta", &args));
+            assert_eq!(receipt.contains("set a sub-topic thread"), n == 51 && !thread.is_empty(), "#{n}: {receipt}");
+        }
+    }
+}
+
+#[test]
 fn exchange_json_takes_several_n_k_refs_in_one_replay() {
     let s = Session::new(vec![
         prompt("p1", "Question"),
