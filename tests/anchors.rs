@@ -106,6 +106,44 @@ fn batched() -> Vec<Value> {
     ]
 }
 
+#[test]
+fn markdown_quotes_match_authored_and_corrected_anchors() {
+    for (line, quote) in [
+        ("2. **Optional: measure the speed.** Run this…", "Optional: measure the speed"),
+        ("- _Optional:_ `measure` the speed", "Optional: measure the speed"),
+        ("> ### Optional: measure the speed", "Optional: measure the speed"),
+        ("| **Optional:** | measure the speed |", "Optional: measure the speed"),
+    ] {
+        let s = Session::new(&[prompt("p", "Question"), reply("a", &format!("{line}\n{}",
+            trailer(json!({"items":[{"id":"rust","on":"agent","text":"Task","at":quote}]}))))]);
+        let snapshot = s.json("show", &["--json"]);
+        assert_eq!(snapshot["items"][0]["history"][0]["line"], 0, "{snapshot}");
+        stdout(s.run("anchor", &["--item", "rust", "--event", "1·1", "--at", quote, "--by", "agent"]));
+    }
+}
+
+#[test]
+fn unanchored_raise_nudges_once_and_clears_after_correction() {
+    let s = Session::new(&batched());
+    let state = s.dir.join("receipt.json");
+    let state = state.to_str().unwrap();
+    let snapshot = s.json("show", &["--json"]);
+    let anomalies = snapshot["anomalies"].as_array().unwrap();
+    assert_eq!(anomalies.len(), 1, "{snapshot}");
+    assert_eq!(anomalies[0]["kind"], "unanchored-raise");
+    let detail = "Item \"rust\" raised in #1·1 has no anchor; anchor it with the ledger tool action \"anchor\" (id, n, k, at).";
+    assert_eq!(anomalies[0]["detail"], detail);
+    let receipt = stdout(s.run("delta", &["--state", state]));
+    assert_eq!(receipt.matches(detail).count(), 1, "{receipt}");
+    assert!(receipt.contains('!'), "{receipt}");
+    assert!(!stdout(s.run("delta", &["--state", state])).contains(detail));
+    stdout(s.run("anchor", &["--item", "rust", "--event", "1·1", "--at", "On a Rust engine", "--by", "agent"]));
+    assert!(!s.json("show", &["--json"])["anomalies"].to_string().contains("unanchored-raise"));
+    assert!(!stdout(s.run("delta", &["--state", state])).contains(detail));
+    stdout(s.run("anchor", &["--item", "rust", "--event", "1·1", "--clear"]));
+    assert_eq!(stdout(s.run("delta", &["--state", state])).matches(detail).count(), 1);
+}
+
 /// Same reply with a mid-reply trailer after line 0, so the event is placed on line 0.
 fn placed() -> Vec<Value> {
     vec![

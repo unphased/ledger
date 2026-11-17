@@ -4501,6 +4501,26 @@ test('show returns CLI text and amend delegates metadata and working-state updat
   expect(calls.filter(call => call[1] === 'amend').at(-1)).toEqual(['agent-ledger', 'amend', TRANSCRIPT, '--log', FILE, '--by', 'agent', '--gist', 'Context only'])
 })
 
+test('anchor delegates an exact event quote to the CLI and reports failures', async ($, on) => {
+  const calls: string[][] = []
+  await start($, on, {}, { binary: (command, argv) => {
+    calls.push([...argv])
+    return command === 'anchor' ? (argv.includes('missing') ? { code: 1, stderr: 'quote not found' } : { stdout: 'Anchored open #7·2' })
+      : { stdout: JSON.stringify(itemSnapshot()) }
+  } })
+  const anchored = await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'anchor', id: 'open', n: 7, k: 2, at: 'Exact words' } as never)
+  expect(anchored.result).toBe('Anchored open #7·2')
+  expect(calls.find(call => call[1] === 'anchor')).toEqual(['agent-ledger', 'anchor', TRANSCRIPT, '--log', FILE, '--item', 'open', '--event', '7·2', '--at', 'Exact words', '--by', 'agent'])
+  const failed = await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'anchor', id: 'open', n: 7, k: 2, at: 'missing' } as never)
+  expect(failed.isError).toBe(true)
+  expect(failed.result).toContain('quote not found')
+  for (const fields of [{ n: 0 }, { k: 1.5 }, { id: '' }, { at: '' }]) {
+    const invalid = await $.tool.call({ tool: 'mcp__ledger__ledger', action: 'anchor', id: 'open', n: 7, k: 2, at: 'Exact words', ...fields } as never)
+    expect(invalid.isError).toBe(true)
+  }
+  expect(calls.filter(call => call[1] === 'anchor')).toHaveLength(2)
+})
+
 test('CLI backfill fetches full exchange text on demand', async ($, on) => {
   const snapshot = pendingSnapshot(['Pending prompt'])
   const started = await start($, on, {}, {

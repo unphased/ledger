@@ -8,6 +8,11 @@ use std::{
 };
 
 const INSTRUCTION: &str = include_str!("../claude/INSTRUCTION.md");
+
+#[test]
+fn instruction_requires_at_on_every_raise() {
+    assert!(INSTRUCTION.contains("- Placement: every event that raises an item carries \"at\": the first words of the paragraph or list/table row it belongs to, copied exactly from your reply. Put each item line right after that paragraph or block; a change to an existing item carries \"at\" too when a paragraph discusses it. The final line carries gist, thread and title."));
+}
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
 struct Sandbox {
