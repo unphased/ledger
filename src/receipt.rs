@@ -56,6 +56,9 @@ fn normalize_topic(text: &str) -> String {
         .join(" ")
 }
 
+/// Anomaly lines one receipt shows (~1k tokens); the rest are summarised in one line. Permanent.
+const ANOMALY_BUDGET_BYTES: usize = 4000;
+
 /// Prepare once, print once, then atomically acknowledge the delivered snapshot.
 pub fn deliver(
     ledger: &Ledger,
@@ -162,13 +165,33 @@ pub fn deliver(
             .iter()
             .zip(&current.anomalies)
             .filter(|(_, key)| !old_anomalies.contains(key))
-            // A nudge is for raises since the last receipt, never a replay of history.
+            // A receipt reports what happened since the last one, never a replay of history
+            // (new anomaly kinds would otherwise flood the first receipt after an upgrade).
+            // Side-log anomalies carry n 0 and belong to no exchange, so they always pass.
             .filter(|(a, _)| {
-                a["kind"] != "unanchored-raise"
-                    || a["n"].as_u64().is_some_and(|n| n as usize >= previous.last_n)
+                a["n"]
+                    .as_u64()
+                    .is_none_or(|n| n == 0 || n as usize >= previous.last_n)
             })
             .map(|(a, _)| format!("! #{}: {}", a["n"], a["detail"].as_str().unwrap()))
             .collect();
+        // Flood protection: a burst of anomalies never turns into runaway receipt tokens.
+        let mut new_anomalies = new_anomalies;
+        let mut used = 0;
+        let fit = new_anomalies
+            .iter()
+            .take_while(|line| {
+                used += line.len() + 1;
+                used <= ANOMALY_BUDGET_BYTES
+            })
+            .count();
+        if fit < new_anomalies.len() {
+            let more = new_anomalies.len() - fit;
+            new_anomalies.truncate(fit);
+            new_anomalies.push(format!(
+                "! …and {more} more anomalies; `agent-ledger show <session> --json` lists them all (.anomalies)"
+            ));
+        }
         let receipt_start = lines.len();
         let compacted = current.compactions > previous.compactions;
         if compacted {
