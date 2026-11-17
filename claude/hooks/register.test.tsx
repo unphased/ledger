@@ -3,10 +3,55 @@ import type { EngineInterface, On, SessionStartInput, TextHoverProps } from 'cla
 import type { Engine } from 'claude-code/testing'
 
 import type { Snapshot, SnapshotItem } from '../types'
-import { closedAskRevealTargets, closedAskStatusGlyph, exchangeRevealId, formatAgo, pressPivotTarget, scrollTo } from './register'
+import { closedAskRevealTargets, closedAskStatusGlyph, exchangeRevealId, formatAgo, pressPivotTarget, scrollTo, strip } from './register'
 import { serializePlotPointer } from './plot-pointer'
 import { plotLayout, priorityPoints } from './plot'
 
+
+test('v3 display strips item and turn forms without touching prose or code', () => {
+  for (const marker of ['+task a New task', 'task w', 'task u Rewritten task', '+child u <task Split task',
+    '+next a <<task Follow up', 'task d >target', 'task x >target Duplicate', '=A gist', '~thread', '#Title', '{"i":[]}']) {
+    expect(strip(`Before «${marker}» after`)).toBe('Before after')
+  }
+  for (const text of ['«quotes»', '«task z Nope»', '«+bad»', '«task working»', '`‹code›«task w»`',
+    '``‹code›«task w»``', '```ts\n‹code›«task w»\n```', '~~~\n«=gist»\n~~~', '```\n«task w»']) {
+    expect(strip(text)).toBe(text)
+  }
+  expect(strip('‹Passage across\nlines›«task w»')).toBe('Passage across\nlines')
+  expect(strip('‹outer ‹inner›«task w» end›«task d»')).toBe('outer inner end')
+  expect(strip('‹Passage«task w»«+child u Task»')).toBe('Passage')
+  expect(strip('Before\n«=gist» «~thread» «#Title»\nAfter')).toBe('Before\nAfter')
+  expect(strip('Before «task w»\nAfter')).toBe('Before\nAfter')
+  expect(strip('Keep  spacing\n\nNext')).toBe('Keep  spacing\n\nNext')
+  expect(strip('‹orphan\n\nNext')).toBe('orphan\n\nNext')
+  expect(strip('plain › and «quotes»')).toBe('plain › and «quotes»')
+})
+
+test('v3 display hides streaming prefixes only if they could become markers', () => {
+  for (const tail of ['', '+', '+ta', '+task ', '+task w', 'task', 'task ', 'task w', '=', '~th', '#Ti', '{"i":']) {
+    expect(strip(`Visible «${tail}`)).toBe('Visible')
+  }
+  for (const tail of ['ordinary quote', 'task z', '+BAD', 'task working']) {
+    expect(strip(`Visible «${tail}`)).toBe(`Visible «${tail}`)
+  }
+})
+
+test('v3 assistant display forwards isSummary exactly and leaves the input untouched', async ($, on) => {
+  const seen: object[] = []
+  on('ui.render', { component: 'AssistantMessage' }, ($, e) => {
+    seen.push(e.props)
+    const { Text } = $.ui.resolve(e)
+    return <Text>{e.props.text}</Text>
+  })
+  await start($, on, {})
+  for (const summary of [{}, { isSummary: true as const }]) {
+    const props = { text: '‹Passage›«task w»', isFirstOfReply: true, ...summary }
+    const ui = await $.ui.mount({ plugin: 'ledger', component: 'AssistantMessage', requestId: `v3-${seen.length}`, surface: 'terminal', props })
+    expect(seen.at(-1)).toEqual({ ...props, text: 'Passage' })
+    expect(props.text).toBe('‹Passage›«task w»')
+    await ui.unmount()
+  }
+})
 
 test('formatAgo floors all units and switches at every prescribed boundary', () => {
   const now = Date.parse('2025-01-01T00:00:00Z')
