@@ -45,6 +45,9 @@ struct Delivered {
 /// How often (in exchanges) a receipt also lists open items untouched for that long.
 const STALE_DIGEST_EVERY: usize = 25;
 
+/// Anomaly lines one receipt shows (~1k tokens); the rest are summarised in one line. Permanent.
+const ANOMALY_BUDGET_BYTES: usize = 4000;
+
 /// Prepare once, print once, then atomically acknowledge the delivered snapshot.
 pub fn deliver(
     ledger: &Ledger,
@@ -161,6 +164,23 @@ pub fn deliver(
             })
             .map(|(a, _)| format!("! #{}: {}", a["n"], a["detail"].as_str().unwrap()))
             .collect();
+        // Flood protection: a burst of anomalies never turns into runaway receipt tokens.
+        let mut new_anomalies = new_anomalies;
+        let mut used = 0;
+        let fit = new_anomalies
+            .iter()
+            .take_while(|line| {
+                used += line.len() + 1;
+                used <= ANOMALY_BUDGET_BYTES
+            })
+            .count();
+        if fit < new_anomalies.len() {
+            let more = new_anomalies.len() - fit;
+            new_anomalies.truncate(fit);
+            new_anomalies.push(format!(
+                "! …and {more} more anomalies; `agent-ledger show <session> --json` lists them all (.anomalies)"
+            ));
+        }
         let receipt_start = lines.len();
         let compacted = current.compactions > previous.compactions;
         if compacted {

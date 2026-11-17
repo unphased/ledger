@@ -231,14 +231,14 @@ fn receipt_skips_anomalies_before_the_last_receipt() {
     assert!(!receipt.contains("\"old second\""), "{receipt}");
 }
 
-/// Flood protection: however many anomalies arrive at once, a receipt shows at most ten.
+/// Flood protection: however many anomalies arrive at once, a receipt spends ~1k tokens on them.
 #[test]
 fn receipt_caps_anomaly_lines() {
     let s = Session::new(&[]);
     let state = s.dir.join("receipt.json");
     let state = state.to_str().unwrap();
     stdout(s.run("delta", &["--state", state]));
-    let items: Vec<_> = (0..15)
+    let items: Vec<_> = (0..80)
         .map(|i| json!({"id":format!("flood-{i}"),"on":"agent","text":"Task"}))
         .collect();
     let rows = vec![
@@ -247,9 +247,11 @@ fn receipt_caps_anomaly_lines() {
     ];
     fs::write(&s.transcript, join(&rows)).unwrap();
     let receipt = stdout(s.run("delta", &["--state", state]));
-    assert_eq!(receipt.lines().filter(|line| line.starts_with("! #")).count(), 10, "{receipt}");
+    let shown: Vec<_> = receipt.lines().filter(|line| line.starts_with("! #")).collect();
+    let bytes: usize = shown.iter().map(|line| line.len() + 1).sum();
+    assert!(!shown.is_empty() && bytes <= 4000, "{receipt}");
     assert!(
-        receipt.contains("! …and 5 more anomalies; the ledger tool action \"show\" lists them all"),
+        receipt.contains(&format!("! …and {} more anomalies; `agent-ledger show <session> --json` lists them all (.anomalies)", 80 - shown.len())),
         "{receipt}"
     );
 }
