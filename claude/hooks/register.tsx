@@ -2496,7 +2496,7 @@ export const register: Register = on => {
       }))
     }
     const expansionScopes = new Set<string>()
-    // The cut word hides by matching the inverse background, which is the pane's foreground: the docked
+    // The cut word hides by matching the expansion background, which is the pane's foreground: the docked
     // pane draws its own #e0e0e0 on #262626 (measured); inline the terminal's default, the theme's 'text'.
     const docked = (e.props as { placement?: string }).placement === 'dock'
     const concealColor = docked ? '#e0e0e0' : 'text'
@@ -3049,7 +3049,7 @@ export const register: Register = on => {
     const row = (key: string, label: string | LabelPart[], onPress: () => void, dim = false, hover = rowHover(key), subscriptions: Follow[] = [], columns = width, bold = false, wrap?: 'wrap' | 'end' | 'middle' | 'truncate' | 'truncate-start' | 'truncate-middle' | 'truncate-end'): JSX.Element => {
       const parts = labelParts(label, columns, terminal && !(typeof label === 'string' ? label : label.map(part => part.text).join('')).includes('\n'))
       const text = parts.map(part => part.text).join('')
-      const cue = { ...(hover.backgroundColor ? hover : { ...hover, underline: true }), ...(terminal && expansionScopes.has(hover.scope!) ? { inverse: true } : {}) }
+      const cue = { ...(hover.backgroundColor ? hover : { ...hover, underline: true }), ...(terminal && expansionScopes.has(hover.scope!) ? { backgroundColor: concealColor, color: expansionColor } : {}) }
       // On graphical surfaces an indent is padding: leading spaces wrap onto their own line or vanish in a native button.
       const indent = terminal ? 0 : text.length - text.trimStart().length
       if (indent > 0) return <Box key={`${key}:indent`} flexDirection="row" paddingLeft={indent} flexShrink={1} minWidth={0}>
@@ -3102,7 +3102,9 @@ export const register: Register = on => {
       columns = width,
       actions: { key: string; start: number; end: number; onPress: () => void; hover: TextHoverProps }[] = [],
     ) => {
-      if (terminal && expansionScopes.has(hover.scope!)) hover = { ...hover, inverse: true }
+      const expansionHover = terminal && expansionScopes.has(hover.scope!)
+        ? { backgroundColor: concealColor, color: expansionColor } : {}
+      hover = { ...hover, ...expansionHover }
       const nodes = (memberNodes ?? []).flatMap(id => {
         const node = l.tree.find(candidate => candidate.id === id)
         return node ? [node] : []
@@ -3135,7 +3137,7 @@ export const register: Register = on => {
         const parts = typeof label === 'string' ? [{ text: label }] : label
         const text = parts.map(part => part.text).join('')
         const lines = text.split('\n')
-        const cue = nodes.length ? { ...hover, backgroundColor: nodes[0]!.color.bg } : { ...hover, underline: true }
+        const cue = nodes.length ? { ...hover, backgroundColor: nodes[0]!.color.bg, ...expansionHover } : { ...hover, underline: true }
         return branchHover(<Button key={id} plain label={text} dimColor={dim || undefined} hover={cue} onPress={onPress}>
           {lines.map((line, lineIndex) => {
             const first = /\S+/.exec(line)
@@ -3149,7 +3151,7 @@ export const register: Register = on => {
               const end = chars.slice(0, Math.floor(chars.length * (index + 1) / nodes.length)).join('').length
               return <Text key={`${stripeKey(node.id)}${lineIndex ? `:${lineIndex}` : ''}`}
                 hover={{ scope: nodeScope(node.id), backgroundColor: node.color.bg }}>
-                <Text hover={{ scope: hover.scope, backgroundColor: node.color.bg }}>
+                <Text hover={{ scope: hover.scope, backgroundColor: node.color.bg, ...expansionHover }}>
                   {followedParts(sliceParts(lineParts, start, end), subscriptions, tokenStart, tokenEnd, start, dim)}
                 </Text>
               </Text>
@@ -3185,7 +3187,7 @@ export const register: Register = on => {
       const paddedParts = sourceText.length < columns ? [...parts, { text: ' '.repeat(columns - sourceText.length) }] : parts
       const actionParts = new Map<string, number>()
       const follow = (from: number, to: number, key: string | undefined, node: TreeNode) => <Text key={key}
-        hover={{ scope: rowScope.scope, backgroundColor: node.color.bg }}>
+        hover={{ scope: rowScope.scope, backgroundColor: node.color.bg, ...expansionHover }}>
         {followedParts(sliceParts(paddedParts, from, to), subscriptions, tokenStart, tokenEnd, from, dim)}
       </Text>
       const striped = <Box key={`${id}:stripes`} flexDirection="row">
@@ -3203,8 +3205,8 @@ export const register: Register = on => {
             actionParts.set(action.key, part + 1)
             const key = part === 0 ? action.key : `${action.key}:segment:${part}`
             pieces.push(<Button key={key} plain label={text.slice(actionStart, actionEnd)}
-              hover={{ ...rowScope, backgroundColor: node.color.bg }} dimColor={dim || undefined} onPress={action.onPress}>
-              <Text hover={{ ...rowScope, backgroundColor: node.color.bg }}>
+              hover={{ ...rowScope, backgroundColor: node.color.bg, ...expansionHover }} dimColor={dim || undefined} onPress={action.onPress}>
+              <Text hover={{ ...rowScope, backgroundColor: node.color.bg, ...expansionHover }}>
                 {followedParts(sliceParts(paddedParts, actionStart, actionEnd), subscriptions, tokenStart, tokenEnd, actionStart, dim)}
               </Text>
             </Button>)
@@ -3831,7 +3833,10 @@ export const register: Register = on => {
                       ? inlinePromptText(text, bodyWidth, childWidth, terminal) : null
                     const expandedPreview = expansion(preview, bodyWidth, childWidth, hover.scope!,
                       input ? input.text : part === 'prompt' ? exchange.prompt : preview, { key: `turn-text:${key}`, onPress: toggle })
-                    if (expandedPreview.truncated) hover.inverse = true
+                    if (expandedPreview.truncated) {
+                      hover.backgroundColor = concealColor
+                      hover.color = expansionColor
+                    }
                     const body = inlineText ? inlineText.first : terminal ? expandedPreview.head : rowLabel(preview, bodyWidth)
                     return <Box key={`turn-row:${key}`} flexDirection="column">
                       <Box key={`turn-fields:${key}`} flexDirection="row" columnGap={1}>
