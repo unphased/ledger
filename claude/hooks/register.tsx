@@ -1899,7 +1899,10 @@ export const register: Register = on => {
     }
     visit(null)
     const branches = ordered.filter(node => node.depth === topLevel + 1)
-    const controlWidth = (height === 1 ? 9 : 3) + `ctx:${context}`.length
+    // ctx:chain leads the chain's own row, leaving the column to the arrows ("◀▶ ▲▼ −+" wrapped by height).
+    const chainRow = context === 'chain'
+    const controlWidth = chainRow ? (height === 1 ? 8 : height === 2 ? 5 : 2) : (height === 1 ? 9 : 3) + `ctx:${context}`.length
+    const chainWidth = Math.max(0, (e.props.bodyColumns > 0 ? e.props.bodyColumns : 80) - `ctx:${context}`.length - 1)
     const bandWidth = Math.max(0, (e.props.bodyColumns > 0 ? e.props.bodyColumns : 80) - controlWidth - 3)
     // One entry per display column; '' is the second cell of a wide grapheme.
     const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
@@ -1989,9 +1992,10 @@ export const register: Register = on => {
     </Box>
     const contextControl = <Button key="band-context-toggle" plain label={`ctx:${context}`}
       onPress={() => update($, bandContext, value => value === 'chain' ? 'full' : value === 'full' ? 'off' : 'chain')} />
-    const controlLines = height === 1 ? [[scrollControls, levelControls, heightControls, contextControl]]
-      : height === 2 ? [[scrollControls, levelControls], [heightControls, contextControl]]
-      : [[scrollControls], [levelControls], [heightControls, contextControl]]
+    const controlLines = height === 1 ? [[scrollControls, levelControls, heightControls]]
+      : height === 2 ? [[scrollControls, levelControls], [heightControls]]
+      : [[scrollControls], [levelControls], [heightControls]]
+    if (!chainRow) controlLines.at(-1)!.push(contextControl)
     return (
       <Box flexDirection="column">
         {row}
@@ -2035,38 +2039,41 @@ export const register: Register = on => {
                 })}
             </Box>
           })}
-          {context === 'chain' && <Box key="band-chain-line" position="relative" height={1} width={bandWidth}>
-            <Text dimColor>hover a row for its topic path</Text>
-            {[...l.tree].sort((a, b) => a.depth - b.depth).map(node => {
-              const chain = [node]
-              const seen = new Set([node.id])
-              let parent = l.tree.find(candidate => candidate.id === node.parent)
-              while (parent && !seen.has(parent.id)) {
-                chain.unshift(parent)
-                seen.add(parent.id)
-                parent = l.tree.find(candidate => candidate.id === parent!.parent)
-              }
-              let remaining = bandWidth
-              const clipped = (label: string) => {
-                const cells = cellsFor(label.replace(/\s+/g, ' '))
-                const width = Math.min(remaining, cells.length)
-                remaining -= width
-                return sliceCells(cells, 0, width).join('')
-              }
-              const segments = chain.flatMap((segment, index) => [
-                ...(index > 0 ? [<Text key={`chain-separator:${segment.id}`} dimColor>{clipped(' › ')}</Text>] : []),
-                <Text key={`chain-segment:${segment.id}`} weight="bold" color={segment.color.text ?? segment.color.fg}
-                  inverse={segment.id === node.id}>{clipped(segment.label)}</Text>,
-              ])
-              return <Box key={`band-chain:${node.id}`} position="absolute" top={0} left={0}
-                width={bandWidth} height={1} overflow="hidden" display="none" flexDirection="row"
-                hover={{ scope: nodeScope(node.id), display: 'flex' }}>
-                {segments}<Text>{' '.repeat(remaining)}</Text>
-              </Box>
-            })}
-          </Box>}
           </Box>
           {Client ? <Client key="band-edge-right" module="./band-edge.tsx" props={{ side: 'right', active: offset < maxOffset }} width={1} height={height} /> : <Text> </Text>}
+          </Box>
+        </Box>}
+        {branches.length > 0 && chainRow && <Box key="band-chain-row" flexDirection="row" height={1} columnGap={1}>
+          {contextControl}
+          <Box key="band-chain-line" position="relative" height={1} width={chainWidth}>
+          <Text dimColor>hover a row for its topic path</Text>
+          {[...l.tree].sort((a, b) => a.depth - b.depth).map(node => {
+            const chain = [node]
+            const seen = new Set([node.id])
+            let parent = l.tree.find(candidate => candidate.id === node.parent)
+            while (parent && !seen.has(parent.id)) {
+              chain.unshift(parent)
+              seen.add(parent.id)
+              parent = l.tree.find(candidate => candidate.id === parent!.parent)
+            }
+            let remaining = chainWidth
+            const clipped = (label: string) => {
+              const cells = cellsFor(label.replace(/\s+/g, ' '))
+              const width = Math.min(remaining, cells.length)
+              remaining -= width
+              return sliceCells(cells, 0, width).join('')
+            }
+            const segments = chain.flatMap((segment, index) => [
+              ...(index > 0 ? [<Text key={`chain-separator:${segment.id}`} dimColor>{clipped(' › ')}</Text>] : []),
+              <Text key={`chain-segment:${segment.id}`} weight="bold" color={segment.color.text ?? segment.color.fg}
+                inverse={segment.id === node.id}>{clipped(segment.label)}</Text>,
+            ])
+            return <Box key={`band-chain:${node.id}`} position="absolute" top={0} left={0}
+              width={chainWidth} height={1} overflow="hidden" display="none" flexDirection="row"
+              hover={{ scope: nodeScope(node.id), display: 'flex' }}>
+              {segments}<Text>{' '.repeat(remaining)}</Text>
+            </Box>
+          })}
           </Box>
         </Box>}
         {perfEnabled && <Box key="perf-bar" height={1} overflow="hidden">
