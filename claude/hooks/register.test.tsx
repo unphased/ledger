@@ -594,7 +594,8 @@ const expectInFlowExpansion = (root: RenderNode, rowKey: string | RenderNode, te
   expect((continuation.hover as { display?: string } | undefined)?.display).toBe('flex')
   expect((continuation.hover as { scope?: string } | undefined)?.scope).toBe((head.hover as { scope?: string } | undefined)?.scope)
   expect((head.hover as { scope?: string } | undefined)?.scope).toBeTruthy()
-  expect(head.hover).toMatchObject({ inverse: true })
+  expect(head.hover).toMatchObject({ backgroundColor: docked ? '#e0e0e0' : 'text', color: docked ? '#262626' : 'inverseText' })
+  expect(head.hover?.inverse).toBeUndefined()
   const hidden = visitTree(head).find(node => node.type === 'Text' && (node.hover as { color?: string })?.color !== undefined &&
     (node.hover as { color?: string }).color === (node.hover as { backgroundColor?: string }).backgroundColor)!
   expect(hidden).toBeDefined()
@@ -678,6 +679,33 @@ test('inline hover expansions use the theme foreground and inverse text colours'
   expectInFlowExpansion(await serializedTree(pane), 'item-header:long', expansionText, false)
   await pane.unmount()
 })
+
+for (const placement of ['sidebar', 'inline'] as const) {
+  test(`clipped head and continuation share one light hover block (${placement})`, async ($, on) => {
+    const snapshot = snapshotCopy()
+    snapshot.items = [{ id: 'long', on: 'agent', text: expansionText, n: 1, changedN: 1,
+      history: [{ n: 1, k: 1, on: 'agent', text: expansionText }] }]
+    await start($, on, {}, { snapshot })
+    const pane = await $.ui.mount({ ...PANE, props: { ...PANE.props, placement } })
+    const nodes = visitTree(await serializedTree(pane))
+    const head = nodes.find(node => node.type === 'Button' && node.props?.key === 'ask:long')!
+    const continuation = nodes.find(node => node.props?.display === 'none' && node.hover?.scope === head.hover?.scope)!
+    expect(continuation).toBeDefined()
+    const backgroundColor = placement === 'inline' ? 'text' : '#e0e0e0'
+    expect(head.hover).toMatchObject({ backgroundColor, color: placement === 'inline' ? 'inverseText' : '#262626' })
+    expect(head.hover?.inverse).toBeUndefined()
+    expect(continuation.props?.backgroundColor).toBe(backgroundColor)
+    const lines = visitTree(continuation).filter(node => node.type === 'Button')
+    expect(lines.length).toBeGreaterThan(0)
+    for (const line of lines) {
+      expect(line.hover?.scope).toBe(head.hover?.scope)
+      // Lines inherit the Box background, leaving native pointer inversion as the cursor.
+      expect(line.props?.backgroundColor ?? continuation.props?.backgroundColor).toBe(head.hover?.backgroundColor)
+      expect(line.hover?.inverse).toBeUndefined()
+    }
+    await pane.unmount()
+  })
+}
 
 test('Threads exchange row expands its clipped gist in flow', async ($, on) => {
   const snapshot = ontologySnapshot()
