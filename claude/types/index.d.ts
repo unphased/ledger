@@ -243,8 +243,8 @@ declare module 'claude-code' {
       threadsOpen: boolean
       openItemsOpen: boolean
       priorityMetric: 'events' | 'exchanges' | 'family' | 'lifetime'
-      openSort: 'count' | 'alpha' | 'recent'
-      archivedSort: 'recent' | 'count' | 'alpha'
+      openSort: 'count' | 'alpha' | 'recent' | 'state'
+      archivedSort: 'recent' | 'count' | 'alpha' | 'state'
       /** Explicit per-node expansion overrides for the provenance forest. */
       provenanceStates: Record<string, boolean>
       /** Shared all/open/closed item-state filter for semantic and provenance views. */
