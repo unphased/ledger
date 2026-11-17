@@ -231,6 +231,29 @@ fn receipt_skips_anomalies_before_the_last_receipt() {
     assert!(!receipt.contains("\"old second\""), "{receipt}");
 }
 
+/// Flood protection: however many anomalies arrive at once, a receipt shows at most ten.
+#[test]
+fn receipt_caps_anomaly_lines() {
+    let s = Session::new(&[]);
+    let state = s.dir.join("receipt.json");
+    let state = state.to_str().unwrap();
+    stdout(s.run("delta", &["--state", state]));
+    let items: Vec<_> = (0..15)
+        .map(|i| json!({"id":format!("flood-{i}"),"on":"agent","text":"Task"}))
+        .collect();
+    let rows = vec![
+        prompt("p1", "Question"),
+        reply("a1", &format!("Intro\nEnding\n{}", trailer(json!({"items":items})))),
+    ];
+    fs::write(&s.transcript, join(&rows)).unwrap();
+    let receipt = stdout(s.run("delta", &["--state", state]));
+    assert_eq!(receipt.lines().filter(|line| line.starts_with("! #")).count(), 10, "{receipt}");
+    assert!(
+        receipt.contains("! …and 5 more anomalies; the ledger tool action \"show\" lists them all"),
+        "{receipt}"
+    );
+}
+
 /// Same reply with a mid-reply trailer after line 0, so the event is placed on line 0.
 fn placed() -> Vec<Value> {
     vec![
