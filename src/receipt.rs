@@ -151,10 +151,13 @@ pub fn deliver(
             .iter()
             .zip(&current.anomalies)
             .filter(|(_, key)| !old_anomalies.contains(key))
-            // A nudge is for raises since the last receipt, never a replay of history.
+            // A receipt reports what happened since the last one, never a replay of history
+            // (new anomaly kinds would otherwise flood the first receipt after an upgrade).
+            // Side-log anomalies carry n 0 and belong to no exchange, so they always pass.
             .filter(|(a, _)| {
-                a["kind"] != "unanchored-raise"
-                    || a["n"].as_u64().is_some_and(|n| n as usize >= previous.last_n)
+                a["n"]
+                    .as_u64()
+                    .is_none_or(|n| n == 0 || n as usize >= previous.last_n)
             })
             .map(|(a, _)| format!("! #{}: {}", a["n"], a["detail"].as_str().unwrap()))
             .collect();
