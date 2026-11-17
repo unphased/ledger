@@ -192,6 +192,40 @@ fn unanchored_raise_nudges_once_and_clears_after_correction() {
     );
 }
 
+/// A receipt state written before the nudge existed holds none of the old raises' anomalies;
+/// the next receipt nudges only raises since that receipt, never the whole history.
+#[test]
+fn unanchored_raise_nudge_skips_raises_before_the_last_receipt() {
+    let batched_reply = |id: &str, item: &str| {
+        reply(
+            id,
+            &format!(
+                "Intro\nEnding\n{}",
+                trailer(json!({"items":[{"id":item,"on":"agent","text":"Task"}]}))
+            ),
+        )
+    };
+    let mut rows = vec![
+        prompt("p1", "One"),
+        batched_reply("a1", "old"),
+        prompt("p2", "Two"),
+    ];
+    let s = Session::new(&rows);
+    let state = s.dir.join("receipt.json");
+    stdout(s.run("delta", &["--state", state.to_str().unwrap()]));
+    let mut delivered: Value = serde_json::from_str(&fs::read_to_string(&state).unwrap()).unwrap();
+    delivered["anomalies"] = json!([]);
+    fs::write(&state, delivered.to_string()).unwrap();
+    rows.extend([batched_reply("a2", "new"), prompt("p3", "Three")]);
+    fs::write(&s.transcript, join(&rows)).unwrap();
+    let receipt = stdout(s.run("delta", &["--state", state.to_str().unwrap()]));
+    assert!(
+        receipt.contains("Item \"new\" raised in #2·1 has no anchor"),
+        "{receipt}"
+    );
+    assert!(!receipt.contains("Item \"old\""), "{receipt}");
+}
+
 /// Same reply with a mid-reply trailer after line 0, so the event is placed on line 0.
 fn placed() -> Vec<Value> {
     vec![
