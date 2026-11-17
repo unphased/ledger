@@ -132,6 +132,27 @@ and `--into id` for its single `--item`.
 
 Items can also change through `agent-ledger amend` events recorded by the user.
 
+## Anomalies
+
+Trailer diagnostics reach the next receipt as `! #n: detail` lines, once per
+anomaly key (not repeated on subsequent receipts). Reporting does not change
+replay: valid events still apply, non-kebab ids and long strings remain accepted,
+and a typo such as `txt` does not substitute for required `text`.
+
+| Kind | Meaning and next-trailer fix |
+| --- | --- |
+| `unknown-key` | An unknown top-level or item field was ignored. Use the closest known key suggested within edit distance 2, or a documented key. |
+| `wrong-type` | A field has the wrong JSON type. Use strings for text fields; `items`, `anchors`, v1 `asks` and `updates` must be arrays of objects. |
+| `duplicate-field` | A later `gist` or `thread` in the same exchange was ignored (first wins). Omit repeats until the next exchange. |
+| `near-miss-trailer` | A ledger-like comment has an incorrect wrapper. Re-send using exact `<!-- ledger {…} -->` syntax, on its own line outside code. Ordinary comments and code examples are not flagged. |
+| `bad-id` | An id is not lowercase kebab-case: nonempty letters/digits separated by single hyphens. Accepted unchanged; keep existing ids stable and use kebab-case for new ones. |
+| `too-long` | A `text`, `gist`, or `title` value exceeds 10, 20, or 6 whitespace-separated words respectively. Accepted unchanged; shorten the named field in the next trailer. |
+
+Known top-level keys are `gist`, `thread`, `title`, `items`, `anchors`, `asks`,
+and `updates`. Known item fields are `id`, `on`, `text`, `from`, `rel`, `into`,
+`at`, and v1 `status`. Diagnostics name the offending field or value; unknown
+keys never become events.
+
 ## v1 compatibility
 
 v1 used `asks` and `updates[].status`. Readers map them like this:

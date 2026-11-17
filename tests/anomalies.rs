@@ -19,6 +19,159 @@ fn snapshot(reply: &str, log: &str) -> Value {
     snapshot
 }
 
+fn diagnostic_cases() -> Vec<(&'static str, String, &'static str)> {
+    vec![
+        ("unknown-key", "<!-- ledger {\"itmes\":[]} -->".into(), "items"),
+        ("wrong-type", "<!-- ledger {\"items\":{}} -->".into(), "items"),
+        ("unknown-key", "<!-- ledger {\"items\":[{\"id\":\"x\",\"on\":\"agent\",\"txt\":\"Work\"}]} -->".into(), "txt"),
+        ("duplicate-field", "<!-- ledger {\"gist\":\"First\",\"thread\":\"Topic\"} -->\n<!-- ledger {\"gist\":\"Second\"} -->".into(), "gist"),
+        ("duplicate-field", "<!-- ledger {\"thread\":\"First\"} -->\n<!-- ledger {\"thread\":\"Second\"} -->".into(), "thread"),
+        ("near-miss-trailer", "<!--ledger {} -->".into(), "<!-- ledger"),
+        ("near-miss-trailer", "<!-- ledger: {} -->".into(), "<!-- ledger"),
+        ("near-miss-trailer", "<!-- Ledger {} -->".into(), "<!-- ledger"),
+        ("bad-id", "<!-- ledger {\"items\":[{\"id\":\"Bad_Id\",\"on\":\"agent\",\"text\":\"Work\"}]} -->".into(), "Bad_Id"),
+        ("too-long", format!("<!-- ledger {} -->", json!({"items":[{"id":"x","on":"agent","text":"word ".repeat(11)}]})), "text"),
+        ("too-long", format!("<!-- ledger {} -->", json!({"gist":"word ".repeat(21)})), "gist"),
+        ("too-long", format!("<!-- ledger {} -->", json!({"title":"word ".repeat(7)})), "title"),
+    ]
+}
+
+#[test]
+fn trailer_mistakes_are_reported_and_receipted_once() {
+    use std::{fs, process::Command};
+    let dir =
+        std::env::temp_dir().join(format!("ledger-trailer-diagnostics-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let transcript = dir.join("session.jsonl");
+    let state = dir.join("receipt.json");
+    let delta = || {
+        let output = Command::new(env!("CARGO_BIN_EXE_agent-ledger"))
+            .arg("delta")
+            .arg(&transcript)
+            .arg("--state")
+            .arg(&state)
+            .arg("--log")
+            .arg(dir.join("log.jsonl"))
+            .env("HOME", &dir)
+            .env_remove("LEDGER_DIR")
+            .env_remove("XDG_STATE_HOME")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{:?}", output);
+        String::from_utf8(output.stdout).unwrap()
+    };
+    for (kind, reply, offending) in diagnostic_cases() {
+        let s = snapshot(&reply, "");
+        let anomalies = s["anomalies"].as_array().expect(&reply);
+        let matches: Vec<_> = anomalies.iter().filter(|a| a["kind"] == kind).collect();
+        assert_eq!(matches.len(), 1, "{reply}: {s}");
+        let detail = matches[0]["detail"].as_str().unwrap();
+        assert!(detail.contains(offending), "{detail}");
+        fs::write(&transcript, "").unwrap();
+        let _ = fs::remove_file(&state);
+        delta();
+        fs::write(&transcript, [
+            json!({"type":"user","uuid":"p1","message":{"role":"user","content":"Question"}}),
+            json!({"type":"assistant","uuid":"a1","message":{"role":"assistant","content":[{"type":"text","text":reply}]}}),
+        ].iter().map(Value::to_string).collect::<Vec<_>>().join("\n")).unwrap();
+        let receipt = delta();
+        assert_eq!(
+            receipt
+                .lines()
+                .filter(|l| l.starts_with("! #1:") && l.contains(detail))
+                .count(),
+            1,
+            "{receipt}"
+        );
+        assert!(!delta().contains(detail));
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn diagnostics_preserve_acceptance_and_ignore_non_ledger_examples() {
+    let long = "word ".repeat(11);
+    let s = snapshot(
+        &format!(
+            "<!-- ledger {} -->\n<!-- ledger {{\"gist\":\"Second\",\"thread\":\"Other\"}} -->",
+            json!({
+                "gist":"First", "thread":"Topic", "items":[
+                    {"id":"Bad_Id", "on":"agent", "text":long},
+                    {"id":"x", "on":"agent", "txt":"Ignored"}
+                ]
+            })
+        ),
+        "",
+    );
+    assert_eq!(s["items"].as_array().unwrap().len(), 1);
+    assert_eq!(s["items"][0]["id"], "Bad_Id");
+    assert_eq!(s["items"][0]["text"], long);
+    assert_eq!(s["exchanges"][0]["gist"], "First");
+    assert_eq!(s["exchanges"][0]["thread"], "Topic");
+    for reply in [
+        "<!-- ordinary comment -->",
+        "<!-- alleged ledger {} -->",
+        "`<!--ledger {} -->`",
+        "Inline <!--ledger {} -->",
+        "```html\n<!--ledger {} -->\n```",
+        "~~~html\n<!--Ledger {} -->\n~~~",
+        "`\n<!--ledger {} -->\n`",
+        "``\n<!-- Ledger {} -->\n``",
+        "````md\n```\n<!--ledger {} -->\n````",
+    ] {
+        assert!(snapshot(reply, "").get("anomalies").is_none(), "{reply}");
+    }
+}
+
+#[test]
+fn trailer_schema_checks_cover_legacy_and_types_without_false_positives() {
+    for prefix in ["```example```", "An unmatched ` is literal"] {
+        let s = snapshot(&format!("{prefix}\n<!--ledger {{}} -->"), "");
+        assert_eq!(s["anomalies"][0]["kind"], "near-miss-trailer", "{s}");
+    }
+    let s = snapshot(
+        "An unmatched ` is literal\n\n<!--ledger {} -->\n\nAnother unmatched `",
+        "",
+    );
+    assert_eq!(s["anomalies"][0]["kind"], "near-miss-trailer", "{s}");
+    let clipped = format!("```json\n{}\n<!-- ledger [] -->\n```", "x".repeat(2000));
+    assert!(snapshot(&clipped, "").get("anomalies").is_none());
+    for root in ["[]", "null", "7", "\"string\""] {
+        let s = snapshot(&format!("<!-- ledger {root} -->"), "");
+        assert_eq!(s["anomalies"][0]["kind"], "wrong-type", "{s}");
+    }
+    for (value, kind, key) in [
+        (json!({"gist":7}), "wrong-type", "gist"),
+        (json!({"anchors":{}}), "wrong-type", "anchors"),
+        (json!({"asks":{}}), "wrong-type", "asks"),
+        (json!({"updates":{}}), "wrong-type", "updates"),
+        (
+            json!({"items":[{"id":"x","on":"agent","text":7}]}),
+            "wrong-type",
+            "text",
+        ),
+        (json!({"items":[7]}), "wrong-type", "items"),
+        (
+            json!({"asks":[{"id":"Bad_Id","text":"Work","txet":"Typo"}]}),
+            "unknown-key",
+            "text",
+        ),
+    ] {
+        let s = snapshot(&format!("<!-- ledger {value} -->"), "");
+        assert!(
+            s["anomalies"].as_array().is_some_and(|a| a
+                .iter()
+                .any(|a| a["kind"] == kind && a["detail"].as_str().unwrap().contains(key))),
+            "{s}"
+        );
+    }
+    let s = snapshot(
+        "<!-- ledger {\"gist\":\"Fine\",\"thread\":\"Topic\",\"title\":\"Title\",\"items\":[{\"id\":\"task-2\",\"on\":\"agent\",\"text\":\"Work\",\"at\":\"Answer\"}],\"anchors\":[],\"asks\":[],\"updates\":[]} -->\nAnswer",
+        "",
+    );
+    assert!(s.get("anomalies").is_none(), "{s}");
+}
+
 #[test]
 fn malformed_trailer_only_outside_fences_and_on_own_line() {
     let s = snapshot(
@@ -60,7 +213,8 @@ fn rejected_item_events_are_reported_without_changing_replay() {
             snapshot(&format!("<!-- ledger {value} -->"), "")
         };
         let a = s["anomalies"].as_array().unwrap();
-        assert_eq!(a.len(), 5);
+        // Trailer schema warnings are additional to the existing rejection diagnostics.
+        assert_eq!(a.len(), if log_source { 5 } else { 8 });
         for (id, kind) in [
             ("new", "new-id-without-text"),
             ("bad", "invalid-on"),
@@ -68,7 +222,10 @@ fn rejected_item_events_are_reported_without_changing_replay() {
             ("number", "invalid-on"),
             ("missing", "missing-on"),
         ] {
-            let a = a.iter().find(|a| a["id"] == id).unwrap();
+            let a = a
+                .iter()
+                .find(|a| a["id"] == id && a["kind"] == kind)
+                .unwrap();
             assert_eq!(a["kind"], kind);
             assert_eq!(a["n"], 1);
             assert!(!a["detail"].as_str().unwrap().is_empty());

@@ -346,13 +346,10 @@ fn notification_preserves_answer_and_owns_its_gist_and_item_events() {
             {"k":1,"trigger":"you","startId":"p2","finalId":null,"hasTrailer":false,"items":[]}
         ])
     );
-    assert_eq!(s["anomalies"][0]["kind"], "unanchored-raise");
-    assert!(
-        s["anomalies"][0]["detail"]
-            .as_str()
-            .unwrap()
-            .contains("#1·2")
-    );
+    let anomalies = s["anomalies"].as_array().unwrap();
+    assert_eq!(anomalies.iter().filter(|a| a["kind"] == "duplicate-field").count(), 3);
+    let unanchored = anomalies.iter().find(|a| a["kind"] == "unanchored-raise").unwrap();
+    assert!(unanchored["detail"].as_str().unwrap().contains("#1·2"));
 }
 
 #[test]
