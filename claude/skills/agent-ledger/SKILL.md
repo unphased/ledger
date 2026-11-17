@@ -53,7 +53,7 @@ Don't guess from the inserted one-line text alone. It is a handle, not the conte
 - **Reuse ids.** They are stable for the session. Rewrite `text` only when what *remains* changes (at most 10 words). Never reword for style, and when merging, mark the absorbed item `into` the survivor rather than rewording the survivor.
 - **State = who has the next move.** `working` only while something is actually running (this turn or a background job). Partly done and waiting on a decision means splitting: the decision becomes its own `user` item, and the parent drops to `agent`.
 - **done/dropped only on evidence or the user's word.** Never close the user's items yourself during a cleanup unless they said so.
-- **Place each item's event right after the paragraph about it**, on its own trailer line, including in long or bulk replies (for a table of changes, use an `at` quote naming the row). The final trailer carries `gist`, `thread` and the items not tied to one spot. If you can't place it, add `"at":"first words of the paragraph"`. The pane shows exactly that paragraph when the user audits the item.
+- **Every raise carries `"at"`:** the first words of its paragraph or list/table row, copied exactly from your reply. Put each item line right after that paragraph or block; changes carry `"at"` too when a paragraph discusses them. The final line carries `gist`, `thread` and `title`.
 - **Provenance:**
   - A new item that comes out of another carries `"from":"<parent-id>"`. Add `"rel":"followup"` when it follows the parent's closure; the default is a split.
   - An item closed because another absorbed it (merge, supersede, duplicate) carries `"into":"<target-id>"`.
@@ -69,6 +69,7 @@ Don't guess from the inserted one-line text alone. It is a handle, not the conte
 | `new-id-without-text` | A new id without `text`. Re-send with text, or use the existing id you meant. |
 | `closed-unknown-id` | You closed an id that never existed, but one close to it is open. Use the suggested id. |
 | `answer-without-trailer` | A reply to the user had no trailer. Add the missed items or gist in the next one. |
+| `unanchored-raise` | A raised item has no anchor. Use the ledger tool action `anchor` with `id`, `n`, `k`, `at` to quote its paragraph in that exchange·turn. |
 | `anchor-not-found` | An `at` quote (or a trailer `anchors` entry) matched nothing. The event still counts but isn't anchored; fix it with `agent-ledger anchor <s> --item ID --event N[·K] --at TEXT` or a later trailer `{"anchors":[{"id":"…","n":N,"k":K,"at":"…"}]}`. |
 | `orphan-record` | A side-log record (a pane archive, an anchor fix) names an exchange or turn this transcript doesn't have, so it is ignored. Usually a copied or forked log; re-apply the change against the right exchange if it still matters. |
 | `unknown-relation` / `misplaced-relation` | A `from`/`into` names a missing id, or sits on the wrong kind of event. |
