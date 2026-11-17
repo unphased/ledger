@@ -7,7 +7,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     env,
     ffi::OsString,
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -128,6 +128,7 @@ pub(crate) enum Row {
     ToolCalls(usize),
     Input(Input),
     Image(ImageRef),
+    Skill(SkillLoad),
     Compact(Value),
     Title {
         title: String,
@@ -156,6 +157,13 @@ pub(crate) struct Input {
     ts: Option<String>,
 }
 
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct SkillLoad {
+    name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    at: Option<String>,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Turn {
@@ -173,6 +181,8 @@ struct Turn {
     final_last: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     inputs: Vec<Input>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    skills: Vec<SkillLoad>,
     #[serde(skip)]
     prompt: String,
     #[serde(skip)]
@@ -1406,10 +1416,23 @@ fn rows(transcript: &str) -> Vec<Row> {
                             .as_deref()
                             .is_some_and(|id| v["promptId"].as_str() == Some(id)))
                 {
-                    // Companions (images, skill expansions, etc.) extend the prompt,
-                    // not the turn sequence. Keep its ID and display label intact.
-                    prompt.push('\n');
-                    prompt.push_str(&full);
+                    // Companions belong to this turn, but only image notes are prompt text.
+                    if full.starts_with("[Image") {
+                        prompt.push('\n');
+                        prompt.push_str(&full);
+                    }
+                    if let Some(directory) = full
+                        .strip_prefix("Base directory for this skill: ")
+                        .and_then(|body| body.lines().next())
+                        && let Some(name) = Path::new(directory.trim())
+                            .file_name()
+                            .and_then(|s| s.to_str())
+                    {
+                        result.push(Row::Skill(SkillLoad {
+                            name: name.to_owned(),
+                            at: string(&v, "timestamp"),
+                        }));
+                    }
                     result.extend(images.into_iter().map(Row::Image));
                     continue;
                 }
@@ -2071,6 +2094,13 @@ impl Ledger {
                                 .collect(),
                             prompt: full.clone(),
                             reply: reply_text(turn_rows),
+                            skills: turn_rows
+                                .iter()
+                                .filter_map(|row| match row {
+                                    Row::Skill(skill) => Some(skill.clone()),
+                                    _ => None,
+                                })
+                                .collect(),
                             reply_blocks: reply_blocks(turn_rows),
                             visible: reply_lines.visible.clone(),
                             images: turn_rows
@@ -3248,6 +3278,7 @@ impl Ledger {
                 if let Some(at) = &input.ts { value["at"] = json!(at); }
                 value
             }).collect::<Vec<_>>(),
+            "skills": turn.skills,
             "anchors": anchors,
             "guesses": guesses,
             "placements": placements,

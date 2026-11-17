@@ -6781,11 +6781,12 @@ for (const surface of ['terminal', 'desktop'] as const) for (const view of ['thr
 }
 
 for (const view of ['threads', 'inspector'] as const) for (const variant of ['empty', 'whitespace', 'unmatched'] as const) {
-  test(`${view} retains tool images with ${variant} reply blocks`, async ($, on) => {
+  test(`${view} retains tool images and skill markers with ${variant} reply blocks`, async ($, on) => {
     const snapshot = ontologySnapshot()
     snapshot.items = [{ id: 'b', on: 'agent', text: 'Ship it', n: 7, changedN: 7, nodes: ['pane'],
       history: [{ n: 7, k: 1, on: 'agent', text: 'Ship it' }] }]
     const payload = { n: 7, k: 1, prompt: 'Prompt', inputs: [], anchors: [],
+      skills: [{ name: 'example' }],
       reply: variant === 'unmatched' ? 'stale reply' : '', replyBlocks: [
         { id: 'a', text: variant === 'unmatched' ? 'fresh reply' : variant === 'whitespace' ? '  \n' : '', toolsBefore: 0 },
       ] }
@@ -6799,7 +6800,47 @@ for (const view of ['threads', 'inspector'] as const) for (const variant of ['em
     const box = tree.find(node => node.type === 'Box' && node.props?.borderColor === '#67e8f9')!
     expect(visitTree(box).filter(node => node.type === 'Image')).toHaveLength(1)
     expect(tree.filter(node => node.type === 'Image')).toHaveLength(2)
+    const markers = tree.filter(node => node.type === 'Text' && textContent(node) === '↳ loaded skill example')
+    expect(markers).toHaveLength(1)
+    expect(markers[0]!.props?.dimColor).toBe(true)
     expect(tree.filter(node => node.type === 'Text' && textContent(node) === '↳ image from a tool call')).toHaveLength(2)
+    await pane.unmount()
+  })
+}
+
+for (const view of ['threads', 'inspector'] as const) {
+  test(`${view} places dim skill markers by timestamp without bodies`, async ($, on) => {
+    on('clock.now', () => ({ value: Date.parse('2025-01-01T13:00:00Z') }))
+    const snapshot = ontologySnapshot()
+    snapshot.items = [{ id: 'b', on: 'agent', text: 'Ship it', n: 7, changedN: 7, nodes: ['pane'],
+      history: [{ n: 7, k: 1, on: 'agent', text: 'Ship it' }] }]
+    const at = (minute: number) => `2025-01-01T12:0${minute}:00Z`
+    const payload = { n: 7, k: 1, prompt: 'Prompt', inputs: [], anchors: [],
+      reply: 'FIRST BLOCK\nSECOND BLOCK', replyBlocks: [
+        { id: 'a', text: 'FIRST BLOCK', toolsBefore: 0, at: at(1) },
+        { id: 'b', text: 'SECOND BLOCK', toolsBefore: 1, at: at(3) },
+      ], skills: [
+        { name: 'typed', at: at(0) },
+        { name: 'model', at: at(1) },
+        { name: 'last', at: at(4) },
+      ] }
+    await start($, on, {}, { snapshot, binary: command => ({ stdout: JSON.stringify(
+      command === 'show' ? snapshot : command === 'images' ? [] : payload) }) })
+    const pane = await $.ui.mount(PANE)
+    if (view === 'threads') await openReply(pane, 7)
+    else await pane.press({ key: 'ask:b' })
+    const tree = visitTree(await serializedTree(pane))
+    const root = tree.find(node => node.props?.key === (view === 'threads' ? 'exchange-children:7' : 'item-event:b:7:preview'))!
+    const nodes = visitTree(root)
+    const marker = (name: string) => nodes.findIndex(node => node.type === 'Text' && textContent(node) === `↳ loaded skill ${name}`)
+    const block = (text: string) => nodes.findIndex(node => node.type === 'Markdown' && String(node.props?.text).includes(text))
+    expect(marker('typed')).toBeGreaterThanOrEqual(0)
+    expect(block('FIRST BLOCK')).toBeGreaterThan(marker('typed'))
+    expect(marker('model')).toBeGreaterThan(block('FIRST BLOCK'))
+    expect(block('SECOND BLOCK')).toBeGreaterThan(marker('model'))
+    expect(marker('last')).toBeGreaterThan(block('SECOND BLOCK'))
+    for (const name of ['typed', 'model', 'last']) expect(nodes[marker(name)]?.props?.dimColor).toBe(true)
+    expect(JSON.stringify(root)).not.toContain('Base directory for this skill:')
     await pane.unmount()
   })
 }

@@ -423,7 +423,7 @@ fn exchange_renders_mid_turn_inputs_before_each_reply_and_prompt_part_includes_o
 }
 
 #[test]
-fn exchange_folds_companion_text_into_the_full_and_prompt_only_views() {
+fn exchange_folds_only_image_notes_into_the_full_and_prompt_only_views() {
     let image = "[Image: source: /images/23.png]";
     let skill = format!(
         "Base directory for this skill: /skills/example\n{}",
@@ -437,7 +437,7 @@ fn exchange_folds_companion_text_into_the_full_and_prompt_only_views() {
         json!({"type":"user","uuid":"c2","turnCompanion":true,"promptId":"request-1","message":{"role":"user","content":skill}}),
         reply("a1", "Answer\n<!-- ledger {} -->"),
     ]);
-    let folded = format!("Question\n{image}\n{skill}");
+    let folded = format!("Question\n{image}");
     assert_eq!(
         stdout(s.run("exchange", &["1", "--turn", "1", "--part", "prompt"])),
         format!("{folded}\n")
