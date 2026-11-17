@@ -238,6 +238,7 @@ declare module 'claude-code' {
       bandOffset: number
       minimapOpen: boolean
       threadsOpen: boolean
+      openItemsOpen: boolean
       priorityMetric: 'events' | 'exchanges' | 'family' | 'lifetime'
       openSort: 'count' | 'alpha' | 'recent'
       archivedSort: 'recent' | 'count' | 'alpha'

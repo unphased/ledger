@@ -42,6 +42,7 @@ const bandLevel = atom({ plugin: 'ledger', key: 'bandLevel' } as const, 0)
 const bandOffset = atom({ plugin: 'ledger', key: 'bandOffset' } as const, 0)
 const minimapOpen = atom({ plugin: 'ledger', key: 'minimapOpen' } as const, false)
 const threadsOpen = atom({ plugin: 'ledger', key: 'threadsOpen' } as const, true)
+const openItemsOpen = atom({ plugin: 'ledger', key: 'openItemsOpen' } as const, true)
 const priorityMetric = atom({ plugin: 'ledger', key: 'priorityMetric' } as const, 'events')
 const openSort = atom({ plugin: 'ledger', key: 'openSort' } as const, 'count')
 const archivedSort = atom({ plugin: 'ledger', key: 'archivedSort' } as const, 'recent')
@@ -1183,7 +1184,12 @@ async function closeInspector($: EngineInterface, id: string) {
   await update($, inspected, list => list.filter(open => open !== id))
 }
 
+/** A hidden Open items section shows again when something targets one of its rows. */
+async function showOpenSection($: EngineInterface, id: string) {
+  if (currentLedger?.open.some(item => item.id === id) && !(await read($, openItemsOpen))) await update($, openItemsOpen, () => true)
+}
 async function inspectItem($: EngineInterface, id: string, selectedN?: number, selectedK = 1) {
+  await showOpenSection($, id)
   if (selectedN !== undefined) await openThreadExchange($, selectedN)
   await revealBandNode($, currentLedger?.items?.find(item => item.id === id)?.nodes?.[0])
   const openIds = await read($, inspected)
@@ -1766,6 +1772,7 @@ export const register: Register = on => {
       const id = link.href.startsWith(ITEM_LINK) ? link.href.slice(ITEM_LINK.length) : ''
       if (!currentItemIds.has(id)) return
       modLog(`link ${id}`)
+      await showOpenSection($, id)
       if (!(await $.ui.panes()).some(pane => pane.id === PANE && pane.isShown)) {
         await $.ui.open({ id: PANE, title: 'Ledger', focus: true })
       }
@@ -2154,6 +2161,7 @@ export const register: Register = on => {
     const paneView = await read($, view)
     const topicsExpanded = await read($, minimapOpen)
     const threadsExpanded = await read($, threadsOpen)
+    const openExpanded = await read($, openItemsOpen)
     if (paneView !== 'priority') { plotHover = undefined; plotLocations = []; plotPivot = undefined }
     const memberKind = await read($, semanticMembers)
     const stateFilter = await read($, itemStateFilter)
@@ -4002,15 +4010,17 @@ export const register: Register = on => {
             ])}
             {' '}
           </Text>
+          <Button key="open-section-toggle" plain label={openExpanded ? '▼' : '▶'}
+            onPress={() => update($, openItemsOpen, value => !value)} />
           {ruleFiller()}
-          <Button key="open-sort-toggle" plain label={sortMode === 'alpha' ? '[sort: a–z]' : sortMode === 'recent' ? '[sort: recent]' : '[sort: count]'}
-            onPress={() => update($, openSort, mode => mode === 'count' ? 'alpha' : mode === 'alpha' ? 'recent' : 'count')} />
-          {inspectedIds.length > 0 && <Button key="open-collapse-all" plain label="[collapse all]" onPress={async () => {
+          {openExpanded && <Button key="open-sort-toggle" plain label={sortMode === 'alpha' ? '[sort: a–z]' : sortMode === 'recent' ? '[sort: recent]' : '[sort: count]'}
+            onPress={() => update($, openSort, mode => mode === 'count' ? 'alpha' : mode === 'alpha' ? 'recent' : 'count')} />}
+          {openExpanded && inspectedIds.length > 0 && <Button key="open-collapse-all" plain label="[collapse all]" onPress={async () => {
             itemPreviews.clear()
             await update($, inspected, () => [])
           }} />}
         </Box>}
-        {perf.time('open', () => sortedOpen.map(ask => {
+        {openExpanded && perf.time('open', () => sortedOpen.map(ask => {
           const key = `ask:${ask.id}`
           const marked = landingFor(ask.id)
           const stateGlyph = STATE_GLYPHS[ask.on]
@@ -4049,7 +4059,7 @@ export const register: Register = on => {
           const backWidth = back ? 1 + [...`[← back to #${back.n}·${back.k}]`].length : 0
           return itemInspector(ask.id, item, { width: headerWidth + backWidth + insertColumns, columns })
         }))}
-        {inspectedIds.some(id => sortedOpen.some(item => item.id === id)) && <Button
+        {openExpanded && inspectedIds.some(id => sortedOpen.some(item => item.id === id)) && <Button
           key="open-section-collapse"
           plain
           label={`▲ collapse Open items (${sortedOpen.filter(item => inspectedIds.includes(item.id)).length} of ${sortedOpen.length} expanded)`}
