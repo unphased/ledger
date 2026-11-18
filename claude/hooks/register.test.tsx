@@ -6040,14 +6040,84 @@ for (const surface of ['terminal', 'desktop'] as const) {
   })
 }
 
-test('assistant item links leave a reply with a Mermaid fence to the host renderer', async ($, on) => {
+test('assistant item links rebuild charts leaves and preserve the engine and diagram', async ($, on) => {
   const snapshot = itemSnapshot()
   snapshot.items[0]!.id = 'known-id'
-  await start($, on, {}, { snapshot })
-  const reply = await $.ui.mount({
-    plugin: 'ledger', component: 'AssistantMessage', requestId: 'diagram-reply', surface: 'terminal',
-    props: { text: 'see `known-id`\n\n```mermaid\nflowchart LR\n  A --> B\n```\n', isFirstOfReply: true },
+  on('clock.sleep', () => ({ value: undefined }))
+  const inspected: unknown[] = []
+  on('state.set', async (_, e, next) => {
+    if (e.plugin === 'ledger' && e.key === 'inspected') inspected.push(e.value)
+    return next(e)
   })
+  let chartsCalls = 0
+  // Test hooks sit beneath ledger, just as charts does in the render chain.
+  on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
+    chartsCalls++
+    const { Box, Markdown, Text } = $.ui.resolve(e)
+    return <Box flexDirection="column">
+      {await next({ ...e, props: { ...e.props, text: 'lead `known-id`' } })}
+      <Markdown key="charts-tail" text={'see `known-id`\n```\n`closed`\n```'} />
+      <Box><Markdown key="charts-second" text={'also `closed`'} /></Box>
+      <Markdown key="charts-plain" text="no item here" />
+      <Markdown key="charts-pressed" text={'own `known-id`'} onLinkPress={() => {}} />
+      <Text key="charts-diagram">diagram stand-in</Text>
+    </Box>
+  })
+  const started = await start($, on, {}, { snapshot, view: 'semantic' })
+  const args = {
+    plugin: 'ledger', component: 'AssistantMessage' as const, requestId: 'diagram-reply', surface: 'terminal' as const,
+    props: { text: 'lead `known-id`\n\n```mermaid\nflowchart LR\n  A --> B\n```\nsee `known-id` and `closed`', isFirstOfReply: true },
+  }
+  const reply = await $.ui.mount(args)
+  const leaves = (await reply.findAll({ type: 'Markdown' })).filter(leaf => leaf.key?.startsWith('ledger-item-links-'))
+  expect(leaves).toHaveLength(2)
+  expect(leaves[0]?.props.text).toBe('see [`known-id`](https://ledger.invalid/item/known-id)\n```\n`closed`\n```')
+  expect(leaves[1]?.props.text).toBe('also [`closed`](https://ledger.invalid/item/closed)')
+  expect(leaves[0]?.key === leaves[1]?.key).toBe(false)
+  expect((await reply.find({ key: 'charts-diagram' }))?.text).toBe('diagram stand-in')
+  expect(await reply.findAll({ type: 'engine' })).toHaveLength(1)
+  expect((await reply.find({ key: 'charts-plain' }))?.props.text).toBe('no item here')
+  expect((await reply.find({ key: 'charts-pressed' }))?.props.text).toBe('own `known-id`')
+  await $.ui.press({ plugin: 'ledger', key: leaves[0]!.key!, surface: 'terminal', link: { href: 'https://ledger.invalid/item/known-id' } })
+  expect(started.panes.has('ledger')).toBe(true)
+  expect(inspected.at(-1)).toEqual(['known-id'])
+  const pane = await $.ui.mount(PANE)
+  expect(started.viewChoice()).toBe('chrono')
+  expect(await pane.find({ key: 'item-event:known-id:1:fields' })).not.toBeUndefined()
+  await $.ui.press({ plugin: 'ledger', key: leaves[1]!.key!, surface: 'terminal', link: { href: 'https://ledger.invalid/item/closed' } })
+  expect(inspected.at(-1)).toEqual(['known-id', 'closed'])
+  await pane.unmount()
+  await reply.unmount()
+  const again = await $.ui.mount(args)
+  expect(await again.findAll({ type: 'engine' })).toHaveLength(1)
+  expect(chartsCalls).toBe(1)
+  await again.unmount()
+})
+
+test('assistant item links keep whole-reply linking for vega-lite without charts', async ($, on) => {
+  await start($, on, {}, { snapshot: itemSnapshot() })
+  const text = 'see `open`\n```vega-lite\n{"mark":"bar"}\n```'
+  const reply = await $.ui.mount({
+    plugin: 'ledger', component: 'AssistantMessage', requestId: 'vega-reply', surface: 'terminal',
+    props: { text, isFirstOfReply: true },
+  })
+  expect((await reply.find({ key: 'ledger-item-links' }))?.props.text).toBe('see [`open`](https://ledger.invalid/item/open)\n```vega-lite\n{"mark":"bar"}\n```')
+  await reply.unmount()
+})
+
+test('assistant item links leave a charts tree with no linkable leaves unchanged', async ($, on) => {
+  on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
+    const { Box, Markdown, Text } = $.ui.resolve(e)
+    return <Box>{await next(e)}<Markdown key="plain-tail" text="no item here" /><Text key="diagram">diagram</Text></Box>
+  })
+  await start($, on, {}, { snapshot: itemSnapshot() })
+  const reply = await $.ui.mount({
+    plugin: 'ledger', component: 'AssistantMessage', requestId: 'plain-chart', surface: 'terminal',
+    props: { text: 'lead `open`\n```dot\na -> b\n```', isFirstOfReply: true },
+  })
+  expect(await reply.findAll({ type: 'engine' })).toHaveLength(1)
+  expect((await reply.find({ key: 'plain-tail' }))?.props.text).toBe('no item here')
+  expect((await reply.find({ key: 'diagram' }))?.text).toBe('diagram')
   expect(await reply.find({ key: 'ledger-item-links' })).toBeUndefined()
   await reply.unmount()
 })
@@ -6076,8 +6146,9 @@ test('assistant item links reuse their element and rewrite only when text change
 
 test('assistant item links skip fenced code and preserve untouched blocks', async ($, on) => {
   let forwarded = ''
-  on('ui.render', { component: 'AssistantMessage' }, ($, e) => {
+  on('ui.render', { component: 'AssistantMessage' }, ($, e, next) => {
     forwarded = e.props.text
+    if (e.props.text.startsWith('```\n`open`\n```\nsee')) return next(e)
     const { Text } = $.ui.resolve(e)
     return <Text>{e.props.text}</Text>
   })
