@@ -6053,13 +6053,14 @@ test('assistant item links rebuild charts leaves and preserve the engine and dia
   // Test hooks sit beneath ledger, just as charts does in the render chain.
   on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
     chartsCalls++
-    const { Box, Markdown, Text } = $.ui.resolve(e)
+    const { Box, Button, Markdown, Text } = $.ui.resolve(e)
     return <Box flexDirection="column">
       {await next({ ...e, props: { ...e.props, text: 'lead `known-id`' } })}
       <Markdown key="charts-tail" text={'see `known-id`\n```\n`closed`\n```'} />
       <Box><Markdown key="charts-second" text={'also `closed`'} /></Box>
       <Markdown key="charts-plain" text="no item here" />
       <Text key="charts-diagram">diagram stand-in</Text>
+      <Button key="charts-open" onPress={() => {}}><Text>open</Text></Button>
     </Box>
   })
   const started = await start($, on, {}, { snapshot, view: 'semantic' })
@@ -6086,9 +6087,13 @@ test('assistant item links rebuild charts leaves and preserve the engine and dia
   expect(inspected.at(-1)).toEqual(['known-id', 'closed'])
   await pane.unmount()
   await reply.unmount()
+  const callsBefore = chartsCalls
   const again = await $.ui.mount(args)
   expect(await again.findAll({ type: 'engine' })).toHaveLength(1)
-  expect(chartsCalls).toBe(1)
+  // A walked tree is fetched again each draw: the charts beneath keep their own pressables and updates.
+  expect(chartsCalls).toBe(callsBefore + 1)
+  expect(await again.find({ key: 'charts-open' })).not.toBeUndefined()
+  expect((await again.findAll({ type: 'Markdown' })).filter(leaf => leaf.key?.startsWith('ledger-item-links-'))).toHaveLength(2)
   await again.unmount()
 })
 

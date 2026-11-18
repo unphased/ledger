@@ -139,7 +139,7 @@ const inspected = atom({ plugin: 'ledger', key: 'inspected' } as const, [])
 let currentLedger: Ledger | null = null
 let currentItemIds = new Set<string>()
 let itemIdsVersion = 0
-const assistantMessages = new Map<string, { text: string; stripped: string; version: number; surface: string; summary: boolean | undefined; element?: RenderElement }>()
+const assistantMessages = new Map<string, { text: string; stripped: string; version: number; surface: string; summary: boolean | undefined; element?: RenderElement; walked?: boolean }>()
 const userMessages = new Map<string, { text: string; stripped: string }>()
 export const transcriptRenderStats = { rewrites: 0 }
 const drawnMessages = new Set<string>()
@@ -1832,8 +1832,8 @@ export const register: Register = on => {
     if (!cached || cached.text !== e.props.text || cached.version !== itemIdsVersion || cached.surface !== e.surface || cached.summary !== e.props.isSummary) {
       cached = { text: e.props.text, stripped: strip(stripLedgerTrailer(e.props.text)), version: itemIdsVersion, surface: e.surface, summary: e.props.isSummary }
       assistantMessages.set(e.requestId, cached)
-    } else {
-      if (cached.element) return cached.element
+    } else if (cached.element) return cached.element
+    else if (!cached.walked) {
       const text = cached.stripped
       return text === e.props.text ? next(e) : next({ ...e, props: { ...e.props, text } })
     }
@@ -1897,7 +1897,10 @@ export const register: Register = on => {
         const children = node.children.map(child => typeof child === 'string' ? child : walk(child))
         return children.some((child, index) => child !== node.children![index]) ? { ...node, children } : node
       }
-      return cached.element = walk(tree)
+      // Never cache a walked tree: it holds what the plugins beneath drew this time (their pressable
+      // elements, images still rendering), which a later draw must fetch again from next(e).
+      cached.walked = true
+      return walk(tree)
     })()
   }))
 

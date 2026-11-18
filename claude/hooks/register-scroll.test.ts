@@ -7,11 +7,13 @@ test('assistant redraws reuse the element without repeating the item rewrite', a
   const h = await harness('terminal')
   const event = { component: 'AssistantMessage', requestId: 'reply', props: { text: 'see `item-1`', isFirstOfReply: true }, surface: 'terminal' }
   const before = transcriptRenderStats.rewrites
-  const first = await h.invoke('ui.render', event)
-  const second = await h.invoke('ui.render', event)
+  // What core answers from next(e) when no plugin beneath redraws the reply.
+  const engine = { type: 'engine', ref: 0 }
+  const first = await h.invoke('ui.render', event, engine)
+  const second = await h.invoke('ui.render', event, engine)
   expect(second).toBe(first)
   expect(transcriptRenderStats.rewrites - before).toBe(1)
-  await h.invoke('ui.render', { ...event, props: { ...event.props, text: 'now `item-1`' } })
+  await h.invoke('ui.render', { ...event, props: { ...event.props, text: 'now `item-1`' } }, engine)
   expect(transcriptRenderStats.rewrites - before).toBe(2)
 })
 
