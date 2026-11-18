@@ -139,7 +139,7 @@ const inspected = atom({ plugin: 'ledger', key: 'inspected' } as const, [])
 let currentLedger: Ledger | null = null
 let currentItemIds = new Set<string>()
 let itemIdsVersion = 0
-const assistantMessages = new Map<string, { text: string; stripped: string; version: number; surface: string; summary: boolean | undefined; element?: RenderElement }>()
+const assistantMessages = new Map<string, { text: string; stripped: string; version: number; surface: string; summary: boolean | undefined; element?: RenderElement; walked?: boolean }>()
 const userMessages = new Map<string, { text: string; stripped: string }>()
 export const transcriptRenderStats = { rewrites: 0 }
 const drawnMessages = new Set<string>()
@@ -1832,38 +1832,39 @@ export const register: Register = on => {
     if (!cached || cached.text !== e.props.text || cached.version !== itemIdsVersion || cached.surface !== e.surface || cached.summary !== e.props.isSummary) {
       cached = { text: e.props.text, stripped: strip(stripLedgerTrailer(e.props.text)), version: itemIdsVersion, surface: e.surface, summary: e.props.isSummary }
       assistantMessages.set(e.requestId, cached)
-    } else {
-      if (cached.element) return cached.element
+    } else if (cached.element) return cached.element
+    else if (!cached.walked) {
       const text = cached.stripped
       return text === e.props.text ? next(e) : next({ ...e, props: { ...e.props, text } })
     }
     const text = cached.stripped
     const forward = () => text === e.props.text ? next(e) : next({ ...e, props: { ...e.props, text } })
-    // Linking swaps the reply for our own Markdown element, which lacks the host's diagram drawing:
-    // a reply with a Mermaid fence keeps the host renderer and goes without links.
-    if (e.props.isSummary || !currentLedger || !currentItemIds.size || !text.includes('`') ||
-      /^ {0,3}(`{3,}|~{3,})\s*mermaid\b/im.test(text)) return forward()
-    const hrefs = new Set<string>()
-    let fence = ''
-    transcriptRenderStats.rewrites++
-    const rewritten = text.replace(/^ {0,3}(`{3,}|~{3,})([^\n]*)(?:\n|$)|(?<!`)(`+)([^`]+)\3(?!`)/gm,
-      (span, marker: string | undefined, tail: string, ticks: string, id: string) => {
-        if (marker) {
-          if (!fence) fence = marker
-          else if (marker[0] === fence[0] && marker.length >= fence.length && !tail.trim()) fence = ''
-          return span
-        }
-        if (fence || !currentItemIds.has(id)) return span
-        // The host draws only https:, http: and file: links; .invalid never resolves should a cmd-click open it.
-        const href = `${ITEM_LINK}${id}`
-        if (href.length > 2048 || (!hrefs.has(href) && hrefs.size >= 256)) return span
-        hrefs.add(href)
-        return `[${ticks}${id}${ticks}](${href})`
-      })
-    if (!hrefs.size) return forward()
+    if (e.props.isSummary || !currentLedger || !currentItemIds.size || !text.includes('`')) return forward()
+    const linkify = (text: string) => {
+      const hrefs = new Set<string>()
+      let fence = ''
+      transcriptRenderStats.rewrites++
+      const rewritten = text.replace(/^ {0,3}(`{3,}|~{3,})([^\n]*)(?:\n|$)|(?<!`)(`+)([^`]+)\3(?!`)/gm,
+        (span, marker: string | undefined, tail: string, ticks: string, id: string) => {
+          if (marker) {
+            if (!fence) fence = marker
+            else if (marker[0] === fence[0] && marker.length >= fence.length && !tail.trim()) fence = ''
+            return span
+          }
+          if (fence || !currentItemIds.has(id)) return span
+          // The host draws only https:, http: and file: links; .invalid never resolves should a cmd-click open it.
+          const href = `${ITEM_LINK}${id}`
+          if (href.length > 2048 || (!hrefs.has(href) && hrefs.size >= 256)) return span
+          hrefs.add(href)
+          return `[${ticks}${id}${ticks}](${href})`
+        })
+      return { rewritten, hrefs }
+    }
+    const whole = linkify(text)
+    if (!whole.hrefs.size) return forward()
     // next() props are plain data; a link callback must live on our own Markdown.
     const { Markdown } = $.ui.resolve(e)
-    return cached.element = <Markdown key="ledger-item-links" text={rewritten} pressableLinks={[...hrefs]} onLinkPress={async link => {
+    const linked = (key: string, { rewritten, hrefs }: ReturnType<typeof linkify>) => <Markdown key={key} text={rewritten} pressableLinks={[...hrefs]} onLinkPress={async link => {
       const id = link.href.startsWith(ITEM_LINK) ? link.href.slice(ITEM_LINK.length) : ''
       if (!currentItemIds.has(id)) return
       modLog(`link ${id}`)
@@ -1882,6 +1883,25 @@ export const register: Register = on => {
         try { await $.ui.scroll({ to: { key }, in: PANE, block: 'start' }) } catch { /* Pane no longer placed. */ }
       }
     }} />
+    return (async () => {
+      const tree = await forward()
+      if (tree.type === 'engine') return cached.element = linked('ledger-item-links', whole)
+      let i = 0
+      const walk = (node: RenderElement): RenderElement => {
+        if (node.type === 'engine') return node
+        if (node.type === 'Markdown' && !('press' in node)) {
+          const result = linkify(node.props.text)
+          if (result.hrefs.size) return linked(`ledger-item-links-${i++}`, result)
+        }
+        if (!node.children) return node
+        const children = node.children.map(child => typeof child === 'string' ? child : walk(child))
+        return children.some((child, index) => child !== node.children![index]) ? { ...node, children } : node
+      }
+      // Never cache a walked tree: it holds what the plugins beneath drew this time (their pressable
+      // elements, images still rendering), which a later draw must fetch again from next(e).
+      cached.walked = true
+      return walk(tree)
+    })()
   }))
 
   on('ui.render', { component: 'InfoNotice' }, ($, e, next) => {
