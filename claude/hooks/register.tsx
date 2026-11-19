@@ -2463,7 +2463,10 @@ export const register: Register = on => {
     for (const thread of threadsExpanded ? searched.threads : []) {
       rowHeaders.push({ key: `thread:${thread.exchanges[0]!.n}`, row: estimatedRows })
       estimatedRows++
-      if (!threadOpen(thread)) continue
+      if (!threadOpen(thread)) {
+        estimatedRows += l.titles.filter(title => thread.exchanges.some(exchange => exchange.n === title.n)).length
+        continue
+      }
       const visible = visibleThreadExchanges(thread)
       if (visible.length < thread.exchanges.length) estimatedRows++
       for (const exchange of visible) {
@@ -3863,7 +3866,9 @@ export const register: Register = on => {
               })
             },
           )
-          if (!threadOpen(thread)) return [header]
+          // A closed thread still shows the title changes inside it, indented under its label.
+          if (!threadOpen(thread)) return [header, ...l.titles.flatMap((change, index) => thread.exchanges.some(exchange => exchange.n === change.n)
+            ? [<Text key={`title:${index}`} dimColor wrap="truncate-end">{`${' '.repeat(terminal ? 3 : 2)}${titleLabel(change).replace(/[\r\n\t]+/g, ' ')}`}</Text>] : [])]
           const visible = visibleThreadExchanges(thread)
           const remaining = thread.exchanges.length - visible.length
           return [
