@@ -5883,6 +5883,31 @@ test('session title changes render from CLI title history with their source', as
   await ui.unmount()
 })
 
+test('a collapsed thread row lists the title changes inside it', async ($, on) => {
+  const snapshot = snapshotCopy()
+  snapshot.exchanges = snapshot.exchanges.slice(0, 3)
+  snapshot.items = []
+  snapshot.titles = [
+    { n: 1, title: 'Auto named', by: 'auto' },
+    { n: 3, title: 'Hand named', by: 'you' },
+  ]
+  await start($, on, {}, { snapshot })
+  const ui = await $.ui.mount(PANE)
+  const titles = async () => (await ui.findAll({ type: 'Text' })).map(item => (item.text ?? '').trim()).filter(text => text.includes('✎'))
+  // Close every thread: each title change still shows once, under its thread's row.
+  for (const key of (await ui.findAll({ type: 'Button' })).map(b => b.key ?? '').filter(key => key.startsWith('thread:'))) {
+    const label = (await ui.find({ key }))?.props.label ?? ''
+    if (String(label).startsWith('▼')) await ui.press({ key })
+  }
+  expect((await ui.findAll({ type: 'Button' })).filter(b => (b.key ?? '').startsWith('thread:')).length).toBeGreaterThan(0)
+  expect((await ui.findAll({ type: 'Button' })).filter(b => (b.key ?? '').startsWith('thread:')).every(b => String(b.props.label).startsWith('▶'))).toBe(true)
+  expect(await titles()).toEqual(['── ✎ [auto] Auto named ──', '── ✎ [you] Hand named ──'])
+  // Opening them shows each title once, after its exchange, not again on the thread row.
+  await ui.press({ key: 'expand-all' })
+  expect(await titles()).toEqual(['── ✎ [auto] Auto named ──', '── ✎ [you] Hand named ──'])
+  await ui.unmount()
+})
+
 test('manual backfill batches pending CLI exchanges and uses fetched exchange text', async ($, on) => {
   const snapshot = snapshotCopy()
   snapshot.exchanges = Array.from({ length: 7 }, (_, index) => {
