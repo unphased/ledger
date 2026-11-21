@@ -15,7 +15,7 @@ Assistant turns can carry hidden trailer lines:
 | `gist` | at most 20 words: what this turn did or answered |
 | `thread` | the current sub-topic in Title Case words (e.g. `Recap Live Stream`), never a kebab-case id; narrower than the title, reused while it continues |
 | `items` | each new item and each change to an existing one |
-| `title` | the session title, at most 6 words, only when the topic clearly shifts |
+| `title` | at most 6 words: names the whole session; change it only when the session's main purpose changes, never for a side question or a new thread |
 
 Empty fields are left out. An item has exactly one state, `on`, which is
 required:
@@ -98,7 +98,7 @@ and `--into id` for its single `--item`.
   collapsed, markdown decoration stripped and case preserved. A found `at` wins
   over placement; otherwise placement is the fallback. An unresolved quote with
   no placement records `anchor-not-found`; a raise with neither quote nor placement
-  records `unanchored-raise`. The final line carries gist, thread and title.
+  records `unanchored-raise`. The final line carries gist and thread (title only when it changes).
 - **Correcting anchors later.** An event left unanchored (trailers batched at
   the reply end without `"at"`) can be fixed afterwards. An anchor correction is
   a display annotation on existing events of one item in one turn; it never
@@ -148,6 +148,7 @@ and a typo such as `txt` does not substitute for required `text`.
 | `duplicate-field` | A later `gist` or `thread` in the same exchange was ignored (first wins). Omit repeats until the next exchange. |
 | `near-miss-trailer` | A ledger-like comment has an incorrect wrapper. Re-send using exact `<!-- ledger {…} -->` syntax, on its own line outside code. Ordinary comments and code examples are not flagged. |
 | `bad-id` | An id is not lowercase kebab-case: nonempty letters/digits separated by single hyphens. Accepted unchanged; keep existing ids stable and use kebab-case for new ones. |
+| `title-churn` | Agent-set titles changed within 20 exchanges. Restore the earlier title unless the whole session's main purpose moved; put sub-topics in `thread`. Auto titles, user renames and same-text repeats do not count as agent changes. |
 | `too-long` | A `text`, `gist`, or `title` value exceeds 10, 20, or 6 whitespace-separated words respectively. Accepted unchanged; shorten the named field in the next trailer. |
 
 Known top-level keys are `gist`, `thread`, `title`, `items`, `anchors`, `asks`,

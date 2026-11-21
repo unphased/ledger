@@ -10,6 +10,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// Maximum exchanges between agent title changes before a title-churn warning.
+const TITLE_CHURN_WINDOW: usize = 20;
+
 #[derive(Clone, Debug, Default, Serialize)]
 struct Event {
     id: String,
@@ -2523,6 +2526,7 @@ impl Ledger {
         result.orphan_anomalies.extend(orphans);
         let amend_titles = std::mem::take(&mut result.titles);
         let (mut n, mut custom, mut auto) = (0, None, None);
+        let mut last_agent_title: Option<(usize, String)> = None;
         for row in &rows {
             match row {
                 Row::Prompt { trigger: "you", .. } => n += 1,
@@ -2551,6 +2555,22 @@ impl Ledger {
                     } else {
                         "you"
                     };
+                    if by == "agent" {
+                        if let Some((previous_n, previous_title)) = &last_agent_title
+                            && n.saturating_sub(*previous_n) <= TITLE_CHURN_WINDOW
+                            && let Some(exchange) = result.exchanges.iter_mut().find(|e| e.n == n)
+                        {
+                            exchange.anomalies.push(Anomaly {
+                                n,
+                                kind: "title-churn".into(),
+                                id: None,
+                                detail: format!(
+                                    "Title changed at #{previous_n} and again at #{n} (\"{previous_title}\" → \"{title}\"); the title names the whole session: restore the earlier one unless the session's main purpose moved, and put sub-topics in thread."
+                                ),
+                            });
+                        }
+                        last_agent_title = Some((n, title.clone()));
+                    }
                     result.titles.push(json!({"n":n,"title":title,"by":by}));
                 }
                 _ => {}
