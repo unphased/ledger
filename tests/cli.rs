@@ -1240,7 +1240,7 @@ fn thread_nudge_uses_the_stale_digest_clock_and_latest_consecutive_run() {
             if n < 26 {
                 assert!(!receipt.contains("set a sub-topic thread"), "#{n}: {receipt}");
             } else if let Some((a, matches)) = expected {
-                let line = format!("Thread \"{thread}\" has run #{a}–#26{}; if the work narrowed, set a sub-topic thread; retitle if the session moved. Regroup earlier exchanges with the ledger tool action \"amend\" (at, thread).", if matches { " and matches the title" } else { "" });
+                let line = format!("Thread \"{thread}\" has run #{a}–#26{}; if the work narrowed, set a sub-topic thread; retitle only if the whole session's purpose moved. Regroup earlier exchanges with the ledger tool action \"amend\" (at, thread).", if matches { " and matches the title" } else { "" });
                 assert_eq!(receipt.lines().filter(|line| line.contains("set a sub-topic thread")).collect::<Vec<_>>(), vec![line.as_str()], "{receipt}");
             } else {
                 assert!(!receipt.contains("set a sub-topic thread"), "{receipt}");
