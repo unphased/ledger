@@ -11,7 +11,7 @@ const INSTRUCTION: &str = include_str!("../claude/INSTRUCTION.md");
 
 #[test]
 fn instruction_requires_a_sub_topic_thread() {
-    assert!(INSTRUCTION.contains("thread: the current sub-topic, narrower than the title; reused while it continues"));
+    assert!(INSTRUCTION.contains("thread: the current sub-topic in Title Case words, never a kebab-case id; narrower than the title, reused while it continues"));
 }
 
 #[test]
