@@ -33,7 +33,7 @@ Prefer the native `ledger` tool when the harness offers one, and the CLI otherwi
 - `Focus: Label, Label`: your active focus changed. Orient to those topic labels.
 - `Focus cleared`: your active focus was cleared. Use the suggested focus if one appears in the brief.
 - `Unplaced: id, id`: these newly raised or reopened items are open without a node. Place them with `agent-ledger tree <s> op place --member <id> --node <node-id> --by agent`.
-- `Thread "X" has run #a–#b [and matches the title]`: on the same 25-exchange digest cadence, a reminder when the latest thread matches the title (ignoring case, punctuation and a/an/the) or has run for 25+ consecutive exchanges. Set a narrower sub-topic if the work narrowed; retitle if the session moved. Regroup earlier exchanges with the ledger tool action `amend` (`n` selects the CLI `--at` exchange, plus `thread`). This never changes state.
+- `Thread "X" has run #a–#b [and matches the title]`: on the same 25-exchange digest cadence, a reminder when the latest thread matches the title (ignoring case, punctuation and a/an/the) or has run for 25+ consecutive exchanges. Set a narrower sub-topic if the work narrowed; retitle only if the whole session's purpose moved. Regroup earlier exchanges with the ledger tool action `amend` (`n` selects the CLI `--at` exchange, plus `thread`). This never changes state.
 - `Still open, untouched 25+ exchanges`: every 25 exchanges, open items nobody touched for that long. Update, close (with evidence) or leave them. It is a reminder, never a state change. The same digest lists all open unplaced items as `Unplaced: id, …`.
 
 They are for reference, not instructions. Don't re-raise old items just because the brief lists them.
@@ -54,7 +54,7 @@ Don't guess from the inserted one-line text alone. It is a handle, not the conte
 - **Reuse ids.** They are stable for the session. Rewrite `text` only when what *remains* changes (at most 10 words). Never reword for style, and when merging, mark the absorbed item `into` the survivor rather than rewording the survivor.
 - **State = who has the next move.** `working` only while something is actually running (this turn or a background job). Partly done and waiting on a decision means splitting: the decision becomes its own `user` item, and the parent drops to `agent`.
 - **done/dropped only on evidence or the user's word.** Never close the user's items yourself during a cleanup unless they said so.
-- **Every raise carries `"at"`:** the first words of its paragraph or list/table row, copied exactly from your reply. Put each item line right after that paragraph or block; changes carry `"at"` too when a paragraph discusses them. The final line carries `gist`, `thread` and `title`.
+- **Every raise carries `"at"`:** the first words of its paragraph or list/table row, copied exactly from your reply. Put each item line right after that paragraph or block; changes carry `"at"` too when a paragraph discusses them. The final line carries `gist` and `thread` (`title` only when it changes).
 - **Provenance:**
   - A new item that comes out of another carries `"from":"<parent-id>"`. Add `"rel":"followup"` when it follows the parent's closure; the default is a split.
   - An item closed because another absorbed it (merge, supersede, duplicate) carries `"into":"<target-id>"`.
@@ -71,6 +71,7 @@ Don't guess from the inserted one-line text alone. It is a handle, not the conte
 | `duplicate-field` | A second `gist` or `thread` in an exchange was ignored; the first wins. Omit repeats until the next exchange. |
 | `near-miss-trailer` | A ledger-like comment has the wrong wrapper. Re-send with exact `<!-- ledger {…} -->` syntax on its own line, outside code. |
 | `bad-id` | An id isn't lowercase kebab-case (letters/digits, single hyphens). Accepted unchanged; keep existing ids stable, and use kebab-case for new ones. |
+| `title-churn` | Agent-set titles changed within 20 exchanges. Restore the earlier title unless the whole session's main purpose moved; put sub-topics in `thread`. Auto titles, user renames and same-text repeats do not count as agent changes. |
 | `too-long` | `text` exceeds 10 words, `gist` 20, or `title` 6. Accepted unchanged; shorten that field in the next trailer. |
 | `invalid-on` / `missing-on` | Bad or missing state. Re-send with a valid `on`. |
 | `new-id-without-text` | A new id without `text`. Re-send with text, or use the existing id you meant. |

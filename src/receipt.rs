@@ -315,7 +315,7 @@ pub fn deliver(
                         .is_some_and(|title| normalize_topic(title) == normalized);
                 if matches_title || run >= STALE_DIGEST_EVERY {
                     lines.push(format!(
-                        "Thread \"{thread}\" has run #{}–#{last_n}{}; if the work narrowed, set a sub-topic thread; retitle if the session moved. Regroup earlier exchanges with the ledger tool action \"amend\" (at, thread).",
+                        "Thread \"{thread}\" has run #{}–#{last_n}{}; if the work narrowed, set a sub-topic thread; retitle only if the whole session's purpose moved. Regroup earlier exchanges with the ledger tool action \"amend\" (at, thread).",
                         last_n - run + 1,
                         if matches_title { " and matches the title" } else { "" },
                     ));
