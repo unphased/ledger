@@ -70,6 +70,13 @@ fn title_churn_ignores_user_renames_auto_titles_and_repeated_titles() {
 }
 
 #[test]
+fn restoring_the_earlier_title_is_not_churn() {
+    let anomalies = title_churn(&titled_transcript(12, &[(1, "Whole session"), (10, "Side topic"), (12, "Whole session")], &[]));
+    assert_eq!(anomalies.len(), 1, "only the side-topic change warns: {anomalies:?}");
+    assert_eq!(anomalies[0]["n"], 10);
+}
+
+#[test]
 fn title_churn_is_receipted_once() {
     use std::{fs, process::Command};
     let dir = std::env::temp_dir().join(format!("ledger-title-churn-{}", std::process::id()));
