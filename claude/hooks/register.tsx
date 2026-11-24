@@ -2818,7 +2818,7 @@ export const register: Register = on => {
             <Text wrap="truncate-end">{rule && rowEvents.length
               ? <Text>{`${raw[0]}${roomy ? '─ ' : ''}`}{labels}{`${roomy ? ' ' : ''}${'─'.repeat(remaining + (roomy ? 1 : 0))}${raw.at(-1)}`}</Text>
               : [...railed ? [<Text key={`${key}:rail:${index}`} color={STATE_COLORS[rowEvents[0]!.on]}
-                  dimColor={guessedRow || undefined}>{guessedRow ? '┊' : '┃'}</Text>] : [],
+                  dimColor={guessedRow || undefined}>{guessedRow ? '┊' : '▐'}</Text>] : [],
                 ...line.map((cell, column) => <Text key={`${key}:cell:${index}:${column}`} bold={cell.bold || undefined}
                   italic={cell.italic || undefined} color={cell.code ? 'suggestion' : undefined}>
                   {railed && column === 0 ? cell.text.slice(1) : cell.text}</Text>)]}</Text>
