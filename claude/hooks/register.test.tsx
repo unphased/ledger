@@ -4238,11 +4238,10 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect((await pane.find({ type: 'Button', key: 'anchor-above:anchored:7:4:1' }))?.props.label).toBe('≡ 4 lines above')
     expect((await pane.find({ type: 'Button', key: 'anchor-below:anchored:7:4:1' }))?.props.label).toBe('≡ 4 lines below')
     const rail = visitTree(tree).find(node => String(node.props?.key).startsWith('anchor-rail:item-event:anchored:7:reply:'))
-    const railMark = rail && visitTree(rail).find(node => node.type === 'Box' && node.props?.key === `${rail.props?.key}:gutter`)
-    expect(railMark?.props?.width).toBe(1)
-    expect(railMark?.props?.backgroundColor).toBe('#fcd34d')
-    expect(railMark?.props?.alignSelf).toBeUndefined()
-    expect(visitTree(railMark!).some(node => node.type === 'Text')).toBe(false)
+    const railMark = rail && visitTree(rail).find(node => node.props?.key === `${rail.props?.key}:gutter`)
+    expect(railMark?.props?.backgroundColor).toBeUndefined()
+    expect(JSON.stringify(railMark)).toContain('▎')
+    expect(JSON.stringify(railMark)).toContain('#fcd34d')
     const railRow = rail && visitTree(rail).find(node => node.type === 'Box' && node.props?.key === `${rail.props?.key}:body`)
     expect(railRow?.props?.flexDirection).toBe('row')
     expect(railRow?.props?.columnGap).toBe(1)
@@ -4321,6 +4320,58 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(started.processCalls.filter(call => call.argv[1] === 'diagram')).toHaveLength(1)
     await pane.unmount()
   })
+}
+
+for (const anchoredLine of [0, 1, 3]) {
+  for (const mode of ['boxed', 'failed', 'stacked', 'tiny', 'six', 'wide'] as const) {
+    test(`table anchor at ${anchoredLine} stays inside the whole table (layout ${mode})`, async ($, on) => {
+      const available = mode !== 'failed'
+      const id = mode === 'wide' ? '界'.repeat(40) : 'recap-history-in-pane'
+      const snapshot = binarySnapshot()
+      snapshot.items = [{ id, on: 'user', text: 'Recap', n: 7, changedN: 7,
+        history: [{ n: 7, k: 1, on: 'user', text: 'Recap', line: anchoredLine, start: anchoredLine, end: anchoredLine, lineId: 'table-row' }] }] as never
+      const table = '| Header |\n| --- |\n| first |\n| middle |\n| last |'
+      let layout = ['┌────────────────────────────────────────────────┐', '│ Header                                         │',
+        '├────────────────────────────────────────────────┤', '│ first                                          │',
+        '├────────────────────────────────────────────────┤', '│ middle                                         │',
+        '├────────────────────────────────────────────────┤', '│ last                                           │',
+        '└────────────────────────────────────────────────┘'].map((text, index) => [{ text, ...(index < 8 ? { row: Math.floor(index / 2) } : {}) }])
+      if (mode === 'stacked') layout = [[{ text: 'Header: first', row: 1 }], [{ text: 'Header: middle', row: 2 }], [{ text: 'Header: last', row: 3 }]]
+      if (mode === 'tiny' || mode === 'six') layout = layout.map(line => line.map(cell => ({ ...cell, text: /^[┌├└]/.test(cell.text)
+        ? `${cell.text[0]}${'─'.repeat(mode === 'tiny' ? 3 : 4)}${cell.text.at(-1)}` : cell.text })))
+      const started = await start($, on, {}, { binary: (command, argv) => ({ stdout: command === 'show' ? JSON.stringify(snapshot)
+        : command === 'table' ? available ? JSON.stringify({ lines: layout }) : 'invalid'
+          : argv.includes('--part') ? table : JSON.stringify({ n: 7, k: 1, prompt: 'Question', inputs: [], reply: table,
+            anchors: [{ id, line: anchoredLine, start: anchoredLine, end: anchoredLine }] }) }) })
+      const pane = await $.ui.mount({ ...PANE, surface: 'terminal' })
+      await openReply(pane, 7)
+      const nodes = visitTree(await serializedTree(pane))
+      const markdown = (await pane.findAll({ type: 'Markdown' })).map(node => String(node.props.text))
+      if (available && mode !== 'stacked') {
+        const rows = nodes.filter(node => String(node.props?.key).includes(':table-line:'))
+        const rendered = rows.map(textContent)
+        expect(rendered.filter(text => text.includes('┌'))).toHaveLength(1)
+        expect(rendered.filter(text => text.includes('└'))).toHaveLength(1)
+        expect(rendered.some(text => text.includes('Header'))).toBe(true)
+        const legend = rendered[anchoredLine <= 1 ? 0 : 4]!
+        if (mode === 'tiny' || mode === 'six' || mode === 'wide') {
+          expect(legend).toContain('…')
+          expect([...legend].reduce((width, char) => width + (char === '界' ? 2 : 1), 0)).toBe(mode === 'tiny' ? 6 : mode === 'six' ? 7 : 51)
+        } else expect(legend).toContain('↩ recap-history-in-pane → user')
+        expect(legend.endsWith(anchoredLine <= 1 ? '┐' : '┤')).toBe(true)
+        expect(markdown.some(text => text.includes('| Header |') || text.includes('| middle |'))).toBe(false)
+        expect(rows[anchoredLine <= 1 ? 1 : 5] && textContent(rows[anchoredLine <= 1 ? 1 : 5]!)).toContain('▎')
+      } else if (mode === 'stacked') {
+        expect(nodes.some(node => node.type === 'Text' && textContent(node) === `▸ ↩ ${id} → user`)).toBe(true)
+        expect(nodes.some(node => node.type === 'Text' && textContent(node).includes('Header: middle'))).toBe(true)
+      } else {
+        expect(markdown.filter(text => text.includes('| Header |'))).toEqual([table])
+        expect(nodes.some(node => node.type === 'Text' && textContent(node) === '▸ ↩ recap-history-in-pane → user')).toBe(true)
+      }
+      expect(started.processCalls.filter(call => call.argv[1] === 'table')).toHaveLength(1)
+      await pane.unmount()
+    })
+  }
 }
 
 test('several items are inspected independently of turn panels', async ($, on) => {
@@ -5591,7 +5642,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(exchangeCalls().sort()).toEqual(['1', '2', '6', '7'])
     for (const n of [1, 2, 6, 7]) expect(await pane.find({ type: 'Box', key: `item-event:open:${n}:preview` })).not.toBeUndefined()
     const tree = visitTree(await serializedTree(pane))
-    expect(tree.some(node => node.type === 'Box' && node.props?.width === 1 && node.props?.backgroundColor === '#fcd34d' && node.props?.alignSelf === undefined)).toBe(true)
+    expect(tree.some(node => node.type === 'Text' && node.props?.dimColor === true && node.props?.color === '#fcd34d' && textContent(node).startsWith('▎'))).toBe(true)
+    expect(tree.some(node => node.type === 'Box' && node.props?.width === 1 && node.props?.backgroundColor === '#fcd34d')).toBe(false)
     expect((await pane.find({ type: 'Button', key: 'item-expand-all:open' }))?.props.label).toBe('▼ all')
     const openActions = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'item-actions:open')
     expect(openActions && visitTree(openActions).filter(node => node.type === 'Button').map(node => node.props?.key))

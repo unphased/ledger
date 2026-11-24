@@ -36,8 +36,10 @@ fn result(output: Output) -> Value {
             let span = span.as_object().expect("each span must be an object");
             assert!(span.get("text").and_then(Value::as_str).is_some());
             for (key, value) in span {
-                assert!(matches!(key.as_str(), "text" | "bold" | "italic" | "code"));
-                if key != "text" {
+                assert!(matches!(key.as_str(), "text" | "bold" | "italic" | "code" | "row"));
+                if key == "row" {
+                    assert!(value.as_u64().is_some());
+                } else if key != "text" {
                     assert_eq!(value, true, "style flags must be omitted when false");
                 }
             }
@@ -67,6 +69,18 @@ fn has_style(value: &Value, text: &str, style: &str) -> bool {
             span["text"] == text && span.get(style).and_then(Value::as_bool) == Some(true)
         })
     })
+}
+
+#[test]
+fn table_lines_identify_source_rows_including_the_rule_above_each_row() {
+    let value = result(run(40, "| Header |\n| --- |\n| first |\n| second |\n"));
+    let output = value["lines"].as_array().unwrap();
+    assert_eq!(output.len(), 7);
+    for (line, expected) in output.iter().zip([Some(0), Some(0), Some(1), Some(1), Some(2), Some(2), None]) {
+        for span in line.as_array().unwrap() {
+            assert_eq!(span["row"].as_u64(), expected);
+        }
+    }
 }
 
 #[test]
@@ -141,7 +155,8 @@ fn inline_styles_include_bold_headers_and_omit_false_flags() {
         .flat_map(|line| line.as_array().unwrap())
         .find(|span| span["text"] == "plain")
         .expect("plain cell text should be present");
-    assert_eq!(plain.as_object().unwrap().len(), 1);
+    assert_eq!(plain.as_object().unwrap().len(), 2);
+    assert_eq!(plain["row"], 1);
 }
 
 #[test]

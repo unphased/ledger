@@ -62,6 +62,9 @@ struct Style {
 #[derive(Clone, Serialize)]
 struct Span {
     text: String,
+    // Repeat line ownership on spans to preserve the existing array-of-spans wire format.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    row: Option<usize>,
     #[serde(skip_serializing_if = "is_false")]
     bold: bool,
     #[serde(skip_serializing_if = "is_false")]
@@ -78,6 +81,7 @@ impl Span {
     fn new(text: String, style: Style) -> Self {
         Self {
             text,
+            row: None,
             bold: style.bold,
             italic: style.italic,
             code: style.code,
@@ -711,21 +715,27 @@ fn render_boxed(
         })
         .collect::<Vec<_>>();
     output.extend(render_row(&header_lines, &widths, &table.alignments));
-    output.push(border(&widths, '├', '┼', '┤'));
+    mark_row(&mut output, 0);
 
     for (row_index, row) in table.rows.iter().enumerate() {
-        if row_index > 0 {
-            output.push(border(&widths, '├', '┼', '┤'));
-        }
+        let start = output.len();
+        output.push(border(&widths, '├', '┼', '┤'));
         let cell_lines = row
             .iter()
             .zip(&widths)
             .map(|(cell, &column_width)| wrap(&inline_text(cell, Style::default()), column_width))
             .collect::<Vec<_>>();
         output.extend(render_row(&cell_lines, &widths, &table.alignments));
+        mark_row(&mut output[start..], row_index + 1);
     }
     output.push(border(&widths, '└', '┴', '┘'));
     output
+}
+
+fn mark_row(lines: &mut [Vec<Span>], row: usize) {
+    for span in lines.iter_mut().flatten() {
+        span.row = Some(row);
+    }
 }
 
 fn render_row(
@@ -803,11 +813,13 @@ fn render_stacked(table: &Table, width: usize) -> Vec<Vec<Span>> {
             );
             output.extend(wrap(&spans, width));
         }
+        mark_row(&mut output, 0);
         return output;
     }
     for (row_index, row) in table.rows.iter().enumerate() {
+        let start = output.len();
         if row_index > 0 {
-            output.push(Vec::new());
+            output.push(vec![Span::new(String::new(), Style::default())]);
         }
         for (header, cell) in table.headers.iter().zip(row) {
             let mut spans = inline_text(
@@ -831,6 +843,7 @@ fn render_stacked(table: &Table, width: usize) -> Vec<Vec<Span>> {
             }
             output.extend(wrap(&spans, width));
         }
+        mark_row(&mut output[start..], row_index + 1);
     }
     output
 }
