@@ -31,8 +31,11 @@ Several events share a span through back-to-back markers:
 | --- | --- |
 | `‹passage›«marker»` (documented) or `‹passage«marker»` (`›` omitted, accepted) | Exactly that passage; may cross lines; spans nest LIFO |
 | `«marker»` without an opener | Its list/table row, else its paragraph |
-| Legacy v2 `at` quote | The quoted text's block |
-| Legacy v2 by position | The block above the trailer |
+| Legacy v2 `at` quote | The quoted text's list item / table row, else paragraph or fence |
+| Legacy v2 by position | The list item / table row above the trailer, else paragraph or fence |
+
+Legacy list extents include indented continuations and nested items; a
+continuation anchors its enclosing item. A table separator anchors the whole table.
 
 ```mermaid
 flowchart LR

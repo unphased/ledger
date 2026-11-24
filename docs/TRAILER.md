@@ -83,6 +83,10 @@ and `--into id` for its single `--item`.
   anchor; placement beats any preview guess. Anchors use zero-based lines after
   trailers are stripped, as printed by
   `agent-ledger exchange <s> <n> --turn k --part reply`.
+  The highlighted extent is one list item (including indented continuations and
+  nested items), one table row, or otherwise the enclosing paragraph or fenced
+  block. Anchoring a list continuation highlights its enclosing item; anchoring
+  a table separator highlights the whole table.
 
   ```text
   The `state-colors` item describes this paragraph.

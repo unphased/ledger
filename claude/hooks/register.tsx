@@ -1839,24 +1839,25 @@ export const register: Register = on => {
     }
     const text = cached.stripped
     const forward = () => text === e.props.text ? next(e) : next({ ...e, props: { ...e.props, text } })
-    if (e.props.isSummary || !currentLedger || !currentItemIds.size || !text.includes('`')) return forward()
+    if (e.props.isSummary || !currentLedger || !currentItemIds.size) return forward()
     const linkify = (text: string) => {
       const hrefs = new Set<string>()
       let fence = ''
       transcriptRenderStats.rewrites++
-      const rewritten = text.replace(/^ {0,3}(`{3,}|~{3,})([^\n]*)(?:\n|$)|(?<!`)(`+)([^`]+)\3(?!`)/gm,
-        (span, marker: string | undefined, tail: string, ticks: string, id: string) => {
+      const rewritten = text.replace(/^ {0,3}(`{3,}|~{3,})([^\n]*)(?:\n|$)|!?\[(?:\\.|[^\]\\]|\[[^\]]*\])*\]\((?:\\.|[^()\\]|\([^()]*\))*\)|<[^>\n]*>|https?:\/\/[^\s<>]+|(?<!`)(`+)([^`]+)\3(?!`)|(?<![A-Za-z0-9_-])([a-z0-9-]+)(?![A-Za-z0-9_-])/gm,
+        (span, marker: string | undefined, tail: string, ticks: string | undefined, code: string | undefined, bare: string | undefined) => {
           if (marker) {
             if (!fence) fence = marker
             else if (marker[0] === fence[0] && marker.length >= fence.length && !tail.trim()) fence = ''
             return span
           }
-          if (fence || !currentItemIds.has(id)) return span
+          const id = code ?? bare
+          if (fence || !id || !currentItemIds.has(id)) return span
           // The host draws only https:, http: and file: links; .invalid never resolves should a cmd-click open it.
           const href = `${ITEM_LINK}${id}`
           if (href.length > 2048 || (!hrefs.has(href) && hrefs.size >= 256)) return span
           hrefs.add(href)
-          return `[${ticks}${id}${ticks}](${href})`
+          return `[${ticks ?? ''}${id}${ticks ?? ''}](${href})`
         })
       return { rewritten, hrefs }
     }
