@@ -4238,11 +4238,10 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect((await pane.find({ type: 'Button', key: 'anchor-above:anchored:7:4:1' }))?.props.label).toBe('≡ 4 lines above')
     expect((await pane.find({ type: 'Button', key: 'anchor-below:anchored:7:4:1' }))?.props.label).toBe('≡ 4 lines below')
     const rail = visitTree(tree).find(node => String(node.props?.key).startsWith('anchor-rail:item-event:anchored:7:reply:'))
-    const railMark = rail && visitTree(rail).find(node => node.type === 'Box' && node.props?.key === `${rail.props?.key}:gutter`)
-    expect(railMark?.props?.width).toBe(1)
-    expect(railMark?.props?.backgroundColor).toBe('#fcd34d')
-    expect(railMark?.props?.alignSelf).toBeUndefined()
-    expect(visitTree(railMark!).some(node => node.type === 'Text')).toBe(false)
+    const railMark = rail && visitTree(rail).find(node => node.props?.key === `${rail.props?.key}:gutter`)
+    expect(railMark?.props?.backgroundColor).toBeUndefined()
+    expect(JSON.stringify(railMark)).toContain('▎')
+    expect(JSON.stringify(railMark)).toContain('#fcd34d')
     const railRow = rail && visitTree(rail).find(node => node.type === 'Box' && node.props?.key === `${rail.props?.key}:body`)
     expect(railRow?.props?.flexDirection).toBe('row')
     expect(railRow?.props?.columnGap).toBe(1)
@@ -4321,6 +4320,46 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(started.processCalls.filter(call => call.argv[1] === 'diagram')).toHaveLength(1)
     await pane.unmount()
   })
+}
+
+for (const anchoredLine of [0, 3]) {
+  for (const available of [true, false]) {
+    test(`table anchor at ${anchoredLine} stays inside the whole table (layout ${available})`, async ($, on) => {
+      const snapshot = binarySnapshot()
+      snapshot.items = [{ id: 'recap-history-in-pane', on: 'user', text: 'Recap', n: 7, changedN: 7,
+        history: [{ n: 7, k: 1, on: 'user', text: 'Recap', line: anchoredLine, start: anchoredLine, end: anchoredLine, lineId: 'table-row' }] }] as never
+      const table = '| Header |\n| --- |\n| first |\n| middle |\n| last |'
+      const layout = ['┌────────────────────────────────────────────────┐', '│ Header                                         │',
+        '├────────────────────────────────────────────────┤', '│ first                                          │',
+        '├────────────────────────────────────────────────┤', '│ middle                                         │',
+        '├────────────────────────────────────────────────┤', '│ last                                           │',
+        '└────────────────────────────────────────────────┘'].map((text, index) => [{ text, ...(index < 8 ? { row: Math.floor(index / 2) } : {}) }])
+      const started = await start($, on, {}, { binary: (command, argv) => ({ stdout: command === 'show' ? JSON.stringify(snapshot)
+        : command === 'table' ? available ? JSON.stringify({ lines: layout }) : 'invalid'
+          : argv.includes('--part') ? table : JSON.stringify({ n: 7, prompt: 'Question', reply: table,
+            anchors: [{ id: 'recap-history-in-pane', line: anchoredLine, start: anchoredLine, end: anchoredLine }] }) }) })
+      const pane = await $.ui.mount({ ...PANE, surface: 'terminal', columns: 100 })
+      await openReply(pane, 7)
+      const nodes = visitTree(await serializedTree(pane))
+      const markdown = (await pane.findAll({ type: 'Markdown' })).map(node => String(node.props.text))
+      if (available) {
+        const rows = nodes.filter(node => String(node.props?.key).includes(':table-line:'))
+        const rendered = rows.map(textContent)
+        expect(rendered.filter(text => text.includes('┌'))).toHaveLength(1)
+        expect(rendered.filter(text => text.includes('└'))).toHaveLength(1)
+        expect(rendered.some(text => text.includes('Header'))).toBe(true)
+        const legend = rendered[anchoredLine === 0 ? 0 : 4]!
+        expect(legend).toContain('○ recap-history-in-pane → user')
+        expect(markdown.some(text => text.includes('| Header |') || text.includes('| middle |'))).toBe(false)
+        expect(rows[anchoredLine === 0 ? 1 : 5] && textContent(rows[anchoredLine === 0 ? 1 : 5]!)).toContain('▎')
+      } else {
+        expect(markdown.filter(text => text.includes('| Header |'))).toEqual([table])
+        expect(nodes.some(node => node.type === 'Text' && textContent(node) === '▸ ○ recap-history-in-pane → user')).toBe(true)
+      }
+      expect(started.processCalls.filter(call => call.argv[1] === 'table')).toHaveLength(1)
+      await pane.unmount()
+    })
+  }
 }
 
 test('several items are inspected independently of turn panels', async ($, on) => {
