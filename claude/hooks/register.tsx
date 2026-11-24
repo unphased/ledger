@@ -2748,6 +2748,10 @@ export const register: Register = on => {
           {`≈ guessed for ${[...new Set(guessed.map(event => event.id))].join(', ')}: not marked by the authoring model`}</Text>}
       </Box>
     }
+    // Rail glyphs are clipped to the content's height, so only an upper bound is needed: wrapped prose rows plus
+    // slack, and a tall allowance only when a fence or table may draw as an image or a laid-out grid.
+    const railRows = (text: string, bodyWidth: number) =>
+      wrapped(text, Math.max(1, bodyWidth - 2)) + 4 + (/```|~~~|^\s*\|/m.test(text) ? 200 : 0)
     const anchorRail = (text: string, key: string, events: AnchoredEvent[], isCurrent: () => boolean, bodyWidth = contentWidth) => {
       const color = STATE_COLORS[events[0]!.on]
       const isGuessed = events.some(event => event.guessed)
@@ -2759,7 +2763,7 @@ export const register: Register = on => {
             : <Box key={`anchor-rail:${key}:gutter`} width={1} position="relative" overflow="hidden">
                 {/* No left-border-only Box prop: clip a glyph strip to the sibling's wrapped height. */}
                 <Box position="absolute" top={0} bottom={0} left={0} width={1} overflow="hidden">
-                  <Text color={color} dimColor>{'▎\n'.repeat(text.length + 400)}</Text>
+                  <Text color={color} dimColor>{'▎\n'.repeat(railRows(text, bodyWidth))}</Text>
                 </Box>
               </Box>}
           <Box key={`anchor-rail:${key}:content`} flexGrow={1} flexDirection="column">
