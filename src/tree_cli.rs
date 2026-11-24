@@ -217,7 +217,11 @@ fn auto(
         .stderr(Stdio::piped())
         .spawn()
         .and_then(|mut child| {
-            child.stdin.take().unwrap().write_all(prompt.as_bytes())?;
+            // A command may answer without reading the prompt; its exit status and output decide.
+            match child.stdin.take().unwrap().write_all(prompt.as_bytes()) {
+                Err(error) if error.kind() != std::io::ErrorKind::BrokenPipe => return Err(error),
+                _ => {}
+            }
             child.wait_with_output()
         })
         .map_err(|error| format!("model command {command:?}: {error}"))?;
