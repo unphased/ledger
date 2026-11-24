@@ -1206,21 +1206,21 @@ test('terminal item previews never leave an empty reply frame', async ($, on) =>
   await pane.unmount()
 })
 
-test('terminal item-preview tables use the nested frame content width, less the anchor rail', async ($, on) => {
+test('terminal item-preview anchored tables use the full nested frame content width', async ($, on) => {
   const snapshot = snapshotCopy()
   snapshot.items = [{ id: 'table-preview', on: 'agent', text: 'Table', n: 7, changedN: 7, history: [
     { n: 7, k: 1, on: 'agent', text: 'Table', line: 0, lineId: 'table-line' },
   ] }]
   const table = '| Column | Value |\n| --- | --- |\n| data | here |'
   const started = await start($, on, {}, { snapshot, binary: (command, argv) => ({ stdout: command === 'show'
-    ? JSON.stringify(snapshot) : command === 'table' ? '{"lines":[[{"text":"table row"}]]}'
+    ? JSON.stringify(snapshot) : command === 'table' ? '{"lines":[[{"text":"┌──┐","row":0}],[{"text":"│ table row │","row":0}],[{"text":"└──┘"}]]}'
       : JSON.stringify({ n: 7, k: 1, prompt: '', inputs: [], reply: table, anchors: [{ line: 0, start: 0, end: 2 }] }) }) })
   const pane = await $.ui.mount(PANE)
   await pane.press({ key: 'ask:table-preview' })
   await pane.press({ key: 'item-event:table-preview:7' })
-  // The anchored table sits behind the rail's gutter and gap: 52 frame columns less 2.
+  // The rail lives in the table's own left border, so the table keeps all 52 frame columns.
   expect(started.processCalls.filter(call => call.argv[1] === 'table').map(call => call.argv.slice(2, 4)))
-    .toEqual([['--width', '50']])
+    .toEqual([['--width', '52']])
   expect(started.processCalls.some(call => call.argv[1] === 'table' && call.init?.stdin === table)).toBe(true)
   await pane.unmount()
 })
@@ -4360,7 +4360,12 @@ for (const anchoredLine of [0, 1, 3]) {
         } else expect(legend).toContain('↩ recap-history-in-pane → user')
         expect(legend.endsWith(anchoredLine <= 1 ? '┐' : '┤')).toBe(true)
         expect(markdown.some(text => text.includes('| Header |') || text.includes('| middle |'))).toBe(false)
-        expect(rows[anchoredLine <= 1 ? 1 : 5] && textContent(rows[anchoredLine <= 1 ? 1 : 5]!)).toContain('▎')
+        // The anchored row's own left border becomes the rail, in the state colour; no gutter column.
+        const anchoredRow = rows[anchoredLine <= 1 ? 1 : 5]!
+        expect(textContent(anchoredRow).startsWith('┃ ')).toBe(true)
+        expect(visitTree(anchoredRow).some(node => node.type === 'Text' && textContent(node) === '┃' && node.props?.color === '#fb923c' && !node.props?.dimColor)).toBe(true)
+        expect(rendered.every(text => /^[┌├│┃└]/.test(text))).toBe(true)
+        expect(rendered.filter(text => text.startsWith('┃'))).toHaveLength(1)
       } else if (mode === 'stacked') {
         expect(nodes.some(node => node.type === 'Text' && textContent(node) === `▸ ↩ ${id} → user`)).toBe(true)
         expect(nodes.some(node => node.type === 'Text' && textContent(node).includes('Header: middle'))).toBe(true)
