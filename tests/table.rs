@@ -155,7 +155,8 @@ fn inline_styles_include_bold_headers_and_omit_false_flags() {
         .flat_map(|line| line.as_array().unwrap())
         .find(|span| span["text"] == "plain")
         .expect("plain cell text should be present");
-    assert_eq!(plain.as_object().unwrap().len(), 1);
+    assert_eq!(plain.as_object().unwrap().len(), 2);
+    assert_eq!(plain["row"], 1);
 }
 
 #[test]
