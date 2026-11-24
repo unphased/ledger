@@ -2775,7 +2775,7 @@ export const register: Register = on => {
       if (terminal && !tableCache.has(cacheKey)) renderTable($, source, width, isCurrent)
       const layout = terminal ? tableCache.get(cacheKey) : null
       // Older engines still render intact tables, with the usual caption and whole-table rail.
-      if (!layout?.some(line => line[0]?.row !== undefined)) return anchorRail(source, key, events, isCurrent, bodyWidth)
+      if (!layout?.some(line => line[0]?.row !== undefined && /^[┌├]/.test(line[0].text))) return anchorRail(source, key, events, isCurrent, bodyWidth)
       return <Box key={`${key}:table`} flexDirection="column">
         {layout.map((line, index) => {
           const row = line[0]?.row
@@ -2783,23 +2783,34 @@ export const register: Register = on => {
             const first = event.start ?? event.line
             const last = event.end ?? event.line
             const sourceLine = start + (row === 0 ? 0 : row + 1)
-            return sourceLine >= first && sourceLine <= last
+            return sourceLine <= last && sourceLine + (row === 0 ? 1 : 0) >= first
           })
           const raw = line.map(cell => cell.text).join('')
           const rule = /^[┌├]/.test(raw)
-          let remaining = Math.max(0, [...raw].length - 6)
-          const labels = rowEvents.map((event, eventIndex) => {
-            const label = `${eventIndex ? ' · ' : ''}${event.guessed ? '≈ ' : ''}${STATE_GLYPHS[event.on]} ${event.id} → ${event.on}`
-            const clipped = clip(label, remaining)
-            remaining -= clipped.length
-            return <Text key={`${key}:legend:${eventIndex}`} color={STATE_COLORS[event.on]} dimColor={event.guessed || undefined}>{clipped}</Text>
-          })
+          const roomy = raw.length >= 6
+          let remaining = Math.max(0, raw.length - (roomy ? 6 : 2))
+          // Measure graphemes in terminal cells, including wide IDs and combining marks.
+          const segments = rowEvents.flatMap((event, eventIndex) => [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(
+            `${eventIndex ? ' · ' : ''}${event.guessed ? '≈ ' : ''}${STATE_GLYPHS[event.on]} ${event.id} → ${event.on}`,
+          )].map(({ segment }) => ({ text: segment, event, width: /^[\p{Mark}\p{Control}\p{Format}]+$/u.test(segment) ? 0
+            : /[\u1100-\u115f\u2329\u232a\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe10-\ufe19\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6\u{16fe0}-\u{18dff}\u{1aff0}-\u{1b2ff}\u{1f200}-\u{1f251}\u{20000}-\u{3fffd}]|\p{Emoji_Presentation}|\ufe0f/u.test(segment) ? 2 : 1 })))
+          const clipped = segments.reduce((sum, segment) => sum + segment.width, 0) > remaining
+          if (clipped && remaining) remaining--
+          const visible: typeof segments = []
+          for (const segment of segments) {
+            if (segment.width > remaining) break
+            visible.push(segment)
+            remaining -= segment.width
+          }
+          if (clipped && raw.length > 2) visible.push({ text: '…', event: rowEvents[0]!, width: 1 })
+          const labels = visible.map(({ text, event }, eventIndex) => <Text key={`${key}:legend:${eventIndex}`}
+            color={STATE_COLORS[event.on]} dimColor={event.guessed || undefined}>{text}</Text>)
           return <Box key={`${key}:table-line:${index}`} flexDirection="row" columnGap={1}>
             <Text color={rowEvents.length && !rule ? STATE_COLORS[rowEvents[0]!.on] : undefined} dimColor>
               {rowEvents.length && !rule ? rowEvents.some(event => event.guessed) ? '┊' : '▎' : ' '}
             </Text>
             <Text wrap="truncate-end">{rule && rowEvents.length
-              ? <Text>{`${raw[0]}─ `}{labels}{` ${'─'.repeat(remaining + 1)}${raw.at(-1)}`}</Text>
+              ? <Text>{`${raw[0]}${roomy ? '─ ' : ''}`}{labels}{`${roomy ? ' ' : ''}${'─'.repeat(remaining + (roomy ? 1 : 0))}${raw.at(-1)}`}</Text>
               : line.map((cell, column) => <Text key={`${key}:cell:${index}:${column}`} bold={cell.bold || undefined}
                   italic={cell.italic || undefined} color={cell.code ? 'suggestion' : undefined}>{cell.text}</Text>)}</Text>
           </Box>

@@ -4322,36 +4322,48 @@ for (const surface of ['terminal', 'desktop'] as const) {
   })
 }
 
-for (const anchoredLine of [0, 3]) {
-  for (const available of [true, false]) {
-    test(`table anchor at ${anchoredLine} stays inside the whole table (layout ${available})`, async ($, on) => {
+for (const anchoredLine of [0, 1, 3]) {
+  for (const mode of ['boxed', 'failed', 'stacked', 'tiny', 'wide'] as const) {
+    test(`table anchor at ${anchoredLine} stays inside the whole table (layout ${mode})`, async ($, on) => {
+      const available = mode !== 'failed'
+      const id = mode === 'wide' ? '界'.repeat(40) : 'recap-history-in-pane'
       const snapshot = binarySnapshot()
-      snapshot.items = [{ id: 'recap-history-in-pane', on: 'user', text: 'Recap', n: 7, changedN: 7,
+      snapshot.items = [{ id, on: 'user', text: 'Recap', n: 7, changedN: 7,
         history: [{ n: 7, k: 1, on: 'user', text: 'Recap', line: anchoredLine, start: anchoredLine, end: anchoredLine, lineId: 'table-row' }] }] as never
       const table = '| Header |\n| --- |\n| first |\n| middle |\n| last |'
-      const layout = ['┌────────────────────────────────────────────────┐', '│ Header                                         │',
+      let layout = ['┌────────────────────────────────────────────────┐', '│ Header                                         │',
         '├────────────────────────────────────────────────┤', '│ first                                          │',
         '├────────────────────────────────────────────────┤', '│ middle                                         │',
         '├────────────────────────────────────────────────┤', '│ last                                           │',
         '└────────────────────────────────────────────────┘'].map((text, index) => [{ text, ...(index < 8 ? { row: Math.floor(index / 2) } : {}) }])
+      if (mode === 'stacked') layout = [[{ text: 'Header: first', row: 1 }], [{ text: 'Header: middle', row: 2 }], [{ text: 'Header: last', row: 3 }]]
+      if (mode === 'tiny') layout = layout.map(line => line.map(cell => ({ ...cell, text: /^[┌├└]/.test(cell.text)
+        ? `${cell.text[0]}───${cell.text.at(-1)}` : cell.text })))
       const started = await start($, on, {}, { binary: (command, argv) => ({ stdout: command === 'show' ? JSON.stringify(snapshot)
         : command === 'table' ? available ? JSON.stringify({ lines: layout }) : 'invalid'
           : argv.includes('--part') ? table : JSON.stringify({ n: 7, k: 1, prompt: 'Question', inputs: [], reply: table,
-            anchors: [{ id: 'recap-history-in-pane', line: anchoredLine, start: anchoredLine, end: anchoredLine }] }) }) })
+            anchors: [{ id, line: anchoredLine, start: anchoredLine, end: anchoredLine }] }) }) })
       const pane = await $.ui.mount({ ...PANE, surface: 'terminal' })
       await openReply(pane, 7)
       const nodes = visitTree(await serializedTree(pane))
       const markdown = (await pane.findAll({ type: 'Markdown' })).map(node => String(node.props.text))
-      if (available) {
+      if (available && mode !== 'stacked') {
         const rows = nodes.filter(node => String(node.props?.key).includes(':table-line:'))
         const rendered = rows.map(textContent)
         expect(rendered.filter(text => text.includes('┌'))).toHaveLength(1)
         expect(rendered.filter(text => text.includes('└'))).toHaveLength(1)
         expect(rendered.some(text => text.includes('Header'))).toBe(true)
-        const legend = rendered[anchoredLine === 0 ? 0 : 4]!
-        expect(legend).toContain('↩ recap-history-in-pane → user')
+        const legend = rendered[anchoredLine <= 1 ? 0 : 4]!
+        if (mode === 'tiny' || mode === 'wide') {
+          expect(legend).toContain('…')
+          expect([...legend].reduce((width, char) => width + (char === '界' ? 2 : 1), 0)).toBe(mode === 'tiny' ? 6 : 51)
+        } else expect(legend).toContain('↩ recap-history-in-pane → user')
+        expect(legend.endsWith(anchoredLine <= 1 ? '┐' : '┤')).toBe(true)
         expect(markdown.some(text => text.includes('| Header |') || text.includes('| middle |'))).toBe(false)
-        expect(rows[anchoredLine === 0 ? 1 : 5] && textContent(rows[anchoredLine === 0 ? 1 : 5]!)).toContain('▎')
+        expect(rows[anchoredLine <= 1 ? 1 : 5] && textContent(rows[anchoredLine <= 1 ? 1 : 5]!)).toContain('▎')
+      } else if (mode === 'stacked') {
+        expect(nodes.some(node => node.type === 'Text' && textContent(node) === `▸ ↩ ${id} → user`)).toBe(true)
+        expect(nodes.some(node => node.type === 'Text' && textContent(node).includes('Header: middle'))).toBe(true)
       } else {
         expect(markdown.filter(text => text.includes('| Header |'))).toEqual([table])
         expect(nodes.some(node => node.type === 'Text' && textContent(node) === '▸ ↩ recap-history-in-pane → user')).toBe(true)
