@@ -4362,10 +4362,10 @@ for (const anchoredLine of [0, 1, 3]) {
         expect(markdown.some(text => text.includes('| Header |') || text.includes('| middle |'))).toBe(false)
         // The anchored row's own left border becomes the rail, in the state colour; no gutter column.
         const anchoredRow = rows[anchoredLine <= 1 ? 1 : 5]!
-        expect(textContent(anchoredRow).startsWith('┃ ')).toBe(true)
-        expect(visitTree(anchoredRow).some(node => node.type === 'Text' && textContent(node) === '┃' && node.props?.color === '#fb923c' && !node.props?.dimColor)).toBe(true)
-        expect(rendered.every(text => /^[┌├│┃└]/.test(text))).toBe(true)
-        expect(rendered.filter(text => text.startsWith('┃'))).toHaveLength(1)
+        expect(textContent(anchoredRow).startsWith('▐ ')).toBe(true)
+        expect(visitTree(anchoredRow).some(node => node.type === 'Text' && textContent(node) === '▐' && node.props?.color === '#fb923c' && !node.props?.dimColor)).toBe(true)
+        expect(rendered.every(text => /^[┌├│▐└]/.test(text))).toBe(true)
+        expect(rendered.filter(text => text.startsWith('▐'))).toHaveLength(1)
       } else if (mode === 'stacked') {
         expect(nodes.some(node => node.type === 'Text' && textContent(node) === `▸ ↩ ${id} → user`)).toBe(true)
         expect(nodes.some(node => node.type === 'Text' && textContent(node).includes('Header: middle'))).toBe(true)
