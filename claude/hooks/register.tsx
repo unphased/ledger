@@ -2763,7 +2763,7 @@ export const register: Register = on => {
             : <Box key={`anchor-rail:${key}:gutter`} width={1} position="relative" overflow="hidden">
                 {/* No left-border-only Box prop: clip a glyph strip to the sibling's wrapped height. */}
                 <Box position="absolute" top={0} bottom={0} left={0} width={1} overflow="hidden">
-                  <Text color={color} dimColor>{'▎\n'.repeat(railRows(text, bodyWidth))}</Text>
+                  <Text color={color}>{'▎\n'.repeat(railRows(text, bodyWidth))}</Text>
                 </Box>
               </Box>}
           <Box key={`anchor-rail:${key}:content`} flexGrow={1} flexDirection="column">
@@ -2810,7 +2810,8 @@ export const register: Register = on => {
           const labels = visible.map(({ text, event }, eventIndex) => <Text key={`${key}:legend:${eventIndex}`}
             color={STATE_COLORS[event.on]} dimColor={event.guessed || undefined}>{text}</Text>)
           return <Box key={`${key}:table-line:${index}`} flexDirection="row" columnGap={1}>
-            <Text color={rowEvents.length && !rule ? STATE_COLORS[rowEvents[0]!.on] : undefined} dimColor>
+            <Text color={rowEvents.length && !rule ? STATE_COLORS[rowEvents[0]!.on] : undefined}
+              dimColor={rowEvents.some(event => event.guessed) || undefined}>
               {rowEvents.length && !rule ? rowEvents.some(event => event.guessed) ? '┊' : '▎' : ' '}
             </Text>
             <Text wrap="truncate-end">{rule && rowEvents.length
