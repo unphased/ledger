@@ -4356,7 +4356,7 @@ for (const anchoredLine of [0, 1, 3]) {
         const legend = rendered[anchoredLine <= 1 ? 0 : 4]!
         if (mode === 'tiny' || mode === 'six' || mode === 'wide') {
           expect(legend).toContain('…')
-          expect([...legend].reduce((width, char) => width + (char === '界' ? 2 : 1), 0)).toBe(mode === 'tiny' ? 6 : mode === 'six' ? 7 : 51)
+          expect([...legend].reduce((width, char) => width + (char === '界' ? 2 : 1), 0)).toBe(mode === 'tiny' ? 5 : mode === 'six' ? 6 : 50) // exactly the table's width: no gutter
         } else expect(legend).toContain('↩ recap-history-in-pane → user')
         expect(legend.endsWith(anchoredLine <= 1 ? '┐' : '┤')).toBe(true)
         expect(markdown.some(text => text.includes('| Header |') || text.includes('| middle |'))).toBe(false)
@@ -4373,7 +4373,8 @@ for (const anchoredLine of [0, 1, 3]) {
         expect(markdown.filter(text => text.includes('| Header |'))).toEqual([table])
         expect(nodes.some(node => node.type === 'Text' && textContent(node) === '▸ ↩ recap-history-in-pane → user')).toBe(true)
       }
-      expect(started.processCalls.filter(call => call.argv[1] === 'table')).toHaveLength(1)
+      // A stacked layout has no border to carry the rail, so it lays out again behind a gutter.
+      expect(started.processCalls.filter(call => call.argv[1] === 'table')).toHaveLength(mode === 'stacked' ? 2 : 1)
       await pane.unmount()
     })
   }
