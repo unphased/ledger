@@ -66,6 +66,7 @@ claude --append-system-prompt-file claude/INSTRUCTION.md
 
 | Command | Purpose |
 | --- | --- |
+| `agent-ledger instruction [--access tool\|cli]` | Print the trailer instruction |
 | `agent-ledger show <transcript> [--json]` | Show the session ledger |
 | `agent-ledger exchange <transcript> <n>` | Read an exchange's full text |
 | `agent-ledger brief <transcript>` | Restore compact ledger context |
@@ -79,6 +80,10 @@ claude --append-system-prompt-file claude/INSTRUCTION.md
 | `agent-ledger diagram` / `table` | Render Mermaid or lay out a Markdown table |
 
 Run `agent-ledger --help` for command options. Transcript commands accept `--log PATH` to select the session log.
+
+For other harnesses, append CLI guidance with `agent-ledger instruction --access cli >> AGENTS.md`.
+`AGENT_LEDGER_ACCESS=tool|cli` overrides guidance (Claude defaults to `tool`, Pi to `cli`);
+`instruction` defaults to `tool`, and its `--access` flag wins over the environment.
 
 ## Priority view
 

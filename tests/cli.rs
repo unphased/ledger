@@ -560,6 +560,9 @@ impl Session {
         ]);
     }
     fn hook(&self, input: &str, debug: bool) -> Output {
+        self.hook_access(input, debug, "")
+    }
+    fn hook_access(&self, input: &str, debug: bool, access: &str) -> Output {
         use std::{io::Write, process::Stdio};
         let mut command = Command::new(env!("CARGO_BIN_EXE_agent-ledger"));
         command
@@ -569,6 +572,8 @@ impl Session {
             .env_remove("LEDGER_DIR")
             .env_remove("XDG_STATE_HOME")
             .env_remove("AGENT_LEDGER_DEBUG")
+            .env_remove("AGENT_LEDGER_ACCESS")
+            .envs((!access.is_empty()).then_some(("AGENT_LEDGER_ACCESS", access)))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -1361,10 +1366,16 @@ fn pi_defaults_to_cli_access_but_can_use_tool() {
         &s.transcript,
     )
     .unwrap();
+    stdout(s.run("delta", &[]));
     s.append(vec![
         json!({"type":"message","id":"access-p","parentId":"a000000a","message":{"role":"user","content":"Next"}}),
         json!({"type":"message","id":"access-a","parentId":"access-p","message":{"role":"assistant","content":[{"type":"text","text":"<!-- ledger {\"items\":[{\"id\":\"new-item\",\"on\":\"agent\",\"text\":\"Do work\"}]} -->"}]}}),
     ]);
+    let receipt = stdout(s.run("delta", &[]));
+    assert!(
+        receipt.contains("Drill down: agent-ledger show | brief | exchange <transcript> <n>"),
+        "{receipt}"
+    );
     for access in ["", "cli", "tool", "invalid"] {
         let output = stdout(s.run_access("show", &["--json"], access));
         let snapshot: Value = serde_json::from_str(&output).unwrap();
@@ -1380,6 +1391,42 @@ fn pi_defaults_to_cli_access_but_can_use_tool() {
             output.contains("agent-ledger anchor <transcript>"),
             access != "tool",
             "{output}"
+        );
+    }
+}
+
+#[test]
+fn prompt_hook_uses_access_override_and_fails_open_on_invalid_mode() {
+    for access in ["cli", "invalid"] {
+        let s = Session::new(vec![]);
+        let input = json!({"transcript_path":s.transcript}).to_string();
+        stdout(s.hook_access(&input, true, access));
+        s.event(
+            1,
+            json!({"items":[{"id":"new-item","on":"agent","text":"Do work"}]}),
+        );
+        let output = s.hook_access(&input, true, access);
+        assert!(output.stderr.is_empty());
+        let output = stdout(output);
+        let output: Value = serde_json::from_str(&output).unwrap();
+        let text = output["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap();
+        assert!(
+            text.contains(if access == "cli" {
+                "anchor it with `agent-ledger anchor"
+            } else {
+                "anchor it with the ledger tool"
+            }),
+            "{text}"
+        );
+        assert!(
+            text.contains(if access == "cli" {
+                "Drill down: agent-ledger"
+            } else {
+                "Drill down: ledger"
+            }),
+            "{text}"
         );
     }
 }

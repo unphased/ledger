@@ -232,7 +232,7 @@ fn claude_session_hook() -> Result<(), String> {
     let output = serde_json::json!({
         "hookSpecificOutput": {
             "hookEventName": "SessionStart",
-            "additionalContext": include_str!("../claude/INSTRUCTION.md"),
+            "additionalContext": AccessMode::from_env().ok().flatten().unwrap_or(AccessMode::Tool).instruction(),
         }
     });
     let stdout = io::stdout();
