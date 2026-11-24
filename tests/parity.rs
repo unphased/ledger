@@ -91,6 +91,9 @@ impl Session {
             .env("HOME", &self.dir)
             .env_remove("XDG_STATE_HOME")
             .env("XDG_CACHE_HOME", self.dir.join("cache"))
+            // Default guidance wording differs by harness by design (tool for Claude, CLI for Pi);
+            // pin it so parity compares ledger content. tests/cli.rs covers the defaults.
+            .env("AGENT_LEDGER_ACCESS", "cli")
             .output()
             .unwrap();
         assert!(
