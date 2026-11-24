@@ -19,6 +19,11 @@ fn instruction_requires_a_sub_topic_thread() {
 fn instruction_requires_at_on_every_raise() {
     assert!(INSTRUCTION.contains("- Placement: every event that raises an item carries \"at\": the first words of the paragraph or list/table row it belongs to, copied exactly from your reply. Put each item line right after that paragraph or block; a change to an existing item carries \"at\" too when a paragraph discusses it. The final line carries gist and thread (title only when it changes)."));
 }
+#[test]
+fn instruction_keeps_trailers_out_of_prose() {
+    assert!(INSTRUCTION.lines().any(|line| line == "- Turns the user didn't start: changes only. Omit empty fields. Don't discuss trailers in prose. After a compaction, call the `ledger` tool with action `brief`."));
+}
+
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
 struct Sandbox {
