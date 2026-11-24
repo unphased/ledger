@@ -6185,6 +6185,9 @@ test('assistant item links recognize bare ids and protect markdown and URLs', as
     ['[open](https://example.test/open) [see `open`](./open)', '[open](https://example.test/open) [see `open`](./open)'],
     ['![open](./open) [open](https://example.test/a(open))', '![open](./open) [open](https://example.test/a(open))'],
     ['<open> <https://example.test/open>', '<open> <https://example.test/open>'],
+    ['[open](https://example.test/a(b(c))/open)', '[open](https://example.test/a(b(c))/open)'],
+    ['[open][ref]\n\n[ref]: /target', '[open][ref]\n\n[ref]: /target'],
+    ['``see `x` open``', '``see `x` open``'],
     ['`see open` ``open`` `unknown`', '`see open` ' + link('``open``') + ' `unknown`'],
     ['```ts\nopen\n```\nopen\n~~~\nopen\n~~~', '```ts\nopen\n```\n' + link('open') + '\n~~~\nopen\n~~~'],
   ]
