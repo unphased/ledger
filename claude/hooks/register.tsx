@@ -2752,7 +2752,7 @@ export const register: Register = on => {
     // slack, and a tall allowance only when a fence or table may draw as an image or a laid-out grid.
     const railRows = (text: string, bodyWidth: number) =>
       wrapped(text, Math.max(1, bodyWidth - 2)) + 4 + (/```|~~~|^\s*\|/m.test(text) ? 200 : 0)
-    const anchorRail = (text: string, key: string, events: AnchoredEvent[], isCurrent: () => boolean, bodyWidth = contentWidth) => {
+    const anchorRail = (text: string, key: string, events: AnchoredEvent[], isCurrent: () => boolean, bodyWidth = contentWidth, body?: JSX.Element) => {
       const color = STATE_COLORS[events[0]!.on]
       const isGuessed = events.some(event => event.guessed)
       return <Box key={`anchor-rail:${key}`} flexDirection="column">
@@ -2763,23 +2763,26 @@ export const register: Register = on => {
             : <Box key={`anchor-rail:${key}:gutter`} width={1} position="relative" overflow="hidden">
                 {/* No left-border-only Box prop: clip a glyph strip to the sibling's wrapped height. */}
                 <Box position="absolute" top={0} bottom={0} left={0} width={1} overflow="hidden">
-                  <Text color={color} dimColor>{'▎\n'.repeat(railRows(text, bodyWidth))}</Text>
+                  <Text color={color}>{'▎\n'.repeat(railRows(text, bodyWidth))}</Text>
                 </Box>
               </Box>}
           <Box key={`anchor-rail:${key}:content`} flexGrow={1} flexDirection="column">
             {/* Tables and diagrams lay out beside the rail: one gutter column plus the gap. */}
-            {exchangeBody(text, `${key}:body`, isCurrent, Math.max(1, bodyWidth - 2))}
+            {body ?? exchangeBody(text, `${key}:body`, isCurrent, Math.max(1, bodyWidth - 2))}
           </Box>
         </Box>
       </Box>
     }
     const anchoredTable = (source: string, start: number, key: string, events: AnchoredEvent[], isCurrent: () => boolean, bodyWidth: number) => {
-      const width = Math.max(1, bodyWidth - 2)
+      // The rail is the anchored row's own left border, so the table keeps the full width.
+      const width = Math.max(1, bodyWidth)
       const cacheKey = tableCacheKey(source, width)
       if (terminal && !tableCache.has(cacheKey)) renderTable($, source, width, isCurrent)
       const layout = terminal ? tableCache.get(cacheKey) : null
-      // Older engines still render intact tables, with the usual caption and whole-table rail.
-      if (!layout?.some(line => line[0]?.row !== undefined && /^[┌├]/.test(line[0].text))) return anchorRail(source, key, events, isCurrent, bodyWidth)
+      // Loading or failed: the whole table as Markdown beside a whole-table rail, without asking for a second layout.
+      // Stacked layouts and older engines (no row on boxed lines) lay out again behind the rail.
+      if (!layout?.some(line => line[0]?.row !== undefined && /^[┌├]/.test(line[0].text))) return anchorRail(source, key, events, isCurrent, bodyWidth,
+        terminal && !layout?.length ? <Markdown key={`${key}:table-markdown`} text={source} /> : undefined)
       return <Box key={`${key}:table`} flexDirection="column">
         {layout.map((line, index) => {
           const row = line[0]?.row
@@ -2809,21 +2812,22 @@ export const register: Register = on => {
           if (clipped && raw.length > 2) visible.push({ text: '…', event: rowEvents[0]!, width: 1 })
           const labels = visible.map(({ text, event }, eventIndex) => <Text key={`${key}:legend:${eventIndex}`}
             color={STATE_COLORS[event.on]} dimColor={event.guessed || undefined}>{text}</Text>)
-          return <Box key={`${key}:table-line:${index}`} flexDirection="row" columnGap={1}>
-            <Text color={rowEvents.length && !rule ? STATE_COLORS[rowEvents[0]!.on] : undefined} dimColor>
-              {rowEvents.length && !rule ? rowEvents.some(event => event.guessed) ? '┊' : '▎' : ' '}
-            </Text>
+          const railed = rowEvents.length > 0 && !rule && line[0]?.text.startsWith('│')
+          const guessedRow = rowEvents.some(event => event.guessed)
+          return <Box key={`${key}:table-line:${index}`} flexDirection="row">
             <Text wrap="truncate-end">{rule && rowEvents.length
               ? <Text>{`${raw[0]}${roomy ? '─ ' : ''}`}{labels}{`${roomy ? ' ' : ''}${'─'.repeat(remaining + (roomy ? 1 : 0))}${raw.at(-1)}`}</Text>
-              : line.map((cell, column) => <Text key={`${key}:cell:${index}:${column}`} bold={cell.bold || undefined}
-                  italic={cell.italic || undefined} color={cell.code ? 'suggestion' : undefined}>{cell.text}</Text>)}</Text>
+              : [...railed ? [<Text key={`${key}:rail:${index}`} color={STATE_COLORS[rowEvents[0]!.on]}
+                  dimColor={guessedRow || undefined}>{guessedRow ? '┊' : '┃'}</Text>] : [],
+                ...line.map((cell, column) => <Text key={`${key}:cell:${index}:${column}`} bold={cell.bold || undefined}
+                  italic={cell.italic || undefined} color={cell.code ? 'suggestion' : undefined}>
+                  {railed && column === 0 ? cell.text.slice(1) : cell.text}</Text>)]}</Text>
           </Box>
         })}
       </Box>
     }
-    const anchoredReply = (text: string, key: string, isCurrent: () => boolean, events: AnchoredEvent[], bodyWidth = contentWidth) => {
-      if (!events.length) return exchangeBody(text, key, isCurrent, bodyWidth)
-      const lines = text.split('\n')
+    // Pipe tables in a reply, by source line range.
+    const replyTables = (text: string) => {
       const tables: { start: number; end: number; source: string }[] = []
       let offset = 0
       for (const chunk of splitInline(text) ?? []) {
@@ -2831,6 +2835,12 @@ export const register: Register = on => {
         if (chunk.kind === 'table') tables.push({ start, end: start + chunk.markdown.replace(/\n$/, '').split('\n').length - 1, source: chunk.source })
         offset += chunk.markdown.length
       }
+      return tables
+    }
+    const anchoredReply = (text: string, key: string, isCurrent: () => boolean, events: AnchoredEvent[], bodyWidth = contentWidth) => {
+      if (!events.length) return exchangeBody(text, key, isCurrent, bodyWidth)
+      const lines = text.split('\n')
+      const tables = replyTables(text)
       const groups: { start: number; end: number; events: AnchoredEvent[]; table?: typeof tables[number] }[] = []
       for (const event of events) {
         let start = event.start ?? event.line
@@ -3201,7 +3211,10 @@ export const register: Register = on => {
                       if (previewLine < 0 || previewLine >= replyLines.length) return exchangeBody(parts.reply, `${key}:reply`, isCurrent, previewBodyWidth)
                       const anchor = guessedSpan ?? parts.anchors.find(anchor => anchor.line === previewLine)
                       if (!anchor) return exchangeBody(parts.reply, `${key}:reply`, isCurrent, previewBodyWidth)
-                      const { start, end } = anchor
+                      // An anchor inside a table previews the whole table, the row marked in its border.
+                      const table = replyTables(parts.reply).find(table => anchor.start >= table.start && anchor.end <= table.end)
+                      const start = table?.start ?? anchor.start
+                      const end = table?.end ?? anchor.end
                       const blockAt = (line: number) => parts.anchors.find(anchor => anchor.line === line)
                       const aboveFirst = Math.max(0, start - 3)
                       const aboveStart = aboveFirst < start ? blockAt(aboveFirst)?.start ?? aboveFirst : start
@@ -3228,7 +3241,9 @@ export const register: Register = on => {
                         {aboveHidden > 0 && !aboveExpanded && <Button key={`anchor-above:${id}:${line.n}:${aboveHidden}:${line.k}`} plain dimColor
                           label={`≡ ${aboveHidden} lines above`} onPress={() => toggleContext(aboveKey)} />}
                         {above.length > 0 && exchangeBody(`${above.join('\n')}\n`, `${key}:above`, isCurrent, previewBodyWidth)}
-                        {anchorRail(replyLines.slice(start, end + 1).join('\n'), `${key}:reply:${start}`, [event], isCurrent, previewBodyWidth)}
+                        {table
+                          ? anchoredTable(table.source, table.start, `${key}:reply:${start}`, [event], isCurrent, previewBodyWidth)
+                          : anchorRail(replyLines.slice(start, end + 1).join('\n'), `${key}:reply:${start}`, [event], isCurrent, previewBodyWidth)}
                         {belowHidden > 0 && !belowExpanded && <Button key={`anchor-below:${id}:${line.n}:${belowHidden}:${line.k}`} plain dimColor
                           label={`≡ ${belowHidden} lines below`} onPress={() => toggleContext(belowKey)} />}
                         {below.length > 0 && exchangeBody(`\n${below.join('\n')}`, `${key}:below`, isCurrent, previewBodyWidth)}
