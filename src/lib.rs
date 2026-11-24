@@ -879,6 +879,27 @@ fn markdown_table_separator(line: &str) -> bool {
         })
 }
 
+fn markdown_indent(line: &str) -> usize {
+    line.bytes()
+        .take_while(|byte| matches!(byte, b' ' | b'\t'))
+        .map(|byte| if byte == b'\t' { 4 } else { 1 })
+        .sum()
+}
+
+fn markdown_list_indent(line: &str) -> Option<usize> {
+    let text = line.trim_start_matches([' ', '\t']);
+    let rest = if text.starts_with(['-', '*', '+']) {
+        &text[1..]
+    } else {
+        let digits = text.bytes().take_while(u8::is_ascii_digit).count();
+        if digits == 0 || !text[digits..].starts_with(['.', ')']) {
+            return None;
+        }
+        &text[digits + 1..]
+    };
+    (rest.is_empty() || rest.starts_with([' ', '\t'])).then(|| markdown_indent(line))
+}
+
 fn anchor_block(lines: &[&str], line: usize) -> (usize, usize) {
     if line >= lines.len() {
         return (0, lines.len().saturating_sub(1));
@@ -925,8 +946,37 @@ fn anchor_block(lines: &[&str], line: usize) -> (usize, usize) {
             last += 1;
         }
         if last > first && (first..=last).any(|index| markdown_table_separator(lines[index])) {
-            return (first, last);
+            return if markdown_table_separator(lines[line]) {
+                (first, last)
+            } else {
+                (line, line)
+            };
         }
+    }
+    let mut item = markdown_list_indent(lines[line]).map(|indent| (line, indent));
+    if item.is_none() && !lines[line].trim().is_empty() {
+        let mut indent = markdown_indent(lines[line]);
+        for index in (0..line).rev() {
+            if indent == 0 || lines[index].trim().is_empty() {
+                break;
+            }
+            if let Some(parent_indent) = markdown_list_indent(lines[index]) {
+                if parent_indent < indent {
+                    item = Some((index, parent_indent));
+                    break;
+                }
+            }
+            indent = indent.min(markdown_indent(lines[index]));
+        }
+    }
+    if let Some((first, indent)) = item {
+        let last = (first + 1..lines.len())
+            .find(|&index| {
+                lines[index].trim().is_empty() || markdown_indent(lines[index]) <= indent
+            })
+            .unwrap_or(lines.len())
+            - 1;
+        return (first, last);
     }
     let mut first = line;
     let mut last = line;
