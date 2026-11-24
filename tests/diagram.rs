@@ -79,12 +79,10 @@ impl Sandbox {
             command.env("AGENT_LEDGER_MMDC", renderer);
         }
         let mut child = command.spawn().unwrap();
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(source.as_bytes())
-            .unwrap();
+        // The binary may exit (e.g. on bad arguments) before reading stdin.
+        if let Err(error) = child.stdin.take().unwrap().write_all(source.as_bytes()) {
+            assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe, "{error}");
+        }
         child.wait_with_output().unwrap()
     }
 
