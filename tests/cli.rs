@@ -808,7 +808,7 @@ fn exchange_json_returns_plain_parts_inputs_and_complete_anchor_blocks() {
         ])
     );
     assert_eq!(output["anchors"].as_array().unwrap().len(), 10);
-    assert_eq!(output["anchors"][4], json!({"line":4,"start":2,"end":4}));
+    assert_eq!(output["anchors"][4], json!({"line":4,"start":4,"end":4}));
     assert_eq!(output["anchors"][8], json!({"line":8,"start":6,"end":8}));
     assert_eq!(output["anchors"][0], json!({"line":0,"start":0,"end":0}));
 }
@@ -958,7 +958,7 @@ fn exchange_json_never_guesses_an_id_with_a_real_anchor_in_the_turn() {
 }
 
 #[test]
-fn exchange_json_guesses_keep_fences_and_tables_as_whole_blocks() {
+fn exchange_json_guesses_keep_whole_fences_and_single_table_rows() {
     let s = Session::new(vec![
         prompt("p1", "Question"),
         reply(
@@ -985,7 +985,7 @@ fn exchange_json_guesses_keep_fences_and_tables_as_whole_blocks() {
     assert_eq!(table["line"], 4);
     assert_eq!(
         (table["start"].as_u64(), table["end"].as_u64()),
-        (Some(2), Some(4))
+        (Some(4), Some(4))
     );
     let fence = guesses
         .iter()

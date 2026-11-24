@@ -6173,6 +6173,37 @@ test('assistant item links reuse their element and rewrite only when text change
   await changed.unmount()
 })
 
+test('assistant item links recognize bare ids and protect markdown and URLs', async ($, on) => {
+  await start($, on, {}, { snapshot: itemSnapshot() })
+  const link = (text: string) => `[${text}](https://ledger.invalid/item/open)`
+  const cases: [string, string][] = [
+    ['open', link('open')],
+    ['see open, unknown and `open`.', `see ${link('open')}, unknown and ${link('`open`')}.`],
+    ['(open) ~/x/open', `(${link('open')}) ~/x/${link('open')}`],
+    ['open-ended Open xopen open2 _open open_ OPEN open-X X-open', 'open-ended Open xopen open2 _open open_ OPEN open-X X-open'],
+    ['https://example.test/open http://open.test/open?x=open', 'https://example.test/open http://open.test/open?x=open'],
+    ['[open](https://example.test/open) [see `open`](./open)', '[open](https://example.test/open) [see `open`](./open)'],
+    ['![open](./open) [open](https://example.test/a(open))', '![open](./open) [open](https://example.test/a(open))'],
+    ['<open> <https://example.test/open>', '<open> <https://example.test/open>'],
+    ['[open](https://example.test/a(b(c))/open)', '[open](https://example.test/a(b(c))/open)'],
+    ['[open](./open)open', '[open](./open)' + link('open')],
+    ['[open](./target "a) open") open', '[open](./target "a) open") ' + link('open')],
+    ['```\n`unclosed\n```\nopen', '```\n`unclosed\n```\n' + link('open')],
+    ['[open][ref]\n\n[ref]: /target', '[open][ref]\n\n[ref]: /target'],
+    ['``see `x` open``', '``see `x` open``'],
+    ['`see open` ``open`` `unknown`', '`see open` ' + link('``open``') + ' `unknown`'],
+    ['```ts\nopen\n```\nopen\n~~~\nopen\n~~~', '```ts\nopen\n```\n' + link('open') + '\n~~~\nopen\n~~~'],
+  ]
+  for (const [index, [text, expected]] of cases.entries()) {
+    const reply = await $.ui.mount({ plugin: 'ledger', component: 'AssistantMessage', requestId: `bare-${index}`, surface: 'terminal',
+      props: { text, isFirstOfReply: true } })
+    const linked = await reply.find({ key: 'ledger-item-links' })
+    if (text === expected) expect(linked).toBeUndefined()
+    else expect(linked?.props.text).toBe(expected)
+    await reply.unmount()
+  }
+})
+
 test('assistant item links skip fenced code and preserve untouched blocks', async ($, on) => {
   let forwarded = ''
   on('ui.render', { component: 'AssistantMessage' }, ($, e, next) => {

@@ -1839,26 +1839,52 @@ export const register: Register = on => {
     }
     const text = cached.stripped
     const forward = () => text === e.props.text ? next(e) : next({ ...e, props: { ...e.props, text } })
-    if (e.props.isSummary || !currentLedger || !currentItemIds.size || !text.includes('`')) return forward()
+    if (e.props.isSummary || !currentLedger || !currentItemIds.size) return forward()
     const linkify = (text: string) => {
       const hrefs = new Set<string>()
       let fence = ''
+      let rewritten = ''
+      let copied = 0
       transcriptRenderStats.rewrites++
-      const rewritten = text.replace(/^ {0,3}(`{3,}|~{3,})([^\n]*)(?:\n|$)|(?<!`)(`+)([^`]+)\3(?!`)/gm,
-        (span, marker: string | undefined, tail: string, ticks: string, id: string) => {
-          if (marker) {
-            if (!fence) fence = marker
-            else if (marker[0] === fence[0] && marker.length >= fence.length && !tail.trim()) fence = ''
-            return span
+      const pattern = /^ {0,3}(`{3,}|~{3,})([^\n]*)(?:\n|$)|(!?\[(?:\\.|[^\]\\]|\[[^\]]*\])*\]\()|!?\[(?:\\.|[^\]\\]|\[[^\]]*\])*\]\[[^\]\n]*\]|<[^>\n]*>|https?:\/\/[^\s<>]+|(?<!`)(`+)([\s\S]*?)(?<!`)\4(?!`)|(?<![A-Za-z0-9_-])([a-z0-9-]+)(?![A-Za-z0-9_-])/gm
+      for (let match; (match = pattern.exec(text));) {
+        const [, marker, tail = '', link, ticks, code, bare] = match
+        if (marker) {
+          if (!fence) fence = marker
+          else if (marker[0] === fence[0] && marker.length >= fence.length && !tail.trim()) fence = ''
+          continue
+        }
+        if (fence) {
+          const newline = text.indexOf('\n', match.index)
+          pattern.lastIndex = newline < 0 ? text.length : newline + 1
+          continue
+        }
+        if (link) {
+          // Destinations can contain arbitrarily nested (or escaped) parentheses.
+          let depth = 1
+          let quote = ''
+          for (let i = pattern.lastIndex; i < text.length; i++) {
+            if (text[i] === '\\') i++
+            else if (quote) { if (text[i] === quote) quote = '' }
+            else if (depth === 1 && /\s/.test(text[i - 1] ?? '') && (text[i] === '"' || text[i] === "'")) quote = text[i]!
+            else if (text[i] === '(') depth++
+            else if (text[i] === ')' && --depth === 0) {
+              pattern.lastIndex = i + 1
+              break
+            }
           }
-          if (fence || !currentItemIds.has(id)) return span
-          // The host draws only https:, http: and file: links; .invalid never resolves should a cmd-click open it.
-          const href = `${ITEM_LINK}${id}`
-          if (href.length > 2048 || (!hrefs.has(href) && hrefs.size >= 256)) return span
-          hrefs.add(href)
-          return `[${ticks}${id}${ticks}](${href})`
-        })
-      return { rewritten, hrefs }
+          continue
+        }
+        const id = code ?? bare
+        if (!id || !currentItemIds.has(id)) continue
+        // The host draws only https:, http: and file: links; .invalid never resolves should a cmd-click open it.
+        const href = `${ITEM_LINK}${id}`
+        if (href.length > 2048 || (!hrefs.has(href) && hrefs.size >= 256)) continue
+        hrefs.add(href)
+        rewritten += text.slice(copied, match.index) + `[${ticks ?? ''}${id}${ticks ?? ''}](${href})`
+        copied = pattern.lastIndex
+      }
+      return { rewritten: rewritten + text.slice(copied), hrefs }
     }
     const whole = linkify(text)
     if (!whole.hrefs.size) return forward()

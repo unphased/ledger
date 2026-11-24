@@ -107,6 +107,37 @@ fn batched() -> Vec<Value> {
 }
 
 #[test]
+fn exchange_anchor_extents_isolate_list_items_and_table_rows() {
+    let cases: &[(&str, &[(usize, usize, usize)])] = &[
+        ("**Heading**\n- First\n- Second\n- Third", &[(2, 2, 2)]),
+        ("- Wrapped\n  continuation one\n  continuation two\n- Next", &[(0, 0, 2), (1, 0, 2), (2, 0, 2)]),
+        ("- Parent\n  - Child\n    child continuation\n  parent continuation\n- Next", &[(0, 0, 3), (1, 1, 2), (2, 1, 2), (3, 0, 3)]),
+        ("1. First\n2. Second\n3. Third", &[(1, 1, 1)]),
+        ("1) First\n2) Second\n3) Third", &[(1, 1, 1)]),
+        ("* First\n+ Second\n- Third", &[(1, 1, 1)]),
+        ("- First\n\n  Separate paragraph", &[(0, 0, 0), (2, 2, 2)]),
+        ("  - Indented item\n    continuation\nPlain paragraph", &[(0, 0, 1), (1, 0, 1)]),
+        ("| A | B |\n| --- | --- |\n| one | two |\n| three | four |", &[(0, 0, 0), (1, 0, 3), (2, 2, 2), (3, 3, 3)]),
+        ("Paragraph\ncontinued\n\nOther", &[(0, 0, 1), (1, 0, 1), (3, 3, 3)]),
+        ("```md\n- Not a list item\n| A | B |\n| --- | --- |\n```", &[(0, 0, 4), (1, 0, 4), (2, 0, 4), (4, 0, 4)]),
+    ];
+    for &(text, expected) in cases {
+        let s = Session::new(&[prompt("p", "Question"), reply("a", text)]);
+        let single = s.json("exchange", &["1", "--turn", "1", "--json"]);
+        let batch = s.json("exchange", &["1·1", "--json"]);
+        for output in [&single, &batch[0]] {
+            for &(line, start, end) in expected {
+                assert_eq!(
+                    output["anchors"][line],
+                    json!({"line":line,"start":start,"end":end}),
+                    "reply: {text:?}, line: {line}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn markdown_quotes_match_authored_and_corrected_anchors() {
     for (line, quote) in [
         (
