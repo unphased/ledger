@@ -4323,7 +4323,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
 }
 
 for (const anchoredLine of [0, 1, 3]) {
-  for (const mode of ['boxed', 'failed', 'stacked', 'tiny', 'wide'] as const) {
+  for (const mode of ['boxed', 'failed', 'stacked', 'tiny', 'six', 'wide'] as const) {
     test(`table anchor at ${anchoredLine} stays inside the whole table (layout ${mode})`, async ($, on) => {
       const available = mode !== 'failed'
       const id = mode === 'wide' ? '界'.repeat(40) : 'recap-history-in-pane'
@@ -4337,8 +4337,8 @@ for (const anchoredLine of [0, 1, 3]) {
         '├────────────────────────────────────────────────┤', '│ last                                           │',
         '└────────────────────────────────────────────────┘'].map((text, index) => [{ text, ...(index < 8 ? { row: Math.floor(index / 2) } : {}) }])
       if (mode === 'stacked') layout = [[{ text: 'Header: first', row: 1 }], [{ text: 'Header: middle', row: 2 }], [{ text: 'Header: last', row: 3 }]]
-      if (mode === 'tiny') layout = layout.map(line => line.map(cell => ({ ...cell, text: /^[┌├└]/.test(cell.text)
-        ? `${cell.text[0]}───${cell.text.at(-1)}` : cell.text })))
+      if (mode === 'tiny' || mode === 'six') layout = layout.map(line => line.map(cell => ({ ...cell, text: /^[┌├└]/.test(cell.text)
+        ? `${cell.text[0]}${'─'.repeat(mode === 'tiny' ? 3 : 4)}${cell.text.at(-1)}` : cell.text })))
       const started = await start($, on, {}, { binary: (command, argv) => ({ stdout: command === 'show' ? JSON.stringify(snapshot)
         : command === 'table' ? available ? JSON.stringify({ lines: layout }) : 'invalid'
           : argv.includes('--part') ? table : JSON.stringify({ n: 7, k: 1, prompt: 'Question', inputs: [], reply: table,
@@ -4354,9 +4354,9 @@ for (const anchoredLine of [0, 1, 3]) {
         expect(rendered.filter(text => text.includes('└'))).toHaveLength(1)
         expect(rendered.some(text => text.includes('Header'))).toBe(true)
         const legend = rendered[anchoredLine <= 1 ? 0 : 4]!
-        if (mode === 'tiny' || mode === 'wide') {
+        if (mode === 'tiny' || mode === 'six' || mode === 'wide') {
           expect(legend).toContain('…')
-          expect([...legend].reduce((width, char) => width + (char === '界' ? 2 : 1), 0)).toBe(mode === 'tiny' ? 6 : 51)
+          expect([...legend].reduce((width, char) => width + (char === '界' ? 2 : 1), 0)).toBe(mode === 'tiny' ? 6 : mode === 'six' ? 7 : 51)
         } else expect(legend).toContain('↩ recap-history-in-pane → user')
         expect(legend.endsWith(anchoredLine <= 1 ? '┐' : '┤')).toBe(true)
         expect(markdown.some(text => text.includes('| Header |') || text.includes('| middle |'))).toBe(false)

@@ -2787,7 +2787,7 @@ export const register: Register = on => {
           })
           const raw = line.map(cell => cell.text).join('')
           const rule = /^[┌├]/.test(raw)
-          const roomy = raw.length >= 6
+          const roomy = raw.length >= 7
           let remaining = Math.max(0, raw.length - (roomy ? 6 : 2))
           // Measure graphemes in terminal cells, including wide IDs and combining marks.
           const segments = rowEvents.flatMap((event, eventIndex) => [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(
