@@ -2154,16 +2154,61 @@ fn filter_ancestor_log(
         .join("\n")
 }
 
+/// How an agent can access ledger commands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AccessMode {
+    Tool,
+    Cli,
+}
+
+impl AccessMode {
+    pub fn parse(value: &str) -> Result<Self, String> {
+        match value {
+            "tool" => Ok(Self::Tool),
+            "cli" => Ok(Self::Cli),
+            _ => Err("access must be tool or cli".into()),
+        }
+    }
+
+    pub fn from_env() -> Result<Option<Self>, String> {
+        match std::env::var("AGENT_LEDGER_ACCESS") {
+            Ok(value) => Self::parse(&value).map(Some),
+            Err(std::env::VarError::NotPresent) => Ok(None),
+            Err(_) => Err("access must be tool or cli".into()),
+        }
+    }
+
+    pub fn instruction(self) -> String {
+        let source = include_str!("../claude/INSTRUCTION.md");
+        match self {
+            Self::Tool => source.to_owned(),
+            Self::Cli => source.replace(
+                "After a compaction, call the `ledger` tool with action `brief`.",
+                "After a compaction, run `agent-ledger brief <transcript>` (a transcript path or session id).",
+            ),
+        }
+    }
+}
+
 impl Ledger {
+    pub fn access_mode(&self) -> AccessMode {
+        AccessMode::from_env()
+            .ok()
+            .flatten()
+            .unwrap_or(if self.harness == "pi" {
+                AccessMode::Cli
+            } else {
+                AccessMode::Tool
+            })
+    }
+
     pub fn replay(transcript: &str, log: &str) -> Self {
         let (rows, harness) = if pi::is_session(transcript) {
             (pi::rows(transcript), "pi")
         } else {
             (rows(transcript), "claude")
         };
-        let mut ledger = Self::replay_rows(rows, log);
-        ledger.harness = harness;
-        ledger
+        Self::replay_rows(rows, log, harness)
     }
 
     /// Replay a continuation, capping each ancestor log at that transcript's fork.
@@ -2201,12 +2246,12 @@ impl Ledger {
             logs.push(filter_ancestor_log(log, bound, &exchange_numbers));
         }
         logs.push(child_log.to_owned());
-        let mut ledger = Self::replay_rows(rows, &logs.join("\n"));
+        let mut ledger = Self::replay_rows(rows, &logs.join("\n"), "claude");
         ledger.earlier_exchanges = last_ancestor_exchange;
         ledger
     }
 
-    fn replay_rows(rows: Vec<Row>, log: &str) -> Self {
+    fn replay_rows(rows: Vec<Row>, log: &str, harness: &'static str) -> Self {
         let prompt_ids: Vec<_> = rows
             .iter()
             .filter_map(|row| match row {
@@ -2237,7 +2282,7 @@ impl Ledger {
             }
         }
         let mut result = Self {
-            harness: "claude",
+            harness,
             title: None,
             exchanges: vec![],
             items: vec![],
@@ -2640,6 +2685,7 @@ impl Ledger {
         let mut indices = HashMap::new();
         let mut pending_relations = Vec::new();
         let mut seen = HashSet::new();
+        let access = result.access_mode();
         for (exchange_index, e) in result.exchanges.iter_mut().enumerate() {
             for event in &e.annotation.items {
                 let n = e.n;
@@ -2664,12 +2710,18 @@ impl Ledger {
                 let creates = existing.is_none() && event.on.is_some() && event.text.is_some();
                 if creates && event.line.is_none() && event.at.is_none() {
                     let k = event.k.unwrap_or(1);
+                    let action = match access {
+                        AccessMode::Tool => "the ledger tool action \"anchor\" (id, n, k, at)",
+                        AccessMode::Cli => {
+                            "`agent-ledger anchor <transcript> --item ID --event N·K --at TEXT`"
+                        }
+                    };
                     e.anomalies.push(Anomaly {
                         n,
                         kind: "unanchored-raise".into(),
                         id: Some(event.id.clone()),
                         detail: format!(
-                            "Item {:?} raised in #{n}·{k} has no anchor; anchor it with the ledger tool action \"anchor\" (id, n, k, at).",
+                            "Item {:?} raised in #{n}·{k} has no anchor; anchor it with {action}.",
                             event.id
                         ),
                     });

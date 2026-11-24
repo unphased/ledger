@@ -1,4 +1,4 @@
-use agent_ledger::{ExchangePart, Ledger, default_log_path};
+use agent_ledger::{AccessMode, ExchangePart, Ledger, default_log_path};
 use std::{
     env,
     ffi::{OsStr, OsString},
@@ -16,7 +16,7 @@ mod receipt;
 mod table;
 mod tree_cli;
 
-const USAGE: &str = "usage: agent-ledger tree <session> [--json] [--log PATH]\n       agent-ledger tree <session> op <add|rename|move|merge|remove|place|unplace|link|focus> [--field VALUE]… [--by you|agent|model]\n       agent-ledger tree <session> auto [--command CMD] [--axis TEXT] [--dry-run]\n       agent-ledger show <transcript> [--json] [--log PATH]\n       agent-ledger exchange <transcript> <n> [--turn k] [--part prompt|reply] [--json] [--log PATH]\n       agent-ledger exchange <transcript> N·K [N·K]… --json [--log PATH]\n       agent-ledger images <transcript> <n> [--turn k] [--log PATH]\n       agent-ledger brief <transcript> [--log PATH]\n       agent-ledger delta <transcript> [--log PATH] [--state PATH] [--dry-run]\n       agent-ledger amend <transcript> [--log PATH] [--by you|agent] [--at N[·K]] [--item id=on[:text]]… [--from id] [--rel split|followup] [--into id] [--gist TEXT] [--thread TEXT] [--title TEXT]\n       agent-ledger anchor <transcript> --item ID --event N[·K] (--at TEXT | --line L | --clear) [--by you|agent] [--log PATH]\n       agent-ledger hook claude-prompt\n       agent-ledger table --width N < table.md\n       agent-ledger diagram [--background CSS] [--theme THEME]";
+const USAGE: &str = "usage: agent-ledger tree <session> [--json] [--log PATH]\n       agent-ledger tree <session> op <add|rename|move|merge|remove|place|unplace|link|focus> [--field VALUE]… [--by you|agent|model]\n       agent-ledger tree <session> auto [--command CMD] [--axis TEXT] [--dry-run]\n       agent-ledger show <transcript> [--json] [--log PATH]\n       agent-ledger exchange <transcript> <n> [--turn k] [--part prompt|reply] [--json] [--log PATH]\n       agent-ledger exchange <transcript> N·K [N·K]… --json [--log PATH]\n       agent-ledger images <transcript> <n> [--turn k] [--log PATH]\n       agent-ledger brief <transcript> [--log PATH]\n       agent-ledger delta <transcript> [--log PATH] [--state PATH] [--dry-run]\n       agent-ledger amend <transcript> [--log PATH] [--by you|agent] [--at N[·K]] [--item id=on[:text]]… [--from id] [--rel split|followup] [--into id] [--gist TEXT] [--thread TEXT] [--title TEXT]\n       agent-ledger anchor <transcript> --item ID --event N[·K] (--at TEXT | --line L | --clear) [--by you|agent] [--log PATH]\n       agent-ledger instruction [--access tool|cli]\n       agent-ledger hook claude-prompt\n       agent-ledger table --width N < table.md\n       agent-ledger diagram [--background CSS] [--theme THEME]";
 
 fn run() -> Result<(), String> {
     let mut args = env::args_os().skip(1);
@@ -24,6 +24,17 @@ fn run() -> Result<(), String> {
     if command == "--help" || command == "-h" {
         println!("{USAGE}");
         return Ok(());
+    }
+    if command == "instruction" {
+        let access = match args.collect::<Vec<_>>().as_slice() {
+            [] => AccessMode::from_env()?.unwrap_or(AccessMode::Tool),
+            [flag, value] if flag == "--access" => {
+                AccessMode::parse(value.to_str().ok_or("access must be tool or cli")?)?
+            }
+            _ => return Err("expected instruction [--access tool|cli]".into()),
+        };
+        return write!(io::stdout().lock(), "{}", access.instruction())
+            .map_err(|error| error.to_string());
     }
     if !["show", "exchange", "images", "brief", "delta"]
         .iter()
@@ -221,7 +232,7 @@ fn claude_session_hook() -> Result<(), String> {
     let output = serde_json::json!({
         "hookSpecificOutput": {
             "hookEventName": "SessionStart",
-            "additionalContext": include_str!("../claude/INSTRUCTION.md"),
+            "additionalContext": AccessMode::from_env().ok().flatten().unwrap_or(AccessMode::Tool).instruction(),
         }
     });
     let stdout = io::stdout();

@@ -56,6 +56,17 @@ impl Sandbox {
         instruction_mode: Option<&str>,
         debug: bool,
     ) -> Output {
+        self.run_access(input, entrypoint, instruction_mode, debug, None)
+    }
+
+    fn run_access(
+        &self,
+        input: &[u8],
+        entrypoint: Option<&str>,
+        instruction_mode: Option<&str>,
+        debug: bool,
+        access: Option<&str>,
+    ) -> Output {
         let mut command = Command::new(env!("CARGO_BIN_EXE_agent-ledger"));
         command
             .args(["hook", "claude-session"])
@@ -73,6 +84,9 @@ impl Sandbox {
         }
         if let Some(mode) = instruction_mode {
             command.env("LEDGER_INSTRUCTION", mode);
+        }
+        if let Some(access) = access {
+            command.env("AGENT_LEDGER_ACCESS", access);
         }
         if debug {
             command.env("AGENT_LEDGER_DEBUG", "1");
@@ -177,5 +191,28 @@ fn malformed_stdin_fails_open_and_only_logs_with_debug_enabled() {
         } else {
             assert!(output.stderr.is_empty(), "non-debug mode wrote stderr");
         }
+    }
+}
+
+#[test]
+fn session_hook_resolves_access_and_ignores_invalid_override() {
+    let sandbox = Sandbox::new();
+    for access in ["tool", "cli", "invalid"] {
+        let output = sandbox.run_access(
+            br#"{"source":"startup"}"#,
+            Some("claude-desktop"),
+            None,
+            true,
+            Some(access),
+        );
+        assert!(output.status.success());
+        assert!(output.stderr.is_empty());
+        let actual: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let expected = if access == "cli" {
+            INSTRUCTION.replace("After a compaction, call the `ledger` tool with action `brief`.", "After a compaction, run `agent-ledger brief <transcript>` (a transcript path or session id).")
+        } else {
+            INSTRUCTION.to_owned()
+        };
+        assert_eq!(actual["hookSpecificOutput"]["additionalContext"], expected);
     }
 }

@@ -38,6 +38,8 @@ flowchart LR
   | Receipts + brief | a settings `UserPromptSubmit` command hook; manual `agent-ledger brief` works everywhere |
   | Frontend | a mod or extension that spawns `agent-ledger watch` |
 
+`AGENT_LEDGER_ACCESS=tool|cli` overrides instruction and receipt guidance; defaults are `tool` for Claude and `cli` for Pi (`instruction --access` wins; `instruction` defaults to `tool`).
+
 ## Transcript replay
 
 Pi sessions are JSONL trees, not chronological transcripts. Ledger selects the
