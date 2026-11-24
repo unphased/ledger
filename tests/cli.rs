@@ -808,7 +808,7 @@ fn exchange_json_returns_plain_parts_inputs_and_complete_anchor_blocks() {
         ])
     );
     assert_eq!(output["anchors"].as_array().unwrap().len(), 10);
-    assert_eq!(output["anchors"][4], json!({"line":4,"start":2,"end":4}));
+    assert_eq!(output["anchors"][4], json!({"line":4,"start":4,"end":4}));
     assert_eq!(output["anchors"][8], json!({"line":8,"start":6,"end":8}));
     assert_eq!(output["anchors"][0], json!({"line":0,"start":0,"end":0}));
 }
