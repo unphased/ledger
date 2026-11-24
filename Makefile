@@ -6,6 +6,7 @@ install:
 	cargo install --path . --locked
 
 test:
+	cargo fmt --check
 	cargo test
 	claude plugin test claude
 	claude plugin validate claude

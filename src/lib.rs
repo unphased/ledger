@@ -2607,7 +2607,11 @@ impl Ledger {
                         "you"
                     };
                     if by == "agent" {
-                        let replaced = result.titles.last().and_then(|v| v["title"].as_str()).map(str::to_owned);
+                        let replaced = result
+                            .titles
+                            .last()
+                            .and_then(|v| v["title"].as_str())
+                            .map(str::to_owned);
                         if let Some((previous_n, previous_title, before)) = &last_agent_title
                             && n.saturating_sub(*previous_n) <= TITLE_CHURN_WINDOW
                             && before.as_ref() != Some(title)

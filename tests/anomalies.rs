@@ -23,10 +23,14 @@ fn snapshot(reply: &str, log: &str) -> Value {
 fn titled_transcript(count: usize, titles: &[(usize, &str)], renames: &[(usize, &str)]) -> String {
     let mut rows = vec![json!({"type":"ai-title","aiTitle":"Automatic title"})];
     for n in 1..=count {
-        let title = titles.iter().find(|(at, _)| *at == n).map(|(_, title)| *title);
-        let reply = title.map_or_else(|| "Answer".to_owned(), |title| {
-            format!("Answer\n<!-- ledger {} -->", json!({"title":title}))
-        });
+        let title = titles
+            .iter()
+            .find(|(at, _)| *at == n)
+            .map(|(_, title)| *title);
+        let reply = title.map_or_else(
+            || "Answer".to_owned(),
+            |title| format!("Answer\n<!-- ledger {} -->", json!({"title":title})),
+        );
         rows.push(json!({"type":"user","uuid":format!("p{n}"),"message":{"role":"user","content":"Question"}}));
         rows.push(json!({"type":"assistant","uuid":format!("a{n}"),"message":{"role":"assistant","content":[{"type":"text","text":reply}]}}));
         if let Some(title) = title {
@@ -36,13 +40,21 @@ fn titled_transcript(count: usize, titles: &[(usize, &str)], renames: &[(usize, 
             rows.push(json!({"type":"custom-title","customTitle":title}));
         }
     }
-    rows.iter().map(Value::to_string).collect::<Vec<_>>().join("\n")
+    rows.iter()
+        .map(Value::to_string)
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn title_churn(transcript: &str) -> Vec<Value> {
     let s = Ledger::replay(transcript, "").snapshot("session", "transcript.jsonl");
-    s["anomalies"].as_array().into_iter().flatten()
-        .filter(|a| a["kind"] == "title-churn").cloned().collect()
+    s["anomalies"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|a| a["kind"] == "title-churn")
+        .cloned()
+        .collect()
 }
 
 #[test]
@@ -52,27 +64,74 @@ fn agent_title_changes_warn_only_within_twenty_exchanges() {
         assert_eq!(anomalies.len(), expected, "at #{at}: {anomalies:?}");
         if expected == 1 {
             assert_eq!(anomalies[0]["n"], at);
-            assert_eq!(anomalies[0]["detail"], format!("Title changed at #1 and again at #{at} (\"Old\" → \"New\"); the title names the whole session: restore the earlier one unless the session's main purpose moved, and put sub-topics in thread."));
+            assert_eq!(
+                anomalies[0]["detail"],
+                format!(
+                    "Title changed at #1 and again at #{at} (\"Old\" → \"New\"); the title names the whole session: restore the earlier one unless the session's main purpose moved, and put sub-topics in thread."
+                )
+            );
         }
     }
 }
 
 #[test]
 fn title_churn_ignores_user_renames_auto_titles_and_repeated_titles() {
-    assert!(title_churn(&titled_transcript(10, &[(10, "First agent title")], &[(5, "User title")])).is_empty());
-    assert!(title_churn(&titled_transcript(30, &[(1, "Old"), (30, "New")], &[(29, "User title")])).is_empty());
+    assert!(
+        title_churn(&titled_transcript(
+            10,
+            &[(10, "First agent title")],
+            &[(5, "User title")]
+        ))
+        .is_empty()
+    );
+    assert!(
+        title_churn(&titled_transcript(
+            30,
+            &[(1, "Old"), (30, "New")],
+            &[(29, "User title")]
+        ))
+        .is_empty()
+    );
     assert!(title_churn(&titled_transcript(2, &[(1, "Same"), (2, "Same")], &[])).is_empty());
-    let anomalies = title_churn(&titled_transcript(22, &[(1, "Old"), (2, "Old"), (22, "New")], &[]));
-    assert!(anomalies.is_empty(), "repeating a title must not reset the window");
-    let anomalies = title_churn(&titled_transcript(10, &[(1, "Old"), (10, "New")], &[(5, "User title")]));
+    let anomalies = title_churn(&titled_transcript(
+        22,
+        &[(1, "Old"), (2, "Old"), (22, "New")],
+        &[],
+    ));
+    assert!(
+        anomalies.is_empty(),
+        "repeating a title must not reset the window"
+    );
+    let anomalies = title_churn(&titled_transcript(
+        10,
+        &[(1, "Old"), (10, "New")],
+        &[(5, "User title")],
+    ));
     assert_eq!(anomalies.len(), 1);
-    assert!(anomalies[0]["detail"].as_str().unwrap().contains("#1 and again at #10 (\"Old\" → \"New\")"));
+    assert!(
+        anomalies[0]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("#1 and again at #10 (\"Old\" → \"New\")")
+    );
 }
 
 #[test]
 fn restoring_the_earlier_title_is_not_churn() {
-    let anomalies = title_churn(&titled_transcript(12, &[(1, "Whole session"), (10, "Side topic"), (12, "Whole session")], &[]));
-    assert_eq!(anomalies.len(), 1, "only the side-topic change warns: {anomalies:?}");
+    let anomalies = title_churn(&titled_transcript(
+        12,
+        &[
+            (1, "Whole session"),
+            (10, "Side topic"),
+            (12, "Whole session"),
+        ],
+        &[],
+    ));
+    assert_eq!(
+        anomalies.len(),
+        1,
+        "only the side-topic change warns: {anomalies:?}"
+    );
     assert_eq!(anomalies[0]["n"], 10);
 }
 
@@ -84,19 +143,41 @@ fn title_churn_is_receipted_once() {
     let transcript = dir.join("session.jsonl");
     let delta = || {
         let output = Command::new(env!("CARGO_BIN_EXE_agent-ledger"))
-            .arg("delta").arg(&transcript).arg("--state").arg(dir.join("receipt.json"))
-            .arg("--log").arg(dir.join("log.jsonl"))
-            .env("HOME", &dir).env_remove("LEDGER_DIR").env_remove("XDG_STATE_HOME")
-            .output().unwrap();
+            .arg("delta")
+            .arg(&transcript)
+            .arg("--state")
+            .arg(dir.join("receipt.json"))
+            .arg("--log")
+            .arg(dir.join("log.jsonl"))
+            .env("HOME", &dir)
+            .env_remove("LEDGER_DIR")
+            .env_remove("XDG_STATE_HOME")
+            .output()
+            .unwrap();
         assert!(output.status.success(), "{output:?}");
         String::from_utf8(output.stdout).unwrap()
     };
     fs::write(&transcript, titled_transcript(1, &[(1, "Old")], &[])).unwrap();
     delta();
-    fs::write(&transcript, titled_transcript(10, &[(1, "Old"), (10, "New")], &[])).unwrap();
+    fs::write(
+        &transcript,
+        titled_transcript(10, &[(1, "Old"), (10, "New")], &[]),
+    )
+    .unwrap();
     let receipt = delta();
-    assert_eq!(receipt.lines().filter(|line| line.starts_with("! #10: Title changed at #1 and again at #10")).count(), 1, "{receipt}");
-    fs::write(&transcript, titled_transcript(11, &[(1, "Old"), (10, "New")], &[])).unwrap();
+    assert_eq!(
+        receipt
+            .lines()
+            .filter(|line| line.starts_with("! #10: Title changed at #1 and again at #10"))
+            .count(),
+        1,
+        "{receipt}"
+    );
+    fs::write(
+        &transcript,
+        titled_transcript(11, &[(1, "Old"), (10, "New")], &[]),
+    )
+    .unwrap();
     assert!(!delta().contains("Title changed at"));
     fs::remove_dir_all(dir).unwrap();
 }

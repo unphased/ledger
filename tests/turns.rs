@@ -347,8 +347,17 @@ fn notification_preserves_answer_and_owns_its_gist_and_item_events() {
         ])
     );
     let anomalies = s["anomalies"].as_array().unwrap();
-    assert_eq!(anomalies.iter().filter(|a| a["kind"] == "duplicate-field").count(), 3);
-    let unanchored = anomalies.iter().find(|a| a["kind"] == "unanchored-raise").unwrap();
+    assert_eq!(
+        anomalies
+            .iter()
+            .filter(|a| a["kind"] == "duplicate-field")
+            .count(),
+        3
+    );
+    let unanchored = anomalies
+        .iter()
+        .find(|a| a["kind"] == "unanchored-raise")
+        .unwrap();
     assert!(unanchored["detail"].as_str().unwrap().contains("#1·2"));
 }
 

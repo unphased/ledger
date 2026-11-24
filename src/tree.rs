@@ -568,7 +568,6 @@ impl TreeState {
         }
     }
 
-
     fn is_descendant(&self, candidate: &str, ancestor: &str) -> bool {
         let mut current = self.node(candidate).and_then(|node| node.parent.as_deref());
         while let Some(id) = current {
@@ -652,16 +651,27 @@ impl TreeState {
     /// mean of its descendant leaves' hues (their span is contiguous: the span's midpoint).
     fn hue_ring(&self) -> HashMap<String, f64> {
         let order = self.preorder();
-        let has_children: HashSet<_> = self.nodes.iter().filter_map(|node| node.parent.as_deref()).collect();
+        let has_children: HashSet<_> = self
+            .nodes
+            .iter()
+            .filter_map(|node| node.parent.as_deref())
+            .collect();
         let path = |id: &str| {
             let mut path = vec![id.to_owned()];
-            while let Some(parent) = self.node(path.last().unwrap()).and_then(|node| node.parent.clone()) {
+            while let Some(parent) = self
+                .node(path.last().unwrap())
+                .and_then(|node| node.parent.clone())
+            {
                 path.push(parent);
             }
             path.reverse();
             path
         };
-        let leaves: Vec<Vec<String>> = order.iter().filter(|id| !has_children.contains(id.as_str())).map(|id| path(id)).collect();
+        let leaves: Vec<Vec<String>> = order
+            .iter()
+            .filter(|id| !has_children.contains(id.as_str()))
+            .map(|id| path(id))
+            .collect();
         let gap = |a: &[String], b: &[String]| {
             let parted = a.iter().zip(b).take_while(|(x, y)| x == y).count();
             // Leaves under one parent part at their own level: no gap.
@@ -689,7 +699,10 @@ impl TreeState {
         let step = if units > 0.0 { 360.0 / units } else { 0.0 };
         let mut hues = HashMap::new();
         for (leaf, offset) in leaves.iter().zip(offsets) {
-            hues.insert(leaf.last().unwrap().clone(), HUE_START + (offset + 0.5) * step);
+            hues.insert(
+                leaf.last().unwrap().clone(),
+                HUE_START + (offset + 0.5) * step,
+            );
         }
         // Parents, deepest first, from their leaf span.
         for id in order.iter().rev() {
@@ -702,8 +715,17 @@ impl TreeState {
                 .filter(|other| !has_children.contains(other.as_str()))
                 .filter_map(|leaf| hues.get(leaf.as_str()).copied())
                 .collect();
-            let (low, high) = span.iter().fold((f64::MAX, f64::MIN), |(lo, hi), h| (lo.min(*h), hi.max(*h)));
-            hues.insert(id.clone(), if span.is_empty() { HUE_START } else { (low + high) / 2.0 });
+            let (low, high) = span
+                .iter()
+                .fold((f64::MAX, f64::MIN), |(lo, hi), h| (lo.min(*h), hi.max(*h)));
+            hues.insert(
+                id.clone(),
+                if span.is_empty() {
+                    HUE_START
+                } else {
+                    (low + high) / 2.0
+                },
+            );
         }
         hues
     }
@@ -1123,7 +1145,13 @@ mod tests {
     fn breadth_note_appears_past_sixteen_top_level_branches() {
         let breadth = |count: usize| {
             let events: Vec<_> = (0..count)
-                .map(|index| event("add-node", "you", json!({"id":format!("b{index}"),"label":"B"})))
+                .map(|index| {
+                    event(
+                        "add-node",
+                        "you",
+                        json!({"id":format!("b{index}"),"label":"B"}),
+                    )
+                })
                 .collect();
             replay(&events).snapshot(&members(), &[])["anomalies"]
                 .as_array()
@@ -1175,17 +1203,28 @@ mod tests {
         assert!((hue("c1") - (hue("c1a") + hue("c1b")) / 2.0).abs() < 1e-9);
         assert!((hue("c") - (hue("c1a") + hue("c2")) / 2.0).abs() < 1e-9);
         // Same hue, one level deeper: darker background and darker text.
-        assert!(contrast_luminance(node("c")["color"]["bg"].as_str().unwrap())
-            > contrast_luminance(node("c1")["color"]["bg"].as_str().unwrap()));
-        assert!(contrast_luminance(node("c")["color"]["text"].as_str().unwrap())
-            > contrast_luminance(node("c1")["color"]["text"].as_str().unwrap()));
+        assert!(
+            contrast_luminance(node("c")["color"]["bg"].as_str().unwrap())
+                > contrast_luminance(node("c1")["color"]["bg"].as_str().unwrap())
+        );
+        assert!(
+            contrast_luminance(node("c")["color"]["text"].as_str().unwrap())
+                > contrast_luminance(node("c1")["color"]["text"].as_str().unwrap())
+        );
         // Sibling groups inside a branch are set apart too, by less than branches are.
         let group_gap = hue("c2") - hue("c1b");
-        assert!(group_gap > step * 1.5, "group gap {group_gap} vs step {step}");
+        assert!(
+            group_gap > step * 1.5,
+            "group gap {group_gap} vs step {step}"
+        );
         assert!(group_gap < hue("b") - hue("a2"));
         // Every node gets its own background.
-        let all: HashSet<_> = view["tree"].as_array().unwrap().iter()
-            .map(|node| node["color"]["bg"].as_str().unwrap().to_owned()).collect();
+        let all: HashSet<_> = view["tree"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|node| node["color"]["bg"].as_str().unwrap().to_owned())
+            .collect();
         assert_eq!(all.len(), 9);
     }
 

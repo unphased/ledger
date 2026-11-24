@@ -110,16 +110,34 @@ fn batched() -> Vec<Value> {
 fn exchange_anchor_extents_isolate_list_items_and_table_rows() {
     let cases: &[(&str, &[(usize, usize, usize)])] = &[
         ("**Heading**\n- First\n- Second\n- Third", &[(2, 2, 2)]),
-        ("- Wrapped\n  continuation one\n  continuation two\n- Next", &[(0, 0, 2), (1, 0, 2), (2, 0, 2)]),
-        ("- Parent\n  - Child\n    child continuation\n  parent continuation\n- Next", &[(0, 0, 3), (1, 1, 2), (2, 1, 2), (3, 0, 3)]),
+        (
+            "- Wrapped\n  continuation one\n  continuation two\n- Next",
+            &[(0, 0, 2), (1, 0, 2), (2, 0, 2)],
+        ),
+        (
+            "- Parent\n  - Child\n    child continuation\n  parent continuation\n- Next",
+            &[(0, 0, 3), (1, 1, 2), (2, 1, 2), (3, 0, 3)],
+        ),
         ("1. First\n2. Second\n3. Third", &[(1, 1, 1)]),
         ("1) First\n2) Second\n3) Third", &[(1, 1, 1)]),
         ("* First\n+ Second\n- Third", &[(1, 1, 1)]),
         ("- First\n\n  Separate paragraph", &[(0, 0, 0), (2, 2, 2)]),
-        ("  - Indented item\n    continuation\nPlain paragraph", &[(0, 0, 1), (1, 0, 1)]),
-        ("| A | B |\n| --- | --- |\n| one | two |\n| three | four |", &[(0, 0, 0), (1, 0, 3), (2, 2, 2), (3, 3, 3)]),
-        ("Paragraph\ncontinued\n\nOther", &[(0, 0, 1), (1, 0, 1), (3, 3, 3)]),
-        ("```md\n- Not a list item\n| A | B |\n| --- | --- |\n```", &[(0, 0, 4), (1, 0, 4), (2, 0, 4), (4, 0, 4)]),
+        (
+            "  - Indented item\n    continuation\nPlain paragraph",
+            &[(0, 0, 1), (1, 0, 1)],
+        ),
+        (
+            "| A | B |\n| --- | --- |\n| one | two |\n| three | four |",
+            &[(0, 0, 0), (1, 0, 3), (2, 2, 2), (3, 3, 3)],
+        ),
+        (
+            "Paragraph\ncontinued\n\nOther",
+            &[(0, 0, 1), (1, 0, 1), (3, 3, 3)],
+        ),
+        (
+            "```md\n- Not a list item\n| A | B |\n| --- | --- |\n```",
+            &[(0, 0, 4), (1, 0, 4), (2, 0, 4), (4, 0, 4)],
+        ),
     ];
     for &(text, expected) in cases {
         let s = Session::new(&[prompt("p", "Question"), reply("a", text)]);
@@ -274,11 +292,17 @@ fn receipt_caps_anomaly_lines() {
         .collect();
     let rows = vec![
         prompt("p1", "Question"),
-        reply("a1", &format!("Intro\nEnding\n{}", trailer(json!({"items":items})))),
+        reply(
+            "a1",
+            &format!("Intro\nEnding\n{}", trailer(json!({"items":items}))),
+        ),
     ];
     fs::write(&s.transcript, join(&rows)).unwrap();
     let receipt = stdout(s.run("delta", &["--state", state]));
-    let shown: Vec<_> = receipt.lines().filter(|line| line.starts_with("! #")).collect();
+    let shown: Vec<_> = receipt
+        .lines()
+        .filter(|line| line.starts_with("! #"))
+        .collect();
     let bytes: usize = shown.iter().map(|line| line.len() + 1).sum();
     assert!(!shown.is_empty() && bytes <= 4000, "{receipt}");
     assert!(

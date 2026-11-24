@@ -36,7 +36,10 @@ fn result(output: Output) -> Value {
             let span = span.as_object().expect("each span must be an object");
             assert!(span.get("text").and_then(Value::as_str).is_some());
             for (key, value) in span {
-                assert!(matches!(key.as_str(), "text" | "bold" | "italic" | "code" | "row"));
+                assert!(matches!(
+                    key.as_str(),
+                    "text" | "bold" | "italic" | "code" | "row"
+                ));
                 if key == "row" {
                     assert!(value.as_u64().is_some());
                 } else if key != "text" {
@@ -76,7 +79,11 @@ fn table_lines_identify_source_rows_including_the_rule_above_each_row() {
     let value = result(run(40, "| Header |\n| --- |\n| first |\n| second |\n"));
     let output = value["lines"].as_array().unwrap();
     assert_eq!(output.len(), 7);
-    for (line, expected) in output.iter().zip([Some(0), Some(0), Some(1), Some(1), Some(2), Some(2), None]) {
+    for (line, expected) in
+        output
+            .iter()
+            .zip([Some(0), Some(0), Some(1), Some(1), Some(2), Some(2), None])
+    {
         for span in line.as_array().unwrap() {
             assert_eq!(span["row"].as_u64(), expected);
         }
