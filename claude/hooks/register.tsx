@@ -418,7 +418,7 @@ const itemEventRows = (item: SnapshotItem) => {
 const ITEM_LINK = 'https://ledger.invalid/item/'
 const mermaidCache = new Map<string, { path: string; width: number; height: number; source?: string } | null>()
 const mermaidRunning = new Set<string>()
-type TableCell = { text: string; bold?: boolean; italic?: boolean; code?: boolean }
+type TableCell = { text: string; bold?: boolean; italic?: boolean; code?: boolean; row?: number }
 type TableLine = TableCell[]
 const tableCache = new Map<string, TableLine[] | null>()
 const tableRunning = new Set<string>()
@@ -1009,7 +1009,8 @@ function parseTableLines(value: unknown): TableLine[] {
     return line.map((cell: unknown) => {
       if (typeof cell !== 'object' || cell === null || Array.isArray(cell) || !('text' in cell) || typeof cell.text !== 'string' ||
         ('bold' in cell && typeof cell.bold !== 'boolean') || ('italic' in cell && typeof cell.italic !== 'boolean') ||
-        ('code' in cell && typeof cell.code !== 'boolean')) throw new Error('Invalid table result')
+        ('code' in cell && typeof cell.code !== 'boolean') ||
+        ('row' in cell && (typeof cell.row !== 'number' || !Number.isInteger(cell.row) || cell.row < 0))) throw new Error('Invalid table result')
       const bold = 'bold' in cell ? cell.bold : undefined
       const italic = 'italic' in cell ? cell.italic : undefined
       const code = 'code' in cell ? cell.code : undefined
@@ -1018,6 +1019,7 @@ function parseTableLines(value: unknown): TableLine[] {
         ...(typeof bold === 'boolean' ? { bold } : {}),
         ...(typeof italic === 'boolean' ? { italic } : {}),
         ...(typeof code === 'boolean' ? { code } : {}),
+        ...('row' in cell && typeof cell.row === 'number' ? { row: cell.row } : {}),
       }
     })
   })
@@ -2762,18 +2764,64 @@ export const register: Register = on => {
         </Box>
       </Box>
     }
+    const anchoredTable = (source: string, start: number, key: string, events: AnchoredEvent[], isCurrent: () => boolean, bodyWidth: number) => {
+      const width = Math.max(1, bodyWidth - 2)
+      const cacheKey = tableCacheKey(source, width)
+      if (terminal && !tableCache.has(cacheKey)) renderTable($, source, width, isCurrent)
+      const layout = terminal ? tableCache.get(cacheKey) : null
+      // Older engines still render intact tables, with the usual caption and whole-table rail.
+      if (!layout?.some(line => line[0]?.row !== undefined)) return anchorRail(source, key, events, isCurrent, bodyWidth)
+      return <Box key={`${key}:table`} flexDirection="column">
+        {layout.map((line, index) => {
+          const row = line[0]?.row
+          const rowEvents = row === undefined ? [] : events.filter(event => {
+            const first = event.start ?? event.line
+            const last = event.end ?? event.line
+            const sourceLine = start + (row === 0 ? 0 : row + 1)
+            return sourceLine >= first && sourceLine <= last
+          })
+          const raw = line.map(cell => cell.text).join('')
+          const rule = /^[┌├]/.test(raw)
+          let remaining = Math.max(0, [...raw].length - 6)
+          const labels = rowEvents.map((event, eventIndex) => {
+            const label = `${eventIndex ? ' · ' : ''}${event.guessed ? '≈ ' : ''}${STATE_GLYPHS[event.on]} ${event.id} → ${event.on}`
+            const clipped = clip(label, remaining)
+            remaining -= clipped.length
+            return <Text key={`${key}:legend:${eventIndex}`} color={STATE_COLORS[event.on]} dimColor={event.guessed || undefined}>{clipped}</Text>
+          })
+          return <Box key={`${key}:table-line:${index}`} flexDirection="row" columnGap={1}>
+            <Text color={rowEvents.length && !rule ? STATE_COLORS[rowEvents[0]!.on] : undefined} dimColor>
+              {rowEvents.length && !rule ? rowEvents.some(event => event.guessed) ? '┊' : '▎' : ' '}
+            </Text>
+            <Text wrap="truncate-end">{rule && rowEvents.length
+              ? <Text>{`${raw[0]}─ `}{labels}{` ${'─'.repeat(remaining + 1)}${raw.at(-1)}`}</Text>
+              : line.map((cell, column) => <Text key={`${key}:cell:${index}:${column}`} bold={cell.bold || undefined}
+                  italic={cell.italic || undefined} color={cell.code ? 'suggestion' : undefined}>{cell.text}</Text>)}</Text>
+          </Box>
+        })}
+      </Box>
+    }
     const anchoredReply = (text: string, key: string, isCurrent: () => boolean, events: AnchoredEvent[], bodyWidth = contentWidth) => {
       if (!events.length) return exchangeBody(text, key, isCurrent, bodyWidth)
       const lines = text.split('\n')
-      const groups: { start: number; end: number; events: AnchoredEvent[] }[] = []
+      const tables: { start: number; end: number; source: string }[] = []
+      let offset = 0
+      for (const chunk of splitInline(text) ?? []) {
+        const start = text.slice(0, offset).split('\n').length - 1
+        if (chunk.kind === 'table') tables.push({ start, end: start + chunk.markdown.replace(/\n$/, '').split('\n').length - 1, source: chunk.source })
+        offset += chunk.markdown.length
+      }
+      const groups: { start: number; end: number; events: AnchoredEvent[]; table?: typeof tables[number] }[] = []
       for (const event of events) {
-        const start = event.start ?? event.line
-        const end = event.end ?? event.line
+        let start = event.start ?? event.line
+        let end = event.end ?? event.line
         if (event.line < 0 || event.line >= lines.length || start < 0 || end >= lines.length) continue
+        const table = tables.find(table => start >= table.start && end <= table.end)
+        if (table) { start = table.start; end = table.end }
         const group = groups.find(group => group.start === start && group.end === end &&
-          group.events[0]?.guessed === event.guessed)
+          (table || group.events[0]?.guessed === event.guessed))
         if (group) group.events.push(event)
-        else groups.push({ start, end, events: [event] })
+        else groups.push({ start, end, events: [event], table })
       }
       if (!groups.length) return exchangeBody(text, key, isCurrent, bodyWidth)
       groups.sort((a, b) => a.start - b.start)
@@ -2789,7 +2837,10 @@ export const register: Register = on => {
           const before = lines.slice(cursor, group.start).join('\n') + '\n'
           appendBody(before, `${key}:before:${index}`)
         }
-        rendered.push(anchorRail(lines.slice(group.start, group.end + 1).join('\n'), `${key}:${group.start}`, group.events, isCurrent, bodyWidth))
+        const groupText = lines.slice(group.start, group.end + 1).join('\n')
+        rendered.push(group.table
+          ? anchoredTable(group.table.source, group.start, `${key}:${group.start}`, group.events, isCurrent, bodyWidth)
+          : anchorRail(groupText, `${key}:${group.start}`, group.events, isCurrent, bodyWidth))
         cursor = group.end + 1
       }
       if (cursor < lines.length) {

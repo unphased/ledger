@@ -4336,9 +4336,9 @@ for (const anchoredLine of [0, 3]) {
         '└────────────────────────────────────────────────┘'].map((text, index) => [{ text, ...(index < 8 ? { row: Math.floor(index / 2) } : {}) }])
       const started = await start($, on, {}, { binary: (command, argv) => ({ stdout: command === 'show' ? JSON.stringify(snapshot)
         : command === 'table' ? available ? JSON.stringify({ lines: layout }) : 'invalid'
-          : argv.includes('--part') ? table : JSON.stringify({ n: 7, prompt: 'Question', reply: table,
+          : argv.includes('--part') ? table : JSON.stringify({ n: 7, k: 1, prompt: 'Question', inputs: [], reply: table,
             anchors: [{ id: 'recap-history-in-pane', line: anchoredLine, start: anchoredLine, end: anchoredLine }] }) }) })
-      const pane = await $.ui.mount({ ...PANE, surface: 'terminal', columns: 100 })
+      const pane = await $.ui.mount({ ...PANE, surface: 'terminal' })
       await openReply(pane, 7)
       const nodes = visitTree(await serializedTree(pane))
       const markdown = (await pane.findAll({ type: 'Markdown' })).map(node => String(node.props.text))
@@ -4349,12 +4349,12 @@ for (const anchoredLine of [0, 3]) {
         expect(rendered.filter(text => text.includes('└'))).toHaveLength(1)
         expect(rendered.some(text => text.includes('Header'))).toBe(true)
         const legend = rendered[anchoredLine === 0 ? 0 : 4]!
-        expect(legend).toContain('○ recap-history-in-pane → user')
+        expect(legend).toContain('↩ recap-history-in-pane → user')
         expect(markdown.some(text => text.includes('| Header |') || text.includes('| middle |'))).toBe(false)
         expect(rows[anchoredLine === 0 ? 1 : 5] && textContent(rows[anchoredLine === 0 ? 1 : 5]!)).toContain('▎')
       } else {
         expect(markdown.filter(text => text.includes('| Header |'))).toEqual([table])
-        expect(nodes.some(node => node.type === 'Text' && textContent(node) === '▸ ○ recap-history-in-pane → user')).toBe(true)
+        expect(nodes.some(node => node.type === 'Text' && textContent(node) === '▸ ↩ recap-history-in-pane → user')).toBe(true)
       }
       expect(started.processCalls.filter(call => call.argv[1] === 'table')).toHaveLength(1)
       await pane.unmount()
