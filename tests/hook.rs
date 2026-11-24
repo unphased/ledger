@@ -78,7 +78,10 @@ impl Sandbox {
             command.env("AGENT_LEDGER_DEBUG", "1");
         }
         let mut child = command.spawn().unwrap();
-        child.stdin.take().unwrap().write_all(input).unwrap();
+        // Excluded entrypoints exit without reading stdin, so the write may hit a closed pipe.
+        if let Err(error) = child.stdin.take().unwrap().write_all(input) {
+            assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe, "{error}");
+        }
         child.wait_with_output().unwrap()
     }
 }
