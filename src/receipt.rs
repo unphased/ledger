@@ -314,8 +314,16 @@ pub fn deliver(
                         .as_str()
                         .is_some_and(|title| normalize_topic(title) == normalized);
                 if matches_title || run >= STALE_DIGEST_EVERY {
+                    let action = match ledger.access_mode() {
+                        agent_ledger::AccessMode::Tool => {
+                            "the ledger tool action \"amend\" (at, thread)"
+                        }
+                        agent_ledger::AccessMode::Cli => {
+                            "`agent-ledger amend <transcript> --at N --thread TEXT`"
+                        }
+                    };
                     lines.push(format!(
-                        "Thread \"{thread}\" has run #{}–#{last_n}{}; if the work narrowed, set a sub-topic thread; retitle only if the whole session's purpose moved. Regroup earlier exchanges with the ledger tool action \"amend\" (at, thread).",
+                        "Thread \"{thread}\" has run #{}–#{last_n}{}; if the work narrowed, set a sub-topic thread; retitle only if the whole session's purpose moved. Regroup earlier exchanges with {action}.",
                         last_n - run + 1,
                         if matches_title { " and matches the title" } else { "" },
                     ));
@@ -358,9 +366,13 @@ pub fn deliver(
             } else {
                 format!(" ({})", parts.join(" "))
             };
-            lines.push(format!(
-                "Open {open}{summary}. Drill down: ledger show | brief | exchange <n>"
-            ));
+            let drill_down = match ledger.access_mode() {
+                agent_ledger::AccessMode::Tool => "ledger show | brief | exchange <n>",
+                agent_ledger::AccessMode::Cli => {
+                    "agent-ledger show | brief | exchange <transcript> <n>"
+                }
+            };
+            lines.push(format!("Open {open}{summary}. Drill down: {drill_down}"));
             // Keep claimed in-progress work visible so a stale `working` gets noticed.
             let working: Vec<_> = items
                 .iter()

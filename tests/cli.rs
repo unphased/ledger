@@ -40,7 +40,8 @@ impl Session {
             .arg(command)
             .arg(&self.transcript)
             .args(args)
-            .env("AGENT_LEDGER_ACCESS", access)
+            .env_remove("AGENT_LEDGER_ACCESS")
+            .envs((!access.is_empty()).then_some(("AGENT_LEDGER_ACCESS", access)))
             .env_remove("LEDGER_DIR")
             .env("HOME", &self.dir)
             .env_remove("XDG_STATE_HOME")
@@ -1343,8 +1344,10 @@ fn access_mode_controls_anomalies_receipts_and_thread_nudges() {
                 assert!(receipt.contains(if cli { "Regroup earlier exchanges with `agent-ledger amend <transcript> --at N --thread TEXT`." } else { "Regroup earlier exchanges with the ledger tool action \"amend\" (at, thread)." }), "{receipt}");
             }
         }
-        for command in ["show", "brief"] {
-            let output = stdout(s.run_access(command, &[], access));
+        {
+            let output = stdout(s.run_access("show", &["--json"], access));
+            let snapshot: Value = serde_json::from_str(&output).unwrap();
+            let output = snapshot["anomalies"][0]["detail"].as_str().unwrap();
             assert!(output.contains(if access == "cli" { "anchor it with `agent-ledger anchor <transcript> --item ID --event N·K --at TEXT`." } else { "anchor it with the ledger tool action \"anchor\" (id, n, k, at)." }), "{output}");
         }
     }
@@ -1358,8 +1361,21 @@ fn pi_defaults_to_cli_access_but_can_use_tool() {
         &s.transcript,
     )
     .unwrap();
+    s.append(vec![
+        json!({"type":"message","id":"access-p","parentId":"a000000a","message":{"role":"user","content":"Next"}}),
+        json!({"type":"message","id":"access-a","parentId":"access-p","message":{"role":"assistant","content":[{"type":"text","text":"<!-- ledger {\"items\":[{\"id\":\"new-item\",\"on\":\"agent\",\"text\":\"Do work\"}]} -->"}]}}),
+    ]);
     for access in ["", "cli", "tool", "invalid"] {
-        let output = stdout(s.run_access("brief", &[], access));
+        let output = stdout(s.run_access("show", &["--json"], access));
+        let snapshot: Value = serde_json::from_str(&output).unwrap();
+        let output = snapshot["anomalies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["kind"] == "unanchored-raise")
+            .unwrap()["detail"]
+            .as_str()
+            .unwrap();
         assert_eq!(
             output.contains("agent-ledger anchor <transcript>"),
             access != "tool",
