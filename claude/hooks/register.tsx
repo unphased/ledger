@@ -2752,7 +2752,7 @@ export const register: Register = on => {
     // slack, and a tall allowance only when a fence or table may draw as an image or a laid-out grid.
     const railRows = (text: string, bodyWidth: number) =>
       wrapped(text, Math.max(1, bodyWidth - 2)) + 4 + (/```|~~~|^\s*\|/m.test(text) ? 200 : 0)
-    const anchorRail = (text: string, key: string, events: AnchoredEvent[], isCurrent: () => boolean, bodyWidth = contentWidth, body?: unknown) => {
+    const anchorRail = (text: string, key: string, events: AnchoredEvent[], isCurrent: () => boolean, bodyWidth = contentWidth, body?: JSX.Element) => {
       const color = STATE_COLORS[events[0]!.on]
       const isGuessed = events.some(event => event.guessed)
       return <Box key={`anchor-rail:${key}`} flexDirection="column">
