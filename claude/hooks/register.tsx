@@ -2756,7 +2756,12 @@ export const register: Register = on => {
         <Box key={`anchor-rail:${key}:body`} flexDirection="row" columnGap={1}>
           {isGuessed
             ? <Text key={`anchor-rail:${key}:gutter`} dimColor>{text.split('\n').map(() => '┊').join('\n')}</Text>
-            : <Box key={`anchor-rail:${key}:gutter`} width={1} backgroundColor={color} />}
+            : <Box key={`anchor-rail:${key}:gutter`} width={1} position="relative" overflow="hidden">
+                {/* No left-border-only Box prop: clip a glyph strip to the sibling's wrapped height. */}
+                <Box position="absolute" top={0} bottom={0} left={0} width={1} overflow="hidden">
+                  <Text color={color} dimColor>{'▎\n'.repeat(text.length + 400)}</Text>
+                </Box>
+              </Box>}
           <Box key={`anchor-rail:${key}:content`} flexGrow={1} flexDirection="column">
             {/* Tables and diagrams lay out beside the rail: one gutter column plus the gap. */}
             {exchangeBody(text, `${key}:body`, isCurrent, Math.max(1, bodyWidth - 2))}
