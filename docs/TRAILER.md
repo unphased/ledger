@@ -1,6 +1,7 @@
 # Ledger trailer, v2
 
-See the [v3 draft](TRAILER-v3.md) for compact inline markers and exact spans.
+See [v3](TRAILER-v3.md) for compact inline markers and exact spans.
+Select instructions with `AGENT_LEDGER_TRAILER=v2` (default) or `AGENT_LEDGER_TRAILER=v3`.
 
 Assistant turns can carry hidden trailer lines:
 

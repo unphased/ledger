@@ -1,7 +1,7 @@
-# Ledger markers, v3 draft
+# Ledger markers, v3
 
 Compact inline markers replace hidden trailers and identify exact anchor spans.
-This is a draft; engine parsing is separate from the transcript display stripper.
+Engine parsing is separate from the transcript display stripper.
 
 ## Delimiters and events
 
@@ -46,12 +46,16 @@ flowchart LR
 ```
 
 Pairing produces event anchors independently of the cleaned display text.
+Anchor `col` and `colEnd` are zero-based character offsets in the stripped
+lines (not byte offsets in the source); `colEnd` is exclusive.
 
 ## Turn fields and escape hatch
 
 - `«=gist»`: at most 20 words.
-- `«~thread»`: only when the thread changes; omitted means the same thread.
-- `«#Title»`: only on a clear topic shift.
+- `«~Thread In Title Case»`: the current sub-topic in Title Case; only when
+  the thread changes, and omitted means the same thread.
+- `«#Title»`: at most 6 words; only when the session's main purpose changes,
+  never for a side question or a new thread.
 
 `«{…}»` holds a v2 trailer object for anchor corrections or anything the
 compact grammar cannot say. Short aliases work alongside full field names:
@@ -78,6 +82,7 @@ Every diagnostic reaches the receipt as a `!` anomaly line with a fix hint:
 ## Compatibility
 
 The engine parses v1, v2, and v3 in one reply. Events apply in reply order;
-merge rules remain those in [TRAILER.md](TRAILER.md). A plugin option chooses
-the instruction a session receives. V2 stays the default until an A/B comparison
-of tokens per turn and anchor coverage.
+merge rules remain those in [TRAILER.md](TRAILER.md). Set
+`AGENT_LEDGER_TRAILER=v2` (default) or `AGENT_LEDGER_TRAILER=v3` to choose the
+session instruction, both in the pane and with `agent-ledger instruction`.
+V2 stays the default until an A/B comparison of tokens per turn and anchor coverage.
