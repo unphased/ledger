@@ -1,5 +1,6 @@
 pub mod pi;
 pub mod tree;
+mod v3;
 
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -46,6 +47,10 @@ struct Event {
     /// The authored anchor, kept while a correction overrides it.
     #[serde(skip)]
     original: Option<Original>,
+    #[serde(skip)]
+    v3_raise: Option<bool>,
+    #[serde(skip)]
+    span: Option<(usize, usize, usize, usize)>,
 }
 
 type Original = (Option<usize>, Option<String>, Option<&'static str>);
@@ -1329,6 +1334,8 @@ fn annotation(value: &Value) -> Annotation {
                 anchor: None,
                 anchor_by: None,
                 original: None,
+                v3_raise: None,
+                span: None,
             });
         }
     }
@@ -1350,6 +1357,8 @@ fn annotation(value: &Value) -> Annotation {
                 anchor: None,
                 anchor_by: None,
                 original: None,
+                v3_raise: None,
+                span: None,
             });
         }
     }
@@ -1383,6 +1392,8 @@ fn annotation(value: &Value) -> Annotation {
             anchor: None,
             anchor_by: None,
             original: None,
+            v3_raise: None,
+            span: None,
         });
     }
     result
@@ -1711,6 +1722,41 @@ impl ReplyText {
         let mut raw = vec![];
         let mut visible = vec![];
         let mut positions = HashMap::new();
+        let combined = reply_text(rows);
+        if combined.contains(['«', '‹', '›']) {
+            let scan = v3::scan(&combined);
+            visible.extend(
+                scan.visible
+                    .split('\n')
+                    .map(|line| (line.to_owned(), String::new())),
+            );
+            let mut offset = 0;
+            for row in rows {
+                let Row::Assistant { id, full, .. } = row else {
+                    continue;
+                };
+                for (local, text) in full.split('\n').enumerate() {
+                    let (index, _) = scan.point(offset);
+                    visible[index].1 = id.clone();
+                    let removed =
+                        !text.is_empty() && scan.slice(offset, offset + text.len()).is_empty();
+                    let trailer =
+                        trim(text).starts_with("<!-- ledger ") && trim(text).ends_with(" -->");
+                    positions.insert((id.clone(), local), raw.len());
+                    raw.push(ReplyLine {
+                        visible: (!removed).then(|| visible[index].0.clone()),
+                        stripped: (!removed).then_some(index),
+                        trailer,
+                    });
+                    offset += text.len() + 1;
+                }
+            }
+            return Self {
+                raw,
+                visible,
+                positions,
+            };
+        }
         for row in rows {
             let Row::Assistant { id, full, .. } = row else {
                 continue;
@@ -1878,6 +1924,10 @@ fn trailer(
     let mut merged = Annotation::default();
     let mut diagnostics = vec![];
     let mut found = false;
+    let combined = reply_text(rows);
+    let inline = v3::scan(&combined);
+    diagnostics.extend(inline.diagnostics.iter().cloned());
+    let mut row_offset = 0;
     for row in rows {
         let Row::Assistant {
             id,
@@ -1973,7 +2023,52 @@ fn trailer(
         } else {
             text.as_str()
         };
+        let row_start = row_offset;
+        row_offset += full.len() + 1;
+        let mut ordered = vec![];
+        for marker in inline
+            .markers
+            .iter()
+            .filter(|marker| marker.offset >= row_start && marker.offset < row_start + full.len())
+        {
+            found = true;
+            if let Some(value) = &marker.value {
+                let mut parsed = annotation(value);
+                parsed.diagnostics.extend(trailer_diagnostics(value));
+                for event in &mut parsed.items {
+                    event.v3_raise = marker.raise;
+                    if let Some(reply) = reply {
+                        let (line, _) = inline.point(marker.offset);
+                        event.line = Some(line);
+                        event.line_id = Some(id.clone());
+                        event.anchor = Some("placed");
+                        if let Some((start, end)) = marker.span {
+                            let (start, col) = inline.point(start);
+                            let (end, col_end) = inline.point(end);
+                            event.line = Some(end);
+                            event.span = Some((start, end, col, col_end));
+                        }
+                        if event.at.is_some() {
+                            let local = full[..marker.offset - row_start]
+                                .bytes()
+                                .filter(|b| *b == b'\n')
+                                .count();
+                            if let Some(position) = reply.positions.get(&(id.clone(), local)) {
+                                event.span = None;
+                                if let Some(d) = anchor_event(event, reply, *position) {
+                                    parsed.diagnostics.push(d);
+                                }
+                            }
+                        }
+                    }
+                }
+                ordered.push((marker.offset, parsed));
+            }
+        }
+        let mut source_offset = 0;
         for (local, source_line) in source.split('\n').enumerate() {
+            let offset = source_offset;
+            source_offset += source_line.len() + 1;
             let line = trim(source_line);
             if line.starts_with("```") {
                 fenced = !fenced;
@@ -2027,15 +2122,22 @@ fn trailer(
                     }
                 }
             }
+            ordered.push((row_start + offset, parsed));
+        }
+        ordered.sort_by_key(|(offset, _)| *offset);
+        for (_, parsed) in ordered {
             merged.merge(parsed);
         }
     }
     (found.then_some(merged), diagnostics)
 }
 
-/// Remove standalone ledger trailer lines from visible text, but leave inline
-/// comments and examples inside code fences untouched.
+/// Remove ledger trailer lines and inline v3 markup from visible text, leaving
+/// ordinary guillemet quotes and examples inside Markdown code untouched.
 pub fn strip_ledger_trailer(text: &str) -> String {
+    if text.contains(['«', '‹', '›']) {
+        return v3::scan(text).visible;
+    }
     if !text.contains("<!-- ledger ") {
         return text.to_owned();
     }
@@ -2091,6 +2193,11 @@ fn strip_reply_block(text: &str, fenced: &mut bool) -> String {
 }
 
 fn reply_blocks(rows: &[Row]) -> Vec<ReplyBlock> {
+    let combined = reply_text(rows);
+    let scan = combined
+        .contains(['«', '‹', '›'])
+        .then(|| v3::scan(&combined));
+    let mut offset = 0;
     let (mut blocks, mut tools_before, mut fenced) = (vec![], 0, false);
     for row in rows {
         match row {
@@ -2104,9 +2211,13 @@ fn reply_blocks(rows: &[Row]) -> Vec<ReplyBlock> {
                 blocks.push(ReplyBlock {
                     at: timestamp.clone(),
                     id: id.clone(),
-                    text: strip_reply_block(full, &mut fenced),
+                    text: scan.as_ref().map_or_else(
+                        || strip_reply_block(full, &mut fenced),
+                        |scan| scan.slice(offset, offset + full.len()),
+                    ),
                     tools_before: if blocks.is_empty() { 0 } else { tools_before },
                 });
+                offset += full.len() + 1;
                 tools_before = 0;
             }
             _ => {}
@@ -2179,7 +2290,11 @@ impl AccessMode {
     }
 
     pub fn instruction(self) -> String {
-        let source = include_str!("../claude/INSTRUCTION.md");
+        let source = if env::var("AGENT_LEDGER_TRAILER").as_deref() == Ok("v3") {
+            include_str!("../claude/INSTRUCTION-v3.md")
+        } else {
+            include_str!("../claude/INSTRUCTION.md")
+        };
         match self {
             Self::Tool => source.to_owned(),
             Self::Cli => source.replace(
@@ -2520,6 +2635,8 @@ impl Ledger {
                                 anchor: None,
                                 anchor_by: None,
                                 original: None,
+                                v3_raise: None,
+                                span: None,
                             });
                         }
                     }
@@ -2707,6 +2824,23 @@ impl Ledger {
                 }
 
                 let existing = indices.get(&event.id).copied();
+                if let Some(raise) = event.v3_raise {
+                    let problem = if raise && existing.is_some() {
+                        Some(("v3-existing-id", "Remove `+` to change it"))
+                    } else if !raise && existing.is_none() {
+                        Some(("v3-unknown-id", "Raise it with `+` and text first"))
+                    } else {
+                        None
+                    };
+                    if let Some((kind, hint)) = problem {
+                        e.anomalies.push(Anomaly {
+                            n,
+                            kind: kind.into(),
+                            id: Some(event.id.clone()),
+                            detail: hint.into(),
+                        });
+                    }
+                }
                 let creates = existing.is_none() && event.on.is_some() && event.text.is_some();
                 if creates && event.line.is_none() && event.at.is_none() {
                     let k = event.k.unwrap_or(1);
@@ -2771,7 +2905,11 @@ impl Ledger {
                             detail: format!("Item {:?} has into on a non-closing event.", event.id),
                         });
                     }
-                    if existing.is_none() && event.on.is_some() && event.text.is_none() {
+                    if existing.is_none()
+                        && event.on.is_some()
+                        && event.text.is_none()
+                        && event.v3_raise.is_none()
+                    {
                         e.anomalies.push(Anomaly {
                             n,
                             kind: "new-id-without-text".into(),
@@ -3566,7 +3704,7 @@ impl Ledger {
         let prompt = self.exchange_turn_part(n, k, ExchangePart::Prompt)?;
         let reply = self.exchange_turn_part(n, k, ExchangePart::Reply)?;
         let lines: Vec<_> = reply.split('\n').collect();
-        let anchors: Vec<_> = lines
+        let mut anchors: Vec<_> = lines
             .iter()
             .enumerate()
             .map(|(line, _)| {
@@ -3580,6 +3718,18 @@ impl Ledger {
             .iter()
             .filter(|event| event.k.unwrap_or(1) == k)
             .collect();
+        for event in &turn_events {
+            if let Some((start, end, col, col_end)) =
+                event.span.filter(|_| event.anchor != Some("corrected"))
+            {
+                let extent =
+                    json!({"line":event.line,"start":start,"end":end,"col":col,"colEnd":col_end});
+                if !anchors.contains(&extent) {
+                    anchors.retain(|a| a["line"] != json!(event.line) || a.get("col").is_some());
+                    anchors.push(extent);
+                }
+            }
+        }
         let mut guesses = Vec::new();
         let mut guessed_ids = HashSet::new();
         for event in &turn_events {

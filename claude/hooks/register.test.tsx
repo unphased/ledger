@@ -454,6 +454,7 @@ async function start(
   on('session.id', () => ({ value: 's1' }))
   on('session.cwd', () => ({ value: '/work/demo' }))
   on('fs.read', (_, e) => {
+    if (e.path.endsWith('/INSTRUCTION-v3.md')) return { value: '## Session ledger\nV3 inline marker instruction from the plugin file.' }
     if (e.path.endsWith('/INSTRUCTION.md')) return { value: '## Session ledger\nInstruction text from the plugin file.' }
     const text = files[e.path]
     return text === undefined ? { deny: 'missing' } : { value: text }
@@ -6336,6 +6337,18 @@ test('prompt.compose adds the session section only for interactive non-teammate 
   const teammate = await $.prompt.compose({ model: 'm', promptModel: 'm', surfaces: ['terminal'], tools: [], outputStyle: null, traits: ['teammate'] })
   expect(teammate.sections.some(section => section.text.includes('## Session ledger'))).toBe(false)
 })
+
+for (const trailer of ['v3', 'v2', 'other', undefined]) {
+  test(`prompt.compose selects the ${trailer === 'v3' ? 'v3' : 'v2'} instruction for trailer=${trailer}`, async ($, on) => {
+    await start($, on, {}, { env: { AGENT_LEDGER_TRAILER: trailer ?? '' } })
+    const composed = await $.prompt.compose({ model: 'm', promptModel: 'm', surfaces: ['terminal'], tools: [], outputStyle: null, traits: [] })
+    expect(composed.sections.find(section => section.id === 'ledger:session-ledger')?.text).toBe(
+      trailer === 'v3'
+        ? '## Session ledger\nV3 inline marker instruction from the plugin file.'
+        : '## Session ledger\nInstruction text from the plugin file.',
+    )
+  })
+}
 
 test('prompt.context carries no per-request ledger block', async ($, on) => {
   await start($, on, {})
