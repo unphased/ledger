@@ -1,5 +1,6 @@
 pub mod pi;
 pub mod tree;
+mod v3;
 
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -46,6 +47,10 @@ struct Event {
     /// The authored anchor, kept while a correction overrides it.
     #[serde(skip)]
     original: Option<Original>,
+    #[serde(skip)]
+    v3_raise: Option<bool>,
+    #[serde(skip)]
+    span: Option<(usize, usize, usize, usize)>,
 }
 
 type Original = (Option<usize>, Option<String>, Option<&'static str>);
@@ -1329,6 +1334,8 @@ fn annotation(value: &Value) -> Annotation {
                 anchor: None,
                 anchor_by: None,
                 original: None,
+                v3_raise: None,
+                span: None,
             });
         }
     }
@@ -1350,6 +1357,8 @@ fn annotation(value: &Value) -> Annotation {
                 anchor: None,
                 anchor_by: None,
                 original: None,
+                v3_raise: None,
+                span: None,
             });
         }
     }
@@ -1383,6 +1392,8 @@ fn annotation(value: &Value) -> Annotation {
             anchor: None,
             anchor_by: None,
             original: None,
+            v3_raise: None,
+            span: None,
         });
     }
     result
@@ -1973,7 +1984,24 @@ fn trailer(
         } else {
             text.as_str()
         };
+        let inline = v3::scan(full);
+        diagnostics.extend(inline.diagnostics.iter().cloned());
+        let mut ordered = vec![];
+        for marker in &inline.markers {
+            found = true;
+            if let Some(value) = &marker.value {
+                let mut parsed = annotation(value);
+                parsed.diagnostics.extend(trailer_diagnostics(value));
+                for event in &mut parsed.items {
+                    event.v3_raise = marker.raise;
+                }
+                ordered.push((marker.offset, parsed));
+            }
+        }
+        let mut source_offset = 0;
         for (local, source_line) in source.split('\n').enumerate() {
+            let offset = source_offset;
+            source_offset += source_line.len() + 1;
             let line = trim(source_line);
             if line.starts_with("```") {
                 fenced = !fenced;
@@ -2027,6 +2055,10 @@ fn trailer(
                     }
                 }
             }
+            ordered.push((offset, parsed));
+        }
+        ordered.sort_by_key(|(offset, _)| *offset);
+        for (_, parsed) in ordered {
             merged.merge(parsed);
         }
     }
@@ -2520,6 +2552,8 @@ impl Ledger {
                                 anchor: None,
                                 anchor_by: None,
                                 original: None,
+                                v3_raise: None,
+                                span: None,
                             });
                         }
                     }

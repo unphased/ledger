@@ -1,4 +1,4 @@
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     fs,
     process::Command,
@@ -49,12 +49,15 @@ fn show(replies: &[&str]) -> Value {
 }
 #[test]
 fn events_and_turn_fields_match_v2() {
-    let v2 = show(&["Passage\n<!-- ledger {\"items\":[{\"id\":\"task\",\"on\":\"agent\",\"text\":\"Build parser\"}],\"gist\":\"Started\",\"thread\":\"Parser Work\",\"title\":\"Ledger Parser\"} -->", "Done\n<!-- ledger {\"items\":[{\"id\":\"task\",\"on\":\"done\"}],\"gist\":\"Finished\"} -->"]);
+    let v2 = show(&[
+        "Passage\n<!-- ledger {\"items\":[{\"id\":\"task\",\"on\":\"agent\",\"text\":\"Build parser\"}],\"gist\":\"Started\",\"thread\":\"Parser Work\",\"title\":\"Ledger Parser\"} -->",
+        "Done\n<!-- ledger {\"items\":[{\"id\":\"task\",\"on\":\"done\"}],\"gist\":\"Finished\"} -->",
+    ]);
     let v3 = show(&[
         "Passage«+task a Build parser»«=Started»«~Parser Work»«#Ledger Parser»",
         "Done«task d»«=Finished»",
     ]);
-    for key in ["open", "closed"] {
+    for key in ["items"] {
         // Anchor metadata intentionally differs between formats.
         let strip = |v: &Value| {
             v[key]
@@ -100,14 +103,18 @@ fn spans_strip_and_anchor_exactly() {
 }
 #[test]
 fn code_and_quotes_are_not_events() {
-    let v = show(&["`«+bad a Wrong»`\n```\n«+wrong a Wrong»\n```\n«ordinary quote»\nText«+ok a Real task»«=Started»"]);
-    assert_eq!(v["open"].as_array().unwrap().len(), 1, "{v}");
-    assert_eq!(v["open"][0]["id"], "ok");
+    let v = show(&[
+        "`«+bad a Wrong»`\n```\n«+wrong a Wrong»\n```\n«ordinary quote»\nText«+ok a Real task»«=Started»",
+    ]);
+    assert_eq!(v["items"].as_array().unwrap().len(), 1, "{v}");
+    assert_eq!(v["items"][0]["id"], "ok");
 }
 #[test]
 fn escape_aliases_relations_and_mixed_order() {
-    let v = show(&["Start«+parent a Parent task»\n<!-- ledger {\"items\":[{\"id\":\"parent\",\"on\":\"working\"}]} -->\nSplit«+child u <parent Child task»«parent d»«+follow w <<parent Follow task»«child x >follow»«{\"i\":[{\"id\":\"follow\",\"on\":\"done\",\"t\":\"Completed followup\"}],\"g\":\"Finished\",\"th\":\"Parser Work\",\"ti\":\"Parser\"}»"]);
-    assert_eq!(v["closed"].as_array().unwrap().len(), 3, "{v}");
+    let v = show(&[
+        "Start«+parent a Parent task»\n<!-- ledger {\"items\":[{\"id\":\"parent\",\"on\":\"working\"}]} -->\nSplit«+child u <parent Child task»«parent d»«+follow w <<parent Follow task»«child x >follow»«{\"i\":[{\"id\":\"follow\",\"on\":\"done\",\"t\":\"Completed followup\"}],\"g\":\"Finished\",\"th\":\"Parser Work\",\"ti\":\"Parser\"}»",
+    ]);
+    assert_eq!(v["items"].as_array().unwrap().len(), 3, "{v}");
     assert_eq!(v["session"]["title"], "Parser");
 }
 #[test]
@@ -137,7 +144,13 @@ fn malformed_markers_have_fix_hints_once() {
 }
 #[test]
 fn nested_multiline_implicit_and_shared_spans() {
-    let v = run(&["‹outer\n‹inner›«+inner a Inner task» tail›«+outer a Outer task»«outer w»\n\n‹implicit«+implicit a Implicit span»"], "exchange", &["1", "--json"]);
+    let v = run(
+        &[
+            "‹outer\n‹inner›«+inner a Inner task» tail›«+outer a Outer task»«outer w»\n\n‹implicit«+implicit a Implicit span»",
+        ],
+        "exchange",
+        &["1", "--json"],
+    );
     assert_eq!(v["reply"], "outer\ninner tail\n\nimplicit\n");
     let anchors = v["anchors"].as_array().unwrap();
     assert!(
