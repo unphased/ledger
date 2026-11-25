@@ -1722,22 +1722,22 @@ impl ReplyText {
         let mut raw = vec![];
         let mut visible = vec![];
         let mut positions = HashMap::new();
-        for row in rows {
-            let Row::Assistant { id, full, .. } = row else {
-                continue;
-            };
-            if full.contains(['«', '‹', '›']) {
-                let scan = v3::scan(full);
-                let base = visible.len();
-                visible.extend(
-                    scan.visible
-                        .split('\n')
-                        .map(|line| (line.to_owned(), id.clone())),
-                );
-                let mut offset = 0;
+        let combined = reply_text(rows);
+        if combined.contains(['«', '‹', '›']) {
+            let scan = v3::scan(&combined);
+            visible.extend(
+                scan.visible
+                    .split('\n')
+                    .map(|line| (line.to_owned(), String::new())),
+            );
+            let mut offset = 0;
+            for row in rows {
+                let Row::Assistant { id, full, .. } = row else {
+                    continue;
+                };
                 for (local, text) in full.split('\n').enumerate() {
-                    let (line, _) = scan.point(offset);
-                    let index = base + line;
+                    let (index, _) = scan.point(offset);
+                    visible[index].1 = id.clone();
                     let trailer =
                         trim(text).starts_with("<!-- ledger ") && trim(text).ends_with(" -->");
                     positions.insert((id.clone(), local), raw.len());
@@ -1748,8 +1748,17 @@ impl ReplyText {
                     });
                     offset += text.len() + 1;
                 }
-                continue;
             }
+            return Self {
+                raw,
+                visible,
+                positions,
+            };
+        }
+        for row in rows {
+            let Row::Assistant { id, full, .. } = row else {
+                continue;
+            };
             let mut fenced = false;
             for (local, text) in full.split('\n').enumerate() {
                 let clean = trim(text);
@@ -1913,6 +1922,10 @@ fn trailer(
     let mut merged = Annotation::default();
     let mut diagnostics = vec![];
     let mut found = false;
+    let combined = reply_text(rows);
+    let inline = v3::scan(&combined);
+    diagnostics.extend(inline.diagnostics.iter().cloned());
+    let mut row_offset = 0;
     for row in rows {
         let Row::Assistant {
             id,
@@ -2008,10 +2021,14 @@ fn trailer(
         } else {
             text.as_str()
         };
-        let inline = v3::scan(full);
-        diagnostics.extend(inline.diagnostics.iter().cloned());
+        let row_start = row_offset;
+        row_offset += full.len() + 1;
         let mut ordered = vec![];
-        for marker in &inline.markers {
+        for marker in inline
+            .markers
+            .iter()
+            .filter(|marker| marker.offset >= row_start && marker.offset < row_start + full.len())
+        {
             found = true;
             if let Some(value) = &marker.value {
                 let mut parsed = annotation(value);
@@ -2019,33 +2036,23 @@ fn trailer(
                 for event in &mut parsed.items {
                     event.v3_raise = marker.raise;
                     if let Some(reply) = reply {
-                        let base = reply
-                            .positions
-                            .get(&(id.clone(), 0))
-                            .and_then(|p| reply.raw[*p].stripped)
-                            .unwrap_or_else(|| {
-                                reply
-                                    .visible
-                                    .iter()
-                                    .position(|(_, message)| message == id)
-                                    .unwrap_or(0)
-                            });
                         let (line, _) = inline.point(marker.offset);
-                        event.line = Some(base + line);
+                        event.line = Some(line);
                         event.line_id = Some(id.clone());
                         event.anchor = Some("placed");
                         if let Some((start, end)) = marker.span {
                             let (start, col) = inline.point(start);
                             let (end, col_end) = inline.point(end);
-                            event.line = Some(base + end);
-                            event.span = Some((base + start, base + end, col, col_end));
+                            event.line = Some(end);
+                            event.span = Some((start, end, col, col_end));
                         }
                         if event.at.is_some() {
-                            let local = full[..marker.offset]
+                            let local = full[..marker.offset - row_start]
                                 .bytes()
                                 .filter(|b| *b == b'\n')
                                 .count();
                             if let Some(position) = reply.positions.get(&(id.clone(), local)) {
+                                event.span = None;
                                 if let Some(d) = anchor_event(event, reply, *position) {
                                     parsed.diagnostics.push(d);
                                 }
@@ -2113,7 +2120,7 @@ fn trailer(
                     }
                 }
             }
-            ordered.push((offset, parsed));
+            ordered.push((row_start + offset, parsed));
         }
         ordered.sort_by_key(|(offset, _)| *offset);
         for (_, parsed) in ordered {
@@ -2168,15 +2175,6 @@ fn reply_text(rows: &[Row]) -> String {
 }
 
 fn strip_reply_block(text: &str, fenced: &mut bool) -> String {
-    if !*fenced && text.contains(['«', '‹', '›']) {
-        let visible = v3::scan(text).visible;
-        for line in text.lines() {
-            if trim(line).starts_with("```") {
-                *fenced = !*fenced;
-            }
-        }
-        return visible;
-    }
     let mut visible = vec![];
     for line in text.split('\n') {
         let clean = trim(line);
@@ -2193,6 +2191,11 @@ fn strip_reply_block(text: &str, fenced: &mut bool) -> String {
 }
 
 fn reply_blocks(rows: &[Row]) -> Vec<ReplyBlock> {
+    let combined = reply_text(rows);
+    let scan = combined
+        .contains(['«', '‹', '›'])
+        .then(|| v3::scan(&combined));
+    let mut offset = 0;
     let (mut blocks, mut tools_before, mut fenced) = (vec![], 0, false);
     for row in rows {
         match row {
@@ -2206,9 +2209,13 @@ fn reply_blocks(rows: &[Row]) -> Vec<ReplyBlock> {
                 blocks.push(ReplyBlock {
                     at: timestamp.clone(),
                     id: id.clone(),
-                    text: strip_reply_block(full, &mut fenced),
+                    text: scan.as_ref().map_or_else(
+                        || strip_reply_block(full, &mut fenced),
+                        |scan| scan.slice(offset, offset + full.len()),
+                    ),
                     tools_before: if blocks.is_empty() { 0 } else { tools_before },
                 });
+                offset += full.len() + 1;
                 tools_before = 0;
             }
             _ => {}

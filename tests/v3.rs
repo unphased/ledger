@@ -6,6 +6,13 @@ use std::{
 };
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 fn run(replies: &[&str], command: &str, args: &[&str]) -> Value {
+    run_turns(
+        &replies.iter().map(|r| vec![*r]).collect::<Vec<_>>(),
+        command,
+        args,
+    )
+}
+fn run_turns(replies: &[Vec<&str>], command: &str, args: &[&str]) -> Value {
     let dir = std::env::temp_dir().join(format!(
         "ledger-v3-{}-{}",
         std::process::id(),
@@ -16,7 +23,9 @@ fn run(replies: &[&str], command: &str, args: &[&str]) -> Value {
     let mut rows = vec![];
     for (i, text) in replies.iter().enumerate() {
         rows.push(json!({"type":"user","uuid":format!("p{i}"),"message":{"role":"user","content":"Work"}}));
-        rows.push(json!({"type":"assistant","uuid":format!("a{i}"),"message":{"role":"assistant","content":[{"type":"text","text":text}]}}));
+        for (j, text) in text.iter().enumerate() {
+            rows.push(json!({"type":"assistant","uuid":format!("a{i}-{j}"),"message":{"role":"assistant","content":[{"type":"text","text":text}]}}));
+        }
     }
     fs::write(
         &path,
@@ -115,7 +124,21 @@ fn escape_aliases_relations_and_mixed_order() {
         "Start«+parent a Parent task»\n<!-- ledger {\"items\":[{\"id\":\"parent\",\"on\":\"working\"}]} -->\nSplit«+child u <parent Child task»«parent d»«+follow w <<parent Follow task»«child x >follow»«{\"i\":[{\"id\":\"follow\",\"on\":\"done\",\"t\":\"Completed followup\"}],\"g\":\"Finished\",\"th\":\"Parser Work\",\"ti\":\"Parser\"}»",
     ]);
     assert_eq!(v["items"].as_array().unwrap().len(), 3, "{v}");
+    let items = v["items"].as_array().unwrap();
+    let parent = items.iter().find(|i| i["id"] == "parent").unwrap();
+    assert_eq!(parent["on"], "done");
+    assert_eq!(parent["history"][1]["on"], "working");
+    let follow = items.iter().find(|i| i["id"] == "follow").unwrap();
+    assert_eq!(follow["on"], "done");
+    assert_eq!(follow["text"], "Completed followup");
+    assert_eq!(follow["history"][0]["from"], "parent");
+    assert_eq!(follow["history"][0]["rel"], "followup");
+    let child = items.iter().find(|i| i["id"] == "child").unwrap();
+    assert_eq!(child["on"], "dropped");
+    assert_eq!(child["history"][0]["from"], "parent");
+    assert_eq!(child["history"][1]["into"], "follow");
     assert_eq!(v["session"]["title"], "Parser");
+    assert!(v.get("anomalies").is_none(), "{v}");
 }
 #[test]
 fn malformed_markers_have_fix_hints_once() {
@@ -164,4 +187,86 @@ fn nested_multiline_implicit_and_shared_spans() {
 fn v3_reply_counts_as_a_trailer() {
     let v = show(&["Done«=Finished»", "Next«=Continued»"]);
     assert!(!v.to_string().contains("answer-without-trailer"), "{v}");
+}
+
+#[test]
+fn multiple_messages_share_lexical_state_and_stripped_coordinates() {
+    let v = run_turns(
+        &[vec!["«=Started»", "Text«+task a Real task»"]],
+        "exchange",
+        &["1", "--json"],
+    );
+    assert_eq!(v["reply"], "Text\n");
+    assert_eq!(v["placements"][0]["line"], 0);
+    let v = run_turns(
+        &[vec![
+            "```",
+            "«+bad a Wrong»\n```\nReal«+ok a Real task»«=Started»",
+        ]],
+        "show",
+        &["--json"],
+    );
+    assert_eq!(v["items"].as_array().unwrap().len(), 1, "{v}");
+    assert_eq!(v["items"][0]["id"], "ok");
+}
+#[test]
+fn markdown_edge_cases_and_malformed_glyphs_stay_visible() {
+    use agent_ledger::strip_ledger_trailer as strip;
+    assert_eq!(
+        strip("```literal```\nText«+task a Real task»"),
+        "```literal```\nText"
+    );
+    assert_eq!(
+        strip("`unmatched\n \nText«+task a Real task»\n`"),
+        "`unmatched\n \nText\n`"
+    );
+    assert_eq!(
+        strip("«ordinary quote» ‹unclosed › «++task a Task»"),
+        "«ordinary quote» ‹unclosed › «++task a Task»"
+    );
+    assert_eq!(
+        strip("~~~rust\n«+task a Wrong»\n~~~\nGood«+ok a Real task»"),
+        "~~~rust\n«+task a Wrong»\n~~~\nGood"
+    );
+}
+#[test]
+fn shared_nested_spans_and_unicode_columns() {
+    let v = run(
+        &["é ‹outer ‹内›«+inner a Inner task»«inner w» tail›«+outer a Outer task»"],
+        "exchange",
+        &["1", "--json"],
+    );
+    assert_eq!(v["reply"], "é outer 内 tail\n");
+    let anchors = v["anchors"].as_array().unwrap();
+    assert!(
+        anchors.iter().any(|a| a["col"] == 8 && a["colEnd"] == 9),
+        "{v}"
+    );
+    assert!(
+        anchors.iter().any(|a| a["col"] == 2 && a["colEnd"] == 14),
+        "{v}"
+    );
+    assert_eq!(v["placements"].as_array().unwrap().len(), 3);
+}
+#[test]
+fn bare_markers_anchor_their_bullet_and_table_row() {
+    let v = run(
+        &[
+            "Intro\n\n- first«+first a First task»\n  continuation\n- second«+second a Second task»\n\n| A | B |\n| --- | --- |\n| C | D |«+row a Row task»",
+        ],
+        "exchange",
+        &["1", "--json"],
+    );
+    let anchors = v["anchors"].as_array().unwrap();
+    for (line, start, end) in [(2, 2, 3), (4, 4, 4), (8, 8, 8)] {
+        assert!(
+            anchors
+                .iter()
+                .any(|a| a["line"] == line && a["start"] == start && a["end"] == end),
+            "{v}"
+        );
+    }
+    assert_eq!(v["placements"][0]["line"], 2);
+    assert_eq!(v["placements"][1]["line"], 4);
+    assert_eq!(v["placements"][2]["line"], 8);
 }

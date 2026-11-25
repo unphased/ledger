@@ -14,6 +14,9 @@ pub(super) struct Scan {
     positions: Vec<usize>,
 }
 impl Scan {
+    pub fn slice(&self, start: usize, end: usize) -> String {
+        self.visible[self.positions[start]..self.positions[end]].to_owned()
+    }
     pub fn point(&self, raw: usize) -> (usize, usize) {
         let prefix = &self.visible[..self.positions[raw]];
         (
@@ -87,7 +90,7 @@ fn parse(body: &str) -> Option<(Option<Value>, Option<bool>, Option<Diagnostic>)
     let mut words = body.split_whitespace();
     let token = words.next()?;
     let raise = token.starts_with('+');
-    let name = token.trim_start_matches('+');
+    let name = token.strip_prefix('+').unwrap_or(token);
     let letter = words.next();
     if !raise && (!id(name) || letter.is_none()) {
         return None;
@@ -175,6 +178,9 @@ pub(super) fn scan(text: &str) -> Scan {
                 i = end;
                 continue;
             }
+            let fence_start = matches!(byte, b'`' | b'~')
+                && count >= 3
+                && (byte != b'`' || !clean[count..].contains('`'));
             let block = line.is_empty()
                 || line.starts_with("- ")
                 || line.starts_with("* ")
@@ -182,7 +188,7 @@ pub(super) fn scan(text: &str) -> Scan {
                 || line.starts_with('|')
                 || line.starts_with('#')
                 || (line.chars().next().is_some_and(|c| c.is_ascii_digit()) && line.contains(". "));
-            if block || (matches!(byte, b'`' | b'~') && count >= 3) {
+            if block || fence_start {
                 for _ in openers.drain(..) {
                     diagnostics.push(diagnostic(
                         "v3-unclosed-span",
@@ -191,7 +197,7 @@ pub(super) fn scan(text: &str) -> Scan {
                 }
                 shared = None;
             }
-            if matches!(byte, b'`' | b'~') && count >= 3 {
+            if fence_start {
                 fence = Some((byte, count));
                 i = end;
                 continue;
@@ -219,7 +225,12 @@ pub(super) fn scan(text: &str) -> Scan {
                 }
                 search = start + run;
             }
-            if let Some(end) = close.filter(|end| !text[i..*end].contains("\n\n")) {
+            if let Some(end) = close.filter(|end| {
+                !text[i..*end]
+                    .split('\n')
+                    .skip(1)
+                    .any(|line| line.trim().is_empty())
+            }) {
                 i = end;
             } else {
                 i += count;
