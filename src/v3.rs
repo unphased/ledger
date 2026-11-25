@@ -198,6 +198,9 @@ pub(super) fn scan(text: &str) -> Scan {
             }
             if line.starts_with("<!-- ledger ") && line.ends_with(" -->") {
                 removed[i..end].fill(true);
+                if end == text.len() && !text.ends_with('\n') && i > 0 {
+                    removed[i - 1] = true;
+                }
                 i = end;
                 continue;
             }
@@ -239,7 +242,11 @@ pub(super) fn scan(text: &str) -> Scan {
                     if let Some(d) = diag {
                         diagnostics.push(d);
                     }
-                    let opener = openers.pop();
+                    let opener = if shared.is_some() && ch != '›' {
+                        None
+                    } else {
+                        openers.pop()
+                    };
                     let span = opener.map(|start| (start, i)).or(shared);
                     if let Some(start) = opener {
                         removed[start..start + 3].fill(true);

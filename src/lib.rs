@@ -1726,6 +1726,30 @@ impl ReplyText {
             let Row::Assistant { id, full, .. } = row else {
                 continue;
             };
+            if full.contains(['«', '‹', '›']) {
+                let scan = v3::scan(full);
+                let base = visible.len();
+                visible.extend(
+                    scan.visible
+                        .split('\n')
+                        .map(|line| (line.to_owned(), id.clone())),
+                );
+                let mut offset = 0;
+                for (local, text) in full.split('\n').enumerate() {
+                    let (line, _) = scan.point(offset);
+                    let index = base + line;
+                    let trailer =
+                        trim(text).starts_with("<!-- ledger ") && trim(text).ends_with(" -->");
+                    positions.insert((id.clone(), local), raw.len());
+                    raw.push(ReplyLine {
+                        visible: (!trailer).then(|| visible[index].0.clone()),
+                        stripped: (!trailer).then_some(index),
+                        trailer,
+                    });
+                    offset += text.len() + 1;
+                }
+                continue;
+            }
             let mut fenced = false;
             for (local, text) in full.split('\n').enumerate() {
                 let clean = trim(text);
@@ -1994,6 +2018,40 @@ fn trailer(
                 parsed.diagnostics.extend(trailer_diagnostics(value));
                 for event in &mut parsed.items {
                     event.v3_raise = marker.raise;
+                    if let Some(reply) = reply {
+                        let base = reply
+                            .positions
+                            .get(&(id.clone(), 0))
+                            .and_then(|p| reply.raw[*p].stripped)
+                            .unwrap_or_else(|| {
+                                reply
+                                    .visible
+                                    .iter()
+                                    .position(|(_, message)| message == id)
+                                    .unwrap_or(0)
+                            });
+                        let (line, _) = inline.point(marker.offset);
+                        event.line = Some(base + line);
+                        event.line_id = Some(id.clone());
+                        event.anchor = Some("placed");
+                        if let Some((start, end)) = marker.span {
+                            let (start, col) = inline.point(start);
+                            let (end, col_end) = inline.point(end);
+                            event.line = Some(base + end);
+                            event.span = Some((base + start, base + end, col, col_end));
+                        }
+                        if event.at.is_some() {
+                            let local = full[..marker.offset]
+                                .bytes()
+                                .filter(|b| *b == b'\n')
+                                .count();
+                            if let Some(position) = reply.positions.get(&(id.clone(), local)) {
+                                if let Some(d) = anchor_event(event, reply, *position) {
+                                    parsed.diagnostics.push(d);
+                                }
+                            }
+                        }
+                    }
                 }
                 ordered.push((marker.offset, parsed));
             }
@@ -2068,6 +2126,9 @@ fn trailer(
 /// Remove standalone ledger trailer lines from visible text, but leave inline
 /// comments and examples inside code fences untouched.
 pub fn strip_ledger_trailer(text: &str) -> String {
+    if text.contains(['«', '‹', '›']) {
+        return v3::scan(text).visible;
+    }
     if !text.contains("<!-- ledger ") {
         return text.to_owned();
     }
@@ -2107,6 +2168,15 @@ fn reply_text(rows: &[Row]) -> String {
 }
 
 fn strip_reply_block(text: &str, fenced: &mut bool) -> String {
+    if !*fenced && text.contains(['«', '‹', '›']) {
+        let visible = v3::scan(text).visible;
+        for line in text.lines() {
+            if trim(line).starts_with("```") {
+                *fenced = !*fenced;
+            }
+        }
+        return visible;
+    }
     let mut visible = vec![];
     for line in text.split('\n') {
         let clean = trim(line);
@@ -3600,7 +3670,7 @@ impl Ledger {
         let prompt = self.exchange_turn_part(n, k, ExchangePart::Prompt)?;
         let reply = self.exchange_turn_part(n, k, ExchangePart::Reply)?;
         let lines: Vec<_> = reply.split('\n').collect();
-        let anchors: Vec<_> = lines
+        let mut anchors: Vec<_> = lines
             .iter()
             .enumerate()
             .map(|(line, _)| {
@@ -3614,6 +3684,18 @@ impl Ledger {
             .iter()
             .filter(|event| event.k.unwrap_or(1) == k)
             .collect();
+        for event in &turn_events {
+            if let Some((start, end, col, col_end)) =
+                event.span.filter(|_| event.anchor != Some("corrected"))
+            {
+                let extent =
+                    json!({"line":event.line,"start":start,"end":end,"col":col,"colEnd":col_end});
+                if !anchors.contains(&extent) {
+                    anchors.retain(|a| a["line"] != json!(event.line) || a.get("col").is_some());
+                    anchors.push(extent);
+                }
+            }
+        }
         let mut guesses = Vec::new();
         let mut guessed_ids = HashSet::new();
         for event in &turn_events {
