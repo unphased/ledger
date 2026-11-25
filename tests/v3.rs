@@ -79,6 +79,14 @@ fn events_and_turn_fields_match_v2() {
         assert_eq!(strip(&v2), strip(&v3), "{key}");
     }
     assert_eq!(v2["session"]["title"], v3["session"]["title"]);
+    assert_eq!(v2["titles"], v3["titles"]);
+    assert_eq!(v2["threads"], v3["threads"]);
+    let history = |v: &Value| {
+        v["items"].as_array().unwrap().iter().map(|item| {
+        item["history"].as_array().unwrap().iter().map(|h| json!({"n":h["n"],"k":h["k"],"on":h["on"],"text":h["text"],"from":h["from"],"rel":h["rel"],"into":h["into"]})).collect::<Vec<_>>()
+    }).collect::<Vec<_>>()
+    };
+    assert_eq!(history(&v2), history(&v3));
     for (a, b) in v2["exchanges"]
         .as_array()
         .unwrap()
@@ -269,4 +277,87 @@ fn bare_markers_anchor_their_bullet_and_table_row() {
     assert_eq!(v["placements"][0]["line"], 2);
     assert_eq!(v["placements"][1]["line"], 4);
     assert_eq!(v["placements"][2]["line"], 8);
+}
+
+#[test]
+fn duplicate_turn_fields_title_churn_and_compact_rewrites() {
+    let v = show(&[
+        "Work«+task a Original task»«task w Remaining work»«=First gist»\n<!-- ledger {\"gist\":\"Duplicate gist\",\"thread\":\"First Thread\"} -->\n«~Duplicate Thread»«#Original Purpose»",
+        "Continue«task d»«=Second gist»«#Other Purpose»",
+    ]);
+    assert_eq!(v["items"][0]["text"], "Remaining work");
+    assert_eq!(v["exchanges"][0]["gist"], "First gist");
+    assert_eq!(v["exchanges"][0]["thread"], "First Thread");
+    let anomalies = v["anomalies"].as_array().unwrap();
+    assert_eq!(
+        anomalies
+            .iter()
+            .filter(|a| a["kind"] == "duplicate-field")
+            .count(),
+        2
+    );
+    // As with v2, title-churn observes the title records written by the hook.
+    let mut rows = vec![];
+    for (i, title) in ["Original Purpose", "Other Purpose"].iter().enumerate() {
+        rows.push(json!({"type":"user","uuid":format!("p{i}"),"message":{"role":"user","content":"Question"}}));
+        rows.push(json!({"type":"assistant","uuid":format!("a{i}"),"message":{"role":"assistant","content":[{"type":"text","text":format!("Answer«#{title}»«=Summary»")}]}}));
+        rows.push(json!({"type":"custom-title","customTitle":title}));
+    }
+    let transcript = rows
+        .iter()
+        .map(Value::to_string)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let v = agent_ledger::Ledger::replay(&transcript, "").snapshot("session", "transcript.jsonl");
+    assert_eq!(
+        v["anomalies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|a| a["kind"] == "title-churn")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn escape_anchor_alias_and_pi_replay() {
+    let v = show(&[
+        "First«+task a Task»\n\nSecond«{\"a\":[{\"id\":\"task\",\"n\":1,\"k\":1,\"line\":2}]}»«=Started»",
+    ]);
+    assert_eq!(v["items"][0]["history"][0]["line"], 2, "{v}");
+    assert_eq!(v["items"][0]["history"][0]["anchor"], "corrected");
+    let rows = [
+        json!({"type":"session","id":"pi-v3"}),
+        json!({"type":"message","id":"p1","message":{"role":"user","content":"Work"}}),
+        json!({"type":"message","id":"a1","parentId":"p1","message":{"role":"assistant","content":[{"type":"text","text":"‹Work›«+task a Build parser»«=Started»«~Parser Work»"}]}}),
+    ];
+    let transcript = rows
+        .iter()
+        .map(Value::to_string)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let ledger = agent_ledger::Ledger::replay(&transcript, "");
+    let v = ledger.snapshot("pi-v3", "transcript.jsonl");
+    assert_eq!(v["items"][0]["id"], "task");
+    assert_eq!(v["items"][0]["on"], "agent");
+    assert_eq!(v["exchanges"][0]["gist"], "Started");
+    let v = ledger.exchange_json(1, None).unwrap();
+    assert_eq!(v["reply"], "Work\n");
+    assert_eq!(v["anchors"][0]["colEnd"], 4);
+}
+
+#[test]
+fn removed_marker_lines_do_not_anchor_legacy_events_to_future_text() {
+    let v = run_turns(
+        &[vec![
+            "Above",
+            "«=Started»",
+            "<!-- ledger {\"items\":[{\"id\":\"task\",\"on\":\"agent\",\"text\":\"Task\"}]} -->\nBelow",
+        ]],
+        "exchange",
+        &["1", "--json"],
+    );
+    assert_eq!(v["reply"], "Above\nBelow\n");
+    assert_eq!(v["placements"][0]["line"], 0, "{v}");
 }

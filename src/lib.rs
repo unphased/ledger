@@ -1738,12 +1738,14 @@ impl ReplyText {
                 for (local, text) in full.split('\n').enumerate() {
                     let (index, _) = scan.point(offset);
                     visible[index].1 = id.clone();
+                    let removed =
+                        !text.is_empty() && scan.slice(offset, offset + text.len()).is_empty();
                     let trailer =
                         trim(text).starts_with("<!-- ledger ") && trim(text).ends_with(" -->");
                     positions.insert((id.clone(), local), raw.len());
                     raw.push(ReplyLine {
-                        visible: (!trailer).then(|| visible[index].0.clone()),
-                        stripped: (!trailer).then_some(index),
+                        visible: (!removed).then(|| visible[index].0.clone()),
+                        stripped: (!removed).then_some(index),
                         trailer,
                     });
                     offset += text.len() + 1;
@@ -2130,8 +2132,8 @@ fn trailer(
     (found.then_some(merged), diagnostics)
 }
 
-/// Remove standalone ledger trailer lines from visible text, but leave inline
-/// comments and examples inside code fences untouched.
+/// Remove ledger trailer lines and inline v3 markup from visible text, leaving
+/// ordinary guillemet quotes and examples inside Markdown code untouched.
 pub fn strip_ledger_trailer(text: &str) -> String {
     if text.contains(['«', '‹', '›']) {
         return v3::scan(text).visible;
