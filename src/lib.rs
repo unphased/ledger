@@ -2811,6 +2811,23 @@ impl Ledger {
                 }
 
                 let existing = indices.get(&event.id).copied();
+                if let Some(raise) = event.v3_raise {
+                    let problem = if raise && existing.is_some() {
+                        Some(("v3-existing-id", "Remove `+` to change it"))
+                    } else if !raise && existing.is_none() {
+                        Some(("v3-unknown-id", "Raise it with `+` and text first"))
+                    } else {
+                        None
+                    };
+                    if let Some((kind, hint)) = problem {
+                        e.anomalies.push(Anomaly {
+                            n,
+                            kind: kind.into(),
+                            id: Some(event.id.clone()),
+                            detail: hint.into(),
+                        });
+                    }
+                }
                 let creates = existing.is_none() && event.on.is_some() && event.text.is_some();
                 if creates && event.line.is_none() && event.at.is_none() {
                     let k = event.k.unwrap_or(1);
@@ -2875,7 +2892,11 @@ impl Ledger {
                             detail: format!("Item {:?} has into on a non-closing event.", event.id),
                         });
                     }
-                    if existing.is_none() && event.on.is_some() && event.text.is_none() {
+                    if existing.is_none()
+                        && event.on.is_some()
+                        && event.text.is_none()
+                        && event.v3_raise.is_none()
+                    {
                         e.anomalies.push(Anomaly {
                             n,
                             kind: "new-id-without-text".into(),

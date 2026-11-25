@@ -242,6 +242,17 @@ pub(super) fn scan(text: &str) -> Scan {
                     if let Some(d) = diag {
                         diagnostics.push(d);
                     }
+                    if value.is_none() && !body.starts_with('{') {
+                        markers.push(Marker {
+                            offset: marker_start,
+                            value,
+                            raise,
+                            span: None,
+                        });
+                        shared = None;
+                        i = end;
+                        continue;
+                    }
                     let opener = if shared.is_some() && ch != '›' {
                         None
                     } else {
