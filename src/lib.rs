@@ -2288,7 +2288,11 @@ impl AccessMode {
     }
 
     pub fn instruction(self) -> String {
-        let source = include_str!("../claude/INSTRUCTION.md");
+        let source = if env::var("AGENT_LEDGER_TRAILER").as_deref() == Ok("v3") {
+            include_str!("../claude/INSTRUCTION-v3.md")
+        } else {
+            include_str!("../claude/INSTRUCTION.md")
+        };
         match self {
             Self::Tool => source.to_owned(),
             Self::Cli => source.replace(
