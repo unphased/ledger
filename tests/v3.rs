@@ -56,6 +56,56 @@ fn run_turns(replies: &[Vec<&str>], command: &str, args: &[&str]) -> Value {
 fn show(replies: &[&str]) -> Value {
     run(replies, "show", &["--json"])
 }
+fn assert_receipted_once(text: &str, hint: &str) {
+    let dir = std::env::temp_dir().join(format!(
+        "ledger-v3-receipt-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    fs::create_dir_all(&dir).unwrap();
+    let transcript = dir.join("session.jsonl");
+    let delta = || {
+        let out = Command::new(env!("CARGO_BIN_EXE_agent-ledger"))
+            .arg("delta")
+            .arg(&transcript)
+            .arg("--state")
+            .arg(dir.join("receipt.json"))
+            .arg("--log")
+            .arg(dir.join("log.jsonl"))
+            .env("HOME", &dir)
+            .env_remove("LEDGER_DIR")
+            .env_remove("XDG_STATE_HOME")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    fs::write(&transcript, "").unwrap();
+    delta();
+    let rows = [
+        json!({"type":"user","uuid":"p1","message":{"role":"user","content":"Work"}}),
+        json!({"type":"assistant","uuid":"a1","message":{"role":"assistant","content":[{"type":"text","text":text}]}}),
+    ];
+    fs::write(
+        &transcript,
+        rows.iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
+    .unwrap();
+    let receipt = delta();
+    assert_eq!(
+        receipt
+            .lines()
+            .filter(|line| line.starts_with("! #1:") && line.contains(hint))
+            .count(),
+        1,
+        "{receipt}"
+    );
+    assert!(!delta().contains(hint));
+    fs::remove_dir_all(dir).unwrap();
+}
 #[test]
 fn events_and_turn_fields_match_v2() {
     let v2 = show(&[
@@ -171,6 +221,7 @@ fn malformed_markers_have_fix_hints_once() {
         let v = show(&[text]);
         let output = v.to_string();
         assert_eq!(output.matches(hint).count(), 1, "{hint}: {output}");
+        assert_receipted_once(text, hint);
     }
 }
 #[test]
