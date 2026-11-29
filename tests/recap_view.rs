@@ -101,7 +101,14 @@ fn replay(exchanges: Vec<Vec<Value>>) -> Value {
                 "<task-notification>Ready</task-notification>"
             };
             rows.push(json!({"type":"user","uuid":format!("p{n}-{k}"),"message":{"role":"user","content":prompt}}));
-            rows.push(json!({"type":"assistant","uuid":format!("a{n}-{k}"),"message":{"role":"assistant","content":[{"type":"text","text":format!("Reply\n<!-- ledger {} -->", json!({"items":items}))}]}}));
+            // Legacy trailers express text-only touches via updates, not items.
+            let (items, updates): (Vec<_>, Vec<_>) = items
+                .as_array()
+                .unwrap()
+                .iter()
+                .cloned()
+                .partition(|item| item.get("on").is_some());
+            rows.push(json!({"type":"assistant","uuid":format!("a{n}-{k}"),"message":{"role":"assistant","content":[{"type":"text","text":format!("Reply\n<!-- ledger {} -->", json!({"items":items,"updates":updates}))}]}}));
         }
     }
     let transcript = rows

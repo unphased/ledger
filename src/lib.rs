@@ -1,4 +1,5 @@
 pub mod pi;
+pub mod recap_view;
 pub mod tree;
 mod v3;
 
