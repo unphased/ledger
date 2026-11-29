@@ -242,6 +242,8 @@ declare module 'claude-code' {
       minimapOpen: boolean
       threadsOpen: boolean
       openItemsOpen: boolean
+      recapOpen: boolean
+      recapAuto: boolean
       priorityMetric: 'events' | 'exchanges' | 'family' | 'lifetime'
       openSort: 'count' | 'alpha' | 'recent' | 'state'
       archivedSort: 'recent' | 'count' | 'alpha' | 'state'

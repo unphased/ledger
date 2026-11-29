@@ -89,6 +89,16 @@ For other harnesses, append CLI guidance with `agent-ledger instruction --access
 
 Select **◎ priority** in the pane to rank open items by their recorded activity and recency. The terminal plot shows effort vertically and recency horizontally (newer on the right); item colors indicate state. Select a ranked item to jump to it in the chronological view. The ranked list also works on desktop.
 
+## Recap
+
+The pane ends with an optional `agent-history` recap: **Now**, **Progress**, and clickable **Surfaced** item IDs (⚑ means waiting). Chips reveal the ledger's own Open/Archived rows. `[run]` refreshes the recap, `[ask]` answers an inline question, and `[open]` selects this session in agent-history through Herdr or Ghostty.
+
+```text
+Claude turn.complete → background recap tick → refresh Recap
+```
+
+Auto recap is **on by default** after every completed Claude turn; `[auto: off]` disables it for this session. Only one recap operation runs at once, and ticks skip model calls when already current. The dot shows idle (●), running (◐), or failure (red ●); collapse and auto settings persist. A missing `agent-history` only shows a diagnostic and does not affect the ledger or block turns.
+
 ## Optional integrations
 
 When a transcript reply is no longer scrollable, the pane's `jump` action can open the exact turn through `agent-history`. If installed, it tries the Herdr agent-history opener first, then opens a new Ghostty window when Ghostty is frontmost. These are optional; the pane still works without them.

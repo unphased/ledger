@@ -251,6 +251,7 @@ async function harness(surface: 'terminal' | 'desktop', bodyRows = 30, bodyColum
   const historyEntries: string[] = []
   const promptFills: { text: string; mode: string }[] = []
   let currentSnapshot = snapshot()
+  let recapStatus: unknown = { sessions: [] }
   let sessionId = 's1'
   let exchangeText: string | Promise<string> = ''
   let placed = false
@@ -291,6 +292,7 @@ async function harness(surface: 'terminal' | 'desktop', bodyRows = 30, bodyColum
       let stdout: string
       if (historyAvailable && argv[2] === 'command -v agent-history') stdout = '/bin/agent-history'
       else if (historyAvailable && argv[0] === '/bin/herdr') stdout = '- local.agent-history [local:/history]'
+      else if (argv[1] === 'recap') stdout = argv[2] === 'status' ? JSON.stringify(recapStatus) : argv[2] === 'show' ? 'Now: Test recap' : '{"status":"current"}'
       else if (argv[1] === 'show') stdout = currentSnapshot
       else if (argv[1] === 'exchange' && argv.includes('--json')) {
         const n = Number(argv[3])
@@ -400,6 +402,7 @@ async function harness(surface: 'terminal' | 'desktop', bodyRows = 30, bodyColum
         return { element: key }
       })
     },
+    setRecap: (value: unknown) => { recapStatus = value },
     setSnapshot: (value: string) => {
       try { currentSnapshot = JSON.stringify(projectSnapshot(JSON.parse(value) as Snapshot)) }
       catch { currentSnapshot = value }
@@ -1123,6 +1126,31 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(h.scrolls).toEqual([{ to: 'end', in: 'ledger' }])
   })
 
+  test(`recap chips center open and archived rows on ${surface}`, async () => {
+    const h = await harness(surface, 30, 60, true)
+    const value = JSON.parse(snapshot()) as Snapshot
+    value.items[1]!.on = 'done'
+    value.items[1]!.history.push({ n: 2, k: 1, on: 'done' })
+    h.setSnapshot(JSON.stringify(value))
+    await h.invoke('turn.complete', turn('answer'))
+    // Complete any tick that preceded the fixture, then reload status on this turn.
+    for (let i = 0; i < 40; i++) await Promise.resolve()
+    h.setRecap({ sessions: [{ session: 's1', covered: 2, total: 2, recaps: 1, ledger: {
+      waiting: [{ id: 'item-1' }], closed: [{ id: 'item-2' }],
+    } }] })
+    await h.invoke('turn.complete', turn('answer'))
+    for (let i = 0; i < 40; i++) await Promise.resolve()
+    await h.press('open-section-toggle')
+    await h.press('recap-chip:item-1')
+    expect(h.scrolls.at(-1)).toEqual({ to: { key: 'ask:item-1' }, in: 'ledger', block: 'center' })
+    await h.press('open-section-toggle')
+    await h.press('recap-chip:item-1')
+    expect(await h.buttonLabel('open-section-toggle')).toBe('▼')
+    await h.press('recap-chip:item-2')
+    expect(h.scrolls.at(-1)).toEqual({ to: { key: 'closed:item-2' }, in: 'ledger', block: 'center' })
+    expect(await h.hasKey('closed:item-2:text')).toBe(true)
+  })
+
   test(`turn jumps target the part's message UUID on ${surface}`, async () => {
     const h = await harness(surface)
     const value = JSON.parse(snapshot())
@@ -1140,7 +1168,9 @@ for (const surface of ['terminal', 'desktop'] as const) {
       { to: { requestId: 'f2' }, block: 'start' },
       { to: { requestId: 'reply-2' }, block: 'start' },
     ])
-    expect(h.processCalls.some(argv => argv[0] === 'sh' && argv[2] === 'command -v agent-history')).toBe(false)
+    // Turn completion may discover agent-history for auto recap, but successful transcript
+    // jumps must not invoke the external history opener.
+    expect(h.processCalls.some(argv => argv[0] === 'open' || argv[0]?.endsWith('/open-history.py'))).toBe(false)
   })
 
   test(`scroll errors do not escape pane open or changed turns on ${surface}`, async () => {
