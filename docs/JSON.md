@@ -58,6 +58,38 @@ every ID as a UUID.
 }
 ```
 
+## Recap items (Rust library)
+
+```text
+snapshot + ordered selected IDs + closing cutoff
+  -> recap_view::recap_items -> waiting / open / recently closed
+                            -> render_text() or serde JSON
+```
+
+`agent_ledger::recap_view::recap_items(snapshot: &serde_json::Value,
+selected: &[String], closed_after: Option<u64>) -> RecapItems` projects an
+already-replayed snapshot; no model-provided text or state is trusted.
+`RecapItems` serializes `waiting`, `open`, `closed` arrays (each entry has
+`id`, current `text`, and `state`), `more_waiting`, `more_open`, `more_closed`
+counts, `invalid` IDs, and a `fallback` boolean. Waiting is `user`; open is
+`agent` or `working`; closed retains `done` versus `dropped` in `state`.
+
+Selections are whitespace-trimmed/collapsed, case-sensitive, and deduplicated
+in first-seen order. Eligible selected items appear in that order within their
+real section; all other eligible items are counted, not displayed. Unknown IDs
+and closed IDs without a done/dropped history event strictly after the cutoff
+are returned in `invalid` (normalized and deduplicated). `None` excludes all
+closed items. A later text edit does not advance the closing exchange.
+
+An empty/all-invalid selection falls back to up to 3 waiting, 5 open, and 5
+recently closed items, most recently touched first by history `(n, k)`; missing
+legacy turns count as zero, and ties preserve snapshot order. Invalid IDs are
+still reported. `render_text()` always prints the three section headings,
+`- id: text` lines (closed lines end in `[done]` or `[dropped]`), `- none` for
+empty arrays, and `- +N more` only for positive counts, without a trailing newline.
+
+## Snapshot fields
+
 - **`session.parents`** is optional and appears only for continued Claude
   sessions. It lists ancestor sessions nearest first as `{id, transcript}`;
   their records and ledger logs are already included in the snapshot replay.
