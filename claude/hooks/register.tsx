@@ -122,6 +122,8 @@ const bandOffset = atom({ plugin: 'ledger', key: 'bandOffset' } as const, 0)
 const minimapOpen = atom({ plugin: 'ledger', key: 'minimapOpen' } as const, false)
 const threadsOpen = atom({ plugin: 'ledger', key: 'threadsOpen' } as const, true)
 const openItemsOpen = atom({ plugin: 'ledger', key: 'openItemsOpen' } as const, true)
+const recapOpen = atom({ plugin: 'ledger', key: 'recapOpen' } as const, true)
+const recapAuto = atom({ plugin: 'ledger', key: 'recapAuto' } as const, true)
 const priorityMetric = atom({ plugin: 'ledger', key: 'priorityMetric' } as const, 'events')
 const openSort = atom({ plugin: 'ledger', key: 'openSort' } as const, 'count')
 const archivedSort = atom({ plugin: 'ledger', key: 'archivedSort' } as const, 'recent')
@@ -1187,24 +1189,101 @@ const historyProcess = ($: EngineInterface, argv: string[], env?: Record<string,
   $.process.run(argv, { timeoutMs: HISTORY_PROCESS_TIMEOUT, ...(env ? { env } : {}) })
 const shellQuote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`
 
-async function openHistoryFallback($: EngineInterface, n: number, entryId: string) {
-  const toast = async (message: string) => { try { await $.ui.toast(message) } catch { /* Press handlers never throw. */ } }
-  const unavailable = (reason: string) => toast(`#${n} is not in the transcript and no way to open agent history was found (${reason})`)
+async function locateHistory($: EngineInterface) {
+  const [home, path] = await Promise.all([$.env.get('HOME'), $.env.get('PATH')])
+  const searchPath = [
+    ...(home ? [`${home}/util`, `${home}/.local/bin`, `${home}/.cargo/bin`] : []),
+    '/opt/homebrew/bin', '/usr/local/bin', path,
+  ].filter(Boolean).join(':')
+  const located = await historyProcess($, ['sh', '-c', 'command -v agent-history'], { PATH: searchPath })
+  return located.exitCode === 0 ? located.stdout.trim() : ''
+}
+
+type RecapStatus = {
+  session: string; covered: number; total: number; recaps: number; last_recap_at?: string; model?: string; headline?: string
+  ledger?: { waiting?: { id: string }[]; open?: { id: string }[]; closed?: { id: string }[]; more_waiting?: number; more_open?: number; more_closed?: number }
+}
+type RecapState = {
+  loaded: boolean; refreshing?: Promise<void>; binary?: Promise<string>; running: boolean; failed: boolean
+  status?: RecapStatus; narrative?: string; message?: string; asking: boolean; answer?: string
+}
+const freshRecap = (): RecapState => ({ loaded: false, running: false, failed: false, asking: false })
+let recapState = freshRecap()
+const recapBinary = ($: EngineInterface, state: RecapState) => state.binary ??= locateHistory($).catch(() => '')
+const shortRecapError = (error: unknown) => String(error instanceof Error ? error.message : error).replace(/\s+/g, ' ').slice(0, 240)
+
+async function refreshRecap($: EngineInterface, state = recapState): Promise<void> {
+  if (state.refreshing) return state.refreshing
+  state.loaded = true
+  state.refreshing = (async () => {
+    try {
+      const binary = await recapBinary($, state)
+      if (!binary) { state.message = 'agent-history not found'; return }
+      const sid = await $.session.id()
+      const result = await historyProcess($, [binary, 'recap', 'status', sid, '--json'])
+      if (result.exitCode !== 0) throw new Error(result.stderr || 'recap status failed')
+      const sessions = JSON.parse(result.stdout).sessions as RecapStatus[] | undefined
+      state.status = sessions?.find(session => session.session === sid)
+      state.narrative = undefined
+      if (state.status?.recaps) {
+        const shown = await historyProcess($, [binary, 'recap', 'show', sid])
+        if (shown.exitCode !== 0) throw new Error(shown.stderr || 'recap show failed')
+        // Grounded item lists and byline are intentionally replaced by row handles.
+        state.narrative = shown.stdout.split(/\r?\n/).filter(line => !line.startsWith('Title:'))
+          .join('\n').split(/^(?:Waiting on you:|Open:|Recently closed:|— by )/m)[0]!.trim()
+      }
+    } catch (error) { state.failed = true; state.message = shortRecapError(error) }
+    finally { state.refreshing = undefined; if (state === recapState) $.ui.invalidate('ui.render') }
+  })()
+  return state.refreshing
+}
+
+async function runRecap($: EngineInterface, action: 'run' | 'tick' | 'ask', question?: string) {
+  const state = recapState
+  if (state.running) return
+  state.running = true
+  state.failed = false
+  state.message = undefined
+  $.ui.invalidate('ui.render')
   try {
-    if (!entryId) {
+    // Never race an initial read with the post-operation refresh.
+    if (state.refreshing) await state.refreshing
+    const binary = await recapBinary($, state)
+    if (!binary) { state.message = 'agent-history not found'; return }
+    const sid = await $.session.id()
+    const result = await $.process.run([binary, 'recap', action, sid, ...(action === 'ask' ? [question!] : ['--json'])], { timeoutMs: 300_000 })
+    if (action === 'ask') {
+      if (result.exitCode !== 0) throw new Error(result.stderr || 'recap ask failed')
+      state.answer = result.stdout.trim()
+      state.asking = false
+    } else {
+      let status: string | undefined
+      try { status = JSON.parse(result.stdout.trim().split('\n').at(-1)!).status } catch { /* Report process diagnostics below. */ }
+      if (result.exitCode !== 0 && status !== 'busy') throw new Error(result.stderr || status || 'recap failed')
+      state.message = status || 'recap complete'
+    }
+  } catch (error) { state.failed = true; state.message = shortRecapError(error) }
+  finally {
+    await refreshRecap($, state)
+    state.running = false
+    if (state === recapState) $.ui.invalidate('ui.render')
+  }
+}
+
+async function openHistoryFallback($: EngineInterface, n: number, entryId: string, recap = false) {
+  const toast = async (message: string) => { try { await $.ui.toast(message) } catch { /* Press handlers never throw. */ } }
+  const unavailable = (reason: string) => toast(recap ? `Could not open recap in agent history (${reason})` : `#${n} is not in the transcript and no way to open agent history was found (${reason})`)
+  const openedLabel = recap ? 'recap' : `#${n}`
+  try {
+    if (!entryId && !recap) {
       await unavailable('the turn UUID is unavailable')
       return
     }
-    const [home, path, herdrEnv, herdrBin, herdrPaneId, xdgCacheHome, sessionId] = await Promise.all([
-      $.env.get('HOME'), $.env.get('PATH'), $.env.get('HERDR_ENV'), $.env.get('HERDR_BIN_PATH'),
+    const [home, herdrEnv, herdrBin, herdrPaneId, xdgCacheHome, sessionId] = await Promise.all([
+      $.env.get('HOME'), $.env.get('HERDR_ENV'), $.env.get('HERDR_BIN_PATH'),
       $.env.get('HERDR_PANE_ID'), $.env.get('XDG_CACHE_HOME'), $.session.id(),
     ])
-    const searchPath = [
-      ...(home ? [`${home}/util`, `${home}/.local/bin`, `${home}/.cargo/bin`] : []),
-      '/opt/homebrew/bin', '/usr/local/bin', path,
-    ].filter(Boolean).join(':')
-    const located = await historyProcess($, ['sh', '-c', 'command -v agent-history'], { PATH: searchPath })
-    const binary = located.exitCode === 0 ? located.stdout.trim() : ''
+    const binary = await locateHistory($)
     if (!binary) {
       await unavailable('agent-history binary not found')
       return
@@ -1223,10 +1302,10 @@ async function openHistoryFallback($: EngineInterface, n: number, entryId: strin
             HERDR_BIN_PATH: herdrBin,
             ...(herdrPaneId ? { HERDR_PANE_ID: herdrPaneId } : {}),
             AGHIST_SELECT_SESSION: selector,
-            AGHIST_SELECT_ENTRY: entryId,
+            ...(!recap ? { AGHIST_SELECT_ENTRY: entryId } : {}),
           })
           if (result.exitCode === 0) {
-            await toast(`opened #${n} in agent history (herdr split)`)
+            await toast(`opened ${openedLabel} in agent history (herdr split)`)
             return
           }
         }
@@ -1241,13 +1320,13 @@ async function openHistoryFallback($: EngineInterface, n: number, entryId: strin
       if (frontmost.exitCode === 0 && frontmost.stdout.includes('Ghostty') && cacheRoot) {
         const safeSession = String(sessionId).replace(/[^a-zA-Z0-9_-]/g, '_')
         const scriptPath = `${cacheRoot.replace(/\/$/, '')}/agent-ledger/agent-history/${safeSession}-${Date.now()}.sh`
-        const script = `#!/bin/sh\nexec ${shellQuote(binary)} --select-session ${shellQuote(selector)} --select-entry ${shellQuote(entryId)}\n`
+        const script = `#!/bin/sh\nexec ${shellQuote(binary)} --select-session ${shellQuote(selector)}${recap ? '' : ` --select-entry ${shellQuote(entryId)}`}\n`
         await $.fs.write(scriptPath, script)
         const executable = await historyProcess($, ['chmod', '700', scriptPath])
         if (executable.exitCode !== 0) throw new Error('could not make history script executable')
         const opened = await historyProcess($, ['open', '-a', 'Ghostty', scriptPath])
         if (opened.exitCode === 0) {
-          await toast(`opened #${n} in agent history (new Ghostty window)`)
+          await toast(`opened ${openedLabel} in agent history (new Ghostty window)`)
           return
         }
       }
@@ -1485,7 +1564,10 @@ export const register: Register = on => {
     await update($, activeSession, () => sessionId)
     if (previousSessionId === sessionId && drawnMessagesTimer) await update($, drawnPrompts, () => [...drawnMessages])
     resetModuleState(true)
+    if (!sameSession || previousSessionId === null) recapState = freshRecap()
     if (!sameSession) {
+      await update($, recapAuto, () => true)
+      await update($, recapOpen, () => true)
       await update($, drawnPrompts, () => [])
       await update($, jumpReach, () => ({ reachableFrom: null, historyThrough: null }))
       await resetViewState($, true)
@@ -1805,6 +1887,9 @@ export const register: Register = on => {
 
   on('turn.complete', async ($, e, next) => {
     const result = await next(e)
+    // turn.complete is the final visible answer (including interruptions); agentId marks
+    // child loops, not this session's exchange. Recap work never holds up the turn.
+    if (e.agentId === undefined && await read($, recapAuto)) void runRecap($, 'tick')
     await load($)
     // The transcript can lag the answer: retry briefly while its trailer is not on disk yet.
     if (e.reason === 'answer' && stripLedgerTrailer(e.answer) !== e.answer) {
@@ -2467,6 +2552,7 @@ export const register: Register = on => {
         await update($, toggled, list => [...new Set([...list, 0])])
       }
       if (query) await searchItems($, '')
+      await showOpenSection($, id)
       if (!(await read($, inspected)).includes(id)) await inspectItem($, id)
       if (version !== panePressVersion) return
       const target = index >= 0 ? `closed:${id}` : `ask:${id}`
@@ -2474,6 +2560,48 @@ export const register: Register = on => {
       $.ui.invalidate('ui.render')
       try { await $.ui.scroll({ to: { key: target }, in: PANE, block: 'center' }) } catch { /* Pane no longer placed. */ }
     }
+    const recap = recapState
+    if (!recap.loaded) void refreshRecap($, recap)
+    const recapExpanded = await read($, recapOpen)
+    const autoRecap = await read($, recapAuto)
+    const recapStatus = recap.status
+    const recapSection = <Box key="recap-section" flexDirection="column">
+      <Text> </Text>
+      <Box key="recap-header" flexDirection="row" flexWrap="wrap" columnGap={1}>
+        <Text weight="bold">── Recap</Text>
+        <Text color={recap.running ? '#f9e2af' : recap.failed ? '#f38ba8' : recapStatus ? '#a6e3a1' : undefined} dimColor={!recap.running && !recap.failed && !recapStatus}>{recap.running ? '◐' : '●'}</Text>
+        {recapStatus && <Text dimColor>{`${recapStatus.covered}/${recapStatus.total} · ${recapStatus.recaps} recaps · ${recapStatus.last_recap_at ? formatAgo(recapStatus.last_recap_at, Date.now()) : 'never'} · ${recapStatus.model ?? 'unknown model'}`}</Text>}
+        <Button key="recap-run" label="run" onPress={() => { void runRecap($, 'run') }} />
+        <Button key="recap-ask" label="ask" onPress={() => { recap.asking = true; recap.answer = undefined; $.ui.invalidate('ui.render') }} />
+        <Button key="recap-open" label="open" onPress={() => openHistoryFallback($, 0, '', true)} />
+        <Button key="recap-auto" label={`auto: ${autoRecap ? 'on' : 'off'}`} onPress={() => update($, recapAuto, value => !value)} />
+        <Button key="recap-toggle" plain label={recapExpanded ? '▼' : '▶'} onPress={() => update($, recapOpen, value => !value)} />
+      </Box>
+      {recapExpanded && <Box key="recap-body" flexDirection="column">
+        {recap.message && <Text dimColor={!recap.failed} color={recap.failed ? '#f38ba8' : undefined}>{recap.message}</Text>}
+        {recap.asking && Input && <Input key="recap-question" placeholder="Ask about this session…" onSubmit={(question: string) => {
+          if (question.trim()) void runRecap($, 'ask', question.trim())
+        }} />}
+        {recap.answer !== undefined ? <Box flexDirection="column"><Text>{recap.answer}</Text>
+          <Button key="recap-back" label="back" onPress={() => { recap.answer = undefined; $.ui.invalidate('ui.render') }} />
+        </Box> : <Box flexDirection="column">
+          {recap.narrative || recapStatus?.headline ? <Text>{recap.narrative || `Now: ${recapStatus!.headline}`}</Text>
+            : !recap.message && <Text dimColor>{recap.loaded && !recap.refreshing ? 'No recap yet — use [run].' : 'Loading recap…'}</Text>}
+          {recapStatus?.ledger && <Box flexDirection="row" flexWrap="wrap" columnGap={1}>
+            <Text dimColor>Surfaced:</Text>
+            {(['waiting', 'open', 'closed'] as const).flatMap(group => [
+              ...(recapStatus.ledger![group] ?? []).map(item => <Button key={`recap-chip:${item.id}`} plain label={`${group === 'waiting' ? '⚑ ' : ''}${item.id}`} onPress={async () => {
+                const row = l.items?.find(row => row.id === item.id)
+                if (!row) return
+                if (paneView !== 'chrono') await update($, view, () => 'chrono')
+                await revealItem(item.id, `recap-chip:${item.id}`, row.n, 1)
+              }} />),
+              ...((recapStatus.ledger![`more_${group}`] ?? 0) > 0 ? [<Text key={`recap-more:${group}`} dimColor>{`+${recapStatus.ledger![`more_${group}`]} more`}</Text>] : []),
+            ])}
+          </Box>}
+        </Box>}
+      </Box>}
+    </Box>
     // A conservative terminal estimate. Diagrams/tables and missing text are unknown.
     const wrapped = (text: string, columns: number) => text.split(/\r?\n/).reduce((rows, line) => rows + Math.max(1, Math.ceil([...line].length / columns)), 0)
     const panelRows = (text: string | null | undefined, prompt: boolean) => text == null || /[^\x20-\x7e\r\n]/.test(text) ? Infinity
@@ -3744,6 +3872,7 @@ export const register: Register = on => {
           {memberKind === 'exchanges' ? untaggedExchanges.map(exchange => semanticExchange(exchange))
             : untaggedItems.map(item => semanticItem(item))}
         </Box>
+        {recapSection}
         {pendingCount > 0 && !backfillRunning && <Button key="backfill" label={`Backfill ${pendingCount} pending`} onPress={() => backfill($)} />}
       </Box>
     }
@@ -3836,6 +3965,7 @@ export const register: Register = on => {
         {stateFilterControl}
         {roots.flatMap((row, index) => renderRow(row.id, [], index === roots.length - 1))}
         {roots.length === 0 && <Text dimColor>{query ? 'No matching provenance items.' : 'No provenance items.'}</Text>}
+        {recapSection}
         {pendingCount > 0 && !backfillRunning && <Button key="backfill" label={`Backfill ${pendingCount} pending`} onPress={() => backfill($)} />}
       </Box>
     }
@@ -3911,6 +4041,7 @@ export const register: Register = on => {
           }, false, { scope: `item:${item.id}` }, [], width, point.id === plotHover)
         })}
         {points.length === 0 && <Text dimColor>No open items.</Text>}
+        {recapSection}
       </Box>
     })
     if (paneView === 'semantic') return perf.time('semantic', renderSemantic)
@@ -4315,6 +4446,7 @@ export const register: Register = on => {
             await update($, inspected, () => [])
           }}
         />}
+        {recapSection}
       </Box>
     )
     }

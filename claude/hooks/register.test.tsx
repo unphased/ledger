@@ -3327,8 +3327,10 @@ for (const surface of ['terminal', 'desktop'] as const) {
   })
 }
 
-const mountMissingJump = async ($: Engine) => {
+const mountMissingJump = async ($: Engine, beforeJump?: () => void) => {
   const pane = await $.ui.mount(PANE)
+  await settleRecap(pane)
+  beforeJump?.()
   await pane.press({ key: 'x:7' })
   await pane.press({ key: 'turn-jump:7:1:reply' })
   return pane
@@ -3338,8 +3340,8 @@ test('a missing agent-history binary produces a diagnostic toast without probing
   const started = await start($, on, {}, { processRun: argv => argv[1] === 'show'
     ? { stdout: snapshotJson() }
     : { exitCode: 1, stdout: '' } })
-  const before = started.processCalls.length
-  const pane = await mountMissingJump($)
+  let before = 0
+  const pane = await mountMissingJump($, () => { before = started.processCalls.length })
   expect(started.processCalls.slice(before).map(call => call.argv)).toEqual([
     ['sh', '-c', 'command -v agent-history'],
   ])
@@ -3357,8 +3359,8 @@ test('the Herdr agent-history plugin opener receives exact session and turn sele
           : argv[0] === '/opt/agent history/open-history.py' ? { stdout: '' }
             : { exitCode: 1, stdout: '' },
   })
-  const before = started.processCalls.length
-  const pane = await mountMissingJump($)
+  let before = 0
+  const pane = await mountMissingJump($, () => { before = started.processCalls.length })
   const calls = started.processCalls.slice(before)
   expect(calls[0]?.argv).toEqual(['sh', '-c', 'command -v agent-history'])
   expect(calls[0]?.init?.env?.PATH).toBe('/h/util:/h/.local/bin:/h/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/custom/bin')
@@ -7375,6 +7377,167 @@ test('priority caption stays on one clipped line in a narrow pane even with a ne
   expect(caption).toContain('root')
   expect(caption).not.toMatch(/[\r\n]/)
   expect([...caption].length).toBeLessThanOrEqual(50)
+  await pane.unmount()
+})
+
+const RECAP_STATUS = { sessions: [{ session: 's1', covered: 4, total: 5, recaps: 2, last_recap_at: '2026-11-29T18:40:33Z', model: 'home/test', headline: 'Ready to ship', ledger: {
+  waiting: [{ id: 'b', text: 'Do not duplicate me', state: 'user' }], open: [{ id: 'a', text: 'Nor me', state: 'agent' }], closed: [], more_waiting: 2, more_open: 3, more_closed: 0,
+} }] }
+const RECAP_SHOW = 'Title: Hidden title\nNow: Ready to ship\nProgress:\n- Added tests\nWaiting on you:\n- b: Do not duplicate me\nOpen:\n- a: Nor me\nRecently closed:\n- none\n— by home/test'
+const recapProcess = (argv: readonly string[]) => argv[1] === 'show' ? { stdout: snapshotJson() }
+  : argv[2] === 'command -v agent-history' ? { stdout: '/h/util/agent-history' }
+    : argv[1] === 'recap' ? { stdout: argv[2] === 'status' ? JSON.stringify(RECAP_STATUS) : argv[2] === 'show' ? RECAP_SHOW : argv[2] === 'ask' ? 'Ship after review.' : '{"status":"current"}' }
+      : { exitCode: 1, stdout: '' }
+const settleRecap = async (pane: { find(query: { key: string }): Promise<unknown> }) => {
+  for (let i = 0; i < 12; i++) await pane.find({ key: 'recap-header' })
+}
+
+test('recap renders narrative and grounded chips, reveals rows, and persists collapse', async ($, on) => {
+  const started = await start($, on, {}, { processRun: recapProcess })
+  let pane = await $.ui.mount(PANE)
+  await settleRecap(pane)
+  const text = (await serializedTree(pane)).text
+  expect(text).toContain('── Recap')
+  expect(text).toContain('4/5 · 2 recaps')
+  expect(text).toContain('Now: Ready to ship')
+  expect(text).toContain('- Added tests')
+  expect(text).not.toContain('Do not duplicate me')
+  expect((await pane.find({ key: 'recap-chip:b' }))?.text).toContain('⚑ b')
+  expect(text).toContain('+2 more')
+  await pane.press({ key: 'open-section-toggle' })
+  await pane.press({ key: 'recap-chip:b' })
+  expect((await pane.find({ key: 'open-section-toggle' }))?.text).toBe('▼')
+  // Direct scroll calls are checked in register-scroll.test.ts; the kit cannot observe them.
+  // An inspector can remain open while its entire section is collapsed.
+  await pane.press({ key: 'open-section-toggle' })
+  await pane.press({ key: 'recap-chip:b' })
+  expect((await pane.find({ key: 'open-section-toggle' }))?.text).toBe('▼')
+  await pane.press({ key: 'recap-toggle' })
+  expect(await pane.find({ key: 'recap-body' })).toBeUndefined()
+  await pane.unmount()
+  await ($.session as unknown as { start: (input: SessionStartInput) => Promise<unknown> }).start({ cwd: '/work/demo', surface: 'terminal', isInteractive: true })
+  pane = await $.ui.mount(PANE)
+  expect(await pane.find({ key: 'recap-body' })).toBeUndefined()
+  expect(started.processCalls.filter(call => call.argv[2] === 'status')).toHaveLength(1)
+  await pane.unmount()
+})
+
+test('recap run and ask use the session id, refresh, and return to narrative', async ($, on) => {
+  const started = await start($, on, {}, { processRun: recapProcess })
+  const pane = await $.ui.mount(PANE)
+  await settleRecap(pane)
+  await pane.press({ key: 'recap-run' })
+  await settleRecap(pane)
+  expect(started.processCalls.map(call => call.argv)).toContainEqual(['/h/util/agent-history', 'recap', 'run', 's1', '--json'])
+  expect(started.processCalls.filter(call => call.argv[2] === 'status')).toHaveLength(2)
+  expect((await serializedTree(pane)).text).toContain('current')
+  await pane.press({ key: 'recap-ask' })
+  await $.ui.input({ plugin: 'ledger', key: 'recap-question', text: 'Can we ship?' })
+  await settleRecap(pane)
+  expect(started.processCalls.map(call => call.argv)).toContainEqual(['/h/util/agent-history', 'recap', 'ask', 's1', 'Can we ship?'])
+  expect((await serializedTree(pane)).text).toContain('Ship after review.')
+  await pane.press({ key: 'recap-back' })
+  expect((await serializedTree(pane)).text).toContain('Now: Ready to ship')
+  await pane.unmount()
+})
+
+for (const outcome of ['busy', 'error']) test(`recap reports ${outcome} without breaking the pane`, async ($, on) => {
+  await start($, on, {}, { processRun: argv => argv[2] === 'run'
+    ? outcome === 'busy' ? { stdout: '{"status":"busy"}', exitCode: 1 } : { stdout: '', stderr: 'model unavailable', exitCode: 1 }
+    : recapProcess(argv) })
+  const pane = await $.ui.mount(PANE)
+  await settleRecap(pane)
+  await pane.press({ key: 'recap-run' })
+  await settleRecap(pane)
+  expect((await serializedTree(pane)).text).toContain(outcome === 'busy' ? 'busy' : 'model unavailable')
+  if (outcome === 'error') expect((await pane.findAll({ type: 'Text' })).some(node => node.text === '●' && node.props.color === '#f38ba8')).toBe(true)
+  await pane.unmount()
+})
+
+test('recap caches missing binary failure and auto tick does not throw', async ($, on) => {
+  const started = await start($, on, {})
+  const pane = await $.ui.mount(PANE)
+  await settleRecap(pane)
+  expect((await serializedTree(pane)).text).toContain('agent-history not found')
+  await completeTurn($)
+  await settleRecap(pane)
+  expect(started.processCalls.filter(call => call.argv[2] === 'command -v agent-history')).toHaveLength(1)
+  await pane.unmount()
+})
+
+test('recap auto tick is background, single flight, and persisted off', async ($, on) => {
+  let release!: (value: { stdout: string }) => void
+  const pending = new Promise<{ stdout: string }>(resolve => { release = resolve })
+  const started = await start($, on, {}, { processRun: argv => argv[2] === 'tick' ? pending : recapProcess(argv) })
+  let pane = await $.ui.mount(PANE)
+  await settleRecap(pane)
+  await $.turn.complete({ answer: 'Child done', agentId: 'child', isAborted: false, reason: 'answer', turnId: 'child-turn', durationMs: 1 } as never)
+  await settleRecap(pane)
+  expect(started.processCalls.filter(call => call.argv[2] === 'tick')).toHaveLength(0)
+  await completeTurn($)
+  await settleRecap(pane)
+  expect((await serializedTree(pane)).text).toContain('◐')
+  await completeTurn($)
+  expect(started.processCalls.filter(call => call.argv[2] === 'tick')).toHaveLength(1)
+  release({ stdout: '{"status":"current"}' })
+  await settleRecap(pane)
+  await completeTurn($)
+  await settleRecap(pane)
+  expect(started.processCalls.filter(call => call.argv[2] === 'tick')).toHaveLength(2)
+  await pane.press({ key: 'recap-auto' })
+  await pane.unmount()
+  pane = await $.ui.mount(PANE)
+  expect((await pane.find({ key: 'recap-auto' }))?.text).toContain('off')
+  await completeTurn($)
+  await settleRecap(pane)
+  expect(started.processCalls.filter(call => call.argv[2] === 'tick')).toHaveLength(2)
+  await pane.unmount()
+})
+
+test('recap chips reveal archived rows and clear search from other views', async ($, on) => {
+  const snapshot = itemSnapshot()
+  const status = { sessions: [{ ...RECAP_STATUS.sessions[0], ledger: { closed: [{ id: 'closed' }], more_closed: 1 } }] }
+  await start($, on, {}, { view: 'semantic', processRun: argv => argv[1] === 'show' ? { stdout: snapshotJson(snapshot) }
+    : argv[2] === 'status' ? { stdout: JSON.stringify(status) } : recapProcess(argv) })
+  const pane = await $.ui.mount(PANE)
+  await settleRecap(pane)
+  await $.ui.input({ plugin: 'ledger', key: 'search', text: 'no match' })
+  await pane.press({ key: 'recap-chip:closed' })
+  expect((await pane.find({ key: 'view-chrono' }))?.text).toContain('●')
+  expect(await pane.find({ key: 'closed:closed:text' })).toBeDefined()
+  await pane.unmount()
+})
+
+for (const sessions of [undefined, []]) test(`recap with ${sessions ? 'empty' : 'missing'} sessions offers run`, async ($, on) => {
+  await start($, on, {}, { processRun: argv => argv[2] === 'status' ? { stdout: JSON.stringify({ sessions }) } : recapProcess(argv) })
+  const pane = await $.ui.mount(PANE)
+  await settleRecap(pane)
+  expect((await serializedTree(pane)).text).toContain('No recap yet — use [run].')
+  expect(await pane.find({ key: 'recap-run' })).toBeDefined()
+  await pane.unmount()
+})
+
+test('recap ticks without ever mounting the pane and tolerates process rejection', async ($, on) => {
+  const started = await start($, on, {}, { processRun: argv => argv[2] === 'tick' ? Promise.reject(new Error('timeout')) : recapProcess(argv) })
+  await completeTurn($)
+  const pane = await $.ui.mount(PANE)
+  await settleRecap(pane)
+  expect(started.processCalls.map(call => call.argv)).toContainEqual(['/h/util/agent-history', 'recap', 'tick', 's1', '--json'])
+  // The kit skips a throwing process handler, surfacing its own unavailable-process diagnostic.
+  expect((await serializedTree(pane)).text).toContain('no implementation for process.run')
+  await pane.unmount()
+})
+
+test('recap open selects this session through the existing Herdr opener', async ($, on) => {
+  const started = await start($, on, {}, { env: { HERDR_ENV: '1', HERDR_BIN_PATH: '/opt/herdr' }, processRun: argv =>
+    argv[1] === 'plugin' ? { stdout: '- local.agent-history enabled [local:/plugin]' }
+      : argv[0] === '/plugin/open-history.py' ? { stdout: '' } : recapProcess(argv) })
+  const pane = await $.ui.mount(PANE)
+  await settleRecap(pane)
+  await pane.press({ key: 'recap-open' })
+  const call = started.processCalls.find(call => call.argv[0] === '/plugin/open-history.py')
+  expect(call?.init?.env?.AGHIST_SELECT_SESSION).toBe('claude:id:s1')
+  expect(call?.init?.env?.AGHIST_SELECT_ENTRY).toBeUndefined()
   await pane.unmount()
 })
 
