@@ -7404,6 +7404,15 @@ test('recap renders narrative and grounded chips, reveals rows, and persists col
   expect(text).not.toContain('Do not duplicate me')
   expect((await pane.find({ key: 'recap-chip:b' }))?.text).toContain('⚑ b')
   expect(text).toContain('+2 more')
+  // Each group is its own labelled row, under a heading that says the recap chose them.
+  expect(text).toContain('Surfaced by the recap:')
+  // Labels and counts are text; the chips themselves are buttons in the same rows.
+  expect(textContent(await pane.find({ key: 'recap-group:waiting' }) as RenderNode)).toMatch(/^\s*Waiting on you:\s*\+2 more$/)
+  expect(textContent(await pane.find({ key: 'recap-group:open' }) as RenderNode)).toMatch(/^\s*Open:\s*\+3 more$/)
+  expect((await pane.find({ key: 'recap-chip:a' }))?.text).toBe('a')
+  expect(await pane.find({ key: 'recap-group:closed' })).toBeUndefined()
+  // A chip shares its item's hover scope, so hovering it highlights the item's row too.
+  expect((await hoverButtons(pane)).find(button => button.key === 'recap-chip:b')?.hover?.scope).toBe('item:b')
   await pane.press({ key: 'open-section-toggle' })
   await pane.press({ key: 'recap-chip:b' })
   expect((await pane.find({ key: 'open-section-toggle' }))?.text).toBe('▼')
@@ -7505,6 +7514,37 @@ test('recap chips reveal archived rows and clear search from other views', async
   await pane.press({ key: 'recap-chip:closed' })
   expect((await pane.find({ key: 'view-chrono' }))?.text).toContain('●')
   expect(await pane.find({ key: 'closed:closed:text' })).toBeDefined()
+  await pane.unmount()
+})
+
+test('recap hides surfaced items before the first recap', async ($, on) => {
+  const status = { sessions: [{ ...RECAP_STATUS.sessions[0]!, recaps: 0, ledger: { ...RECAP_STATUS.sessions[0]!.ledger, fallback: true } }] }
+  await start($, on, {}, { processRun: argv => argv[2] === 'status' ? { stdout: JSON.stringify(status) } : recapProcess(argv) })
+  const pane = await $.ui.mount(PANE)
+  await settleRecap(pane)
+  expect(await pane.find({ key: 'recap-chip:b' })).toBeUndefined()
+  expect((await serializedTree(pane)).text).not.toContain('Surfaced')
+  await pane.unmount()
+})
+
+test('recap labels a fallback selection the recap did not choose', async ($, on) => {
+  const status = { sessions: [{ ...RECAP_STATUS.sessions[0]!, ledger: { ...RECAP_STATUS.sessions[0]!.ledger, fallback: true } }] }
+  await start($, on, {}, { processRun: argv => argv[2] === 'status' ? { stdout: JSON.stringify(status) } : recapProcess(argv) })
+  const pane = await $.ui.mount(PANE)
+  await settleRecap(pane)
+  expect((await serializedTree(pane)).text).toContain('Surfaced (most recent; the recap did not choose):')
+  await pane.unmount()
+})
+
+test('recap explains a too-large session instead of a bare status word', async ($, on) => {
+  await start($, on, {}, { processRun: argv => argv[1] === 'recap' && argv[2] === 'run'
+    ? { stdout: '{"status":"too-large","estimated_tokens":322705,"budget_tokens":230000}' } : recapProcess(argv) })
+  const pane = await $.ui.mount(PANE)
+  await settleRecap(pane)
+  await pane.press({ key: 'recap-run' })
+  await settleRecap(pane)
+  const text = (await serializedTree(pane)).text
+  expect(text).toContain('too large to recap: ~323K tokens > 230K budget; showing the last recap')
   await pane.unmount()
 })
 

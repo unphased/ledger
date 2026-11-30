@@ -1201,7 +1201,7 @@ async function locateHistory($: EngineInterface) {
 
 type RecapStatus = {
   session: string; covered: number; total: number; recaps: number; last_recap_at?: string; model?: string; headline?: string
-  ledger?: { waiting?: { id: string }[]; open?: { id: string }[]; closed?: { id: string }[]; more_waiting?: number; more_open?: number; more_closed?: number }
+  ledger?: { waiting?: { id: string }[]; open?: { id: string }[]; closed?: { id: string }[]; more_waiting?: number; more_open?: number; more_closed?: number; fallback?: boolean }
 }
 type RecapState = {
   loaded: boolean; refreshing?: Promise<void>; binary?: Promise<string>; running: boolean; failed: boolean
@@ -1257,10 +1257,14 @@ async function runRecap($: EngineInterface, action: 'run' | 'tick' | 'ask', ques
       state.answer = result.stdout.trim()
       state.asking = false
     } else {
-      let status: string | undefined
-      try { status = JSON.parse(result.stdout.trim().split('\n').at(-1)!).status } catch { /* Report process diagnostics below. */ }
+      let report: { status?: string; estimated_tokens?: number; budget_tokens?: number } = {}
+      try { report = JSON.parse(result.stdout.trim().split('\n').at(-1)!) } catch { /* Report process diagnostics below. */ }
+      const status = report.status
       if (result.exitCode !== 0 && status !== 'busy') throw new Error(result.stderr || status || 'recap failed')
-      state.message = status || 'recap complete'
+      const k = (tokens?: number) => `${Math.round((tokens ?? 0) / 1000)}K`
+      state.message = status === 'too-large'
+        ? `too large to recap: ~${k(report.estimated_tokens)} tokens > ${k(report.budget_tokens)} budget; showing the last recap`
+        : status || 'recap complete'
     }
   } catch (error) { state.failed = true; state.message = shortRecapError(error) }
   finally {
@@ -2587,17 +2591,25 @@ export const register: Register = on => {
         </Box> : <Box flexDirection="column">
           {recap.narrative || recapStatus?.headline ? <Text>{recap.narrative || `Now: ${recapStatus!.headline}`}</Text>
             : !recap.message && <Text dimColor>{recap.loaded && !recap.refreshing ? 'No recap yet — use [run].' : 'Loading recap…'}</Text>}
-          {recapStatus?.ledger && <Box flexDirection="row" flexWrap="wrap" columnGap={1}>
-            <Text dimColor>Surfaced:</Text>
-            {(['waiting', 'open', 'closed'] as const).flatMap(group => [
-              ...(recapStatus.ledger![group] ?? []).map(item => <Button key={`recap-chip:${item.id}`} plain label={`${group === 'waiting' ? '⚑ ' : ''}${item.id}`} onPress={async () => {
-                const row = l.items?.find(row => row.id === item.id)
-                if (!row) return
-                if (paneView !== 'chrono') await update($, view, () => 'chrono')
-                await revealItem(item.id, `recap-chip:${item.id}`, row.n, 1)
-              }} />),
-              ...((recapStatus.ledger![`more_${group}`] ?? 0) > 0 ? [<Text key={`recap-more:${group}`} dimColor>{`+${recapStatus.ledger![`more_${group}`]} more`}</Text>] : []),
-            ])}
+          {/* Surfaced items only exist once a recap has chosen them; each group gets its own label. */}
+          {recapStatus?.ledger && recapStatus.recaps > 0 && <Box key="recap-surfaced" flexDirection="column">
+            <Text dimColor>{recapStatus.ledger.fallback ? 'Surfaced (most recent; the recap did not choose):' : 'Surfaced by the recap:'}</Text>
+            {([['waiting', 'Waiting on you'], ['open', 'Open'], ['closed', 'Recently closed']] as const).map(([group, label]) => {
+              const items = recapStatus.ledger![group] ?? []
+              const more = recapStatus.ledger![`more_${group}`] ?? 0
+              if (items.length === 0 && more === 0) return null
+              return <Box key={`recap-group:${group}`} flexDirection="row" flexWrap="wrap" columnGap={1}>
+                <Text dimColor>{`  ${label}:`}</Text>
+                {items.map(item => <Button key={`recap-chip:${item.id}`} plain label={`${group === 'waiting' ? '⚑ ' : ''}${item.id}`}
+                  hover={{ scope: `item:${item.id}`, underline: true }} onPress={async () => {
+                    const row = l.items?.find(row => row.id === item.id)
+                    if (!row) return
+                    if (paneView !== 'chrono') await update($, view, () => 'chrono')
+                    await revealItem(item.id, `recap-chip:${item.id}`, row.n, 1)
+                  }} />)}
+                {more > 0 && <Text key={`recap-more:${group}`} dimColor>{`+${more} more`}</Text>}
+              </Box>
+            })}
           </Box>}
         </Box>}
       </Box>}
