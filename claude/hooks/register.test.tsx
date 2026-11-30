@@ -7518,7 +7518,7 @@ test('recap chips reveal archived rows and clear search from other views', async
 })
 
 test('recap hides surfaced items before the first recap', async ($, on) => {
-  const status = { sessions: [{ ...RECAP_STATUS.sessions[0], recaps: 0, ledger: { ...RECAP_STATUS.sessions[0].ledger, fallback: true } }] }
+  const status = { sessions: [{ ...RECAP_STATUS.sessions[0]!, recaps: 0, ledger: { ...RECAP_STATUS.sessions[0]!.ledger, fallback: true } }] }
   await start($, on, {}, { processRun: argv => argv[2] === 'status' ? { stdout: JSON.stringify(status) } : recapProcess(argv) })
   const pane = await $.ui.mount(PANE)
   await settleRecap(pane)
@@ -7528,7 +7528,7 @@ test('recap hides surfaced items before the first recap', async ($, on) => {
 })
 
 test('recap labels a fallback selection the recap did not choose', async ($, on) => {
-  const status = { sessions: [{ ...RECAP_STATUS.sessions[0], ledger: { ...RECAP_STATUS.sessions[0].ledger, fallback: true } }] }
+  const status = { sessions: [{ ...RECAP_STATUS.sessions[0]!, ledger: { ...RECAP_STATUS.sessions[0]!.ledger, fallback: true } }] }
   await start($, on, {}, { processRun: argv => argv[2] === 'status' ? { stdout: JSON.stringify(status) } : recapProcess(argv) })
   const pane = await $.ui.mount(PANE)
   await settleRecap(pane)
