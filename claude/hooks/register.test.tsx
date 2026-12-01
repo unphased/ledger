@@ -3723,13 +3723,11 @@ for (const surface of ['terminal', 'desktop'] as const) {
     colored(2, 'user', '#fb923c', true)
     colored(3, '○', '#93c5fd')
     colored(3, 'agent', '#93c5fd')
-    // done is forest green; dropped stays uncoloured (dim grey).
+    // done is forest green; dropped is grey, never the default white.
     colored(4, '✓', '#5f9465')
     colored(4, 'done', '#5f9465')
-    const tokens = new Set<string>(['✗', 'dropped'])
-    const segments = visitTree(row(5)).filter(node => node.type === 'Text' && tokens.has(textContent(node).trim()) &&
-      (node.children ?? []).every(child => typeof child === 'string') && node.props?.color === undefined)
-    expect(segments).toHaveLength(2)
+    colored(5, '✗', '#8b8f98')
+    colored(5, 'dropped', '#8b8f98')
     await pane.unmount()
   })
 
