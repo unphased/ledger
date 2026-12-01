@@ -21,7 +21,7 @@ fn instruction_requires_at_on_every_raise() {
 }
 #[test]
 fn instruction_keeps_trailers_out_of_prose() {
-    assert!(INSTRUCTION.lines().any(|line| line == "- Turns the user didn't start: changes only. Omit empty fields. Don't discuss trailers in prose. After a compaction, call the `ledger` tool with action `brief`."));
+    assert!(INSTRUCTION.lines().any(|line| line == "- Turns the user didn't start: changes only. Omit empty fields. Don't discuss trailers in prose. A ledger receipt on a prompt shows how your trailers were recorded; fix its ! lines in your next trailer. After a compaction, call the `ledger` tool with action `brief`."));
 }
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);

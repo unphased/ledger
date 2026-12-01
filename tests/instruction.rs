@@ -90,3 +90,9 @@ fn instruction_override_and_invalid_values() {
         assert!(!instruction(&args, env).status.success());
     }
 }
+
+#[test]
+fn both_instructions_explain_receipts_once_so_the_header_stays_short() {
+    assert!(include_str!("../claude/INSTRUCTION.md").contains("A ledger receipt on a prompt shows how your trailers were recorded; fix its ! lines in your next trailer."));
+    assert!(include_str!("../claude/INSTRUCTION-v3.md").contains("A ledger receipt on a prompt shows how your markers were recorded; fix its ! lines in your next reply."));
+}
