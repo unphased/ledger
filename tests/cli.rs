@@ -658,7 +658,7 @@ fn delta_sequence_baseline_changes_anomalies_and_compaction() {
     assert_eq!(stdout(s.run("delta", &args)), "");
     s.event(4, json!({"items":[{"id":"task","on":"agent","text":"Do the work"},{"id":"wait","on":"user","text":"Decide"}]}));
     let out = stdout(s.run("delta", &args));
-    assert!(out.starts_with("Ledger receipt since #3 (how your trailers were recorded; fix mismatches in your next trailer):\n"), "{out}");
+    assert!(out.starts_with("Ledger receipt since #3:\n"), "{out}");
     assert!(out.contains("+ task [agent] Do the work\n"));
     assert!(out.contains("+ wait [user] Decide\n"));
     assert!(out.contains("Open 2 (↩1). Drill down: ledger show | brief | exchange <n>"));
