@@ -1483,8 +1483,8 @@ const STATE_GLYPHS: Record<SnapshotItem['on'], string> = {
   agent: '○', working: '◐', user: '↩', done: '✓', dropped: '✗',
 }
 const STATE_COLORS: Partial<Record<SnapshotItem['on'], string>> = {
-  // done is a muted forest green so archived rows keep their dim feel; dropped stays plain dim grey.
-  agent: '#93c5fd', working: '#fcd34d', user: '#fb923c', done: '#5f9465',
+  // done is a muted forest green so archived rows keep their dim feel; dropped is grey (uncoloured read as white).
+  agent: '#93c5fd', working: '#fcd34d', user: '#fb923c', done: '#5f9465', dropped: '#8b8f98',
 }
 const CLOSED_STATUS_GLYPHS: Record<string, string> = {
   done: STATE_GLYPHS.done,
