@@ -346,7 +346,7 @@ pub fn deliver(
             lines.push(format!("Unplaced: {}", unplaced.join(", ")));
         }
         if !compacted && lines.len() > receipt_start {
-            lines.insert(0, format!("Ledger receipt since #{} (how your trailers were recorded; fix mismatches in your next trailer):", previous.last_n));
+            lines.insert(0, format!("Ledger receipt since #{}:", previous.last_n));
             let open = current
                 .items
                 .values()
