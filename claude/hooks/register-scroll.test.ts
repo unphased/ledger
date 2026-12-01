@@ -780,21 +780,6 @@ for (const surface of ['terminal', 'desktop'] as const) {
     )))
   })
 
-  test(`continuation presses anchor the head row on ${surface}`, async () => {
-    if (surface !== 'terminal') return // Desktop has no hover continuations.
-    const h = await harness(surface, 2)
-    const value = JSON.parse(snapshot())
-    value.items[0].text = `Alpha ${'long continuation text '.repeat(20)}`
-    value.items[0].history[0].text = value.items[0].text
-    h.setSnapshot(JSON.stringify(value))
-    await h.invoke('turn.complete', turn('answer'))
-    h.scrolls.length = 0
-    await h.press('ask:item-1:more:0')
-    expect(h.scrolls).toEqual(Array.from({ length: ANCHORS_PER_PRESS }, () => ({
-      to: { key: 'ask:item-1' }, in: 'ledger', block: 'start',
-    })))
-  })
-
   test(`every content toggle anchors its pressed key or surviving section header on ${surface}`, async () => {
     const h = await harness(surface, 2)
     const value = JSON.parse(snapshot())
