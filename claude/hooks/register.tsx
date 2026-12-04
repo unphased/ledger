@@ -1126,11 +1126,8 @@ const itemEventLabel = (line: ReturnType<typeof itemEventRows>[number]): LabelPa
   ]),
 ]
 
-const span = (thread: Thread) => {
-  const first = thread.exchanges[0]!.n
-  const last = thread.exchanges[thread.exchanges.length - 1]!.n
-  return first === last ? `#${first}` : `#${first}–${last}`
-}
+// First exchange and how many the thread folds, like item rows' ×N: sizes scan without range math.
+const span = (thread: Thread) => `#${thread.exchanges[0]!.n} ×${thread.exchanges.length}`
 
 const tokenLabel = (tokens: number) => tokens >= 1000 ? `${Math.round(tokens / 1000)}k` : `${tokens}`
 const titleLabel = (change: Ledger['titles'][number]) => `── ✎ [${change.by}] ${change.title} ──`
