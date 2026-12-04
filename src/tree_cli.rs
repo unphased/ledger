@@ -1,10 +1,10 @@
+use crate::{amend::LockedLog, lineage};
 use agent_ledger::{default_log_path, tree::RetractionTarget};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap},
     env, fs,
-    fs::OpenOptions,
     io::{self, Write},
     path::PathBuf,
     process::{Command, Stdio},
@@ -96,11 +96,10 @@ pub fn run() -> Result<(), String> {
     }
 
     let log_path = log_path.unwrap_or_else(|| default_log_path(&transcript.session_id));
-    let loaded = crate::lineage::load(&transcript, Some(log_path.clone()))?;
-    let ledger = &loaded.ledger;
-    let path = transcript.path.to_string_lossy();
+    let load = || lineage::load(&transcript, Some(log_path.clone()));
     match mode.as_str() {
         "view" => {
+            let ledger = load()?.ledger;
             let mut state = ledger.tree_state();
             if let Some(revision) = at {
                 state.seek(revision)?;
@@ -114,14 +113,11 @@ pub fn run() -> Result<(), String> {
             }
             Ok(())
         }
-        "log" => print_log(ledger, json_output),
+        "log" => print_log(&load()?.ledger, json_output),
         "op" | "apply" => {
             if !matches!(by.as_str(), "you" | "agent" | "model") {
                 return Err("--by must be you, agent, or model".into());
             }
-            let (n, k, prompt_id) = ledger
-                .tree_anchor()
-                .ok_or("tree operations require at least one exchange")?;
             let single = mode == "op";
             let operations = if single {
                 vec![operation_event(operation.as_deref().unwrap(), fields)?]
@@ -133,6 +129,11 @@ pub fn run() -> Result<(), String> {
                     format!("tree apply requires a JSON operation array: {error}")
                 })?
             };
+            let writer = LockedLog::open(&log_path)?;
+            let ledger = load()?.ledger;
+            let (n, k, prompt_id) = ledger
+                .tree_anchor()
+                .ok_or("tree operations require at least one exchange")?;
             let mut state = ledger.tree_state();
             let batch = Batch::new(note.as_deref(), &by, n, k, &prompt_id, None);
             let mut accepted = vec![];
@@ -146,7 +147,8 @@ pub fn run() -> Result<(), String> {
                     .map_err(|error| format!("op {} ({}): {error}", i + 1, operation["op"]))?;
                 accepted.push(event);
             }
-            append_batch(&log_path, &accepted)?;
+            writer.append(&accepted)?;
+            drop(writer);
             println!(
                 "{}",
                 if single {
@@ -165,6 +167,8 @@ pub fn run() -> Result<(), String> {
                     return Err("tree retract requires exactly one of --batch ID or --rev N".into());
                 }
             };
+            let writer = LockedLog::open(&log_path)?;
+            let ledger = load()?.ledger;
             let (n, k, prompt_id) = ledger
                 .tree_anchor()
                 .ok_or("tree retract requires at least one exchange")?;
@@ -172,27 +176,18 @@ pub fn run() -> Result<(), String> {
             let records = ledger
                 .tree_state()
                 .prepare_retraction(&batch.0, n, target)?;
-            append_batch(&log_path, &records)?;
+            writer.append(&records)?;
+            drop(writer);
             println!("{}", json!(records));
             Ok(())
         }
-        "auto" => {
-            let (n, k, prompt_id) = ledger
-                .tree_anchor()
-                .ok_or("tree auto requires at least one exchange")?;
-            auto(
-                ledger,
-                &transcript.session_id,
-                &path,
-                &log_path,
-                command.as_deref(),
-                axis.as_deref(),
-                dry_run,
-                n,
-                k,
-                &prompt_id,
-            )
-        }
+        "auto" => auto(
+            &transcript,
+            &log_path,
+            command.as_deref(),
+            axis.as_deref(),
+            dry_run,
+        ),
         _ => Err(USAGE.into()),
     }
 }
@@ -255,18 +250,18 @@ fn operation_event(
 }
 
 fn auto(
-    ledger: &agent_ledger::Ledger,
-    session_id: &str,
-    transcript: &str,
+    transcript: &lineage::Transcript,
     log_path: &PathBuf,
     command: Option<&str>,
     axis: Option<&str>,
     dry_run: bool,
-    n: usize,
-    k: usize,
-    prompt_id: &str,
 ) -> Result<(), String> {
-    let snapshot = ledger.snapshot(session_id, transcript);
+    let load = || lineage::load(transcript, Some(log_path.clone()));
+    let ledger = load()?.ledger;
+    let (n, k, prompt_id) = ledger
+        .tree_anchor()
+        .ok_or("tree auto requires at least one exchange")?;
+    let snapshot = ledger.snapshot(&transcript.session_id, &transcript.path.to_string_lossy());
     let latest_model_n = latest_model_exchange(
         &read_log(log_path)?,
         snapshot["exchanges"].as_array().unwrap(),
@@ -305,9 +300,16 @@ fn auto(
         .or_else(|| response["operations"].as_array())
         .ok_or("model command must return a JSON array or {\"operations\":[…]}")?;
 
+    // No lock during model execution; validate its response against a fresh head.
+    let writer = (!dry_run).then(|| LockedLog::open(log_path)).transpose()?;
+    let ledger = if writer.is_some() {
+        load()?.ledger
+    } else {
+        ledger
+    };
     let mut state = ledger.tree_state();
     let placer = format!("{command}@{AUTO_PROMPT_VERSION}");
-    let batch = Batch::new(Some("auto"), "model", n, k, prompt_id, Some(&placer));
+    let batch = Batch::new(Some("auto"), "model", n, k, &prompt_id, Some(&placer));
     let mut accepted = vec![];
     let mut rejected = vec![];
     for operation in operations {
@@ -319,18 +321,13 @@ fn auto(
             Err(error) => rejected.push(json!({"operation":operation,"error":error})),
         }
     }
-    if dry_run {
-        println!(
-            "{}",
-            json!({"dryRun":true,"accepted":accepted,"rejected":rejected})
-        );
-    } else {
-        append_batch(log_path, &accepted)?;
-        println!(
-            "{}",
-            json!({"dryRun":false,"accepted":accepted,"rejected":rejected})
-        );
+    if let Some(writer) = writer {
+        writer.append(&accepted)?;
     }
+    println!(
+        "{}",
+        json!({"dryRun":dry_run,"accepted":accepted,"rejected":rejected})
+    );
     Ok(())
 }
 
@@ -563,42 +560,6 @@ fn read_log(path: &PathBuf) -> Result<String, String> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
         Err(error) => Err(format!("{}: {error}", path.display())),
     }
-}
-
-fn append_batch(path: &PathBuf, records: &[Value]) -> Result<(), String> {
-    if records.is_empty() {
-        return Ok(());
-    }
-    let old = read_log(path)?;
-    let mut bytes = Vec::new();
-    if !old.is_empty() && !old.ends_with('\n') {
-        bytes.push(b'\n');
-    }
-    for record in records {
-        serde_json::to_writer(&mut bytes, record).map_err(|error| error.to_string())?;
-        bytes.push(b'\n');
-    }
-    if let Some(parent) = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-    {
-        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-    }
-    let mut options = OpenOptions::new();
-    options.create(true).append(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options
-        .open(path)
-        .map_err(|error| format!("{}: {error}", path.display()))?;
-    let written = file.write(&bytes).map_err(|error| error.to_string())?;
-    if written != bytes.len() {
-        return Err("short append write".into());
-    }
-    Ok(())
 }
 
 #[derive(Serialize)]

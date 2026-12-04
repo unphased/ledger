@@ -317,6 +317,37 @@ fn model_auto_dry_run_writes_nothing_and_real_run_rejects_unknown_targets() {
 }
 
 #[test]
+fn auto_revalidates_against_edits_made_while_the_model_runs() {
+    let s = Session::new();
+    success(s.run_log(&["op", "add", "--id", "a", "--label", "A"]));
+    let model = s.model("");
+    fs::write(
+        &model,
+        r#"#!/bin/sh
+"$1" tree "$2" op rename --id a --label 'User label' --log "$3" >/dev/null || exit 1
+printf '%s' '[{"op":"rename","id":"a","label":"Model label"}]'
+"#,
+    )
+    .unwrap();
+    let command = format!(
+        "'{}' '{}' '{}' '{}'",
+        model.display(),
+        env!("CARGO_BIN_EXE_agent-ledger"),
+        s.transcript.display(),
+        s.log.display()
+    );
+    success(s.run_log(&["auto", "--command", &command]));
+    let records = s.records();
+    assert_eq!(records.len(), 3);
+    assert_eq!(records[1]["label"], "User label");
+    assert_eq!(records[2]["undo"], json!({}));
+    let state: Value = serde_json::from_str(&success(s.run_log(&["view", "--json"]))).unwrap();
+    assert_eq!(state["tree"][0]["label"], "User label");
+    assert_eq!(state["anomalies"][0]["kind"], "user-rename");
+    assert_eq!(state["anomalies"].as_array().unwrap().len(), 1);
+}
+
+#[test]
 fn cycle_and_unknown_node_operations_are_rejected_without_appending() {
     let s = Session::new();
     success(s.run_log(&["op", "add", "--id", "parent", "--label", "Parent"]));
