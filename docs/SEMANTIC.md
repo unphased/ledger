@@ -8,6 +8,8 @@ person's call; the rest are recommendations.
 
 ## Where it stands
 
+See the [topic-tree audit log](TREE-LOG.md) for revision playback, batches, and retraction.
+
 | Part | Today |
 | --- | --- |
 | Engine | Tree events in the side log: `add`, `rename`, `move`, `merge`, `remove`, `place`, `unplace`, `link`, `focus`. `tree auto --axis` asks a model for a diff. |
