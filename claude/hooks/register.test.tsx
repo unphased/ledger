@@ -674,6 +674,14 @@ test('Threads exchange row clips its gist; opening it wraps the whole gist in it
   await pane.unmount()
 })
 
+test('thread headers show their first exchange and how many exchanges they fold', async ($, on) => {
+  await start($, on, {}, { snapshot: snapshotCopy() })
+  const pane = await $.ui.mount(PANE)
+  expect(String((await pane.find({ type: 'Button', key: 'thread:1' }))?.props.label)).toBe('▶ Old #1 ×5')
+  expect(String((await pane.find({ type: 'Button', key: 'thread:6' }))?.props.label)).toBe('▼ Now #6 ×2')
+  await pane.unmount()
+})
+
 test('semantic exchange clips its gist with no hover reveal', async ($, on) => {
   const snapshot = ontologySnapshot()
   snapshot.exchanges[6]!.gist = expansionText
