@@ -1,14 +1,27 @@
 use super::*;
 
+type Span = Range<usize>;
+
 pub enum RetractionTarget<'a> {
     Batch(&'a str),
     Revision(usize),
 }
 
+#[derive(Clone, Eq, PartialEq, Hash)]
+enum Entity {
+    Node(String),
+    Member(String),
+    Link(Link),
+    UserFocus,
+    AgentFocus,
+}
+
 #[derive(Clone, Default)]
 pub(super) struct Touches {
-    nodes: HashSet<String>,
-    structural: HashSet<String>,
+    writes: HashSet<Entity>,
+    existence: HashSet<String>,
+    references: HashSet<String>,
+    structure: HashSet<String>,
     ancestors: HashSet<String>,
 }
 
@@ -17,71 +30,77 @@ impl Touches {
         let mut touches = Self::default();
         let parent = |node: &Option<Node>| node.as_ref().and_then(|n| n.parent.clone());
         for (id, old) in &undo.nodes {
-            touches.nodes.insert(id.clone());
+            touches.writes.insert(Entity::Node(id.clone()));
             let new = &redo.nodes[id];
+            if old.is_some() != new.is_some() {
+                touches.existence.insert(id.clone());
+            }
             if old.is_some() != new.is_some() || parent(old) != parent(new) {
-                touches.structural.insert(id.clone());
-                // Both endpoints matter: a later move could make restoring the old
-                // parent create a cycle, even when the direct endpoints don't overlap.
-                let mut path = parent(old);
-                while let Some(id) = path {
-                    path = undo
-                        .nodes
-                        .get(&id)
-                        .map_or_else(|| state.node(&id).and_then(|n| n.parent.clone()), parent);
-                    touches.ancestors.insert(id);
-                }
-                let mut path = parent(new);
-                while let Some(id) = path {
-                    path = state.node(&id).and_then(|n| n.parent.clone());
-                    touches.ancestors.insert(id);
+                touches.structure.insert(id.clone());
+                touches.references.extend(parent(old));
+                touches.references.extend(parent(new));
+                // A later move on either path can make restoring the prior edge form a cycle.
+                for (image, mut path) in [(undo, parent(old)), (redo, parent(new))] {
+                    let mut seen = HashSet::new();
+                    while let Some(id) = path {
+                        if !seen.insert(id.clone()) {
+                            break;
+                        }
+                        path = image
+                            .nodes
+                            .get(&id)
+                            .map_or_else(|| state.node(&id).and_then(|n| n.parent.clone()), parent);
+                    }
+                    touches.ancestors.extend(seen);
                 }
             }
         }
+        for id in undo.retired.keys() {
+            touches.writes.insert(Entity::Node(id.clone()));
+            touches.existence.insert(id.clone());
+        }
+        for (pair, _) in &undo.links {
+            touches.writes.insert(Entity::Link(pair.clone()));
+            touches.references.extend([pair.0.clone(), pair.1.clone()]);
+        }
+        touches
+            .writes
+            .extend(undo.placements.keys().cloned().map(Entity::Member));
         for patch in [undo, redo] {
-            touches.nodes.extend(patch.retired.keys().cloned());
-            for (pair, _) in &patch.links {
-                touches.nodes.extend([pair.0.clone(), pair.1.clone()]);
-            }
             for placement in patch.placements.values().flatten().flatten() {
-                touches.nodes.insert(placement.node.clone());
+                touches.references.insert(placement.node.clone());
             }
-            touches
-                .nodes
-                .extend(patch.user_focus.iter().flatten().flatten().cloned());
-            touches
-                .nodes
-                .extend(patch.agent_focus.iter().flatten().flatten().cloned());
+            if let Some(focus) = &patch.user_focus {
+                touches.writes.insert(Entity::UserFocus);
+                touches.references.extend(focus.iter().flatten().cloned());
+            }
+            if let Some(focus) = &patch.agent_focus {
+                touches.writes.insert(Entity::AgentFocus);
+                touches.references.extend(focus.iter().flatten().cloned());
+            }
         }
-        if !touches.nodes.is_empty() {
-            for field in ["id", "from", "into", "parent", "node", "other"] {
-                touches
-                    .nodes
-                    .extend(event[field].as_str().map(str::to_owned));
-            }
+        if !touches.writes.is_empty() && event["op"] == "merge" {
+            touches
+                .references
+                .extend(event["into"].as_str().map(str::to_owned));
         }
         touches
     }
 
-    pub(super) fn inherit_nodes(&mut self, original: &Self) {
-        self.nodes.extend(original.nodes.iter().cloned());
+    pub(super) fn extend(&mut self, other: &Self) {
+        self.writes.extend(other.writes.iter().cloned());
+        self.existence.extend(other.existence.iter().cloned());
+        self.references.extend(other.references.iter().cloned());
+        self.structure.extend(other.structure.iter().cloned());
+        self.ancestors.extend(other.ancestors.iter().cloned());
     }
-}
 
-impl Step {
     fn conflicts(&self, later: &Self) -> bool {
-        let a = &self.touches;
-        let b = &later.touches;
-        !a.nodes.is_disjoint(&b.nodes)
-            || !a.ancestors.is_disjoint(&b.structural)
-            || !a.structural.is_disjoint(&b.ancestors)
-            || self
-                .undo
-                .placements
-                .keys()
-                .any(|id| later.undo.placements.contains_key(id))
-            || (self.undo.user_focus.is_some() && later.undo.user_focus.is_some())
-            || (self.undo.agent_focus.is_some() && later.undo.agent_focus.is_some())
+        !self.writes.is_disjoint(&later.writes)
+            || !self.existence.is_disjoint(&later.references)
+            || !self.references.is_disjoint(&later.existence)
+            || !self.ancestors.is_disjoint(&later.structure)
+            || !self.structure.is_disjoint(&later.ancestors)
     }
 }
 
@@ -96,12 +115,7 @@ impl TreeState {
         if template["v"] != 3
             || !is_tree_record(template)
             || !matches!(template["by"].as_str(), Some("you" | "agent"))
-            || template["batch"]["id"].as_str().is_none_or(|id| {
-                id.is_empty()
-                    || id.starts_with("legacy:")
-                    || id.starts_with("unbatched:")
-                    || self.batches.contains_key(id)
-            })
+            || explicit_batch_id(template).is_none_or(|id| self.batches.contains_key(id))
         {
             return Err(
                 "compensating records require a new v3 batch authored by you or agent".into(),
@@ -121,7 +135,7 @@ impl TreeState {
                 ));
             }
         };
-        self.check_retraction(&range)?;
+        self.check_retraction(&range, range.end..self.revision)?;
         let mut records = Vec::with_capacity(range.len());
         for target in range.rev() {
             let batch = &self.history[target].batch;
@@ -135,29 +149,30 @@ impl TreeState {
         Ok(records)
     }
 
-    fn check_retraction(&self, range: &Range<usize>) -> Result<(), String> {
+    fn check_retraction(&self, target: &Span, later: Span) -> Result<(), String> {
         // A tail target cannot already be retracted and has no later conflicts.
-        if range.end == self.revision {
+        if later.is_empty() {
             return Ok(());
+        }
+        let mut touches = Touches::default();
+        for step in &self.history[target.clone()] {
+            touches.extend(&step.touches);
         }
         let mut conflicts = vec![];
         let mut disabled = HashSet::new();
-        for index in (range.end..self.revision).rev() {
+        for index in later.rev() {
             if disabled.contains(&index) {
                 continue;
             }
             let later = &self.history[index];
-            if let Some(target) = later.retracts {
-                disabled.insert(target);
+            if let Some(retracted) = later.retracts {
+                disabled.insert(retracted);
             }
-            if self.history[range.clone()]
-                .iter()
-                .any(|target| target.conflicts(later))
-            {
+            if touches.conflicts(&later.touches) {
                 conflicts.push((index + 1).to_string());
             }
         }
-        if range.clone().any(|index| disabled.contains(&index)) {
+        if target.clone().any(|index| disabled.contains(&index)) {
             return Err("retraction target includes an already retracted revision".into());
         }
         if !conflicts.is_empty() {
@@ -167,50 +182,64 @@ impl TreeState {
         Ok(())
     }
 
-    pub(super) fn replay_retraction(&mut self, records: &[(&Value, Option<usize>)]) {
-        let result: Result<Vec<usize>, String> = (|| {
-            let batch = records[0].0["retracts"]
-                .as_str()
-                .ok_or("missing retracts batch id")?;
-            let batch = self.batches.get(batch).ok_or("missing target batch")?;
-            let mut indexes = Vec::with_capacity(records.len());
-            for &(event, n) in records {
-                if n.is_none()
-                    || event["op"] != "retract"
-                    || !matches!(event["by"].as_str(), Some("you" | "agent"))
-                    || event["retracts"] != records[0].0["retracts"]
-                {
-                    return Err("invalid retraction batch".into());
+    fn resolve_retraction(&self, event: &Value) -> Result<usize, String> {
+        let id = explicit_batch_id(event).ok_or("missing or invalid retraction batch id")?;
+        if !matches!(event["by"].as_str(), Some("you" | "agent")) {
+            return Err("invalid retraction author".into());
+        }
+        let batch = event["retracts"]
+            .as_str()
+            .ok_or("missing retracts batch id")?;
+        if batch == id {
+            return Err("a retraction must target a prior batch".into());
+        }
+        let whose = self.batches.get(batch).ok_or("missing target batch")?;
+        let offset = event["target"]
+            .as_u64()
+            .and_then(|n| usize::try_from(n).ok())
+            .filter(|n| *n > 0 && *n <= whose.len())
+            .ok_or("invalid retraction target index")?;
+        let target = whose.start + offset - 1;
+        // Check each compensation as it arrives, so a malformed suffix can never
+        // invalidate an earlier cursor. A continuation sees only the outside suffix;
+        // the intervening original records have just been compensated in reverse.
+        let later = if let Some(group) = self.batches.get(id) {
+            if group.end != self.revision
+                || self.history[group.end - 1].retracts != Some(target + 1)
+                || self.history[target + 1].batch != batch
+            {
+                return Err(
+                    "retraction batch must be new or target consecutive revisions in reverse"
+                        .into(),
+                );
+            }
+            (self.history[group.start]
+                .retracts
+                .ok_or("invalid retraction batch")?
+                + 1)..group.start
+        } else {
+            target + 1..self.revision
+        };
+        self.check_retraction(&(target..target + 1), later)?;
+        Ok(target)
+    }
+
+    pub(super) fn replay_retraction(&mut self, event: &Value, anchor: Option<usize>) {
+        if let Some(n) = anchor {
+            match self.resolve_retraction(event) {
+                Ok(target) => {
+                    self.apply_retraction(event, n, target, true);
                 }
-                let index = event["target"]
-                    .as_u64()
-                    .and_then(|n| usize::try_from(n).ok())
-                    .filter(|n| *n > 0 && *n <= batch.len())
-                    .ok_or("invalid retraction target index")?;
-                indexes.push(batch.start + index - 1);
-            }
-            if indexes.windows(2).any(|pair| pair[0] != pair[1] + 1) {
-                return Err("retraction targets must be contiguous and in reverse order".into());
-            }
-            self.check_retraction(&(*indexes.last().unwrap()..indexes[0] + 1))?;
-            Ok(indexes)
-        })();
-        match result {
-            Ok(indexes) => {
-                for (&(event, n), target) in records.iter().zip(indexes) {
-                    self.apply_retraction(event, n.unwrap(), target, true);
-                }
-            }
-            Err(error) => {
-                for &(event, n) in records {
+                Err(error) => {
                     let old_n = self.last_n;
                     let prefix = self.anomalies.len();
-                    let n = n.unwrap_or_else(|| event["at"]["n"].as_u64().unwrap_or(0) as usize);
                     self.last_n = self.last_n.max(n);
-                    self.anomaly(n, "tree-invalid", None, &error);
+                    self.anomaly(n, "tree-invalid", None, error);
                     self.finish_step(event, Patch::default(), prefix, old_n, true, None);
                 }
             }
+        } else {
+            self.replay_record(event, None, self.revision + 1);
         }
     }
 

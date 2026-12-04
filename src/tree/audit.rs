@@ -258,6 +258,7 @@ impl Patch {
 #[derive(Clone)]
 pub(super) struct Step {
     batch: String,
+    is_retraction: bool,
     retracts: Option<usize>,
     touches: Touches,
     undo: Patch,
@@ -267,6 +268,12 @@ pub(super) struct Step {
     new_anomalies: Vec<Value>,
     old_n: usize,
     new_n: usize,
+}
+
+fn explicit_batch_id(event: &Value) -> Option<&str> {
+    event["batch"]["id"]
+        .as_str()
+        .filter(|id| !id.is_empty() && !id.starts_with("legacy:") && !id.starts_with("unbatched:"))
 }
 
 impl TreeState {
@@ -301,21 +308,15 @@ impl TreeState {
                     state.replay_unordered_legacy(run);
                 } else {
                     for &(event, anchor) in run {
-                        state.replay_record(event, anchor);
+                        state.replay_record(event, anchor, state.revision + 1);
                     }
                 }
                 records = rest;
             } else if first.0["op"] == "retract" {
-                let count = first.0["batch"]["id"].as_str().map_or(1, |id| {
-                    records
-                        .iter()
-                        .take_while(|(event, _)| event["v"] == 3 && event["batch"]["id"] == id)
-                        .count()
-                });
-                state.replay_retraction(&records[..count]);
-                records = &records[count..];
+                state.replay_retraction(first.0, first.1);
+                records = &records[1..];
             } else {
-                state.replay_record(first.0, first.1);
+                state.replay_record(first.0, first.1, state.revision + 1);
                 records = &records[1..];
             }
         }
@@ -330,11 +331,35 @@ impl TreeState {
         self.batches = batches;
         let mut sorted: Vec<_> = run.iter().copied().enumerate().collect();
         sorted.sort_by_key(|(index, (_, anchor))| (*anchor, *index));
-        for index in 0..run.len() {
+        let mut order = vec![0; run.len()];
+        for (rank, &(physical, _)) in sorted.iter().enumerate() {
+            order[physical] = base.revision + rank + 1;
+        }
+        let mut max_order = base.revision;
+        for (index, &(event, anchor)) in run.iter().enumerate() {
+            if order[index] > max_order {
+                max_order = order[index];
+                self.replay_record(event, anchor, max_order);
+                continue;
+            }
             let mut next = base.clone();
-            for (rank, &(physical, (event, anchor))) in sorted.iter().enumerate() {
-                if physical <= index {
-                    next.apply_historical(event, anchor, base.revision + rank + 1);
+            let mut touches = Touches::default();
+            for &(physical, (event, anchor)) in &sorted {
+                if physical > index {
+                    continue;
+                }
+                let mut before = Patch::for_operation(&next, event);
+                next.apply_historical(event, anchor, order[physical]);
+                let after = before.delta(&next);
+                let actual = Touches::from_step(&next, event, &before, &after);
+                // A legacy op can write in exchange order even if its net physical
+                // revision delta is empty (or its effect was previously invalid).
+                if physical == index {
+                    touches = actual;
+                } else {
+                    self.history[base.revision + physical]
+                        .touches
+                        .extend(&actual);
                 }
             }
             let mut undo = Patch::between(self, &next);
@@ -345,11 +370,12 @@ impl TreeState {
                 .zip(&next.anomalies)
                 .take_while(|(a, b)| a == b)
                 .count();
-            let event = run[index].0;
+            touches.extend(&Touches::from_step(&next, event, &undo, &redo));
             let step = Step {
                 batch: self.batch_id(event),
+                is_retraction: false,
                 retracts: None,
-                touches: Touches::from_step(&next, event, &undo, &redo),
+                touches,
                 undo,
                 redo,
                 anomaly_prefix: prefix,
@@ -363,11 +389,11 @@ impl TreeState {
         }
     }
 
-    fn replay_record(&mut self, event: &Value, anchor: Option<usize>) {
+    fn replay_record(&mut self, event: &Value, anchor: Option<usize>, order: usize) {
         let undo = Patch::for_operation(self, event);
         let old_n = self.last_n;
         let prefix = self.anomalies.len();
-        self.apply_historical(event, anchor, self.revision + 1);
+        self.apply_historical(event, anchor, order);
         self.finish_step(event, undo, prefix, old_n, true, None);
     }
 
@@ -449,13 +475,11 @@ impl TreeState {
             }
             unreachable!();
         }
-        if let Some(id) = event["batch"]["id"].as_str()
-            && !id.starts_with("legacy:")
-            && !id.starts_with("unbatched:")
-            && self
-                .batches
-                .get(id)
-                .is_none_or(|range| range.end == self.revision)
+        if let Some(id) = explicit_batch_id(event)
+            && self.batches.get(id).is_none_or(|range| {
+                range.end == self.revision
+                    && self.history[range.start].is_retraction == (event["op"] == "retract")
+            })
         {
             return id.into();
         }
@@ -497,12 +521,10 @@ impl TreeState {
                 ),
             );
         }
-        let mut touches = Touches::from_step(self, event, &undo, &redo);
-        if let Some(target) = retracts {
-            touches.inherit_nodes(&self.history[target].touches);
-        }
+        let touches = Touches::from_step(self, event, &undo, &redo);
         self.push(Step {
             batch: self.batch_id(event),
+            is_retraction: event["op"] == "retract",
             retracts,
             touches,
             undo,

@@ -515,6 +515,62 @@ fn retract_of_nonlatest_disjoint_revision_preserves_later_node_order() {
 }
 
 #[test]
+fn unrelated_links_sharing_an_endpoint_do_not_conflict() {
+    let s = Session::new();
+    success(s.apply(
+        "seed",
+        "you",
+        json!([
+            {"op":"add-node","id":"a","label":"A"}, {"op":"add-node","id":"b","label":"B"},
+            {"op":"add-node","id":"c","label":"C"}, {"op":"link","node":"a","other":"b"},
+            {"op":"link","node":"a","other":"c"}
+        ]),
+    ));
+    success(s.run_log(&["retract", "--rev", "4"]));
+    assert_eq!(snapshot(&s)["links"], json!([{"node":"a","other":"c"}]));
+    let conflict = s.run_log(&["retract", "--rev", "1"]);
+    assert!(!conflict.status.success());
+    assert!(String::from_utf8_lossy(&conflict.stderr).contains("conflicting revisions: "));
+}
+
+#[test]
+fn legacy_conflict_sees_a_write_shadowed_by_exchange_order() {
+    let s = Session::new();
+    let rows = [
+        json!({"v":2,"kind":"tree","op":"add-node","by":"you","at":{"n":1},"id":"x","label":"Original"}),
+        json!({"v":2,"kind":"tree","op":"rename","by":"you","at":{"n":2},"id":"x","label":"Late"}),
+        json!({"v":2,"kind":"tree","op":"rename","by":"you","at":{"n":1},"id":"x","label":"Early"}),
+    ];
+    let before = rows
+        .iter()
+        .map(Value::to_string)
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(&s.log, &before).unwrap();
+    assert_eq!(snapshot(&s)["tree"][0]["label"], "Late");
+    let conflict = s.run_log(&["retract", "--rev", "2"]);
+    assert!(!conflict.status.success());
+    assert!(String::from_utf8_lossy(&conflict.stderr).contains("conflicting revisions: 3"));
+    assert_eq!(fs::read_to_string(&s.log).unwrap(), before);
+}
+
+#[test]
+fn a_malformed_suffix_cannot_invalidate_an_earlier_compensation() {
+    let s = Session::new();
+    success(s.run_log(&["op", "add", "--id", "a", "--label", "A"]));
+    success(s.run_log(&["retract", "--rev", "1"]));
+    let output = |args| -> Value { serde_json::from_str(&success(s.run_log(args))).unwrap() };
+    let prefix = output(&["view", "--json"]);
+    let records = s.records();
+    let mut corrupt = records[0].clone();
+    corrupt["batch"]["id"] = records[1]["batch"]["id"].clone();
+    let mut file = fs::OpenOptions::new().append(true).open(&s.log).unwrap();
+    writeln!(file, "{corrupt}").unwrap();
+    assert_eq!(output(&["view", "--at", "2", "--json"]), prefix);
+    assert_eq!(output(&["view", "--json"])["tree"][0]["id"], "a");
+}
+
+#[test]
 fn retract_refuses_to_restore_an_edge_that_would_create_a_cycle() {
     let s = Session::new();
     success(s.apply(
