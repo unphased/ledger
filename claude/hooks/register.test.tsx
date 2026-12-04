@@ -598,8 +598,6 @@ const openReply = async (pane: { press: (input: { key: string }) => Promise<unkn
   await pane.press({ key: `turn:${n}:${k}:reply` })
 }
 
-// The head is character-clipped; the continuation begins with the whole split
-// word and follows the row as a sibling, sharing the head's hover scope.
 // Clipped rows end in '…' and reveal nothing on hover: no hidden continuation, no hover recolouring.
 const expectClippedRow = (root: RenderNode, rowKey: string | RenderNode, text: string) => {
   const row = typeof rowKey === 'string' ? visitTree(root).find(node => node.props?.key === rowKey)! : rowKey
@@ -628,14 +626,13 @@ const budgetSnapshot = (count: number): Snapshot => {
   return snapshot
 }
 
-test('pane exceeding 98k after dropping expansions starts with a dim limit notice', async ($, on) => {
+test('pane exceeding 98k starts with a dim limit notice', async ($, on) => {
   await start($, on, {}, { snapshot: budgetSnapshot(120) })
   const pane = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 900 } })
   const root = await serializedTree(pane)
   const firstText = visitTree(root).find(node => node.type === 'Text')!
   expect(textContent(firstText)).toBe('pane near its text limit — collapse some sections')
   expect(firstText.props?.dimColor).toBe(true)
-  expect(visitTree(root).filter(node => node.props?.display === 'none').length).toBe(0)
   await pane.unmount()
 })
 
@@ -710,17 +707,6 @@ test('archived item header clips with no hover reveal before and during inspecti
   await pane.press({ key: 'closed:long:text' })
   expect(await pane.find({ key: 'item-inline:long' })).toBeDefined()
   await check()
-  await pane.unmount()
-})
-
-test('desktop item headers do not render terminal hover continuations', async ($, on) => {
-  const snapshot = snapshotCopy()
-  snapshot.items = [{ id: 'long', on: 'agent', text: expansionText, n: 1, changedN: 1, history: [{ n: 1, k: 1, on: 'agent', text: expansionText }] }]
-  await start($, on, {}, { snapshot })
-  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  const row = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'item-header-label:long')!
-  expect(row).toBeDefined()
-  expect(visitTree(row).some(node => node.props?.display === 'none')).toBe(false)
   await pane.unmount()
 })
 
@@ -2561,7 +2547,7 @@ test('terminal item header metadata wider than the row clips', async ($, on) => 
   await pane.unmount()
 })
 
-test('terminal item labels that exactly fit do not gain a blank continuation line', async ($, on) => {
+test('terminal item labels that exactly fit stay whole', async ($, on) => {
   const snapshot = snapshotCopy()
   const text = '1234567890123456' // 27 columns including "wrap #1 ×1 "
   snapshot.items = [{ id: 'wrap', on: 'agent', text, n: 1, changedN: 1, history: [{ n: 1, k: 1, on: 'agent', text }] }]
@@ -2571,7 +2557,7 @@ test('terminal item labels that exactly fit do not gain a blank continuation lin
   await pane.unmount()
 })
 
-test('terminal item event labels that exactly fit do not gain a blank continuation line', async ($, on) => {
+test('terminal item event labels that exactly fit stay whole', async ($, on) => {
   const snapshot = snapshotCopy()
   const text = 'abcde' // 25 columns including "#1 ○ raised [agent] "
   snapshot.items = [{ id: 'wrap', on: 'agent', text, n: 1, changedN: 1, history: [{ n: 1, k: 1, on: 'agent', text }] }]
@@ -3973,7 +3959,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const pane = await $.ui.mount({ ...PANE, surface })
     await pane.press({ key: 'archived-section-toggle' })
     await pane.press({ key: 'closed:multi:text' })
-    const events = (await pane.findAll({ type: 'Button' })).filter(button => button.key?.startsWith('item-event:multi:') && !/:more:\d+$/.test(button.key))
+    const events = (await pane.findAll({ type: 'Button' })).filter(button => button.key?.startsWith('item-event:multi:'))
     expect(events.map(button => button.key)).toEqual([
       'item-event:multi:1', 'item-event:multi:1:2', 'item-event:multi:7:2',
     ])
@@ -4015,7 +4001,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const pane = await $.ui.mount({ ...PANE, surface })
     await pane.press({ key: 'archived-section-toggle' })
     await pane.press({ key: 'closed:timeline:text' })
-    const lines = (await pane.findAll({ type: 'Button' })).filter(button => button.key?.startsWith('item-event:timeline:') && !/:more:\d+$/.test(button.key))
+    const lines = (await pane.findAll({ type: 'Button' })).filter(button => button.key?.startsWith('item-event:timeline:'))
     expect(lines.map(button => button.key)).toEqual(['item-event:timeline:1', 'item-event:timeline:6', 'item-event:timeline:7'])
     expect(await Promise.all(lines.map(button => itemRowText(pane, String(button.key))))).toEqual(surface === 'terminal'
       ? ['#1 ○ raised [agent] Original, ✎ "Original" →…', '#6 ↩ user, ✎ "First edit" → "Edited", ✗ drop…', '#7 ○ agent, ✓ done']
@@ -4061,7 +4047,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
       const pane = await $.ui.mount({ ...PANE, surface })
       await pane.press({ key: 'ask:single' })
       const buttons = await pane.findAll({ type: 'Button' })
-      expect(buttons.filter(button => button.key?.startsWith('item-event:single:') && !/:more:\d+$/.test(button.key)).map(button => button.key))
+      expect(buttons.filter(button => button.key?.startsWith('item-event:single:')).map(button => button.key))
         .toEqual(['item-event:single:7'])
       expect(await pane.find({ type: 'Button', key: 'item-jump:single:7' })).not.toBeUndefined()
       expect(await pane.find({ type: 'Button', key: 'item-jump:single' })).toBeUndefined()
