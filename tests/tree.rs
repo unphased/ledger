@@ -3,7 +3,10 @@ use std::{
     collections::HashSet,
     fs,
     io::Write,
-    os::unix::fs::PermissionsExt,
+    os::{
+        fd::OwnedFd,
+        unix::{fs::PermissionsExt, net::UnixStream},
+    },
     path::PathBuf,
     process::{Command, Output, Stdio},
     sync::atomic::{AtomicUsize, Ordering},
@@ -49,15 +52,22 @@ impl Session {
         self.run_input(args, "")
     }
 
-    fn run_input(&self, args: &[&str], input: &str) -> Output {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_agent-ledger"))
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_agent-ledger"));
+        command
             .arg("tree")
             .arg(&self.transcript)
             .args(args)
             .env_remove("LEDGER_DIR")
             .env("HOME", &self.dir)
             .env_remove("XDG_STATE_HOME")
-            .env("XDG_CACHE_HOME", self.dir.join("cache"))
+            .env("XDG_CACHE_HOME", self.dir.join("cache"));
+        command
+    }
+
+    fn run_input(&self, args: &[&str], input: &str) -> Output {
+        let mut child = self
+            .command(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -663,6 +673,113 @@ fn view_at_counts_only_physical_tree_records_and_rewinds_diagnostics() {
     assert_eq!(view("3")["anomalies"][0]["kind"], "pinned-member");
     assert!(success(s.run_log(&["view", "--at", "4"])).contains("Renamed"));
     assert!(!s.run_log(&["view", "--at", "5"]).status.success());
+}
+
+#[test]
+fn legacy_log_groups_consecutive_prompt_and_author_runs_and_retracts_them() {
+    let s = Session::new();
+    let legacy = |prompt, by, operation: Value| {
+        let mut row = operation;
+        row["v"] = json!(2);
+        row["kind"] = json!("tree");
+        row["at"] = json!({"promptId":prompt});
+        row["by"] = json!(by);
+        row
+    };
+    let mut rows = vec![
+        legacy("p1", "you", json!({"op":"add-node","id":"a","label":"A"})),
+        json!({"v":2,"kind":"amend","by":"you","at":{"n":1}}),
+        legacy("p1", "you", json!({"op":"add-node","id":"b","label":"B"})),
+        legacy("p1", "agent", json!({"op":"add-node","id":"c","label":"C"})),
+        legacy(
+            "p2",
+            "agent",
+            json!({"op":"place","member":"x:p1","node":"a"}),
+        ),
+        legacy(
+            "p2",
+            "you",
+            json!({"op":"place","member":"x:p2","node":"b"}),
+        ),
+    ];
+    let write_rows = |rows: &[Value]| {
+        fs::write(
+            &s.log,
+            rows.iter()
+                .map(Value::to_string)
+                .collect::<Vec<_>>()
+                .join("\n"),
+        )
+        .unwrap();
+    };
+    write_rows(&rows);
+    let before = canonical(&s);
+    rows.extend([
+        legacy("p2", "agent", json!({"op":"merge","from":"a","into":"b"})),
+        legacy("p2", "agent", json!({"op":"merge","from":"b","into":"c"})),
+    ]);
+    write_rows(&rows);
+    let read =
+        || -> Vec<Value> { serde_json::from_str(&success(s.run_log(&["log", "--json"]))).unwrap() };
+    let batches = read();
+    let bounds: Vec<_> = batches
+        .iter()
+        .map(|batch| json!([batch["firstRevision"], batch["lastRevision"], batch["by"]]))
+        .collect();
+    assert_eq!(
+        bounds,
+        vec![
+            json!([1, 2, "you"]),
+            json!([3, 3, "agent"]),
+            json!([4, 4, "agent"]),
+            json!([5, 5, "you"]),
+            json!([6, 7, "agent"])
+        ]
+    );
+    let first = batches[0]["id"].as_str().unwrap();
+    let mut later = batches[4].clone();
+    assert!(first.starts_with("legacy:"));
+    let untouched = fs::read(&s.log).unwrap();
+    let failure = s.run_log(&["retract", "--batch", first]);
+    assert!(!failure.status.success());
+    assert!(String::from_utf8_lossy(&failure.stderr).contains("conflicting revisions:"));
+    assert_eq!(fs::read(&s.log).unwrap(), untouched);
+
+    assert_ne!(canonical(&s), before);
+    let target = later["id"].as_str().unwrap();
+    success(s.run_log(&["retract", "--batch", target]));
+    assert_eq!(canonical(&s), before);
+    let after = read();
+    assert_eq!(after[4]["id"], target);
+    assert_eq!(after[5]["opCounts"], json!({"retract":2}));
+    later["retracted"] = json!(true);
+    later["retractedCount"] = json!(2);
+    assert_eq!(after[4], later);
+}
+
+#[test]
+fn tree_log_and_view_exit_quietly_when_stdout_is_closed() {
+    let s = Session::new();
+    success(s.run_log(&["op", "add", "--id", "a", "--label", "A"]));
+    for args in [
+        &["log"][..],
+        &["log", "--json"],
+        &["view"],
+        &["view", "--json"],
+    ] {
+        let (reader, writer) = UnixStream::pair().unwrap();
+        drop(reader);
+        let output = s
+            .command(args)
+            .args(["--log", s.log.to_str().unwrap()])
+            .stdout(Stdio::from(OwnedFd::from(writer)))
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success() && output.stderr.is_empty(),
+            "{args:?}: {output:?}"
+        );
+    }
 }
 
 #[test]
