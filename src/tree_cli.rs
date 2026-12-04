@@ -106,12 +106,13 @@ pub fn run() -> Result<(), String> {
             }
             let mut view = ledger.tree_snapshot(&state);
             view["treeRevision"] = json!(state.revision());
-            if json_output {
-                println!("{}", view);
-            } else {
-                print!("{}", render(&view));
-            }
-            Ok(())
+            write_stdout(|out| {
+                if json_output {
+                    writeln!(out, "{view}")
+                } else {
+                    out.write_all(render(&view).as_bytes())
+                }
+            })
         }
         "log" => print_log(&load()?.ledger, json_output),
         "op" | "apply" => {
@@ -611,9 +612,10 @@ fn print_log(ledger: &agent_ledger::Ledger, json_output: bool) -> Result<(), Str
             .entry(event["op"].as_str().unwrap_or("unknown"))
             .or_default() += 1;
     }
-    if json_output {
-        println!("{}", json!(batches));
-    } else {
+    write_stdout(|out| {
+        if json_output {
+            return writeln!(out, "{}", json!(batches));
+        }
         for batch in batches {
             let counts = batch
                 .op_counts
@@ -621,32 +623,43 @@ fn print_log(ledger: &agent_ledger::Ledger, json_output: bool) -> Result<(), Str
                 .map(|(op, count)| format!("{op}×{count}"))
                 .collect::<Vec<_>>()
                 .join(", ");
-            print!(
+            write!(
+                out,
                 "{}–{}  {}  {}  {}  {counts}",
                 batch.first_revision,
                 batch.last_revision,
                 batch.id,
                 batch.ts.unwrap_or("-"),
                 batch.by.unwrap_or("-")
-            );
+            )?;
             if let Some(placer) = batch.placer {
-                print!("  placer={placer:?}");
+                write!(out, "  placer={placer:?}")?;
             }
             if let Some(note) = batch.note {
-                print!("  note={note:?}");
+                write!(out, "  note={note:?}")?;
             }
             if let Some(target) = batch.retracts {
-                print!("  retracts={target}");
+                write!(out, "  retracts={target}")?;
             }
             if batch.retracted {
-                print!("  [retracted]");
+                write!(out, "  [retracted]")?;
             } else if batch.retracted_count != 0 {
-                print!("  [{} retracted]", batch.retracted_count);
+                write!(out, "  [{} retracted]", batch.retracted_count)?;
             }
-            println!();
+            writeln!(out)?;
         }
+        Ok(())
+    })
+}
+
+fn write_stdout(
+    write: impl FnOnce(&mut io::StdoutLock<'_>) -> io::Result<()>,
+) -> Result<(), String> {
+    let mut out = io::stdout().lock();
+    match write(&mut out).and_then(|()| out.flush()) {
+        Err(error) if error.kind() != io::ErrorKind::BrokenPipe => Err(error.to_string()),
+        _ => Ok(()),
     }
-    Ok(())
 }
 
 fn render(view: &Value) -> String {

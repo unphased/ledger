@@ -258,6 +258,7 @@ impl Patch {
 #[derive(Clone)]
 pub(super) struct Step {
     batch: String,
+    legacy_key: Option<(String, String)>,
     is_retraction: bool,
     retracts: Option<usize>,
     touches: Touches,
@@ -268,6 +269,13 @@ pub(super) struct Step {
     new_anomalies: Vec<Value>,
     old_n: usize,
     new_n: usize,
+}
+
+fn legacy_key(event: &Value) -> Option<(&str, &str)> {
+    if event["v"] != 2 || event.get("batch").is_some() {
+        return None;
+    }
+    Some((event["at"]["promptId"].as_str()?, event["by"].as_str()?))
 }
 
 fn explicit_batch_id(event: &Value) -> Option<&str> {
@@ -373,6 +381,7 @@ impl TreeState {
             touches.extend(&Touches::from_step(&next, event, &undo, &redo));
             let step = Step {
                 batch: self.batch_id(event),
+                legacy_key: legacy_key(event).map(|(prompt, by)| (prompt.into(), by.into())),
                 is_retraction: false,
                 retracts: None,
                 touches,
@@ -458,32 +467,46 @@ impl TreeState {
         Ok(())
     }
 
-    fn batch_id(&self, event: &Value) -> String {
+    fn batch_id(&mut self, event: &Value) -> String {
         if event["v"] == 2 {
-            // Legacy records have no id. Content-based identity survives fork filtering.
+            // Preserve singleton ids as aliases for already-written compensations.
+            // The first record's content-based id also anchors a group across forks.
             let hash = event
                 .to_string()
                 .bytes()
                 .fold(0xcbf29ce484222325u64, |hash, byte| {
                     (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
                 });
-            for occurrence in 1.. {
-                let id = format!("legacy:{hash:016x}:{occurrence}");
-                if !self.batches.contains_key(&id) {
-                    return id;
-                }
+            let id = (1..)
+                .map(|occurrence| format!("legacy:{hash:016x}:{occurrence}"))
+                .find(|id| !self.batches.contains_key(id))
+                .unwrap();
+            let Some(key) = legacy_key(event) else {
+                return id;
+            };
+            let start_id = format!("legacy:group:{}", id.trim_start_matches("legacy:"));
+            self.batches.insert(id, self.revision..self.revision + 1);
+            if let Some(previous) = self.history.last()
+                && previous
+                    .legacy_key
+                    .as_ref()
+                    .map(|(prompt, by)| (prompt.as_str(), by.as_str()))
+                    == Some(key)
+            {
+                previous.batch.clone()
+            } else {
+                start_id
             }
-            unreachable!();
-        }
-        if let Some(id) = explicit_batch_id(event)
+        } else if let Some(id) = explicit_batch_id(event)
             && self.batches.get(id).is_none_or(|range| {
                 range.end == self.revision
                     && self.history[range.start].is_retraction == (event["op"] == "retract")
             })
         {
-            return id.into();
+            id.into()
+        } else {
+            format!("unbatched:{}", self.revision + 1)
         }
-        format!("unbatched:{}", self.revision + 1)
     }
 
     fn push(&mut self, step: Step) {
@@ -527,8 +550,10 @@ impl TreeState {
             // writes, including any v2 writes shadowed in the physical delta.
             touches.extend(&self.history[target].touches);
         }
+        let batch = self.batch_id(event);
         self.push(Step {
-            batch: self.batch_id(event),
+            batch,
+            legacy_key: legacy_key(event).map(|(prompt, by)| (prompt.into(), by.into())),
             is_retraction: event["op"] == "retract",
             retracts,
             touches,

@@ -755,6 +755,22 @@ fn legacy_log_groups_consecutive_prompt_and_author_runs_and_retracts_them() {
     later["retracted"] = json!(true);
     later["retractedCount"] = json!(2);
     assert_eq!(after[4], later);
+
+    // A revision selector still undoes one record within a group. Older
+    // compensations used the singleton id and offset 1 for the same record.
+    write_rows(&rows[..rows.len() - 1]);
+    let one_merge = canonical(&s);
+    write_rows(&rows);
+    success(s.run_log(&["retract", "--rev", "7"]));
+    assert_eq!(canonical(&s), one_merge);
+    let mut compensation = s.records().pop().unwrap();
+    assert_eq!(compensation["target"], 2);
+    compensation["retracts"] = json!("legacy:9323549da866f74d:1");
+    compensation["target"] = json!(1);
+    rows.push(compensation);
+    write_rows(&rows);
+    assert_eq!(canonical(&s), one_merge);
+    assert_eq!(read()[4]["retractedCount"], 1);
 }
 
 #[test]

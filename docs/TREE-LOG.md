@@ -57,9 +57,11 @@ retraction status (`retractedCount` also covers partial retractions).
 
 `retract` appends a new batch of `op:"retract"` records in reverse target
 order. Each names `retracts` (target batch ID) and `target` (one-based record
-within that batch), and carries its own `undo`. Legacy records get synthetic
-single-record batch IDs. Retract a retraction to redo; an already retracted
-revision cannot be retracted again while its compensation is active.
+within that batch), and carries its own `undo`. Consecutive unbatched v2 tree
+records with the same `at.promptId` and `by` share a synthetic batch ID derived
+from the first record. Records without a prompt ID remain singletons. `--rev`
+still targets just one record. Retract a retraction to redo; an already
+retracted revision cannot be retracted again while its compensation is active.
 
 A retraction refuses without writing if a later **active** revision writes
 an overlapping node, member placement list, link pair or focus slot, or if
