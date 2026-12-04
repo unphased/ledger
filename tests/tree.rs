@@ -2,9 +2,10 @@ use serde_json::{Value, json};
 use std::{
     collections::HashSet,
     fs,
+    io::Write,
     os::unix::fs::PermissionsExt,
     path::PathBuf,
-    process::{Command, Output},
+    process::{Command, Output, Stdio},
     sync::atomic::{AtomicUsize, Ordering},
 };
 
@@ -45,7 +46,11 @@ impl Session {
     }
 
     fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_agent-ledger"))
+        self.run_input(args, "")
+    }
+
+    fn run_input(&self, args: &[&str], input: &str) -> Output {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_agent-ledger"))
             .arg("tree")
             .arg(&self.transcript)
             .args(args)
@@ -53,8 +58,43 @@ impl Session {
             .env("HOME", &self.dir)
             .env_remove("XDG_STATE_HOME")
             .env("XDG_CACHE_HOME", self.dir.join("cache"))
-            .output()
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        if !input.is_empty() {
+            child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(input.as_bytes())
+                .unwrap();
+        }
+        child.wait_with_output().unwrap()
+    }
+
+    fn apply(&self, note: &str, by: &str, ops: Value) -> Output {
+        self.run_input(
+            &[
+                "apply",
+                "--note",
+                note,
+                "--by",
+                by,
+                "--log",
+                self.log.to_str().unwrap(),
+            ],
+            &ops.to_string(),
+        )
+    }
+
+    fn records(&self) -> Vec<Value> {
+        fs::read_to_string(&self.log)
             .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
     }
 
     fn run_log(&self, args: &[&str]) -> Output {
@@ -173,7 +213,9 @@ fn cli_appends_one_prompt_anchored_record_per_operation_and_exposes_snapshot_tre
     let s = Session::new();
     fs::write(&s.log, "{\"kept\":true}\n").unwrap();
 
-    success(s.run_log(&["op", "add", "--id", "engine", "--label", "Engine"]));
+    success(s.run_log(&[
+        "op", "add", "--id", "engine", "--label", "Engine", "--note", "start",
+    ]));
     success(s.run_log(&["op", "place", "--member", "x:p1", "--node", "engine"]));
 
     let lines: Vec<_> = fs::read_to_string(&s.log)
@@ -188,7 +230,13 @@ fn cli_appends_one_prompt_anchored_record_per_operation_and_exposes_snapshot_tre
     );
     let add: Value = serde_json::from_str(&lines[1]).unwrap();
     let place: Value = serde_json::from_str(&lines[2]).unwrap();
-    assert_eq!(add["v"], 2);
+    assert_eq!(add["v"], 3);
+    assert_eq!(add["batch"]["note"], "start");
+    assert_ne!(add["batch"]["id"], place["batch"]["id"]);
+    assert!(place["batch"].get("note").is_none());
+    let ts = add["ts"].as_str().unwrap();
+    assert_eq!(&ts[10..11], "T");
+    assert!(ts.ends_with('Z'));
     assert_eq!(add["kind"], "tree");
     assert_eq!(add["op"], "add-node");
     assert_eq!(add["by"], "you");
@@ -258,6 +306,13 @@ fn model_auto_dry_run_writes_nothing_and_real_run_rejects_unknown_targets() {
     let event: Value = serde_json::from_str(lines[0]).unwrap();
     assert_eq!(event["op"], "add-node");
     assert_eq!(event["by"], "model");
+    assert_eq!(event["batch"]["note"], "auto");
+    assert!(
+        event["placer"]
+            .as_str()
+            .unwrap()
+            .starts_with(&format!("{model_command}@"))
+    );
     assert_eq!(snapshot(&s)["tree"][0]["id"], "misc");
 }
 
@@ -320,4 +375,38 @@ fn model_auto_accepts_a_fenced_or_chatty_json_array() {
         let dry = success(s.run_log(&["auto", "--command", &model_command, "--dry-run"]));
         assert!(dry.contains("add-node"), "{dry}");
     }
+}
+
+#[test]
+fn apply_is_labelled_and_validates_the_whole_batch_before_writing() {
+    let s = Session::new();
+    let bad = s.apply(
+        "bad",
+        "agent",
+        json!([
+            {"op":"add-node","id":"a","label":"A"},
+            {"op":"merge","from":"a","into":"missing"}
+        ]),
+    );
+    assert!(!bad.status.success());
+    let error = String::from_utf8_lossy(&bad.stderr);
+    assert!(
+        error.contains("op 2") && error.contains("merge") && error.contains("missing"),
+        "{error}"
+    );
+    assert!(!s.log.exists());
+    success(s.apply(
+        "seed map",
+        "agent",
+        json!([
+            {"op":"add-node","id":"a","label":"A"},
+            {"op":"add-node","id":"b","label":"B","parent":"a"}
+        ]),
+    ));
+    let records = s.records();
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[0]["batch"], records[1]["batch"]);
+    assert_eq!(records[1]["batch"]["note"], "seed map");
+    assert_eq!(records[1]["by"], "agent");
+    assert_eq!(snapshot(&s)["tree"][1]["parent"], "a");
 }
