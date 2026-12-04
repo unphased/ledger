@@ -404,6 +404,8 @@ type StartOptions = {
   interactive?: boolean
   onTurnComplete?: (snapshots: Record<string, Snapshot>) => void
   renameError?: string
+  // Stands in for the host appending a custom-title record to the transcript.
+  onRename?: (snapshots: Record<string, Snapshot>, title: string) => void
   promptFilled?: boolean
   promptFillError?: string
   modelResponse?: (request: { model: string; prompt: string }, call: number) => { text: string } | { error: string } | Promise<{ text: string } | { error: string }>
@@ -509,6 +511,7 @@ async function start(
   on('command.run', { command: 'rename' }, (_, e) => {
     renameCalls.push({ command: e.command, args: e.args })
     if (options.renameError) throw new Error(options.renameError)
+    options.onRename?.(snapshots, e.args)
     return e.origin.kind === 'plugin' ? { value: { text: 'Renamed.' } } : { text: 'Renamed.' }
   })
   on('tool.register', () => { registered.push('tool'); return { value: { tool: 'mcp__ledger__ledger' } } })
@@ -6257,10 +6260,13 @@ test('/ledger reloads the latest CLI snapshot before opening its pane', async ($
   started.snapshots[TRANSCRIPT]!.exchanges.push({ n: 2, promptId: 'p2', finalId: null, prompt: 'Freshly loaded prompt', gist: '', pending: true,
     turns: [{ k: 1, trigger: 'you', startId: 'p2', finalId: null }] })
 
+  const shows = () => started.processCalls.filter(call => call.argv[1] === 'show' && call.argv.includes('--json')).length
+  const before = shows()
   await $.command.run({ command: 'ledger', args: '' } as never)
   const ui = await $.ui.mount(PANE)
   expect((await texts(ui)).some(text => text.includes('Freshly loaded prompt'))).toBe(true)
-  expect(started.processCalls.filter(call => call.argv[1] === 'show' && call.argv.includes('--json'))).toHaveLength(2)
+  // Exactly one fresh snapshot for the command (start-up loads, including the title's, came before).
+  expect(shows() - before).toBe(1)
   expect(started.processCalls.some(call => call.argv[0] === 'jq')).toBe(false)
   await ui.unmount()
 })
@@ -6313,6 +6319,42 @@ test('the session title is applied after load and only again when CLI metadata c
   // The manual rename runs after the command answers; let it settle inside the test.
   for (let i = 0; i < 200 && started.renameCalls.length < 3; i++) await Promise.resolve()
   expect(started.renameCalls.at(-1)).toEqual({ command: 'rename', args: 'A newer title' })
+})
+
+test('a title the agent sets shows in the threads list on the turn that set it', async ($, on) => {
+  const snapshot = snapshotCopy()
+  snapshot.titles = []
+  await start($, on, {}, {
+    snapshot,
+    onTurnComplete: snapshots => { snapshots[TRANSCRIPT]!.session.title = 'A newer title' },
+    onRename: (snapshots, title) => { snapshots[TRANSCRIPT]!.titles.push({ n: 7, title, by: 'agent' }) },
+  })
+  const ui = await $.ui.mount(PANE)
+  await $.turn.complete({ answer: 'Done', isAborted: false, reason: 'answer', turnId: 't1', durationMs: 1 } as never)
+  const titles = (await ui.findAll({ type: 'Text' })).map(item => (item.text ?? '').trim()).filter(text => text.includes('✎'))
+  expect(titles).toContain('── ✎ [agent] A newer title ──')
+  await ui.unmount()
+})
+
+test('a hand-typed /rename shows in the threads list without waiting for the next exchange', async ($, on) => {
+  const snapshot = snapshotCopy()
+  snapshot.titles = []
+  const started = await start($, on, {}, {
+    snapshot,
+    onRename: (snapshots, title) => { snapshots[TRANSCRIPT]!.titles.push({ n: 7, title, by: 'you' }) },
+  })
+  const ui = await $.ui.mount(PANE)
+  const shows = started.processCalls.length
+  await $.command.run({ command: 'rename', args: 'Typed by hand', origin: { kind: 'composer' } } as never)
+  expect(started.renameCalls.at(-1)).toEqual({ command: 'rename', args: 'Typed by hand' })
+  for (let i = 0; i < 200 && started.processCalls.length === shows; i++) await Promise.resolve()
+  let titles: string[] = []
+  for (let i = 0; i < 200 && !titles.includes('── ✎ [you] Typed by hand ──'); i++) {
+    await Promise.resolve()
+    titles = (await ui.findAll({ type: 'Text' })).map(item => (item.text ?? '').trim()).filter(text => text.includes('✎'))
+  }
+  expect(titles).toContain('── ✎ [you] Typed by hand ──')
+  await ui.unmount()
 })
 
 test('a rejected title is recorded and toasted only once', async ($, on) => {

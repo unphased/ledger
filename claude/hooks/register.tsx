@@ -1503,8 +1503,10 @@ export function closedAskRevealTargets(ask: ClosedAsk) {
 }
 
 async function renameTitle($: EngineInterface, title: string) {
+  let renamed = false
   try {
     await $.command.run({ command: 'rename', args: title })
+    renamed = true
   } catch (error) {
     if (!titleFailuresNotified.has(title)) {
       titleFailuresNotified.add(title)
@@ -1512,6 +1514,17 @@ async function renameTitle($: EngineInterface, title: string) {
     }
   }
   await update($, appliedTitle, () => title)
+  if (renamed) await loadTitle($, title)
+}
+
+// /rename appends its title record after the last load: reload so the threads list shows
+// the change now, retrying briefly while the record is not on disk yet.
+async function loadTitle($: EngineInterface, title: string) {
+  for (const ms of [0, 100, 200, 400, 800]) {
+    if (ms) await $.clock.sleep(ms)
+    await load($)
+    if (currentLedger?.titles.at(-1)?.title === title) break
+  }
 }
 
 async function applyLoadedTitle($: EngineInterface) {
@@ -1655,6 +1668,13 @@ export const register: Register = on => {
     perf.add('invalidate', 0)
     perfSummary()
     return next(e)
+  })
+
+  // A hand-typed /rename shows in the threads list at once, not after the next exchange.
+  on('command.run', { command: 'rename' }, async ($, e, next) => {
+    const result = await next(e)
+    if (e.origin.kind !== 'plugin' && e.args.trim()) void loadTitle($, e.args.trim())
+    return result
   })
 
   on('command.run', { command: 'ledger' }, async ($, e) => {
