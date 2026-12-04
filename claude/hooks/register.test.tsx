@@ -658,14 +658,19 @@ for (const inspected of ['none', 'other', 'long'] as const) {
   })
 }
 
-test('Threads exchange row clips its gist with no hover reveal', async ($, on) => {
+test('Threads exchange row clips its gist; opening it wraps the whole gist in its header', async ($, on) => {
   const snapshot = ontologySnapshot()
   snapshot.exchanges[6]!.gist = expansionText
   await start($, on, {}, { snapshot })
   const pane = await $.ui.mount(PANE)
   expectClippedRow(await serializedTree(pane), 'exchange-row:7', expansionText)
   await pane.press({ key: 'x:7' })
-  expectClippedRow(await serializedTree(pane), 'exchange-header:7', expansionText)
+  const header = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'exchange-header:7')!
+  const button = visitTree(header).find(node => node.type === 'Button' && node.props?.key === 'x:7')!
+  const label = String(button.props?.label)
+  expect(label).not.toContain('…')
+  expect(label.split('\n').length).toBeGreaterThan(1)
+  expect(label.replace(/\s+/g, ' ').trim()).toBe(`#7 ${expansionText}`)
   await pane.unmount()
 })
 
