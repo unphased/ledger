@@ -1836,8 +1836,7 @@ export const register: Register = on => {
       return { element: e.element }
     }
     if (e.plugin === 'ledger' && e.component === 'Pane') {
-      // Dispatch keeps the continuation key; all row matching and scroll targets use its head.
-      const element = e.element.replace(/:more:\d+$/, '')
+      const element = e.element
       if (element.startsWith('priority:item:') && pressVersion !== panePressVersion) return result
       // Only content rows reveal topics; footers, jumps and other controls are not targets.
       const itemId = /^(?:ask:|closed:|item-event:|priority:item:|provenance:item:|semantic-(?:untagged-)?member:item:)([^:]+)/.exec(element)?.[1]
@@ -4121,7 +4120,9 @@ export const register: Register = on => {
               }
               const subscriptions = exchangeFollow(exchange.n)
               const expandedLabel = clipLabel(exchangeLabel, Math.max(1, columns - 1))
-              const clippedLabel = terminal ? clippedParts([{ text: exchangeLabel }], expandedLabel)
+              // Open, the header wraps the whole gist; closed, it clips to one row.
+              const clippedLabel = terminal && exchangeOpen ? [{ text: wrapLine(exchangeLabel.replace(/[\r\n\t]+/g, ' '), Math.max(1, columns - 1)).join('\n') }]
+                : terminal ? clippedParts([{ text: exchangeLabel }], expandedLabel)
                 : [{ text: clip(exchangeLabel, Math.max(1, columns - 1)) }]
               const highlighted = coloredMember('exchange', key, exchange.nodes, clippedLabel, onPress, exchange.pending === true,
                   { scope: key }, subscriptions, columns,
