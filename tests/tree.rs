@@ -408,5 +408,25 @@ fn apply_is_labelled_and_validates_the_whole_batch_before_writing() {
     assert_eq!(records[0]["batch"], records[1]["batch"]);
     assert_eq!(records[1]["batch"]["note"], "seed map");
     assert_eq!(records[1]["by"], "agent");
+    assert_eq!(records[0]["undo"]["nodes"]["a"], Value::Null);
+    assert!(records[0]["undo"]["nodes"].get("a").is_some());
     assert_eq!(snapshot(&s)["tree"][1]["parent"], "a");
+}
+
+#[test]
+fn a_tampered_undo_is_reported_without_changing_the_tree() {
+    let s = Session::new();
+    success(s.run_log(&["op", "add", "--id", "a", "--label", "A"]));
+    let mut event = s.records().remove(0);
+    event["undo"] = json!({});
+    fs::write(&s.log, event.to_string()).unwrap();
+    let tree = snapshot(&s);
+    assert_eq!(tree["tree"][0]["id"], "a");
+    assert!(
+        tree["anomalies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["kind"] == "undo-mismatch")
+    );
 }

@@ -125,8 +125,8 @@ pub fn run() -> Result<(), String> {
             for (i, operation) in operations.iter().enumerate() {
                 let event = batch
                     .event(operation)
-                    .and_then(|event| {
-                        state.apply_event(&event, n)?;
+                    .and_then(|mut event| {
+                        state.prepare_record(&mut event, n)?;
                         Ok(event)
                     })
                     .map_err(|error| format!("op {} ({}): {error}", i + 1, operation["op"]))?;
@@ -272,7 +272,7 @@ fn auto(
     let mut rejected = vec![];
     for operation in operations {
         match batch.event(operation) {
-            Ok(event) => match state.apply_event(&event, n) {
+            Ok(mut event) => match state.prepare_record(&mut event, n) {
                 Ok(()) => accepted.push(event),
                 Err(error) => rejected.push(json!({"operation":operation,"error":error})),
             },
