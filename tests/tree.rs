@@ -414,6 +414,145 @@ fn apply_is_labelled_and_validates_the_whole_batch_before_writing() {
 }
 
 #[test]
+fn retracting_three_merges_and_then_retracting_the_retraction_round_trips() {
+    let s = Session::new();
+    success(s.apply(
+        "setup",
+        "agent",
+        json!([
+            {"op":"add-node","id":"a","label":"A"}, {"op":"add-node","id":"b","label":"B"},
+            {"op":"add-node","id":"c","label":"C"}, {"op":"add-node","id":"d","label":"D"},
+            {"op":"add-node","id":"child","label":"Child","parent":"a"},
+            {"op":"link","node":"a","other":"d"}, {"op":"link","node":"b","other":"c"},
+            {"op":"focus","nodes":["a","c"]}, {"op":"place","member":"x:p1","node":"c"}
+        ]),
+    ));
+    success(s.run_log(&["op", "place", "--member", "x:p1", "--node", "a"]));
+    success(s.run_log(&[
+        "op", "place", "--member", "x:p2", "--node", "b", "--by", "model",
+    ]));
+    success(s.run_log(&["op", "focus", "--nodes", "a,b"]));
+    let original = canonical(&s);
+    success(s.apply(
+        "condense",
+        "agent",
+        json!([
+            {"op":"merge","from":"a","into":"b"},
+            {"op":"merge","from":"b","into":"c"},
+            {"op":"merge","from":"c","into":"d"}
+        ]),
+    ));
+    let merged = canonical(&s);
+    assert_ne!(original, merged);
+    let events = s.records();
+    let target = events.last().unwrap()["batch"]["id"].as_str().unwrap();
+    success(s.run_log(&["retract", "--batch", target]));
+    let restored = canonical(&s);
+    assert_eq!(restored, original);
+    assert_eq!(
+        restored["placements"]["x:p1"],
+        json!([{"node":"c","by":"agent"},{"node":"a","by":"you"}])
+    );
+    assert_eq!(restored["placements"]["x:p2"][0]["by"], "model");
+    let records = s.records();
+    assert_eq!(records.len(), events.len() + 3);
+    assert!(
+        records[events.len()..]
+            .iter()
+            .all(|event| event["retracts"] == target && event["undo"].is_object())
+    );
+    let retraction = records.last().unwrap()["batch"]["id"].as_str().unwrap();
+    success(s.run_log(&["retract", "--batch", retraction]));
+    assert_eq!(canonical(&s), merged);
+}
+
+fn canonical(s: &Session) -> Value {
+    agent_ledger::Ledger::replay(
+        &fs::read_to_string(&s.transcript).unwrap(),
+        &fs::read_to_string(&s.log).unwrap(),
+    )
+    .tree_state()
+    .canonical()
+}
+
+#[test]
+fn retract_reports_conflicting_revisions_and_writes_nothing() {
+    let s = Session::new();
+    success(s.run_log(&["op", "add", "--id", "a", "--label", "A"]));
+    success(s.run_log(&["op", "rename", "--id", "a", "--label", "New A"]));
+    success(s.run_log(&["op", "place", "--member", "x:p1", "--node", "a"]));
+    let before = fs::read(&s.log).unwrap();
+    let invalid = s.run_log(&["retract", "--rev", "1"]);
+    assert!(!invalid.status.success());
+    let error = String::from_utf8_lossy(&invalid.stderr);
+    assert!(error.contains("conflicting revisions: 2, 3"), "{error}");
+    assert_eq!(fs::read(&s.log).unwrap(), before);
+}
+
+#[test]
+fn retract_of_nonlatest_disjoint_revision_preserves_later_node_order() {
+    let s = Session::new();
+    success(s.apply(
+        "seed",
+        "you",
+        json!([
+            {"op":"add-node","id":"a","label":"A"}, {"op":"add-node","id":"b","label":"B"}
+        ]),
+    ));
+    success(s.run_log(&["op", "remove", "--id", "a"]));
+    success(s.run_log(&["op", "add", "--id", "c", "--label", "C"]));
+    success(s.run_log(&["retract", "--rev", "3"]));
+    assert_eq!(
+        snapshot(&s)["tree"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|node| node["id"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["a", "b", "c"]
+    );
+    assert_eq!(canonical(&s)["retired"], json!([]));
+}
+
+#[test]
+fn retract_refuses_to_restore_an_edge_that_would_create_a_cycle() {
+    let s = Session::new();
+    success(s.apply(
+        "seed",
+        "agent",
+        json!([
+            {"op":"add-node","id":"old-root","label":"Old Root"},
+            {"op":"add-node","id":"old-parent","label":"Old Parent","parent":"old-root"},
+            {"op":"add-node","id":"x","label":"X","parent":"old-parent"},
+            {"op":"add-node","id":"y","label":"Y","parent":"x"},
+            {"op":"move-node","id":"x"}
+        ]),
+    ));
+    success(s.run_log(&["op", "move", "--id", "old-root", "--parent", "y"]));
+    let before = fs::read(&s.log).unwrap();
+    let output = s.run_log(&["retract", "--rev", "5"]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("conflicting revisions: 6"));
+    assert_eq!(fs::read(&s.log).unwrap(), before);
+}
+
+#[test]
+fn retraction_can_target_a_legacy_record_by_revision() {
+    let s = Session::new();
+    fs::write(
+        &s.log,
+        json!({"v":2,"kind":"tree","op":"add-node","by":"you","at":{"n":1},"id":"a","label":"A"})
+            .to_string(),
+    )
+    .unwrap();
+    assert_eq!(snapshot(&s)["tree"][0]["id"], "a");
+    success(s.run_log(&["retract", "--rev", "1"]));
+    assert_eq!(snapshot(&s)["tree"], json!([]));
+    success(s.run_log(&["retract", "--rev", "2"]));
+    assert_eq!(snapshot(&s)["tree"][0]["id"], "a");
+}
+
+#[test]
 fn a_tampered_undo_is_reported_without_changing_the_tree() {
     let s = Session::new();
     success(s.run_log(&["op", "add", "--id", "a", "--label", "A"]));

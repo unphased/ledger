@@ -1,6 +1,10 @@
 use super::*;
 use std::{collections::BTreeMap, hash::Hash};
 
+mod retract;
+pub use retract::RetractionTarget;
+use retract::Touches;
+
 type Before<T> = BTreeMap<String, Option<T>>;
 
 #[derive(Clone, Default, Serialize)]
@@ -199,6 +203,33 @@ impl Patch {
         }
     }
 
+    fn in_context(&self, state: &TreeState) -> Self {
+        Self {
+            nodes: self
+                .nodes
+                .keys()
+                .map(|id| (id.clone(), state.nodes.get(id).cloned()))
+                .collect(),
+            placements: self
+                .placements
+                .keys()
+                .map(|id| (id.clone(), state.placements.get(id).cloned()))
+                .collect(),
+            links: self
+                .links
+                .iter()
+                .map(|(pair, _)| (pair.clone(), state.links.get(pair).copied()))
+                .collect(),
+            user_focus: self.user_focus.as_ref().map(|_| state.user_focus.clone()),
+            agent_focus: self.agent_focus.as_ref().map(|_| state.agent_focus.clone()),
+            retired: self
+                .retired
+                .keys()
+                .map(|id| (id.clone(), state.retired.contains(id)))
+                .collect(),
+        }
+    }
+
     /// Only needed for legacy logs whose physical prefix replays in a different order.
     fn between(before: &TreeState, after: &TreeState) -> Self {
         let mut patch = Self::default();
@@ -226,6 +257,9 @@ impl Patch {
 
 #[derive(Clone)]
 pub(super) struct Step {
+    batch: String,
+    retracts: Option<usize>,
+    touches: Touches,
     undo: Patch,
     redo: Patch,
     anomaly_prefix: usize,
@@ -248,6 +282,7 @@ impl TreeState {
             anomalies: vec![],
             last_n: 0,
             history: vec![],
+            batches: HashMap::new(),
             revision: 0,
         };
         let records: Vec<_> = events
@@ -270,6 +305,15 @@ impl TreeState {
                     }
                 }
                 records = rest;
+            } else if first.0["op"] == "retract" {
+                let count = first.0["batch"]["id"].as_str().map_or(1, |id| {
+                    records
+                        .iter()
+                        .take_while(|(event, _)| event["v"] == 3 && event["batch"]["id"] == id)
+                        .count()
+                });
+                state.replay_retraction(&records[..count]);
+                records = &records[count..];
             } else {
                 state.replay_record(first.0, first.1);
                 records = &records[1..];
@@ -280,8 +324,10 @@ impl TreeState {
 
     fn replay_unordered_legacy(&mut self, run: &[(&Value, Option<usize>)]) {
         let history = std::mem::take(&mut self.history);
+        let batches = std::mem::take(&mut self.batches);
         let base = self.clone();
         self.history = history;
+        self.batches = batches;
         let mut sorted: Vec<_> = run.iter().copied().enumerate().collect();
         sorted.sort_by_key(|(index, (_, anchor))| (*anchor, *index));
         for index in 0..run.len() {
@@ -299,7 +345,11 @@ impl TreeState {
                 .zip(&next.anomalies)
                 .take_while(|(a, b)| a == b)
                 .count();
+            let event = run[index].0;
             let step = Step {
+                batch: self.batch_id(event),
+                retracts: None,
+                touches: Touches::from_step(&next, event, &undo, &redo),
                 undo,
                 redo,
                 anomaly_prefix: prefix,
@@ -318,7 +368,7 @@ impl TreeState {
         let old_n = self.last_n;
         let prefix = self.anomalies.len();
         self.apply_historical(event, anchor, self.revision + 1);
-        self.finish_step(event, undo, prefix, old_n, true);
+        self.finish_step(event, undo, prefix, old_n, true, None);
     }
 
     fn apply_historical(&mut self, event: &Value, anchor: Option<usize>, order: usize) {
@@ -350,6 +400,7 @@ impl TreeState {
 
     /// Validate and apply one operation at the cursor. A successful write fills in engine undo.
     pub fn prepare_record(&mut self, event: &mut Value, n: usize) -> Result<(), String> {
+        self.require_head()?;
         if event["v"] != 3 {
             return Err("new tree records require v:3".into());
         }
@@ -359,7 +410,7 @@ impl TreeState {
         self.apply_operation(event, n, self.revision + 1)?;
         self.last_n = old_n.max(n);
         event["undo"] = self
-            .finish_step(event, undo, prefix, old_n, false)
+            .finish_step(event, undo, prefix, old_n, false, None)
             .expect("v3 undo");
         Ok(())
     }
@@ -374,8 +425,49 @@ impl TreeState {
         self.prepare_record(&mut event, n)
     }
 
+    fn require_head(&self) -> Result<(), String> {
+        if self.revision != self.history.len() {
+            return Err("tree writes require the latest revision".into());
+        }
+        Ok(())
+    }
+
+    fn batch_id(&self, event: &Value) -> String {
+        if event["v"] == 2 {
+            // Legacy records have no id. Content-based identity survives fork filtering.
+            let hash = event
+                .to_string()
+                .bytes()
+                .fold(0xcbf29ce484222325u64, |hash, byte| {
+                    (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+                });
+            for occurrence in 1.. {
+                let id = format!("legacy:{hash:016x}:{occurrence}");
+                if !self.batches.contains_key(&id) {
+                    return id;
+                }
+            }
+            unreachable!();
+        }
+        if let Some(id) = event["batch"]["id"].as_str()
+            && !id.starts_with("legacy:")
+            && !id.starts_with("unbatched:")
+            && self
+                .batches
+                .get(id)
+                .is_none_or(|range| range.end == self.revision)
+        {
+            return id.into();
+        }
+        format!("unbatched:{}", self.revision + 1)
+    }
+
     fn push(&mut self, step: Step) {
-        self.history.truncate(self.revision);
+        debug_assert_eq!(self.revision, self.history.len());
+        self.batches
+            .entry(step.batch.clone())
+            .or_insert(self.revision..self.revision)
+            .end = self.revision + 1;
         self.history.push(step);
     }
 
@@ -386,6 +478,7 @@ impl TreeState {
         prefix: usize,
         old_n: usize,
         check: bool,
+        retracts: Option<usize>,
     ) -> Option<Value> {
         let redo = undo.delta(self);
         let encoded = (event["v"] == 3).then(|| json!(undo));
@@ -404,7 +497,14 @@ impl TreeState {
                 ),
             );
         }
+        let mut touches = Touches::from_step(self, event, &undo, &redo);
+        if let Some(target) = retracts {
+            touches.inherit_nodes(&self.history[target].touches);
+        }
         self.push(Step {
+            batch: self.batch_id(event),
+            retracts,
+            touches,
             undo,
             redo,
             anomaly_prefix: prefix,

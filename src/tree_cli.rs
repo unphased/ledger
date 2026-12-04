@@ -1,4 +1,4 @@
-use agent_ledger::default_log_path;
+use agent_ledger::{default_log_path, tree::RetractionTarget};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -15,10 +15,11 @@ pub fn run() -> Result<(), String> {
     let input = args.next().ok_or(USAGE)?;
     let transcript = crate::lineage::resolve(&PathBuf::from(input))?;
     let mut args: Vec<_> = args.collect();
-    let mode = if args
-        .first()
-        .is_some_and(|arg| arg == "view" || arg == "op" || arg == "auto" || arg == "apply")
-    {
+    let mode = if args.first().is_some_and(|arg| {
+        ["view", "op", "auto", "apply", "retract"]
+            .iter()
+            .any(|mode| arg == mode)
+    }) {
         args.remove(0).to_string_lossy().into_owned()
     } else {
         "view".into()
@@ -41,7 +42,7 @@ pub fn run() -> Result<(), String> {
     let mut fields = HashMap::new();
     let (mut log_path, mut by, mut command, mut axis) = (None, "you".to_owned(), None, None);
     let (mut json_output, mut dry_run) = (false, false);
-    let mut note = None;
+    let (mut note, mut revoke_batch, mut revoke_revision) = (None, None, None);
     while let Some(arg) = args.first() {
         let key = arg.to_string_lossy().into_owned();
         args.remove(0);
@@ -67,6 +68,12 @@ pub fn run() -> Result<(), String> {
             }
             "--note" if mode == "op" || mode == "apply" => {
                 note = Some(value.into_string().map_err(|_| "--note must be UTF-8")?)
+            }
+            "--batch" if mode == "retract" && revoke_batch.is_none() => {
+                revoke_batch = Some(value.into_string().map_err(|_| "--batch must be UTF-8")?)
+            }
+            "--rev" if mode == "retract" && revoke_revision.is_none() => {
+                revoke_revision = Some(parse_revision(&value, "--rev")?)
             }
             "--command" if mode == "auto" => {
                 command = Some(value.into_string().map_err(|_| "--command must be UTF-8")?)
@@ -143,6 +150,25 @@ pub fn run() -> Result<(), String> {
             );
             Ok(())
         }
+        "retract" => {
+            let target = match (revoke_batch.as_deref(), revoke_revision) {
+                (Some(id), None) => RetractionTarget::Batch(id),
+                (None, Some(rev)) => RetractionTarget::Revision(rev),
+                _ => {
+                    return Err("tree retract requires exactly one of --batch ID or --rev N".into());
+                }
+            };
+            let (n, k, prompt_id) = ledger
+                .tree_anchor()
+                .ok_or("tree retract requires at least one exchange")?;
+            let batch = Batch::new(None, "you", n, k, &prompt_id, None);
+            let records = ledger
+                .tree_state()
+                .prepare_retraction(&batch.0, n, target)?;
+            append_batch(&log_path, &records)?;
+            println!("{}", json!(records));
+            Ok(())
+        }
         "auto" => {
             let (n, k, prompt_id) = ledger
                 .tree_anchor()
@@ -162,6 +188,13 @@ pub fn run() -> Result<(), String> {
         }
         _ => Err(USAGE.into()),
     }
+}
+
+fn parse_revision(value: &std::ffi::OsStr, flag: &str) -> Result<usize, String> {
+    value
+        .to_str()
+        .and_then(|n| n.parse().ok())
+        .ok_or_else(|| format!("{flag} requires an integer revision"))
 }
 
 fn operation_event(

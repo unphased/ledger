@@ -3,6 +3,9 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
 mod audit;
+pub use audit::RetractionTarget;
+
+use std::ops::Range;
 
 type Link = (String, String);
 
@@ -56,6 +59,7 @@ pub struct TreeState {
     anomalies: Vec<Value>,
     last_n: usize,
     history: Vec<audit::Step>,
+    batches: HashMap<String, Range<usize>>,
     revision: usize,
 }
 
