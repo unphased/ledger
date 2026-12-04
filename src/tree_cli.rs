@@ -1,7 +1,8 @@
 use agent_ledger::{default_log_path, tree::RetractionTarget};
+use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     env, fs,
     fs::OpenOptions,
     io::{self, Write},
@@ -16,7 +17,7 @@ pub fn run() -> Result<(), String> {
     let transcript = crate::lineage::resolve(&PathBuf::from(input))?;
     let mut args: Vec<_> = args.collect();
     let mode = if args.first().is_some_and(|arg| {
-        ["view", "op", "auto", "apply", "retract"]
+        ["view", "op", "auto", "apply", "retract", "log"]
             .iter()
             .any(|mode| arg == mode)
     }) {
@@ -42,14 +43,14 @@ pub fn run() -> Result<(), String> {
     let mut fields = HashMap::new();
     let (mut log_path, mut by, mut command, mut axis) = (None, "you".to_owned(), None, None);
     let (mut json_output, mut dry_run) = (false, false);
-    let (mut note, mut revoke_batch, mut revoke_revision) = (None, None, None);
+    let (mut note, mut revoke_batch, mut revoke_revision, mut at) = (None, None, None, None);
     while let Some(arg) = args.first() {
         let key = arg.to_string_lossy().into_owned();
         args.remove(0);
         if !key.starts_with("--") {
             return Err(format!("unexpected tree argument {key:?}"));
         }
-        let value = if key == "--json" && mode == "view" {
+        let value = if key == "--json" && matches!(mode.as_str(), "view" | "log") {
             json_output = true;
             continue;
         } else if key == "--dry-run" && mode == "auto" {
@@ -69,6 +70,7 @@ pub fn run() -> Result<(), String> {
             "--note" if mode == "op" || mode == "apply" => {
                 note = Some(value.into_string().map_err(|_| "--note must be UTF-8")?)
             }
+            "--at" if mode == "view" && at.is_none() => at = Some(parse_revision(&value, "--at")?),
             "--batch" if mode == "retract" && revoke_batch.is_none() => {
                 revoke_batch = Some(value.into_string().map_err(|_| "--batch must be UTF-8")?)
             }
@@ -99,8 +101,12 @@ pub fn run() -> Result<(), String> {
     let path = transcript.path.to_string_lossy();
     match mode.as_str() {
         "view" => {
-            let state = ledger.tree_state();
-            let view = ledger.tree_snapshot(&state);
+            let mut state = ledger.tree_state();
+            if let Some(revision) = at {
+                state.seek(revision)?;
+            }
+            let mut view = ledger.tree_snapshot(&state);
+            view["treeRevision"] = json!(state.revision());
             if json_output {
                 println!("{}", view);
             } else {
@@ -108,6 +114,7 @@ pub fn run() -> Result<(), String> {
             }
             Ok(())
         }
+        "log" => print_log(ledger, json_output),
         "op" | "apply" => {
             if !matches!(by.as_str(), "you" | "agent" | "model") {
                 return Err("--by must be you, agent, or model".into());
@@ -594,6 +601,93 @@ fn append_batch(path: &PathBuf, records: &[Value]) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BatchSummary<'a> {
+    id: &'a str,
+    first_revision: usize,
+    last_revision: usize,
+    ts: Option<&'a str>,
+    by: Option<&'a str>,
+    placer: Option<&'a str>,
+    note: Option<&'a str>,
+    op_counts: BTreeMap<&'a str, usize>,
+    retracted: bool,
+    retracted_count: usize,
+    retracts: Option<&'a str>,
+}
+
+fn print_log(ledger: &agent_ledger::Ledger, json_output: bool) -> Result<(), String> {
+    let state = ledger.tree_state();
+    let retracted = state.retracted_revisions();
+    let mut batches = Vec::<BatchSummary>::new();
+    for (index, event) in ledger.tree_events().iter().enumerate() {
+        let revision = index + 1;
+        let id = state
+            .batch_id_at(revision)
+            .expect("ledger tree record has revision");
+        if batches.last().is_none_or(|batch| batch.id != id) {
+            batches.push(BatchSummary {
+                id,
+                first_revision: revision,
+                last_revision: revision,
+                ts: event["ts"].as_str(),
+                by: event["by"].as_str(),
+                placer: event["placer"].as_str(),
+                note: event["batch"]["note"].as_str(),
+                op_counts: BTreeMap::new(),
+                retracted: false,
+                retracted_count: 0,
+                retracts: event["retracts"].as_str(),
+            });
+        }
+        let batch = batches.last_mut().unwrap();
+        batch.last_revision = revision;
+        batch.retracted_count += usize::from(retracted.contains(&revision));
+        batch.retracted = batch.retracted_count == revision - batch.first_revision + 1;
+        *batch
+            .op_counts
+            .entry(event["op"].as_str().unwrap_or("unknown"))
+            .or_default() += 1;
+    }
+    if json_output {
+        println!("{}", json!(batches));
+    } else {
+        for batch in batches {
+            let counts = batch
+                .op_counts
+                .iter()
+                .map(|(op, count)| format!("{op}×{count}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            print!(
+                "{}–{}  {}  {}  {}  {counts}",
+                batch.first_revision,
+                batch.last_revision,
+                batch.id,
+                batch.ts.unwrap_or("-"),
+                batch.by.unwrap_or("-")
+            );
+            if let Some(placer) = batch.placer {
+                print!("  placer={placer:?}");
+            }
+            if let Some(note) = batch.note {
+                print!("  note={note:?}");
+            }
+            if let Some(target) = batch.retracts {
+                print!("  retracts={target}");
+            }
+            if batch.retracted {
+                print!("  [retracted]");
+            } else if batch.retracted_count != 0 {
+                print!("  [{} retracted]", batch.retracted_count);
+            }
+            println!();
+        }
+    }
+    Ok(())
+}
+
 fn render(view: &Value) -> String {
     let mut lines = vec![];
     for node in view["tree"].as_array().into_iter().flatten() {
@@ -658,7 +752,7 @@ mod tests {
     }
 }
 
-const USAGE: &str = "usage: agent-ledger tree <session> [--json] [--log PATH]\n       agent-ledger tree <session> op <add|rename|move|merge|remove|place|unplace|link|focus> [--field VALUE]… [--by you|agent|model] [--log PATH]\n       agent-ledger tree <session> auto [--command CMD] [--axis TEXT] [--dry-run] [--log PATH]";
+const USAGE: &str = "usage: agent-ledger tree <session> [view] [--at REV] [--json] [--log PATH]\n       agent-ledger tree <session> op <add|rename|move|merge|remove|place|unplace|link|focus> [--field VALUE]… [--by you|agent|model] [--note TEXT] [--log PATH]\n       agent-ledger tree <session> apply --note TEXT [--by you|agent|model] < ops.json\n       agent-ledger tree <session> retract (--batch ID | --rev REV)\n       agent-ledger tree <session> log [--json]\n       agent-ledger tree <session> auto [--command CMD] [--axis TEXT] [--dry-run] [--log PATH]";
 
 /// Models often fence their JSON or add a sentence around it: take the outermost array.
 fn parse_operation_array(text: &str) -> Result<Value, serde_json::Error> {

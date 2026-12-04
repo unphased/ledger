@@ -553,6 +553,66 @@ fn retraction_can_target_a_legacy_record_by_revision() {
 }
 
 #[test]
+fn view_at_counts_only_physical_tree_records_and_rewinds_diagnostics() {
+    let s = Session::new();
+    fs::write(&s.log, format!("{}\n{}\n", json!({"v":2,"kind":"tree","op":"add-node","by":"you","at":{"n":1},"id":"a","label":"A"}), json!({"v":2,"kind":"amend","by":"you","at":{"n":1}}))).unwrap();
+    success(s.run_log(&["op", "place", "--node", "a", "--member", "x:p1"]));
+    success(s.run_log(&[
+        "op", "unplace", "--node", "a", "--member", "x:p1", "--by", "model",
+    ]));
+    success(s.run_log(&["op", "rename", "--id", "a", "--label", "Renamed"]));
+    let view = |rev: &str| -> Value {
+        serde_json::from_str(&success(s.run_log(&["view", "--at", rev, "--json"]))).unwrap()
+    };
+    assert_eq!(view("0")["tree"], json!([]));
+    assert_eq!(view("2")["tree"][0]["label"], "A");
+    assert_eq!(view("2")["anomalies"], json!([]));
+    assert_eq!(view("3")["treeRevision"], 3);
+    assert_eq!(view("3")["anomalies"][0]["kind"], "pinned-member");
+    assert!(success(s.run_log(&["view", "--at", "4"])).contains("Renamed"));
+    assert!(!s.run_log(&["view", "--at", "5"]).status.success());
+}
+
+#[test]
+fn log_summarizes_batches_and_effective_retraction_status() {
+    let s = Session::new();
+    success(s.apply(
+        "topics",
+        "agent",
+        json!([
+            {"op":"add-node","id":"a","label":"A"}, {"op":"add-node","id":"b","label":"B"}
+        ]),
+    ));
+    let records = s.records();
+    let target = records[0]["batch"]["id"].as_str().unwrap();
+    let read =
+        || -> Value { serde_json::from_str(&success(s.run_log(&["log", "--json"]))).unwrap() };
+    success(s.run_log(&["retract", "--rev", "2"]));
+    let first = read();
+    assert_eq!(first[0]["id"], target);
+    assert_eq!(first[0]["firstRevision"], 1);
+    assert_eq!(first[0]["lastRevision"], 2);
+    assert_eq!(first[0]["ts"], records[0]["ts"]);
+    assert_eq!(first[0]["by"], "agent");
+    assert_eq!(first[0]["placer"], Value::Null);
+    assert_eq!(first[0]["note"], "topics");
+    assert_eq!(first[0]["opCounts"], json!({"add-node":2}));
+    assert_eq!(first[0]["retracted"], false);
+    assert_eq!(first[0]["retractedCount"], 1);
+    assert_eq!(first[1]["retracts"], target);
+    success(s.run_log(&["retract", "--rev", "3"]));
+    let second = read();
+    assert_eq!(second[0]["retractedCount"], 0);
+    assert_eq!(second[1]["retracted"], true);
+    assert_eq!(second[2]["retracts"], first[1]["id"]);
+    let text = success(s.run_log(&["log"]));
+    assert!(
+        text.contains("topics") && text.contains("retracted") && text.contains("retracts"),
+        "{text}"
+    );
+}
+
+#[test]
 fn a_tampered_undo_is_reported_without_changing_the_tree() {
     let s = Session::new();
     success(s.run_log(&["op", "add", "--id", "a", "--label", "A"]));
