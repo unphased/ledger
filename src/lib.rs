@@ -2237,8 +2237,8 @@ fn filter_ancestor_log(
             let Ok(record) = serde_json::from_str::<Value>(line) else {
                 return true;
             };
-            if record["v"] == 2
-                && matches!(record["kind"].as_str(), Some("amend" | "tree" | "anchor"))
+            if tree::is_tree_record(&record)
+                || (record["v"] == 2 && matches!(record["kind"].as_str(), Some("amend" | "anchor")))
             {
                 // Anchor records spend `at` on the quote; their point is the target.
                 let point = if record["kind"] == "anchor" {
@@ -2389,7 +2389,7 @@ impl Ledger {
                 if matches!(value["by"].as_str(), Some("you" | "agent")) {
                     amends.push(value);
                 }
-            } else if value["v"] == 2 && value["kind"] == "tree" {
+            } else if tree::is_tree_record(&value) {
                 tree_events.push(value);
             } else if value["v"] == 2 && value["kind"] == "anchor" {
                 anchor_records.push(value);

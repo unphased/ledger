@@ -110,8 +110,9 @@ empty arrays, and `- +N more` only for positive counts, without a trailing newli
   An agent's nonempty suggestion appears as `suggestedFocus` only when there is no user focus;
   clearing user focus makes the latest suggestion visible again. Focus events are authored by
   `you` or `agent`; an empty `nodes` array clears that author's focus.
-- **Tree event storage.** Each operation is one append-only `{v:2,kind:"tree",op,by,at,…}`
-  record in the session log. `at` includes `{n,k,promptId}`. The engine accepts
+- **Tree event storage.** New operations are append-only v3 `kind:"tree"` records;
+  v2 records still replay. See [topic-tree audit log](TREE-LOG.md) for revisions, batches
+  and undo. `at` includes `{n,k,promptId}`. The engine accepts
   `add-node`, `rename`, `move-node`, `merge`, `remove-node`, `place`, `unplace`, `link`,
   and `focus`. An omitted/null parent makes a top-level node; `root` is an ordinary valid id.
   `tree <s> op …` appends one validated event; `tree <s> auto` sends current tree context

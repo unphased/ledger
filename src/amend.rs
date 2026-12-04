@@ -4,8 +4,8 @@ use std::{
     collections::HashSet,
     env, fs,
     fs::OpenOptions,
-    io::Write,
-    path::PathBuf,
+    io::{Read, Seek, SeekFrom, Write},
+    path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -172,37 +172,78 @@ pub fn run() -> Result<(), String> {
 }
 
 /// Append one record in a single O_APPEND write; never rewrites existing bytes.
-pub(crate) fn append_record(log_path: &std::path::Path, record: &Value) -> Result<(), String> {
-    let child_log = match fs::read_to_string(log_path) {
-        Ok(log) => log,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(error) => return Err(format!("{}: {error}", log_path.display())),
-    };
-    let mut line = Vec::new();
-    if !child_log.is_empty() && !child_log.ends_with('\n') {
-        line.push(b'\n');
-    }
-    serde_json::to_writer(&mut line, record).map_err(|e| e.to_string())?;
-    line.push(b'\n');
-    if let Some(parent) = log_path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
+pub(crate) fn append_record(log_path: &Path, record: &Value) -> Result<(), String> {
+    LockedLog::open(log_path)?.append(std::slice::from_ref(record))
+}
+
+/// Cooperating side-log writers share a lock; tree writers hold it from replay through append.
+/// The sidecar lets a failed validation leave a previously absent log absent.
+pub(crate) struct LockedLog<'a> {
+    path: &'a Path,
+    _lock: fs::File,
+}
+
+fn private_options() -> OpenOptions {
     let mut options = OpenOptions::new();
-    options.create(true).append(true);
+    options.create(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let mut file = options
-        .open(log_path)
-        .map_err(|e| format!("{}: {e}", log_path.display()))?;
-    // One O_APPEND write: never rewrite existing bytes or split a record across writes.
-    let written = file.write(&line).map_err(|e| e.to_string())?;
-    if written != line.len() {
-        return Err("short append write".into());
+    options
+}
+
+impl<'a> LockedLog<'a> {
+    pub(crate) fn open(path: &'a Path) -> Result<Self, String> {
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let mut lock_path = path.as_os_str().to_owned();
+        lock_path.push(".lock");
+        let lock = private_options()
+            .write(true)
+            .open(lock_path)
+            .map_err(|e| format!("{}: opening append lock: {e}", path.display()))?;
+        lock.lock()
+            .map_err(|e| format!("{}: locking log: {e}", path.display()))?;
+        Ok(Self { path, _lock: lock })
     }
-    Ok(())
+
+    pub(crate) fn append(&self, records: &[Value]) -> Result<(), String> {
+        if records.is_empty() {
+            return Ok(());
+        }
+        self.append_io(records)
+            .map_err(|e| format!("{}: {e}", self.path.display()))
+    }
+
+    fn append_io(&self, records: &[Value]) -> std::io::Result<()> {
+        let mut file = private_options().read(true).append(true).open(self.path)?;
+        let len = file.metadata()?.len();
+        let mut bytes = Vec::new();
+        if len > 0 {
+            file.seek(SeekFrom::End(-1))?;
+            let mut last = [0];
+            file.read_exact(&mut last)?;
+            if last[0] != b'\n' {
+                bytes.push(b'\n');
+            }
+        }
+        for record in records {
+            serde_json::to_writer(&mut bytes, record)?;
+            bytes.push(b'\n');
+        }
+        // One O_APPEND write. If it writes a short prefix, roll back under the lock.
+        if file.write(&bytes)? != bytes.len() {
+            file.set_len(len)?;
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::WriteZero,
+                "short append write",
+            ));
+        }
+        Ok(())
+    }
 }
 
 pub(crate) fn timestamp() -> String {

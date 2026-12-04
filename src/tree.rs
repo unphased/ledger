@@ -1,5 +1,13 @@
+use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
+
+mod audit;
+pub use audit::RetractionTarget;
+
+use std::ops::Range;
+
+type Link = (String, String);
 
 const DEPTH_LIMIT: usize = 3;
 /// Top-level branches past this count still get distinct colours, but neighbours grow subtle.
@@ -22,14 +30,17 @@ pub struct TreeRelation {
     pub child_state: String,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 struct Node {
     id: String,
     label: String,
     parent: Option<String>,
+    order: usize,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    human_label: bool,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 struct Placement {
     node: String,
     by: String,
@@ -38,83 +49,28 @@ struct Placement {
 /// Replayable topic-tree state. Invalid historical records are ignored and reported.
 #[derive(Clone)]
 pub struct TreeState {
-    nodes: Vec<Node>,
+    nodes: HashMap<String, Node>,
     retired: HashSet<String>,
     placements: HashMap<String, Vec<Placement>>,
-    links: Vec<(String, String)>,
+    links: HashMap<Link, usize>,
     user_focus: Option<Vec<String>>,
     agent_focus: Option<Vec<String>>,
-    branch_slots: HashMap<String, usize>,
-    human_labels: HashSet<String>,
-    next_branch_slot: usize,
     known_members: HashSet<String>,
     anomalies: Vec<Value>,
     last_n: usize,
+    history: Vec<audit::Step>,
+    batches: HashMap<String, Range<usize>>,
+    revision: usize,
+}
+
+pub fn is_tree_record(event: &Value) -> bool {
+    (event["v"] == 2 || event["v"] == 3) && event["kind"] == "tree"
 }
 
 impl TreeState {
-    pub fn replay(events: &[Value], prompt_ids: &[String], members: &[TreeMember]) -> Self {
-        let mut state = Self {
-            nodes: vec![],
-            retired: HashSet::new(),
-            placements: HashMap::new(),
-            links: vec![],
-            user_focus: None,
-            agent_focus: None,
-            branch_slots: HashMap::new(),
-            human_labels: HashSet::new(),
-            next_branch_slot: 0,
-            known_members: members.iter().map(|member| member.id.clone()).collect(),
-            anomalies: vec![],
-            last_n: 0,
-        };
-        let mut anchored = vec![];
-        for (order, event) in events.iter().enumerate() {
-            if event["v"] != 2 || event["kind"] != "tree" {
-                continue;
-            }
-            if let Some(n) = event_exchange(event, prompt_ids) {
-                anchored.push((n, order, event));
-            } else {
-                let n = event["at"]["n"].as_u64().unwrap_or(0) as usize;
-                state.last_n = state.last_n.max(n);
-                state.anomaly(
-                    n,
-                    "tree-anchor",
-                    event["id"].as_str(),
-                    "Tree event has no anchor resolving to an exchange in this session.",
-                );
-            }
-        }
-        anchored.sort_by_key(|(n, order, _)| (*n, *order));
-        for (n, _, event) in anchored {
-            state.last_n = state.last_n.max(n);
-            if let Err(error) = state.apply_event(event, n) {
-                let kind = if error.starts_with("unknown node") {
-                    "unknown-tree-id"
-                } else if error.starts_with("unknown member") {
-                    "unknown-tree-member"
-                } else if error.contains("cycle") {
-                    "tree-cycle"
-                } else {
-                    "tree-invalid"
-                };
-                let id = event["id"]
-                    .as_str()
-                    .or_else(|| event["node"].as_str())
-                    .or_else(|| event["member"].as_str())
-                    .or_else(|| event["from"].as_str());
-                state.anomaly(n, kind, id, error);
-            }
-        }
-        state
-    }
-
-    /// Apply one validated-format event. Pinned model proposals are accepted as
-    /// observable no-ops; malformed or unknown operations return an error.
-    pub fn apply_event(&mut self, event: &Value, n: usize) -> Result<(), String> {
-        if event["v"] != 2 || event["kind"] != "tree" {
-            return Err("expected a v:2 kind:tree record".into());
+    fn apply_operation(&mut self, event: &Value, n: usize, order: usize) -> Result<(), String> {
+        if !is_tree_record(event) {
+            return Err("expected a v:2 or v:3 kind:tree record".into());
         }
         let by = event["by"]
             .as_str()
@@ -125,7 +81,6 @@ impl TreeState {
             ));
         }
         let op = event["op"].as_str().ok_or("tree event requires op")?;
-        self.last_n = self.last_n.max(n);
         let id = event["id"].as_str().unwrap_or("");
         match op {
             "add-node" => {
@@ -145,20 +100,22 @@ impl TreeState {
                 if let Some(parent) = &parent {
                     self.require_node(parent)?;
                 }
-                self.nodes.push(Node {
-                    id: id.to_owned(),
-                    label,
-                    parent,
-                });
-                if self.node(id).is_some_and(|node| node.parent.is_none()) {
-                    self.reserve_branch(id);
-                }
+                self.nodes.insert(
+                    id.to_owned(),
+                    Node {
+                        id: id.to_owned(),
+                        label,
+                        parent,
+                        order,
+                        human_label: false,
+                    },
+                );
                 self.depth_anomaly(id, n);
             }
             "rename" => {
                 self.require_node(id)?;
                 let label = required_string(event, "label")?;
-                if by != "you" && self.human_labels.contains(id) {
+                if by != "you" && self.nodes[id].human_label {
                     self.anomaly(
                         n,
                         "user-rename",
@@ -169,10 +126,9 @@ impl TreeState {
                     );
                     return Ok(());
                 }
-                self.node_mut(id).unwrap().label = label;
-                if by == "you" {
-                    self.human_labels.insert(id.to_owned());
-                }
+                let node = self.nodes.get_mut(id).unwrap();
+                node.label = label;
+                node.human_label |= by == "you";
             }
             "move-node" => {
                 self.require_node(id)?;
@@ -185,12 +141,7 @@ impl TreeState {
                         ));
                     }
                 }
-                self.node_mut(id).unwrap().parent = parent;
-                if self.node(id).is_some_and(|node| node.parent.is_none())
-                    && !self.branch_slots.contains_key(id)
-                {
-                    self.reserve_branch(id);
-                }
+                self.nodes.get_mut(id).unwrap().parent = parent;
                 self.depth_anomaly(id, n);
             }
             "merge" => {
@@ -207,7 +158,7 @@ impl TreeState {
                     ));
                 }
                 if by == "model" {
-                    let pinned: Vec<_> = self
+                    let mut pinned: Vec<_> = self
                         .placements
                         .iter()
                         .filter(|(_, placements)| {
@@ -218,6 +169,7 @@ impl TreeState {
                         .map(|(member, _)| member.clone())
                         .collect();
                     if !pinned.is_empty() {
+                        pinned.sort_unstable();
                         for member in pinned {
                             self.anomaly(
                                 n,
@@ -231,12 +183,16 @@ impl TreeState {
                         return Ok(());
                     }
                 }
-                for node in &mut self.nodes {
+                for node in self.nodes.values_mut() {
                     if node.parent.as_deref() == Some(&from) {
                         node.parent = Some(into.clone());
                     }
                 }
-                for placements in self.placements.values_mut() {
+                for placements in self
+                    .placements
+                    .values_mut()
+                    .filter(|ps| ps.iter().any(|p| p.node == from))
+                {
                     for placement in placements.iter_mut() {
                         if placement.node == from {
                             placement.node = into.clone();
@@ -244,27 +200,28 @@ impl TreeState {
                     }
                     dedup_placements(placements);
                 }
-                for (left, right) in &mut self.links {
-                    if left == &from {
-                        *left = into.clone();
+                let moved: Vec<_> = self
+                    .links
+                    .iter()
+                    .filter_map(|(pair, order)| {
+                        merge_link(pair, &from, &into).map(|to| (pair.clone(), to, *order))
+                    })
+                    .collect();
+                for (from, to, order) in moved {
+                    self.links.remove(&from);
+                    if to.0 != to.1 {
+                        let slot = self.links.entry(to).or_insert(order);
+                        *slot = (*slot).min(order);
                     }
-                    if right == &from {
-                        *right = into.clone();
-                    }
-                    let normalized = normalize_link(left.clone(), right.clone());
-                    *left = normalized.0;
-                    *right = normalized.1;
                 }
-                self.links.retain(|(left, right)| left != right);
-                dedup_links(&mut self.links);
-                self.retire(&from);
+                self.retire(&HashSet::from([from]));
                 self.depth_anomaly(&into, n);
             }
             "remove-node" => {
                 self.require_node(id)?;
+                let removed = self.subtree_ids(id);
                 if by == "model" {
-                    let removed = self.subtree_ids(id);
-                    let pinned: Vec<_> = self
+                    let mut pinned: Vec<_> = self
                         .placements
                         .iter()
                         .filter(|(_, placements)| {
@@ -275,6 +232,7 @@ impl TreeState {
                         .map(|(member, _)| member.clone())
                         .collect();
                     if !pinned.is_empty() {
+                        pinned.sort_unstable();
                         for member in pinned {
                             self.anomaly(
                                 n,
@@ -286,10 +244,7 @@ impl TreeState {
                         return Ok(());
                     }
                 }
-                let removed = self.subtree_ids(id);
-                for removed_id in removed {
-                    self.retire(&removed_id);
-                }
+                self.retire(&removed);
             }
             "place" | "unplace" => {
                 let member = required_string(event, "member")?;
@@ -360,9 +315,7 @@ impl TreeState {
                     return Err("a node cannot link to itself".into());
                 }
                 let pair = normalize_link(left, right);
-                if !self.links.contains(&pair) {
-                    self.links.push(pair);
-                }
+                self.links.entry(pair).or_insert(order);
             }
             "focus" => {
                 if by == "model" {
@@ -389,7 +342,6 @@ impl TreeState {
             }
             _ => return Err(format!("unknown tree operation {op:?}")),
         }
-        self.last_n = self.last_n.max(n);
         Ok(())
     }
 
@@ -406,7 +358,7 @@ impl TreeState {
     pub fn snapshot(&self, members: &[TreeMember], relations: &[TreeRelation]) -> Value {
         let depths = self.depths();
         let mut subtree_members = HashMap::<String, HashSet<String>>::new();
-        for node in &self.nodes {
+        for node in self.nodes.values() {
             let descendants = self.subtree_ids(&node.id);
             let set = members
                 .iter()
@@ -502,7 +454,7 @@ impl TreeState {
         let mut anomalies = self.anomalies.clone();
         let roots = self
             .nodes
-            .iter()
+            .values()
             .filter(|node| node.parent.is_none())
             .count();
         if roots > BREADTH_HINT {
@@ -514,7 +466,7 @@ impl TreeState {
         }
         json!({
             "tree":tree,
-            "links":self.links.iter().map(|(node, other)| json!({"node":node,"other":other})).collect::<Vec<_>>(),
+            "links":self.ordered_links().into_iter().map(|(node, other)| json!({"node":node,"other":other})).collect::<Vec<_>>(),
             "focus":{"nodes":self.user_focus.as_deref().unwrap_or(&[]),"by":self.user_focus.as_ref().map(|_| "you")},
             "suggestedFocus":self.agent_focus.as_ref().filter(|_| self.user_focus.is_none()).map(|nodes| json!({"nodes":nodes,"by":"agent"})),
             "untagged":{"items":untagged_items,"exchanges":untagged_exchanges},
@@ -531,18 +483,14 @@ impl TreeState {
     }
 
     fn node(&self, id: &str) -> Option<&Node> {
-        self.nodes.iter().find(|node| node.id == id)
-    }
-
-    fn node_mut(&mut self, id: &str) -> Option<&mut Node> {
-        self.nodes.iter_mut().find(|node| node.id == id)
+        self.nodes.get(id)
     }
 
     fn require_node(&self, id: &str) -> Result<(), String> {
         if self.node(id).is_some() {
             return Ok(());
         }
-        let hint = nearest(id, self.nodes.iter().map(|node| node.id.as_str()));
+        let hint = nearest(id, self.nodes.keys().map(String::as_str));
         Err(match hint {
             Some(hint) => format!("unknown node {id:?}. Did you mean {hint:?}?"),
             None => format!("unknown node {id:?}"),
@@ -560,14 +508,6 @@ impl TreeState {
         })
     }
 
-    fn reserve_branch(&mut self, id: &str) {
-        if !self.branch_slots.contains_key(id) {
-            self.branch_slots
-                .insert(id.to_owned(), self.next_branch_slot);
-            self.next_branch_slot += 1;
-        }
-    }
-
     fn is_descendant(&self, candidate: &str, ancestor: &str) -> bool {
         let mut current = self.node(candidate).and_then(|node| node.parent.as_deref());
         while let Some(id) = current {
@@ -581,15 +521,16 @@ impl TreeState {
 
     fn subtree_ids(&self, root: &str) -> HashSet<String> {
         self.nodes
-            .iter()
+            .values()
             .filter(|node| node.id == root || self.is_descendant(&node.id, root))
             .map(|node| node.id.clone())
             .collect()
     }
 
-    fn retire(&mut self, id: &str) {
-        let descendants = self.subtree_ids(id);
-        self.nodes.retain(|node| !descendants.contains(&node.id));
+    fn retire(&mut self, descendants: &HashSet<String>) {
+        for id in descendants {
+            self.nodes.remove(id);
+        }
         self.retired.extend(descendants.iter().cloned());
         for placements in self.placements.values_mut() {
             placements.retain(|placement| !descendants.contains(&placement.node));
@@ -597,7 +538,7 @@ impl TreeState {
         self.placements
             .retain(|_, placements| !placements.is_empty());
         self.links
-            .retain(|(left, right)| !descendants.contains(left) && !descendants.contains(right));
+            .retain(|(left, right), _| !descendants.contains(left) && !descendants.contains(right));
         for focus in [&mut self.user_focus, &mut self.agent_focus] {
             if let Some(nodes) = focus {
                 nodes.retain(|node| !descendants.contains(node));
@@ -610,7 +551,7 @@ impl TreeState {
 
     fn depths(&self) -> HashMap<String, usize> {
         self.nodes
-            .iter()
+            .values()
             .map(|node| {
                 let mut depth = 1;
                 let mut parent = node.parent.as_deref();
@@ -627,7 +568,7 @@ impl TreeState {
         let depths = self.depths();
         let deepest = self
             .nodes
-            .iter()
+            .values()
             .filter(|node| node.id == root || self.is_descendant(&node.id, root))
             .filter_map(|node| depths.get(&node.id))
             .copied()
@@ -653,7 +594,7 @@ impl TreeState {
         let order = self.preorder();
         let has_children: HashSet<_> = self
             .nodes
-            .iter()
+            .values()
             .filter_map(|node| node.parent.as_deref())
             .collect();
         let path = |id: &str| {
@@ -730,19 +671,27 @@ impl TreeState {
         hues
     }
 
+    fn ordered_nodes(&self) -> Vec<&Node> {
+        let mut nodes: Vec<_> = self.nodes.values().collect();
+        nodes.sort_unstable_by_key(|node| node.order);
+        nodes
+    }
+
+    fn ordered_links(&self) -> Vec<&Link> {
+        let mut links: Vec<_> = self.links.iter().collect();
+        links.sort_unstable_by_key(|(_, order)| **order);
+        links.into_iter().map(|(pair, _)| pair).collect()
+    }
+
     fn preorder(&self) -> Vec<String> {
-        fn visit(state: &TreeState, parent: Option<&str>, result: &mut Vec<String>) {
-            for node in state
-                .nodes
-                .iter()
-                .filter(|node| node.parent.as_deref() == parent)
-            {
+        fn visit(nodes: &[&Node], parent: Option<&str>, result: &mut Vec<String>) {
+            for node in nodes.iter().filter(|node| node.parent.as_deref() == parent) {
                 result.push(node.id.clone());
-                visit(state, Some(&node.id), result);
+                visit(nodes, Some(&node.id), result);
             }
         }
         let mut result = vec![];
-        visit(self, None, &mut result);
+        visit(&self.ordered_nodes(), None, &mut result);
         result
     }
 }
@@ -821,9 +770,14 @@ fn dedup_placements(placements: &mut Vec<Placement>) {
     *placements = unique;
 }
 
-fn dedup_links(links: &mut Vec<(String, String)>) {
-    let mut seen = HashSet::new();
-    links.retain(|link| seen.insert(link.clone()));
+fn merge_link((left, right): &Link, from: &str, into: &str) -> Option<Link> {
+    if left == from {
+        Some(normalize_link(into.into(), right.clone()))
+    } else if right == from {
+        Some(normalize_link(left.clone(), into.into()))
+    } else {
+        None
+    }
 }
 
 fn is_open(state: &str) -> bool {
@@ -968,6 +922,164 @@ mod tests {
         TreeState::replay(events, &["p1".into(), "p2".into()], &members())
     }
 
+    fn fingerprint(state: &TreeState) -> u64 {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hash = DefaultHasher::new();
+        state.canonical().to_string().hash(&mut hash);
+        state.anomalies.hash(&mut hash);
+        state.last_n.hash(&mut hash);
+        hash.finish()
+    }
+
+    #[test]
+    fn seeded_seek_round_trips_through_every_operation_and_author() {
+        let mut seed = 17331u64;
+        let mut sample = |limit: usize| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            ((seed >> 32) as usize) % limit
+        };
+        let mut coverage = HashSet::new();
+        for _ in 0..240 {
+            let mut state = replay(&[]);
+            let mut records = vec![];
+            let mut expected = vec![fingerprint(&state)];
+            let mut record = |state: &mut TreeState, op, by, fields| {
+                let mut e = event(op, by, fields);
+                e["v"] = json!(3);
+                state.prepare_record(&mut e, 1).unwrap();
+                coverage.insert((op, by));
+                let undo = e["undo"].clone();
+                records.push(e);
+                expected.push(fingerprint(state));
+                undo
+            };
+            for id in ["a", "b", "c"] {
+                record(&mut state, "add-node", "you", json!({"id":id,"label":id}));
+            }
+            record(
+                &mut state,
+                "place",
+                "you",
+                json!({"member":"work","node":"a"}),
+            );
+            let pinned_undo = record(
+                &mut state,
+                "place",
+                "model",
+                json!({"member":"work","node":"b"}),
+            );
+            assert_eq!(pinned_undo, json!({}));
+            assert_eq!(state.anomalies.last().unwrap()["kind"], "pinned-member");
+            for i in 0..40 {
+                let by = ["you", "agent", "model"][sample(3)];
+                let nodes = state.ordered_nodes();
+                let id = nodes[sample(nodes.len())].id.clone();
+                let parent = ["a", "b", "c"][sample(3)];
+                let member = ["work", "active", "x:p1"][sample(3)];
+                let (op, f) = match sample(9) {
+                    1 => ("rename", json!({"id":id,"label":format!("Label {i}")})),
+                    2 if id.starts_with('n') => (
+                        "move-node",
+                        json!({"id":id,"parent":(sample(2)==0).then_some(parent)}),
+                    ),
+                    3 if id.starts_with('n') => ("merge", json!({"from":id,"into":parent})),
+                    4 if id.starts_with('n') => ("remove-node", json!({"id":id})),
+                    5 => ("place", json!({"member":member,"node":id})),
+                    6 => ("unplace", json!({"member":member,"node":id})),
+                    7 if id != parent => ("link", json!({"node":id,"other":parent})),
+                    8 if by != "model" => (
+                        "focus",
+                        json!({"nodes":if sample(2)==0 { vec![id, parent.into()] } else { vec![] }}),
+                    ),
+                    _ => (
+                        "add-node",
+                        json!({"id":format!("n{i}"),"label":format!("Node {i}"),"parent":parent}),
+                    ),
+                };
+                record(&mut state, op, by, f);
+            }
+            let mut cursor = replay(&records);
+            assert_eq!(cursor.revision(), records.len());
+            for revision in (0..=records.len()).rev() {
+                cursor.seek(revision).unwrap();
+                assert_eq!(
+                    fingerprint(&cursor),
+                    expected[revision],
+                    "rewind to {revision}"
+                );
+            }
+            for _ in 0..12 {
+                let revision = sample(expected.len());
+                cursor.seek(revision).unwrap();
+                assert_eq!(
+                    fingerprint(&cursor),
+                    expected[revision],
+                    "seek to {revision}"
+                );
+                assert_eq!(
+                    fingerprint(&replay(&records[..revision])),
+                    expected[revision]
+                );
+            }
+        }
+        for op in [
+            "add-node",
+            "rename",
+            "move-node",
+            "merge",
+            "remove-node",
+            "place",
+            "unplace",
+            "link",
+            "focus",
+        ] {
+            for by in ["you", "agent", "model"] {
+                assert!(
+                    op == "focus" && by == "model" || coverage.contains(&(op, by)),
+                    "{op} {by}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn legacy_revisions_are_physical_but_keep_exchange_ordered_replay() {
+        let mut rename = event("rename", "you", json!({"id":"topic","label":"Later"}));
+        rename["at"] = json!({"n":2,"promptId":"p2"});
+        let add = event("add-node", "you", json!({"id":"topic","label":"Original"}));
+        let mut unanchored = event("focus", "you", json!({"nodes":[]}));
+        unanchored["at"] = json!({"n":30});
+        let records = [rename, add, unanchored];
+        let mut cursor = replay(&records);
+        assert_eq!(cursor.node("topic").unwrap().label, "Later");
+        for revision in (0..=records.len()).rev() {
+            cursor.seek(revision).unwrap();
+            assert_eq!(
+                fingerprint(&cursor),
+                fingerprint(&replay(&records[..revision]))
+            );
+        }
+        cursor.seek(1).unwrap();
+        assert_eq!(cursor.anomalies[0]["kind"], "unknown-tree-id");
+        cursor.seek(2).unwrap();
+        assert!(cursor.anomalies.is_empty());
+    }
+
+    #[test]
+    fn seek_past_stored_undo_mismatch_drops_the_anomaly() {
+        let mut add = event("add-node", "you", json!({"id":"topic","label":"Topic"}));
+        add["v"] = json!(3);
+        add["undo"] = json!({});
+        let mut cursor = replay(&[add]);
+        assert_eq!(cursor.anomalies[0]["kind"], "undo-mismatch");
+        cursor.seek(0).unwrap();
+        assert!(cursor.anomalies.is_empty());
+        assert!(cursor.nodes.is_empty());
+        cursor.seek(1).unwrap();
+        assert_eq!(cursor.anomalies[0]["kind"], "undo-mismatch");
+        assert!(cursor.node("topic").is_some());
+    }
+
     #[test]
     fn replay_validation_cycles_unknown_ids_soft_depth_and_retired_ids() {
         let state = replay(&[
@@ -983,7 +1095,7 @@ mod tests {
             event("add-node", "you", json!({"id":"engine","label":"Reused"})),
         ]);
         assert_eq!(state.nodes.len(), 1);
-        assert_eq!(state.nodes[0].id, "work");
+        assert!(state.nodes.contains_key("work"));
         assert_eq!(state.anomalies.len(), 3);
         assert!(
             state.anomalies[0]["detail"]

@@ -1,12 +1,14 @@
-use agent_ledger::default_log_path;
+use crate::{amend::LockedLog, lineage};
+use agent_ledger::{default_log_path, tree::RetractionTarget};
+use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     env, fs,
-    fs::OpenOptions,
-    io::Write,
+    io::{self, Write},
     path::PathBuf,
     process::{Command, Stdio},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 pub fn run() -> Result<(), String> {
@@ -14,7 +16,11 @@ pub fn run() -> Result<(), String> {
     let input = args.next().ok_or(USAGE)?;
     let transcript = crate::lineage::resolve(&PathBuf::from(input))?;
     let mut args: Vec<_> = args.collect();
-    let mode = if args.first().is_some_and(|arg| arg == "op" || arg == "auto") {
+    let mode = if args.first().is_some_and(|arg| {
+        ["view", "op", "auto", "apply", "retract", "log"]
+            .iter()
+            .any(|mode| arg == mode)
+    }) {
         args.remove(0).to_string_lossy().into_owned()
     } else {
         "view".into()
@@ -37,13 +43,14 @@ pub fn run() -> Result<(), String> {
     let mut fields = HashMap::new();
     let (mut log_path, mut by, mut command, mut axis) = (None, "you".to_owned(), None, None);
     let (mut json_output, mut dry_run) = (false, false);
+    let (mut note, mut revoke_batch, mut revoke_revision, mut at) = (None, None, None, None);
     while let Some(arg) = args.first() {
         let key = arg.to_string_lossy().into_owned();
         args.remove(0);
         if !key.starts_with("--") {
             return Err(format!("unexpected tree argument {key:?}"));
         }
-        let value = if key == "--json" && mode == "view" {
+        let value = if key == "--json" && matches!(mode.as_str(), "view" | "log") {
             json_output = true;
             continue;
         } else if key == "--dry-run" && mode == "auto" {
@@ -57,7 +64,19 @@ pub fn run() -> Result<(), String> {
         args.remove(0);
         match key.as_str() {
             "--log" => log_path = Some(PathBuf::from(value)),
-            "--by" if mode == "op" => by = value.into_string().map_err(|_| "--by must be UTF-8")?,
+            "--by" if mode == "op" || mode == "apply" => {
+                by = value.into_string().map_err(|_| "--by must be UTF-8")?
+            }
+            "--note" if mode == "op" || mode == "apply" => {
+                note = Some(value.into_string().map_err(|_| "--note must be UTF-8")?)
+            }
+            "--at" if mode == "view" && at.is_none() => at = Some(parse_revision(&value, "--at")?),
+            "--batch" if mode == "retract" && revoke_batch.is_none() => {
+                revoke_batch = Some(value.into_string().map_err(|_| "--batch must be UTF-8")?)
+            }
+            "--rev" if mode == "retract" && revoke_revision.is_none() => {
+                revoke_revision = Some(parse_revision(&value, "--rev")?)
+            }
             "--command" if mode == "auto" => {
                 command = Some(value.into_string().map_err(|_| "--command must be UTF-8")?)
             }
@@ -77,63 +96,113 @@ pub fn run() -> Result<(), String> {
     }
 
     let log_path = log_path.unwrap_or_else(|| default_log_path(&transcript.session_id));
-    let loaded = crate::lineage::load(&transcript, Some(log_path.clone()))?;
-    let ledger = &loaded.ledger;
-    let path = transcript.path.to_string_lossy();
+    let load = || lineage::load(&transcript, Some(log_path.clone()));
     match mode.as_str() {
         "view" => {
-            let state = ledger.tree_state();
-            let view = ledger.tree_snapshot(&state);
-            if json_output {
-                println!("{}", view);
-            } else {
-                print!("{}", render(&view));
+            let ledger = load()?.ledger;
+            let mut state = ledger.tree_state();
+            if let Some(revision) = at {
+                state.seek(revision)?;
             }
-            Ok(())
+            let mut view = ledger.tree_snapshot(&state);
+            view["treeRevision"] = json!(state.revision());
+            write_stdout(|out| {
+                if json_output {
+                    writeln!(out, "{view}")
+                } else {
+                    out.write_all(render(&view).as_bytes())
+                }
+            })
         }
-        "op" => {
+        "log" => print_log(&load()?.ledger, json_output),
+        "op" | "apply" => {
             if !matches!(by.as_str(), "you" | "agent" | "model") {
                 return Err("--by must be you, agent, or model".into());
             }
+            let single = mode == "op";
+            let operations = if single {
+                vec![operation_event(operation.as_deref().unwrap(), fields)?]
+            } else {
+                if note.is_none() {
+                    return Err("tree apply requires --note TEXT".into());
+                }
+                serde_json::from_reader::<_, Vec<Value>>(io::stdin().lock()).map_err(|error| {
+                    format!("tree apply requires a JSON operation array: {error}")
+                })?
+            };
+            let writer = LockedLog::open(&log_path)?;
+            let ledger = load()?.ledger;
             let (n, k, prompt_id) = ledger
                 .tree_anchor()
                 .ok_or("tree operations require at least one exchange")?;
-            let event =
-                operation_event(operation.as_deref().unwrap(), fields, by, n, k, &prompt_id)?;
             let mut state = ledger.tree_state();
-            state.apply_event(&event, n)?;
-            append_records(&log_path, &event.to_string())?;
-            println!("{}", event);
+            let batch = Batch::new(note.as_deref(), &by, n, k, &prompt_id, None);
+            let mut accepted = vec![];
+            for (i, operation) in operations.iter().enumerate() {
+                let event = batch
+                    .event(operation)
+                    .and_then(|mut event| {
+                        state.prepare_record(&mut event, n)?;
+                        Ok(event)
+                    })
+                    .map_err(|error| format!("op {} ({}): {error}", i + 1, operation["op"]))?;
+                accepted.push(event);
+            }
+            writer.append(&accepted)?;
+            drop(writer);
+            println!(
+                "{}",
+                if single {
+                    accepted.remove(0)
+                } else {
+                    json!(accepted)
+                }
+            );
             Ok(())
         }
-        "auto" => {
+        "retract" => {
+            let target = match (revoke_batch.as_deref(), revoke_revision) {
+                (Some(id), None) => RetractionTarget::Batch(id),
+                (None, Some(rev)) => RetractionTarget::Revision(rev),
+                _ => {
+                    return Err("tree retract requires exactly one of --batch ID or --rev N".into());
+                }
+            };
+            let writer = LockedLog::open(&log_path)?;
+            let ledger = load()?.ledger;
             let (n, k, prompt_id) = ledger
                 .tree_anchor()
-                .ok_or("tree auto requires at least one exchange")?;
-            auto(
-                ledger,
-                &transcript.session_id,
-                &path,
-                &log_path,
-                command.as_deref(),
-                axis.as_deref(),
-                dry_run,
-                n,
-                k,
-                &prompt_id,
-            )
+                .ok_or("tree retract requires at least one exchange")?;
+            let batch = Batch::new(None, "you", n, k, &prompt_id, None);
+            let records = ledger
+                .tree_state()
+                .prepare_retraction(&batch.0, n, target)?;
+            writer.append(&records)?;
+            drop(writer);
+            println!("{}", json!(records));
+            Ok(())
         }
+        "auto" => auto(
+            &transcript,
+            &log_path,
+            command.as_deref(),
+            axis.as_deref(),
+            dry_run,
+        ),
         _ => Err(USAGE.into()),
     }
+}
+
+fn parse_revision(value: &std::ffi::OsStr, flag: &str) -> Result<usize, String> {
+    value
+        .to_str()
+        .and_then(|n| n.parse().ok())
+        .ok_or_else(|| format!("{flag} requires an integer revision"))
 }
 
 fn operation_event(
     operation: &str,
     fields: HashMap<String, std::ffi::OsString>,
-    by: String,
-    n: usize,
-    k: usize,
-    prompt_id: &str,
 ) -> Result<Value, String> {
     let op = match operation {
         "add" => "add-node",
@@ -158,13 +227,7 @@ fn operation_event(
         "focus" => &["nodes"],
         _ => unreachable!(),
     };
-    let mut event = json!({
-        "v":2,
-        "kind":"tree",
-        "op":op,
-        "by":by,
-        "at":{"n":n,"k":k,"promptId":prompt_id}
-    });
+    let mut event = json!({"op":op});
     for (field, value) in fields {
         if !allowed.contains(&field.as_str()) {
             return Err(format!("--{field} is not used by tree {operation}"));
@@ -188,18 +251,18 @@ fn operation_event(
 }
 
 fn auto(
-    ledger: &agent_ledger::Ledger,
-    session_id: &str,
-    transcript: &str,
+    transcript: &lineage::Transcript,
     log_path: &PathBuf,
     command: Option<&str>,
     axis: Option<&str>,
     dry_run: bool,
-    n: usize,
-    k: usize,
-    prompt_id: &str,
 ) -> Result<(), String> {
-    let snapshot = ledger.snapshot(session_id, transcript);
+    let load = || lineage::load(transcript, Some(log_path.clone()));
+    let ledger = load()?.ledger;
+    let (n, k, prompt_id) = ledger
+        .tree_anchor()
+        .ok_or("tree auto requires at least one exchange")?;
+    let snapshot = ledger.snapshot(&transcript.session_id, &transcript.path.to_string_lossy());
     let latest_model_n = latest_model_exchange(
         &read_log(log_path)?,
         snapshot["exchanges"].as_array().unwrap(),
@@ -238,67 +301,94 @@ fn auto(
         .or_else(|| response["operations"].as_array())
         .ok_or("model command must return a JSON array or {\"operations\":[…]}")?;
 
+    // No lock during model execution; validate its response against a fresh head.
+    let writer = (!dry_run).then(|| LockedLog::open(log_path)).transpose()?;
+    let ledger = if writer.is_some() {
+        load()?.ledger
+    } else {
+        ledger
+    };
     let mut state = ledger.tree_state();
+    let placer = format!("{command}@{AUTO_PROMPT_VERSION}");
+    let batch = Batch::new(Some("auto"), "model", n, k, &prompt_id, Some(&placer));
     let mut accepted = vec![];
     let mut rejected = vec![];
     for operation in operations {
-        match model_event(operation, n, k, prompt_id) {
-            Ok(event) => match state.apply_event(&event, n) {
+        match batch.event(operation) {
+            Ok(mut event) => match state.prepare_record(&mut event, n) {
                 Ok(()) => accepted.push(event),
                 Err(error) => rejected.push(json!({"operation":operation,"error":error})),
             },
             Err(error) => rejected.push(json!({"operation":operation,"error":error})),
         }
     }
-    if dry_run {
-        println!(
-            "{}",
-            json!({"dryRun":true,"accepted":accepted,"rejected":rejected})
-        );
-    } else {
-        if !accepted.is_empty() {
-            append_records(
-                log_path,
-                &accepted
-                    .iter()
-                    .map(Value::to_string)
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            )?;
-        }
-        println!(
-            "{}",
-            json!({"dryRun":false,"accepted":accepted,"rejected":rejected})
-        );
+    if let Some(writer) = writer {
+        writer.append(&accepted)?;
     }
+    println!(
+        "{}",
+        json!({"dryRun":dry_run,"accepted":accepted,"rejected":rejected})
+    );
     Ok(())
 }
 
-fn model_event(operation: &Value, n: usize, k: usize, prompt_id: &str) -> Result<Value, String> {
-    let mut event = operation
-        .as_object()
-        .cloned()
-        .map(Value::Object)
-        .ok_or("each model operation must be a JSON object")?;
-    let op = event["op"]
-        .as_str()
-        .ok_or("model operation requires op")?
-        .to_owned();
-    let canonical = match op.as_str() {
-        "add" | "add-node" => "add-node",
-        "rename" => "rename",
-        "move" | "move-node" => "move-node",
-        "merge" => "merge",
-        "remove" | "remove-node" => "remove-node",
-        "place" | "unplace" | "link" | "focus" => op.as_str(),
-        _ => return Err(format!("unknown model tree operation {op:?}")),
-    };
-    event["v"] = json!(2);
-    event["kind"] = json!("tree");
-    event["op"] = json!(canonical);
-    event["by"] = json!("model");
-    event["at"] = json!({"n":n,"k":k,"promptId":prompt_id});
-    Ok(event)
+const AUTO_PROMPT_VERSION: &str = "v1";
+
+struct Batch(Value);
+
+impl Batch {
+    fn new(
+        note: Option<&str>,
+        by: &str,
+        n: usize,
+        k: usize,
+        prompt_id: &str,
+        placer: Option<&str>,
+    ) -> Self {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let mut base = json!({
+            "v":3,"kind":"tree","by":by,"at":{"n":n,"k":k,"promptId":prompt_id},
+            "ts":crate::amend::timestamp(),"batch":{"id":format!("{nanos:x}-{:x}", std::process::id())}
+        });
+        if let Some(note) = note {
+            base["batch"]["note"] = json!(note);
+        }
+        if let Some(placer) = placer {
+            base["placer"] = json!(placer);
+        }
+        Self(base)
+    }
+
+    fn event(&self, operation: &Value) -> Result<Value, String> {
+        if !operation.is_object() {
+            return Err("each tree operation must be a JSON object".into());
+        }
+        let op = operation["op"]
+            .as_str()
+            .ok_or("tree operation requires op")?;
+        let (canonical, fields): (&str, &[&str]) = match op {
+            "add" | "add-node" => ("add-node", &["id", "label", "parent"]),
+            "rename" => (op, &["id", "label"]),
+            "move" | "move-node" => ("move-node", &["id", "parent"]),
+            "merge" => (op, &["from", "into"]),
+            "remove" | "remove-node" => ("remove-node", &["id"]),
+            "place" | "unplace" => (op, &["member", "node"]),
+            "link" => (op, &["node", "other"]),
+            "focus" => (op, &["nodes"]),
+            _ => return Err(format!("unknown tree operation {op:?}")),
+        };
+        let mut event = self.0.clone();
+        event["op"] = json!(canonical);
+        for &field in fields {
+            if let Some(value) = operation.get(field) {
+                event[field] = value.clone();
+            }
+        }
+        Ok(event)
+    }
 }
 
 fn model_prompt(snapshot: &Value, latest_model_n: usize, axis: Option<&str>) -> String {
@@ -454,7 +544,7 @@ fn latest_model_exchange(log: &str, exchanges: &[Value]) -> usize {
         .collect();
     log.lines()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .filter(|event| event["v"] == 2 && event["kind"] == "tree" && event["by"] == "model")
+        .filter(|event| agent_ledger::tree::is_tree_record(event) && event["by"] == "model")
         .map(|event| {
             event["at"]["promptId"]
                 .as_str()
@@ -473,35 +563,103 @@ fn read_log(path: &PathBuf) -> Result<String, String> {
     }
 }
 
-fn append_records(path: &PathBuf, records: &str) -> Result<(), String> {
-    let old = read_log(path)?;
-    let mut bytes = Vec::new();
-    if !old.is_empty() && !old.ends_with('\n') {
-        bytes.push(b'\n');
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BatchSummary<'a> {
+    id: &'a str,
+    first_revision: usize,
+    last_revision: usize,
+    ts: Option<&'a str>,
+    by: Option<&'a str>,
+    placer: Option<&'a str>,
+    note: Option<&'a str>,
+    op_counts: BTreeMap<&'a str, usize>,
+    retracted: bool,
+    retracted_count: usize,
+    retracts: Option<&'a str>,
+}
+
+fn print_log(ledger: &agent_ledger::Ledger, json_output: bool) -> Result<(), String> {
+    let state = ledger.tree_state();
+    let retracted = state.retracted_revisions();
+    let mut batches = Vec::<BatchSummary>::new();
+    for (index, event) in ledger.tree_events().iter().enumerate() {
+        let revision = index + 1;
+        let id = state
+            .batch_id_at(revision)
+            .expect("ledger tree record has revision");
+        if batches.last().is_none_or(|batch| batch.id != id) {
+            batches.push(BatchSummary {
+                id,
+                first_revision: revision,
+                last_revision: revision,
+                ts: event["ts"].as_str(),
+                by: event["by"].as_str(),
+                placer: event["placer"].as_str(),
+                note: event["batch"]["note"].as_str(),
+                op_counts: BTreeMap::new(),
+                retracted: false,
+                retracted_count: 0,
+                retracts: event["retracts"].as_str(),
+            });
+        }
+        let batch = batches.last_mut().unwrap();
+        batch.last_revision = revision;
+        batch.retracted_count += usize::from(retracted.contains(&revision));
+        batch.retracted = batch.retracted_count == revision - batch.first_revision + 1;
+        *batch
+            .op_counts
+            .entry(event["op"].as_str().unwrap_or("unknown"))
+            .or_default() += 1;
     }
-    bytes.extend_from_slice(records.as_bytes());
-    bytes.push(b'\n');
-    if let Some(parent) = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-    {
-        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    write_stdout(|out| {
+        if json_output {
+            return writeln!(out, "{}", json!(batches));
+        }
+        for batch in batches {
+            let counts = batch
+                .op_counts
+                .iter()
+                .map(|(op, count)| format!("{op}×{count}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            write!(
+                out,
+                "{}–{}  {}  {}  {}  {counts}",
+                batch.first_revision,
+                batch.last_revision,
+                batch.id,
+                batch.ts.unwrap_or("-"),
+                batch.by.unwrap_or("-")
+            )?;
+            if let Some(placer) = batch.placer {
+                write!(out, "  placer={placer:?}")?;
+            }
+            if let Some(note) = batch.note {
+                write!(out, "  note={note:?}")?;
+            }
+            if let Some(target) = batch.retracts {
+                write!(out, "  retracts={target}")?;
+            }
+            if batch.retracted {
+                write!(out, "  [retracted]")?;
+            } else if batch.retracted_count != 0 {
+                write!(out, "  [{} retracted]", batch.retracted_count)?;
+            }
+            writeln!(out)?;
+        }
+        Ok(())
+    })
+}
+
+fn write_stdout(
+    write: impl FnOnce(&mut io::StdoutLock<'_>) -> io::Result<()>,
+) -> Result<(), String> {
+    let mut out = io::stdout().lock();
+    match write(&mut out).and_then(|()| out.flush()) {
+        Err(error) if error.kind() != io::ErrorKind::BrokenPipe => Err(error.to_string()),
+        _ => Ok(()),
     }
-    let mut options = OpenOptions::new();
-    options.create(true).append(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options
-        .open(path)
-        .map_err(|error| format!("{}: {error}", path.display()))?;
-    let written = file.write(&bytes).map_err(|error| error.to_string())?;
-    if written != bytes.len() {
-        return Err("short append write".into());
-    }
-    Ok(())
 }
 
 fn render(view: &Value) -> String {
@@ -568,7 +726,7 @@ mod tests {
     }
 }
 
-const USAGE: &str = "usage: agent-ledger tree <session> [--json] [--log PATH]\n       agent-ledger tree <session> op <add|rename|move|merge|remove|place|unplace|link|focus> [--field VALUE]… [--by you|agent|model] [--log PATH]\n       agent-ledger tree <session> auto [--command CMD] [--axis TEXT] [--dry-run] [--log PATH]";
+const USAGE: &str = "usage: agent-ledger tree <session> [view] [--at REV] [--json] [--log PATH]\n       agent-ledger tree <session> op <add|rename|move|merge|remove|place|unplace|link|focus> [--field VALUE]… [--by you|agent|model] [--note TEXT] [--log PATH]\n       agent-ledger tree <session> apply --note TEXT [--by you|agent|model] < ops.json\n       agent-ledger tree <session> retract (--batch ID | --rev REV)\n       agent-ledger tree <session> log [--json]\n       agent-ledger tree <session> auto [--command CMD] [--axis TEXT] [--dry-run] [--log PATH]";
 
 /// Models often fence their JSON or add a sentence around it: take the outermost array.
 fn parse_operation_array(text: &str) -> Result<Value, serde_json::Error> {
