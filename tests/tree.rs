@@ -583,6 +583,11 @@ fn legacy_conflict_sees_a_write_shadowed_by_exchange_order() {
     assert!(!conflict.status.success());
     assert!(String::from_utf8_lossy(&conflict.stderr).contains("conflicting revisions: 3"));
     assert_eq!(fs::read_to_string(&s.log).unwrap(), before);
+
+    success(s.run_log(&["retract", "--rev", "3"]));
+    let conflict = s.run_log(&["retract", "--rev", "2"]);
+    assert!(!conflict.status.success());
+    assert!(String::from_utf8_lossy(&conflict.stderr).contains("conflicting revisions: 4"));
 }
 
 #[test]

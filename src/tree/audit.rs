@@ -521,7 +521,12 @@ impl TreeState {
                 ),
             );
         }
-        let touches = Touches::from_step(self, event, &undo, &redo);
+        let mut touches = Touches::from_step(self, event, &undo, &redo);
+        if let Some(target) = retracts {
+            // The compensation also disables the original operation's semantic
+            // writes, including any v2 writes shadowed in the physical delta.
+            touches.extend(&self.history[target].touches);
+        }
         self.push(Step {
             batch: self.batch_id(event),
             is_retraction: event["op"] == "retract",
