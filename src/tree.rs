@@ -52,6 +52,10 @@ pub struct TreeState {
     last_n: usize,
 }
 
+pub fn is_tree_record(event: &Value) -> bool {
+    (event["v"] == 2 || event["v"] == 3) && event["kind"] == "tree"
+}
+
 impl TreeState {
     pub fn replay(events: &[Value], prompt_ids: &[String], members: &[TreeMember]) -> Self {
         let mut state = Self {
@@ -70,7 +74,7 @@ impl TreeState {
         };
         let mut anchored = vec![];
         for (order, event) in events.iter().enumerate() {
-            if event["v"] != 2 || event["kind"] != "tree" {
+            if !is_tree_record(event) {
                 continue;
             }
             if let Some(n) = event_exchange(event, prompt_ids) {
@@ -113,8 +117,8 @@ impl TreeState {
     /// Apply one validated-format event. Pinned model proposals are accepted as
     /// observable no-ops; malformed or unknown operations return an error.
     pub fn apply_event(&mut self, event: &Value, n: usize) -> Result<(), String> {
-        if event["v"] != 2 || event["kind"] != "tree" {
-            return Err("expected a v:2 kind:tree record".into());
+        if !is_tree_record(event) {
+            return Err("expected a v:2 or v:3 kind:tree record".into());
         }
         let by = event["by"]
             .as_str()

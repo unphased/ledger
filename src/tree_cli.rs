@@ -4,9 +4,10 @@ use std::{
     collections::HashMap,
     env, fs,
     fs::OpenOptions,
-    io::Write,
+    io::{self, Write},
     path::PathBuf,
     process::{Command, Stdio},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 pub fn run() -> Result<(), String> {
@@ -14,7 +15,10 @@ pub fn run() -> Result<(), String> {
     let input = args.next().ok_or(USAGE)?;
     let transcript = crate::lineage::resolve(&PathBuf::from(input))?;
     let mut args: Vec<_> = args.collect();
-    let mode = if args.first().is_some_and(|arg| arg == "op" || arg == "auto") {
+    let mode = if args
+        .first()
+        .is_some_and(|arg| arg == "view" || arg == "op" || arg == "auto" || arg == "apply")
+    {
         args.remove(0).to_string_lossy().into_owned()
     } else {
         "view".into()
@@ -37,6 +41,7 @@ pub fn run() -> Result<(), String> {
     let mut fields = HashMap::new();
     let (mut log_path, mut by, mut command, mut axis) = (None, "you".to_owned(), None, None);
     let (mut json_output, mut dry_run) = (false, false);
+    let mut note = None;
     while let Some(arg) = args.first() {
         let key = arg.to_string_lossy().into_owned();
         args.remove(0);
@@ -57,7 +62,12 @@ pub fn run() -> Result<(), String> {
         args.remove(0);
         match key.as_str() {
             "--log" => log_path = Some(PathBuf::from(value)),
-            "--by" if mode == "op" => by = value.into_string().map_err(|_| "--by must be UTF-8")?,
+            "--by" if mode == "op" || mode == "apply" => {
+                by = value.into_string().map_err(|_| "--by must be UTF-8")?
+            }
+            "--note" if mode == "op" || mode == "apply" => {
+                note = Some(value.into_string().map_err(|_| "--note must be UTF-8")?)
+            }
             "--command" if mode == "auto" => {
                 command = Some(value.into_string().map_err(|_| "--command must be UTF-8")?)
             }
@@ -91,19 +101,46 @@ pub fn run() -> Result<(), String> {
             }
             Ok(())
         }
-        "op" => {
+        "op" | "apply" => {
             if !matches!(by.as_str(), "you" | "agent" | "model") {
                 return Err("--by must be you, agent, or model".into());
             }
             let (n, k, prompt_id) = ledger
                 .tree_anchor()
                 .ok_or("tree operations require at least one exchange")?;
-            let event =
-                operation_event(operation.as_deref().unwrap(), fields, by, n, k, &prompt_id)?;
+            let single = mode == "op";
+            let operations = if single {
+                vec![operation_event(operation.as_deref().unwrap(), fields)?]
+            } else {
+                if note.is_none() {
+                    return Err("tree apply requires --note TEXT".into());
+                }
+                serde_json::from_reader::<_, Vec<Value>>(io::stdin().lock()).map_err(|error| {
+                    format!("tree apply requires a JSON operation array: {error}")
+                })?
+            };
             let mut state = ledger.tree_state();
-            state.apply_event(&event, n)?;
-            append_records(&log_path, &event.to_string())?;
-            println!("{}", event);
+            let batch = Batch::new(note.as_deref(), &by, n, k, &prompt_id, None);
+            let mut accepted = vec![];
+            for (i, operation) in operations.iter().enumerate() {
+                let event = batch
+                    .event(operation)
+                    .and_then(|event| {
+                        state.apply_event(&event, n)?;
+                        Ok(event)
+                    })
+                    .map_err(|error| format!("op {} ({}): {error}", i + 1, operation["op"]))?;
+                accepted.push(event);
+            }
+            append_batch(&log_path, &accepted)?;
+            println!(
+                "{}",
+                if single {
+                    accepted.remove(0)
+                } else {
+                    json!(accepted)
+                }
+            );
             Ok(())
         }
         "auto" => {
@@ -130,10 +167,6 @@ pub fn run() -> Result<(), String> {
 fn operation_event(
     operation: &str,
     fields: HashMap<String, std::ffi::OsString>,
-    by: String,
-    n: usize,
-    k: usize,
-    prompt_id: &str,
 ) -> Result<Value, String> {
     let op = match operation {
         "add" => "add-node",
@@ -158,13 +191,7 @@ fn operation_event(
         "focus" => &["nodes"],
         _ => unreachable!(),
     };
-    let mut event = json!({
-        "v":2,
-        "kind":"tree",
-        "op":op,
-        "by":by,
-        "at":{"n":n,"k":k,"promptId":prompt_id}
-    });
+    let mut event = json!({"op":op});
     for (field, value) in fields {
         if !allowed.contains(&field.as_str()) {
             return Err(format!("--{field} is not used by tree {operation}"));
@@ -239,10 +266,12 @@ fn auto(
         .ok_or("model command must return a JSON array or {\"operations\":[…]}")?;
 
     let mut state = ledger.tree_state();
+    let placer = format!("{command}@{AUTO_PROMPT_VERSION}");
+    let batch = Batch::new(Some("auto"), "model", n, k, prompt_id, Some(&placer));
     let mut accepted = vec![];
     let mut rejected = vec![];
     for operation in operations {
-        match model_event(operation, n, k, prompt_id) {
+        match batch.event(operation) {
             Ok(event) => match state.apply_event(&event, n) {
                 Ok(()) => accepted.push(event),
                 Err(error) => rejected.push(json!({"operation":operation,"error":error})),
@@ -256,16 +285,7 @@ fn auto(
             json!({"dryRun":true,"accepted":accepted,"rejected":rejected})
         );
     } else {
-        if !accepted.is_empty() {
-            append_records(
-                log_path,
-                &accepted
-                    .iter()
-                    .map(Value::to_string)
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            )?;
-        }
+        append_batch(log_path, &accepted)?;
         println!(
             "{}",
             json!({"dryRun":false,"accepted":accepted,"rejected":rejected})
@@ -274,31 +294,63 @@ fn auto(
     Ok(())
 }
 
-fn model_event(operation: &Value, n: usize, k: usize, prompt_id: &str) -> Result<Value, String> {
-    let mut event = operation
-        .as_object()
-        .cloned()
-        .map(Value::Object)
-        .ok_or("each model operation must be a JSON object")?;
-    let op = event["op"]
-        .as_str()
-        .ok_or("model operation requires op")?
-        .to_owned();
-    let canonical = match op.as_str() {
-        "add" | "add-node" => "add-node",
-        "rename" => "rename",
-        "move" | "move-node" => "move-node",
-        "merge" => "merge",
-        "remove" | "remove-node" => "remove-node",
-        "place" | "unplace" | "link" | "focus" => op.as_str(),
-        _ => return Err(format!("unknown model tree operation {op:?}")),
-    };
-    event["v"] = json!(2);
-    event["kind"] = json!("tree");
-    event["op"] = json!(canonical);
-    event["by"] = json!("model");
-    event["at"] = json!({"n":n,"k":k,"promptId":prompt_id});
-    Ok(event)
+const AUTO_PROMPT_VERSION: &str = "v1";
+
+struct Batch(Value);
+
+impl Batch {
+    fn new(
+        note: Option<&str>,
+        by: &str,
+        n: usize,
+        k: usize,
+        prompt_id: &str,
+        placer: Option<&str>,
+    ) -> Self {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let mut base = json!({
+            "v":3,"kind":"tree","by":by,"at":{"n":n,"k":k,"promptId":prompt_id},
+            "ts":crate::amend::timestamp(),"batch":{"id":format!("{nanos:x}-{:x}", std::process::id())}
+        });
+        if let Some(note) = note {
+            base["batch"]["note"] = json!(note);
+        }
+        if let Some(placer) = placer {
+            base["placer"] = json!(placer);
+        }
+        Self(base)
+    }
+
+    fn event(&self, operation: &Value) -> Result<Value, String> {
+        if !operation.is_object() {
+            return Err("each tree operation must be a JSON object".into());
+        }
+        let op = operation["op"]
+            .as_str()
+            .ok_or("tree operation requires op")?;
+        let (canonical, fields): (&str, &[&str]) = match op {
+            "add" | "add-node" => ("add-node", &["id", "label", "parent"]),
+            "rename" => (op, &["id", "label"]),
+            "move" | "move-node" => ("move-node", &["id", "parent"]),
+            "merge" => (op, &["from", "into"]),
+            "remove" | "remove-node" => ("remove-node", &["id"]),
+            "place" | "unplace" => (op, &["member", "node"]),
+            "link" => (op, &["node", "other"]),
+            "focus" => (op, &["nodes"]),
+            _ => return Err(format!("unknown tree operation {op:?}")),
+        };
+        let mut event = self.0.clone();
+        event["op"] = json!(canonical);
+        for &field in fields {
+            if let Some(value) = operation.get(field) {
+                event[field] = value.clone();
+            }
+        }
+        Ok(event)
+    }
 }
 
 fn model_prompt(snapshot: &Value, latest_model_n: usize, axis: Option<&str>) -> String {
@@ -454,7 +506,7 @@ fn latest_model_exchange(log: &str, exchanges: &[Value]) -> usize {
         .collect();
     log.lines()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .filter(|event| event["v"] == 2 && event["kind"] == "tree" && event["by"] == "model")
+        .filter(|event| agent_ledger::tree::is_tree_record(event) && event["by"] == "model")
         .map(|event| {
             event["at"]["promptId"]
                 .as_str()
@@ -473,14 +525,19 @@ fn read_log(path: &PathBuf) -> Result<String, String> {
     }
 }
 
-fn append_records(path: &PathBuf, records: &str) -> Result<(), String> {
+fn append_batch(path: &PathBuf, records: &[Value]) -> Result<(), String> {
+    if records.is_empty() {
+        return Ok(());
+    }
     let old = read_log(path)?;
     let mut bytes = Vec::new();
     if !old.is_empty() && !old.ends_with('\n') {
         bytes.push(b'\n');
     }
-    bytes.extend_from_slice(records.as_bytes());
-    bytes.push(b'\n');
+    for record in records {
+        serde_json::to_writer(&mut bytes, record).map_err(|error| error.to_string())?;
+        bytes.push(b'\n');
+    }
     if let Some(parent) = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
