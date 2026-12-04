@@ -658,14 +658,19 @@ for (const inspected of ['none', 'other', 'long'] as const) {
   })
 }
 
-test('Threads exchange row clips its gist with no hover reveal', async ($, on) => {
+test('Threads exchange row clips its gist; opening it wraps the whole gist in its header', async ($, on) => {
   const snapshot = ontologySnapshot()
   snapshot.exchanges[6]!.gist = expansionText
   await start($, on, {}, { snapshot })
   const pane = await $.ui.mount(PANE)
   expectClippedRow(await serializedTree(pane), 'exchange-row:7', expansionText)
   await pane.press({ key: 'x:7' })
-  expectClippedRow(await serializedTree(pane), 'exchange-header:7', expansionText)
+  const header = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'exchange-header:7')!
+  const button = visitTree(header).find(node => node.type === 'Button' && node.props?.key === 'x:7')!
+  const label = String(button.props?.label)
+  expect(label).not.toContain('…')
+  expect(label.split('\n').length).toBeGreaterThan(1)
+  expect(label.replace(/\s+/g, '')).toBe(`#7 ${expansionText}`.replace(/\s+/g, ''))
   await pane.unmount()
 })
 
@@ -4947,9 +4952,11 @@ for (const surface of ['terminal', 'desktop'] as const) {
       expect(row.children?.at(-1)?.props?.justifyContent).toBe('flex-end')
       const label = String((await pane.find({ key: 'x:7' }))?.props.label)
       // Includes the jump's two columns and its gap; open frames also reserve borders and pivot.
-      expect([...label].length + 3).toBeLessThanOrEqual(open ? (surface === 'terminal' ? 43 : 45) : 48)
-      expect(label).not.toContain('\n')
-      expect([...label].length).toBeGreaterThan(30)
+      // Open on the terminal, the header wraps the whole gist; each line keeps the reservation.
+      const lines = label.split('\n')
+      expect(lines.length > 1).toBe(open && surface === 'terminal')
+      for (const line of lines) expect([...line].length + 3).toBeLessThanOrEqual(open ? (surface === 'terminal' ? 43 : 45) : 48)
+      expect([...lines[0]!].length).toBeGreaterThan(30)
     }
     await pane.unmount()
   })
