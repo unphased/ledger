@@ -404,6 +404,8 @@ type StartOptions = {
   interactive?: boolean
   onTurnComplete?: (snapshots: Record<string, Snapshot>) => void
   renameError?: string
+  // Stands in for the host appending a custom-title record to the transcript.
+  onRename?: (snapshots: Record<string, Snapshot>, title: string) => void
   promptFilled?: boolean
   promptFillError?: string
   modelResponse?: (request: { model: string; prompt: string }, call: number) => { text: string } | { error: string } | Promise<{ text: string } | { error: string }>
@@ -509,6 +511,7 @@ async function start(
   on('command.run', { command: 'rename' }, (_, e) => {
     renameCalls.push({ command: e.command, args: e.args })
     if (options.renameError) throw new Error(options.renameError)
+    options.onRename?.(snapshots, e.args)
     return e.origin.kind === 'plugin' ? { value: { text: 'Renamed.' } } : { text: 'Renamed.' }
   })
   on('tool.register', () => { registered.push('tool'); return { value: { tool: 'mcp__ledger__ledger' } } })
@@ -6313,6 +6316,21 @@ test('the session title is applied after load and only again when CLI metadata c
   // The manual rename runs after the command answers; let it settle inside the test.
   for (let i = 0; i < 200 && started.renameCalls.length < 3; i++) await Promise.resolve()
   expect(started.renameCalls.at(-1)).toEqual({ command: 'rename', args: 'A newer title' })
+})
+
+test('a title the agent sets shows in the threads list on the turn that set it', async ($, on) => {
+  const snapshot = snapshotCopy()
+  snapshot.titles = []
+  await start($, on, {}, {
+    snapshot,
+    onTurnComplete: snapshots => { snapshots[TRANSCRIPT]!.session.title = 'A newer title' },
+    onRename: (snapshots, title) => { snapshots[TRANSCRIPT]!.titles.push({ n: 7, title, by: 'agent' }) },
+  })
+  const ui = await $.ui.mount(PANE)
+  await $.turn.complete({ answer: 'Done', isAborted: false, reason: 'answer', turnId: 't1', durationMs: 1 } as never)
+  const titles = (await ui.findAll({ type: 'Text' })).map(item => (item.text ?? '').trim()).filter(text => text.includes('✎'))
+  expect(titles).toContain('── ✎ [agent] A newer title ──')
+  await ui.unmount()
 })
 
 test('a rejected title is recorded and toasted only once', async ($, on) => {
