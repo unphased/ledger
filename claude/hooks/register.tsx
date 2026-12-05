@@ -1118,12 +1118,14 @@ const inlinePromptText = (text: string, firstWidth: number, lineWidth: number, t
   }
 }
 
-const itemEventLabel = (line: ReturnType<typeof itemEventRows>[number]): LabelPart[] => [
+// The gist says what the turn was about, so a state-only row (#239 ✓ done) reads without expanding.
+const itemEventLabel = (line: ReturnType<typeof itemEventRows>[number], gist?: string): LabelPart[] => [
   { text: `#${line.n}${line.k > 1 ? `·${line.k}` : ''} ` },
   ...line.changes.flatMap((change, index) => [
     ...(index ? [{ text: ', ' }] : []),
     ...change.segments.map(segment => ({ text: segment.text.replace(/[\r\n\t]+/g, ' '), color: segment.color, bold: segment.bold, force: true })),
   ]),
+  ...(gist ? [{ text: ` · ${gist.replace(/[\r\n\t]+/g, ' ')}`, dim: true }] : []),
 ]
 
 // First exchange and how many the thread folds, like item rows' ×N: sizes scan without range math.
@@ -2501,8 +2503,10 @@ export const register: Register = on => {
       ...(turn.inputs ?? []).flatMap((input, i) => input.kind === 'you' ? [`input:${i}` as const] : []),
       ...(turn.hasTrailer === true || l.threads.some(thread => thread.exchanges.some(exchange => exchange.n === n && exchange.pending)) ? ['reply' as const] : [])]
     const visibleExchangeNs = exchangeNs.filter(n => searched.threads.some(thread => thread.exchanges.some(exchange => exchange.n === n)))
-    const turnAt = (n: number, k: number) => l.threads.flatMap(thread => thread.exchanges).find(exchange => exchange.n === n)
-      ?.turns?.find(turn => turn.k === k)
+    const exchangeAt = (n: number) => l.threads.flatMap(thread => thread.exchanges).find(exchange => exchange.n === n)
+    const turnAt = (n: number, k: number) => exchangeAt(n)?.turns?.find(turn => turn.k === k)
+    // The turn's own gist, else the exchange's: a hand-back turn may carry none.
+    const gistAt = (n: number, k: number) => turnAt(n, k)?.gist || exchangeAt(n)?.gist || undefined
     const itemTurnHeader = (n: number, k: number, data: ExchangeJson) => {
       const turn = turnAt(n, k)
       if (!turn || turn.trigger === 'you') return null
@@ -3276,7 +3280,7 @@ export const register: Register = on => {
             ]
             const isCurrent = () => itemPreviews.get(id)?.get(eventKey(line.n, line.k)) === preview && preview?.data === data
             const eventColumns = Math.max(1, innerWidth - (terminal ? 12 : 14) - (line.anchors.length > 0 ? 2 : 0) - (terminal ? 1 : 0))
-            const eventLabel = itemEventLabel(line)
+            const eventLabel = itemEventLabel(line, gistAt(line.n, line.k))
             const eventExpansion = clipLabel(eventLabel.map(part => part.text).join(''), eventColumns)
             const related = itemRelated(id).map(other => `item:${other}`)
             const subscriptions = follows([`x:${line.n}`, `t:${line.n}:${line.k}`], related)

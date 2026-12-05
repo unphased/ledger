@@ -74,7 +74,7 @@ Use `«#Title»` only when the session's main purpose changes; v3 placement repl
 | `malformed-trailer` | The trailer line wasn't valid JSON. Re-send the intended events. |
 | `unknown-key` | An unrecognised top-level or item key was ignored. Use the suggested spelling (when within two edits), or a documented key, in the next trailer. |
 | `wrong-type` | A field has the wrong JSON type. Use strings for text fields and arrays of objects for `items`, `anchors`, `asks`, `updates`. |
-| `duplicate-field` | A second `gist` or `thread` in an exchange was ignored; the first wins. Omit repeats until the next exchange. |
+| `duplicate-field` | A second `gist` in a turn, or `thread` in an exchange, was ignored; the first wins. Omit repeats. |
 | `near-miss-trailer` | A ledger-like comment has the wrong wrapper. Re-send with exact `<!-- ledger {…} -->` syntax on its own line, outside code. |
 | `bad-id` | An id isn't lowercase kebab-case (letters/digits, single hyphens). Accepted unchanged; keep existing ids stable, and use kebab-case for new ones. |
 | `title-churn` | Agent-set titles changed within 20 exchanges. Restore the earlier title unless the whole session's main purpose moved; put sub-topics in `thread`. Auto titles, user renames and same-text repeats do not count as agent changes. |

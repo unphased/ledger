@@ -1,6 +1,6 @@
 {
     "anomalies": [
-        {"detail":"Duplicate \"gist\" value \"Second gist\" ignored; the first value wins within an exchange. Omit \"gist\" in the next trailer unless starting a new exchange.","kind":"duplicate-field","n":1},
+        {"detail":"Duplicate \"gist\" value \"Second gist\" ignored; the first value wins within a turn. Omit \"gist\" until the next turn.","kind":"duplicate-field","n":1},
         {"detail":"Duplicate \"thread\" value \"Second thread\" ignored; the first value wins within an exchange. Omit \"thread\" in the next trailer unless starting a new exchange.","kind":"duplicate-field","n":1},
         {
             "detail": "Item \"invalid-state\" has invalid on value \"parked\"; expected agent, working, user, done, or dropped.",
