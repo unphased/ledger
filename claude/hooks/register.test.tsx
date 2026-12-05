@@ -2505,6 +2505,25 @@ test('terminal archived item headers clip without losing their inspection target
   await pane.unmount()
 })
 
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`item event rows show their turn's gist, falling back to the exchange gist, on ${surface}`, async ($, on) => {
+    const snapshot = binarySnapshot()
+    snapshot.exchanges[0]!.turns!.push({ k: 2, trigger: 'notification', startId: 'p1-2', finalId: 'f1-2' })
+    snapshot.exchanges[6]!.turns!.push({ k: 2, trigger: 'notification', startId: 'p7-2', finalId: 'f7-2', gist: 'Deployed and verified' })
+    snapshot.items = [{ id: 'gisted', on: 'done', text: 'Ship', n: 1, changedN: 7, history: [
+      { n: 1, k: 2, on: 'agent', text: 'Ship' },
+      { n: 7, k: 2, on: 'done' },
+    ] as never }]
+    await start($, on, {}, { binary: command => command === 'show' ? { stdout: JSON.stringify(snapshot) } : { stdout: '' } })
+    const pane = await $.ui.mount({ ...PANE, surface })
+    await pane.press({ key: 'archived-section-toggle' })
+    await pane.press({ key: 'closed:gisted:text' })
+    expect(await itemRowText(pane, 'item-event:gisted:1:2')).toBe('#1·2 ○ raised [agent] Ship · Kickoff')
+    expect(await itemRowText(pane, 'item-event:gisted:7:2')).toBe('#7·2 ✓ done · Deployed and verified')
+    await pane.unmount()
+  })
+}
+
 test('terminal item event rows clip and preserve the event and target', async ($, on) => {
   const snapshot = snapshotCopy()
   const text = 'Alpha bravo charlie delta echo foxtrot golf hotel'

@@ -328,7 +328,8 @@ fn notification_preserves_answer_and_owns_its_gist_and_item_events() {
     assert_eq!(s["exchanges"].as_array().unwrap().len(), 2);
     let e = &s["exchanges"][0];
     assert_eq!(e["promptId"], "p1");
-    assert_eq!(e["gist"], "First");
+    // A later turn's gist describes the exchange so far: it replaces the first, silently.
+    assert_eq!(e["gist"], "Job gist");
     assert_eq!(e["thread"], "Topic");
     assert_eq!(e["finalId"], "a1");
     assert_eq!(e["finalLast"], "The answer");
@@ -352,7 +353,7 @@ fn notification_preserves_answer_and_owns_its_gist_and_item_events() {
             .iter()
             .filter(|a| a["kind"] == "duplicate-field")
             .count(),
-        3
+        2
     );
     let unanchored = anomalies
         .iter()
