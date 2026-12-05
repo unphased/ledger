@@ -1911,8 +1911,8 @@ export const register: Register = on => {
     // child loops, not this session's exchange. Recap work never holds up the turn.
     if (e.agentId === undefined && await read($, recapAuto)) void runRecap($, 'tick')
     await load($)
-    // The transcript can lag the answer: retry briefly while its trailer is not on disk yet.
-    if (e.reason === 'answer' && stripLedgerTrailer(e.answer) !== e.answer) {
+    // The transcript can lag the answer: retry briefly while its trailer (v2 line or v3 markers) is not on disk yet.
+    if (e.reason === 'answer' && (stripLedgerTrailer(e.answer) !== e.answer || strip(e.answer) !== e.answer)) {
       for (const ms of [100, 200, 400, 800]) {
         if (currentLedger?.threads.flatMap(thread => thread.exchanges).at(-1)?.pending !== true) break
         await $.clock.sleep(ms)
