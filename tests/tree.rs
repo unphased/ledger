@@ -296,6 +296,24 @@ fn pinned_user_placement_ignores_model_move_and_reports_anomaly() {
 }
 
 #[test]
+fn removed_tree_auto_returns_usage() {
+    let s = Session::new();
+    let output = s
+        .command(&["auto"])
+        .env("PATH", &s.dir)
+        .env_remove("AGENT_LEDGER_MODEL_COMMAND")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        error.starts_with("agent-ledger: usage: agent-ledger tree <session>"),
+        "{error}"
+    );
+    assert!(!s.log.exists());
+}
+
+#[test]
 fn model_auto_dry_run_writes_nothing_and_real_run_rejects_unknown_targets() {
     let s = Session::new();
     let model = s.model(concat!(
