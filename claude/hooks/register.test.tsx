@@ -4596,6 +4596,12 @@ test('turn.complete retries while the CLI snapshot remains pending, then stops',
   expect(sleeps.length).toBeGreaterThan(0)
   expect(sleeps.reduce((sum, ms) => sum + ms, 0)).toBeLessThanOrEqual(2500)
 
+  // v3 markers count as a trailer too, so a lagging transcript is waited for.
+  lagging = 2
+  sleeps.length = 0
+  await answered('Done\n\n«+v3-item d Ship it»\n«=Done»')
+  expect(sleeps.length).toBe(2)
+
   lagging = 0
   sleeps.length = 0
   await answered()
