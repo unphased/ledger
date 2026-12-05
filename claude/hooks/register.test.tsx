@@ -3186,7 +3186,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect((await pane.find({ type: 'Button', key: 'x:1' }))?.text).toContain('(interrupted → #108)')
     expect((await pane.find({ type: 'Button', key: 'x:2' }))?.text).toContain('(no trailer)')
     expect((await pane.find({ type: 'Button', key: 'x:3' }))?.text).not.toContain('(no trailer)')
-    expect((await pane.find({ type: 'Button', key: 'backfill' }))?.text).toContain('Backfill 3 pending')
+    expect((await pane.find({ type: 'Button', key: 'backfill' }))?.text).toContain('Backfill 3 pending (Haiku)')
     await pane.press({ key: 'x:1' })
     expect((await pane.find({ type: 'Button', key: 'turn-text:1:1:reply' }))?.text).toContain('(no gist)')
     await pane.press({ key: 'turn:1:1:reply' })
@@ -5877,7 +5877,7 @@ test('manual backfill batches pending CLI exchanges and uses fetched exchange te
     },
   })
   const ui = await $.ui.mount(PANE)
-  expect(await texts(ui)).toContain('[Backfill 6 pending]')
+  expect(await texts(ui)).toContain('[Backfill 6 pending (Haiku)]')
   await ui.press({ key: 'backfill' })
   expect(started.modelCalls.map(call => call.model)).toEqual(['haiku', 'haiku'])
   expect(started.modelCalls[0]!.prompt).toContain('Previous thread label: Existing topic')

@@ -3861,7 +3861,7 @@ export const register: Register = on => {
             : untaggedItems.map(item => semanticItem(item))}
         </Box>
         {recapSection}
-        {pendingCount > 0 && !backfillRunning && <Button key="backfill" label={`Backfill ${pendingCount} pending`} onPress={() => backfill($)} />}
+        {pendingCount > 0 && !backfillRunning && <Button key="backfill" label={`Backfill ${pendingCount} pending (Haiku)`} onPress={() => backfill($)} />}
       </Box>
     }
 
@@ -3954,7 +3954,7 @@ export const register: Register = on => {
         {roots.flatMap((row, index) => renderRow(row.id, [], index === roots.length - 1))}
         {roots.length === 0 && <Text dimColor>{query ? 'No matching provenance items.' : 'No provenance items.'}</Text>}
         {recapSection}
-        {pendingCount > 0 && !backfillRunning && <Button key="backfill" label={`Backfill ${pendingCount} pending`} onPress={() => backfill($)} />}
+        {pendingCount > 0 && !backfillRunning && <Button key="backfill" label={`Backfill ${pendingCount} pending (Haiku)`} onPress={() => backfill($)} />}
       </Box>
     }
 
@@ -4061,7 +4061,7 @@ export const register: Register = on => {
             <Button key="search-clear" label="clear" onPress={() => void update($, search, () => '')} />
           </Box>
         )}
-        {pendingCount > 0 && !backfillRunning && <Button key="backfill" label={`Backfill ${pendingCount} pending`} onPress={() => backfill($)} />}
+        {pendingCount > 0 && !backfillRunning && <Button key="backfill" label={`Backfill ${pendingCount} pending (Haiku)`} onPress={() => backfill($)} />}
         <Text> </Text>
         <Box key="threads-header" flexDirection="row" flexWrap="nowrap" columnGap={1}>
           <Text weight="bold" wrap="truncate-end">── Threads </Text>
