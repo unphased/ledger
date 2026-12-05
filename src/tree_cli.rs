@@ -4,20 +4,18 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap},
-    env, fs,
+    env,
     io::{self, Write},
     path::PathBuf,
-    process::{Command, Stdio},
     time::{SystemTime, UNIX_EPOCH},
 };
 
 pub fn run() -> Result<(), String> {
     let mut args = env::args_os().skip(2);
     let input = args.next().ok_or(USAGE)?;
-    let transcript = crate::lineage::resolve(&PathBuf::from(input))?;
     let mut args: Vec<_> = args.collect();
     let mode = if args.first().is_some_and(|arg| {
-        ["view", "op", "auto", "apply", "retract", "log"]
+        ["view", "op", "apply", "retract", "log"]
             .iter()
             .any(|mode| arg == mode)
     }) {
@@ -41,20 +39,17 @@ pub fn run() -> Result<(), String> {
     }
 
     let mut fields = HashMap::new();
-    let (mut log_path, mut by, mut command, mut axis) = (None, "you".to_owned(), None, None);
-    let (mut json_output, mut dry_run) = (false, false);
+    let (mut log_path, mut by) = (None, "you".to_owned());
+    let mut json_output = false;
     let (mut note, mut revoke_batch, mut revoke_revision, mut at) = (None, None, None, None);
     while let Some(arg) = args.first() {
         let key = arg.to_string_lossy().into_owned();
         args.remove(0);
         if !key.starts_with("--") {
-            return Err(format!("unexpected tree argument {key:?}"));
+            return Err(USAGE.into());
         }
         let value = if key == "--json" && matches!(mode.as_str(), "view" | "log") {
             json_output = true;
-            continue;
-        } else if key == "--dry-run" && mode == "auto" {
-            dry_run = true;
             continue;
         } else {
             args.first()
@@ -77,12 +72,6 @@ pub fn run() -> Result<(), String> {
             "--rev" if mode == "retract" && revoke_revision.is_none() => {
                 revoke_revision = Some(parse_revision(&value, "--rev")?)
             }
-            "--command" if mode == "auto" => {
-                command = Some(value.into_string().map_err(|_| "--command must be UTF-8")?)
-            }
-            "--axis" if mode == "auto" => {
-                axis = Some(value.into_string().map_err(|_| "--axis must be UTF-8")?)
-            }
             field if mode == "op" => {
                 let field = field
                     .strip_prefix("--")
@@ -95,6 +84,7 @@ pub fn run() -> Result<(), String> {
         }
     }
 
+    let transcript = lineage::resolve(&PathBuf::from(input))?;
     let log_path = log_path.unwrap_or_else(|| default_log_path(&transcript.session_id));
     let load = || lineage::load(&transcript, Some(log_path.clone()));
     match mode.as_str() {
@@ -136,7 +126,7 @@ pub fn run() -> Result<(), String> {
                 .tree_anchor()
                 .ok_or("tree operations require at least one exchange")?;
             let mut state = ledger.tree_state();
-            let batch = Batch::new(note.as_deref(), &by, n, k, &prompt_id, None);
+            let batch = Batch::new(note.as_deref(), &by, n, k, &prompt_id);
             let mut accepted = vec![];
             for (i, operation) in operations.iter().enumerate() {
                 let event = batch
@@ -173,7 +163,7 @@ pub fn run() -> Result<(), String> {
             let (n, k, prompt_id) = ledger
                 .tree_anchor()
                 .ok_or("tree retract requires at least one exchange")?;
-            let batch = Batch::new(None, "you", n, k, &prompt_id, None);
+            let batch = Batch::new(None, "you", n, k, &prompt_id);
             let records = ledger
                 .tree_state()
                 .prepare_retraction(&batch.0, n, target)?;
@@ -182,13 +172,6 @@ pub fn run() -> Result<(), String> {
             println!("{}", json!(records));
             Ok(())
         }
-        "auto" => auto(
-            &transcript,
-            &log_path,
-            command.as_deref(),
-            axis.as_deref(),
-            dry_run,
-        ),
         _ => Err(USAGE.into()),
     }
 }
@@ -250,101 +233,10 @@ fn operation_event(
     Ok(event)
 }
 
-fn auto(
-    transcript: &lineage::Transcript,
-    log_path: &PathBuf,
-    command: Option<&str>,
-    axis: Option<&str>,
-    dry_run: bool,
-) -> Result<(), String> {
-    let load = || lineage::load(transcript, Some(log_path.clone()));
-    let ledger = load()?.ledger;
-    let (n, k, prompt_id) = ledger
-        .tree_anchor()
-        .ok_or("tree auto requires at least one exchange")?;
-    let snapshot = ledger.snapshot(&transcript.session_id, &transcript.path.to_string_lossy());
-    let latest_model_n = latest_model_exchange(
-        &read_log(log_path)?,
-        snapshot["exchanges"].as_array().unwrap(),
-    );
-    let prompt = model_prompt(&snapshot, latest_model_n, axis);
-    let command = command
-        .map(str::to_owned)
-        .or_else(|| env::var("AGENT_LEDGER_MODEL_COMMAND").ok())
-        .unwrap_or_else(|| "claude -p --model haiku".into());
-    let words = split_command(&command)?;
-    let output = Command::new(&words[0])
-        .args(&words[1..])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .and_then(|mut child| {
-            // A command may answer without reading the prompt; its exit status and output decide.
-            match child.stdin.take().unwrap().write_all(prompt.as_bytes()) {
-                Err(error) if error.kind() != std::io::ErrorKind::BrokenPipe => return Err(error),
-                _ => {}
-            }
-            child.wait_with_output()
-        })
-        .map_err(|error| format!("model command {command:?}: {error}"))?;
-    if !output.status.success() {
-        return Err(format!(
-            "model command failed: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
-    }
-    let response = parse_operation_array(&String::from_utf8_lossy(&output.stdout))
-        .map_err(|error| format!("model command must return a JSON operation array: {error}"))?;
-    let operations = response
-        .as_array()
-        .or_else(|| response["operations"].as_array())
-        .ok_or("model command must return a JSON array or {\"operations\":[…]}")?;
-
-    // No lock during model execution; validate its response against a fresh head.
-    let writer = (!dry_run).then(|| LockedLog::open(log_path)).transpose()?;
-    let ledger = if writer.is_some() {
-        load()?.ledger
-    } else {
-        ledger
-    };
-    let mut state = ledger.tree_state();
-    let placer = format!("{command}@{AUTO_PROMPT_VERSION}");
-    let batch = Batch::new(Some("auto"), "model", n, k, &prompt_id, Some(&placer));
-    let mut accepted = vec![];
-    let mut rejected = vec![];
-    for operation in operations {
-        match batch.event(operation) {
-            Ok(mut event) => match state.prepare_record(&mut event, n) {
-                Ok(()) => accepted.push(event),
-                Err(error) => rejected.push(json!({"operation":operation,"error":error})),
-            },
-            Err(error) => rejected.push(json!({"operation":operation,"error":error})),
-        }
-    }
-    if let Some(writer) = writer {
-        writer.append(&accepted)?;
-    }
-    println!(
-        "{}",
-        json!({"dryRun":dry_run,"accepted":accepted,"rejected":rejected})
-    );
-    Ok(())
-}
-
-const AUTO_PROMPT_VERSION: &str = "v1";
-
 struct Batch(Value);
 
 impl Batch {
-    fn new(
-        note: Option<&str>,
-        by: &str,
-        n: usize,
-        k: usize,
-        prompt_id: &str,
-        placer: Option<&str>,
-    ) -> Self {
+    fn new(note: Option<&str>, by: &str, n: usize, k: usize, prompt_id: &str) -> Self {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -355,9 +247,6 @@ impl Batch {
         });
         if let Some(note) = note {
             base["batch"]["note"] = json!(note);
-        }
-        if let Some(placer) = placer {
-            base["placer"] = json!(placer);
         }
         Self(base)
     }
@@ -388,178 +277,6 @@ impl Batch {
             }
         }
         Ok(event)
-    }
-}
-
-fn model_prompt(snapshot: &Value, latest_model_n: usize, axis: Option<&str>) -> String {
-    let unplaced_exchanges: Vec<_> = snapshot["exchanges"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|exchange| {
-            exchange["nodes"].as_array().is_none_or(Vec::is_empty)
-                || exchange["n"].as_u64().unwrap_or(0) as usize > latest_model_n
-        })
-        .map(|exchange| {
-            json!({
-                "member":format!("x:{}",exchange["promptId"].as_str().unwrap_or("")),
-                "kind":"exchange",
-                "n":exchange["n"],
-                "gist":exchange["gist"],
-                "prompt":exchange["prompt"]
-            })
-        })
-        .collect();
-    let unplaced_items: Vec<_> = snapshot["items"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|item| {
-            item["nodes"].as_array().is_none_or(Vec::is_empty)
-                || item["n"].as_u64().unwrap_or(0) as usize > latest_model_n
-        })
-        .map(|item| {
-            json!({
-                "member":item["id"],
-                "kind":"item",
-                "n":item["n"],
-                "on":item["on"],
-                "text":item["text"]
-            })
-        })
-        .collect();
-    let placed_exchanges: Vec<_> = snapshot["exchanges"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|exchange| {
-            exchange["nodes"]
-                .as_array()
-                .is_some_and(|nodes| !nodes.is_empty())
-        })
-        .map(|exchange| {
-            json!({
-                "member":format!("x:{}",exchange["promptId"].as_str().unwrap_or("")),
-                "nodes":exchange["nodes"],
-                "n":exchange["n"],
-                "gist":exchange["gist"],
-                "prompt":exchange["prompt"]
-            })
-        })
-        .collect();
-    let placed_items: Vec<_> = snapshot["items"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|item| {
-            item["nodes"]
-                .as_array()
-                .is_some_and(|nodes| !nodes.is_empty())
-        })
-        .map(|item| {
-            json!({
-                "member":item["id"],
-                "nodes":item["nodes"],
-                "n":item["n"],
-                "on":item["on"],
-                "text":item["text"]
-            })
-        })
-        .collect();
-    let context = json!({
-        "tree":snapshot["tree"],
-        "links":snapshot["links"],
-        "focus":snapshot["focus"],
-        "suggestedFocus":snapshot["suggestedFocus"],
-        "placedMembers":{"exchanges":placed_exchanges,"items":placed_items},
-        "members":{"exchanges":unplaced_exchanges,"items":unplaced_items}
-    });
-    format!(
-        "Propose a small incremental topic-tree diff. Return only a JSON array of operations. Use existing ids exactly; add-node ids must be stable lowercase kebab-case. Operations: add {{op,id,label,parent?}}, rename {{op,id,label}}, move {{op,id,parent?}}, merge {{op,from,into}}, remove {{op,id}}, place {{op,member,node}}, unplace {{op,member,node}}, link {{op,node,other}}. Do not emit focus. Exchanges use x:<promptId>; items use their id.\nRegroup axis: {}\nCurrent state and eligible unplaced/new members:\n{}\n",
-        axis.unwrap_or("incrementally classify new and unplaced members"),
-        serde_json::to_string_pretty(&context).unwrap()
-    )
-}
-
-fn split_command(command: &str) -> Result<Vec<String>, String> {
-    let mut words = vec![];
-    let mut word = String::new();
-    let mut quote = None;
-    let mut escaped = false;
-    let mut started = false;
-    for character in command.chars() {
-        if escaped {
-            word.push(character);
-            escaped = false;
-            started = true;
-            continue;
-        }
-        match quote {
-            Some('\'') if character == '\'' => quote = None,
-            Some('\'') => word.push(character),
-            Some('"') if character == '"' => quote = None,
-            Some('"') if character == '\\' => escaped = true,
-            Some('"') => word.push(character),
-            None if character == '\'' || character == '"' => {
-                quote = Some(character);
-                started = true;
-            }
-            None if character == '\\' => {
-                escaped = true;
-                started = true;
-            }
-            None if character.is_whitespace() => {
-                if started {
-                    words.push(std::mem::take(&mut word));
-                    started = false;
-                }
-            }
-            None => {
-                word.push(character);
-                started = true;
-            }
-            Some(_) => unreachable!("only single and double quotes are opened"),
-        }
-    }
-    if escaped {
-        return Err("model command ends with an incomplete escape".into());
-    }
-    if quote.is_some() {
-        return Err("model command has an unmatched quote".into());
-    }
-    if started {
-        words.push(word);
-    }
-    if words.is_empty() {
-        return Err("model command cannot be empty".into());
-    }
-    Ok(words)
-}
-
-fn latest_model_exchange(log: &str, exchanges: &[Value]) -> usize {
-    let prompt_numbers: HashMap<_, _> = exchanges
-        .iter()
-        .enumerate()
-        .filter_map(|(index, exchange)| exchange["promptId"].as_str().map(|id| (id, index + 1)))
-        .collect();
-    log.lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .filter(|event| agent_ledger::tree::is_tree_record(event) && event["by"] == "model")
-        .map(|event| {
-            event["at"]["promptId"]
-                .as_str()
-                .and_then(|id| prompt_numbers.get(id).copied())
-                .unwrap_or_else(|| event["at"]["n"].as_u64().unwrap_or(0) as usize)
-        })
-        .max()
-        .unwrap_or(0)
-}
-
-fn read_log(path: &PathBuf) -> Result<String, String> {
-    match fs::read_to_string(path) {
-        Ok(log) => Ok(log),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
-        Err(error) => Err(format!("{}: {error}", path.display())),
     }
 }
 
@@ -712,26 +429,4 @@ fn render(view: &Value) -> String {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::split_command;
-
-    #[test]
-    fn command_arguments_support_quotes_without_shell_expansion() {
-        assert_eq!(
-            split_command("'/path with spaces/model' --flag \"two words\"").unwrap(),
-            ["/path with spaces/model", "--flag", "two words"]
-        );
-        assert!(split_command("model 'unclosed").is_err());
-    }
-}
-
-const USAGE: &str = "usage: agent-ledger tree <session> [view] [--at REV] [--json] [--log PATH]\n       agent-ledger tree <session> op <add|rename|move|merge|remove|place|unplace|link|focus> [--field VALUE]… [--by you|agent|model] [--note TEXT] [--log PATH]\n       agent-ledger tree <session> apply --note TEXT [--by you|agent|model] < ops.json\n       agent-ledger tree <session> retract (--batch ID | --rev REV)\n       agent-ledger tree <session> log [--json]\n       agent-ledger tree <session> auto [--command CMD] [--axis TEXT] [--dry-run] [--log PATH]";
-
-/// Models often fence their JSON or add a sentence around it: take the outermost array.
-fn parse_operation_array(text: &str) -> Result<Value, serde_json::Error> {
-    serde_json::from_str(text.trim()).or_else(|error| match (text.find('['), text.rfind(']')) {
-        (Some(start), Some(end)) if start < end => serde_json::from_str(&text[start..=end]),
-        _ => Err(error),
-    })
-}
+const USAGE: &str = "usage: agent-ledger tree <session> [view] [--at REV] [--json] [--log PATH]\n       agent-ledger tree <session> op <add|rename|move|merge|remove|place|unplace|link|focus> [--field VALUE]… [--by you|agent|model] [--note TEXT] [--log PATH]\n       agent-ledger tree <session> apply --note TEXT [--by you|agent|model] < ops.json\n       agent-ledger tree <session> retract (--batch ID | --rev REV)\n       agent-ledger tree <session> log [--json]";

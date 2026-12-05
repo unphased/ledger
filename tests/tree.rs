@@ -3,10 +3,7 @@ use std::{
     collections::HashSet,
     fs,
     io::Write,
-    os::{
-        fd::OwnedFd,
-        unix::{fs::PermissionsExt, net::UnixStream},
-    },
+    os::{fd::OwnedFd, unix::net::UnixStream},
     path::PathBuf,
     process::{Command, Output, Stdio},
     sync::atomic::{AtomicUsize, Ordering},
@@ -128,22 +125,6 @@ impl Session {
             .env("XDG_CACHE_HOME", self.dir.join("cache"))
             .output()
             .unwrap()
-    }
-
-    fn model(&self, output: &str) -> PathBuf {
-        let path = self.dir.join("model stub.sh");
-        fs::write(
-            &path,
-            format!(
-                "#!/bin/sh\nprintf '%s' '{}'\n",
-                output.replace('\'', "'\\''")
-            ),
-        )
-        .unwrap();
-        let mut permissions = fs::metadata(&path).unwrap().permissions();
-        permissions.set_mode(0o700);
-        fs::set_permissions(&path, permissions).unwrap();
-        path
     }
 }
 
@@ -314,65 +295,28 @@ fn removed_tree_auto_returns_usage() {
 }
 
 #[test]
-fn model_auto_dry_run_writes_nothing_and_real_run_rejects_unknown_targets() {
+fn legacy_model_placement_replays_and_keeps_its_provenance() {
     let s = Session::new();
-    let model = s.model(concat!(
-        "[{\"op\":\"add\",\"id\":\"misc\",\"label\":\"Misc\"},",
-        "{\"op\":\"place\",\"member\":\"x:p1\",\"node\":\"miscc\"}]"
-    ));
-    let model_command = format!("'{}'", model.display());
-
-    let dry = success(s.run_log(&["auto", "--command", &model_command, "--dry-run"]));
-    assert!(dry.contains("add-node"), "{dry}");
-    assert!(!s.log.exists(), "dry-run wrote the log");
-
-    let actual = success(s.run_log(&["auto", "--command", &model_command]));
-    assert!(actual.contains("unknown"), "{actual}");
-    let log = fs::read_to_string(&s.log).unwrap();
-    let lines: Vec<_> = log.lines().collect();
-    assert_eq!(lines.len(), 1, "{lines:?}");
-    let event: Value = serde_json::from_str(lines[0]).unwrap();
-    assert_eq!(event["op"], "add-node");
-    assert_eq!(event["by"], "model");
-    assert_eq!(event["batch"]["note"], "auto");
-    assert!(
-        event["placer"]
-            .as_str()
-            .unwrap()
-            .starts_with(&format!("{model_command}@"))
-    );
-    assert_eq!(snapshot(&s)["tree"][0]["id"], "misc");
-}
-
-#[test]
-fn auto_revalidates_against_edits_made_while_the_model_runs() {
-    let s = Session::new();
-    success(s.run_log(&["op", "add", "--id", "a", "--label", "A"]));
-    let model = s.model("");
     fs::write(
-        &model,
-        r#"#!/bin/sh
-"$1" tree "$2" op rename --id a --label 'User label' --log "$3" >/dev/null || exit 1
-printf '%s' '[{"op":"rename","id":"a","label":"Model label"}]'
-"#,
+        &s.log,
+        concat!(
+            r#"{"v":3,"kind":"tree","op":"add-node","by":"you","at":{"n":1,"k":1,"promptId":"p1"},"id":"misc","label":"Misc","batch":{"id":"manual"},"undo":{"nodes":{"misc":null}}}"#,
+            "\n",
+            r#"{"v":3,"kind":"tree","op":"place","by":"model","at":{"n":2,"k":1,"promptId":"p2"},"member":"x:p1","node":"misc","batch":{"id":"old-model","note":"auto"},"placer":"topic-model@v1","undo":{"placements":{"x:p1":null}}}"#,
+            "\n",
+        ),
     )
     .unwrap();
-    let command = format!(
-        "'{}' '{}' '{}' '{}'",
-        model.display(),
-        env!("CARGO_BIN_EXE_agent-ledger"),
-        s.transcript.display(),
-        s.log.display()
+
+    assert_eq!(snapshot(&s)["exchanges"][0]["nodes"], json!(["misc"]));
+    let history: Value = serde_json::from_str(&success(s.run_log(&["log", "--json"]))).unwrap();
+    assert_eq!(history[1]["by"], "model");
+    assert_eq!(history[1]["placer"], "topic-model@v1");
+    let text = success(s.run_log(&["log"]));
+    assert!(
+        text.contains("model  place×1  placer=\"topic-model@v1\""),
+        "{text}"
     );
-    success(s.run_log(&["auto", "--command", &command]));
-    let records = s.records();
-    assert_eq!(records.len(), 3);
-    assert_eq!(records[1]["label"], "User label");
-    assert_eq!(records[2]["undo"], json!({}));
-    let state: Value = serde_json::from_str(&success(s.run_log(&["view", "--json"]))).unwrap();
-    assert_eq!(state["tree"][0]["label"], "User label");
-    assert_eq!(state["anomalies"][0]["kind"], "user-rename");
-    assert_eq!(state["anomalies"].as_array().unwrap().len(), 1);
 }
 
 #[test]
@@ -420,20 +364,6 @@ fn item_ids_are_members_and_unplaced_counts_include_items_and_exchanges() {
     assert_eq!(tree["items"][0]["nodes"], json!(["work"]));
     assert_eq!(tree["untagged"]["exchanges"], 2);
     assert_eq!(tree["untagged"]["items"], 0);
-}
-
-#[test]
-fn model_auto_accepts_a_fenced_or_chatty_json_array() {
-    for wrapped in [
-        "```json\n[{\"op\":\"add\",\"id\":\"misc\",\"label\":\"Misc\"}]\n```",
-        "Here are the operations:\n[{\"op\":\"add\",\"id\":\"misc\",\"label\":\"Misc\"}]\nDone.",
-    ] {
-        let s = Session::new();
-        let model = s.model(wrapped);
-        let model_command = format!("'{}'", model.display());
-        let dry = success(s.run_log(&["auto", "--command", &model_command, "--dry-run"]));
-        assert!(dry.contains("add-node"), "{dry}");
-    }
 }
 
 #[test]
