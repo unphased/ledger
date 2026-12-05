@@ -96,7 +96,11 @@ impl Annotation {
                 self.diagnostics.push(Diagnostic {
                     kind: "duplicate-field".into(),
                     id: None,
-                    detail: format!("Duplicate {key:?} value {next:?} ignored; the first value wins within an exchange. Omit {key:?} in the next trailer unless starting a new exchange."),
+                    detail: if key == "gist" {
+                        format!("Duplicate {key:?} value {next:?} ignored; the first value wins within a turn. Omit {key:?} until the next turn.")
+                    } else {
+                        format!("Duplicate {key:?} value {next:?} ignored; the first value wins within an exchange. Omit {key:?} in the next trailer unless starting a new exchange.")
+                    },
                 });
             }
         }
@@ -2510,6 +2514,12 @@ impl Ledger {
                                     k: tk,
                                     how,
                                 });
+                            }
+                            // A later turn's gist (e.g. after a hand-back) describes the exchange
+                            // so far, so it replaces the earlier one; duplicates within a turn
+                            // were already reported by `trailer`.
+                            if let Some(gist) = a.gist.take() {
+                                merged.gist = Some(gist);
                             }
                             merged.merge(a);
                         }

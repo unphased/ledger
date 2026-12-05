@@ -125,7 +125,8 @@ and `--into id` for its single `--item`.
   correction with `⚓ <id> #n·k → "<line start>…"`.
 - An exchange runs from a prompt the user typed to the next one. Turns the
   user didn't start (task notifications, interrupts) belong to the exchange
-  before them, and should carry only changes.
+  before them, and should carry only changes. A gist there (e.g. after a
+  hand-back) replaces the exchange gist; each turn keeps its own.
 - Mid-turn messages belong to the running turn; their items are raised in
   that turn's trailer.
 
@@ -133,7 +134,8 @@ and `--into id` for its single `--item`.
 
 | Field | Rule |
 | --- | --- |
-| `gist`, `thread` | the first trailer that has them |
+| `gist` | per turn, the first trailer that has one; the exchange takes the latest turn's |
+| `thread` | the first trailer that has one |
 | `items` | every event, applied in order |
 | `title` | the last one wins |
 
@@ -150,7 +152,7 @@ and a typo such as `txt` does not substitute for required `text`.
 | --- | --- |
 | `unknown-key` | An unknown top-level or item field was ignored. Use the closest known key suggested within edit distance 2, or a documented key. |
 | `wrong-type` | A field has the wrong JSON type. Use strings for text fields; `items`, `anchors`, v1 `asks` and `updates` must be arrays of objects. |
-| `duplicate-field` | A later `gist` or `thread` in the same exchange was ignored (first wins). Omit repeats until the next exchange. |
+| `duplicate-field` | A later `gist` in the same turn, or `thread` in the same exchange, was ignored (first wins). Omit repeats. |
 | `near-miss-trailer` | A ledger-like comment has an incorrect wrapper. Re-send using exact `<!-- ledger {…} -->` syntax, on its own line outside code. Ordinary comments and code examples are not flagged. |
 | `bad-id` | An id is not lowercase kebab-case: nonempty letters/digits separated by single hyphens. Accepted unchanged; keep existing ids stable and use kebab-case for new ones. |
 | `title-churn` | Agent-set titles changed within 20 exchanges. Restore the earlier title unless the whole session's main purpose moved; put sub-topics in `thread`. Auto titles, user renames and same-text repeats do not count as agent changes. |

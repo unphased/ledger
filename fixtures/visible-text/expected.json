@@ -15,7 +15,7 @@
             "kind": "answer-without-trailer",
             "n": 3
         },
-        {"detail":"Duplicate \"gist\" value \"Ignored\" ignored; the first value wins within an exchange. Omit \"gist\" in the next trailer unless starting a new exchange.","kind":"duplicate-field","n":5},
+        {"detail":"Duplicate \"gist\" value \"Ignored\" ignored; the first value wins within a turn. Omit \"gist\" until the next turn.","kind":"duplicate-field","n":5},
         {"detail":"Duplicate \"thread\" value \"Ignored\" ignored; the first value wins within an exchange. Omit \"thread\" in the next trailer unless starting a new exchange.","kind":"duplicate-field","n":5}
     ],
     "api": 4,

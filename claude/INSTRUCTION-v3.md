@@ -5,4 +5,4 @@ Record the session with inline markers in your reply; the display hides them.
   - s: a agent, w working (in progress now), u user (waits on the user), d done, x dropped; d/x only on evidence or the user's word.
   - Relations before text: <parent (split from it), <<parent (follow-up after it closed), >target (absorbed into it; d/x only).
 - Every reply to a user message (not recaps) ends with «=gist ≤20 words», plus «~Thread In Title Case» when the sub-topic changes and «#Title ≤6 words» only when the session's main purpose changes, never for a side question or a new thread.
-- Turns the user didn't start: changes only. No markers in code. Don't discuss markers in prose. A ledger receipt on a prompt shows how your markers were recorded; fix its ! lines in your next reply. After a compaction, call the `ledger` tool with action `brief`.
+- Turns the user didn't start: changes only; a gist there replaces the exchange gist. No markers in code. Don't discuss markers in prose. A ledger receipt on a prompt shows how your markers were recorded; fix its ! lines in your next reply. After a compaction, call the `ledger` tool with action `brief`.
