@@ -25,8 +25,8 @@ flowchart LR
 | --- | --- | --- |
 | 1 | One engine: Rust only, the TS/jq engine deleted | (done before items existed) |
 | 2a | View-model into the engine JSON: `items[].events`, `turns[].items`, `items[].turns`, `turns[].hasTrailer`, `threads`, `exchange --json` segments; `api` 2; no visible change | `bd01c6eb/view-model-2a` |
-| 2b | Topic tree engine (ONTOLOGY.md): tree events, ops, pinning, colours, signals, focus, `tree` CLI incl. `tree auto`; `api` 3 | `bd01c6eb/ontology-engine` |
-| seed | `tree auto --dry-run` on the live session, check, apply | `bd01c6eb/seed-topic-tree` |
+| 2b | Topic tree engine (ONTOLOGY.md): tree events, ops, pinning, colours, signals, focus, `tree` CLI incl. the since-removed `tree auto`; `api` 3 | `bd01c6eb/ontology-engine` |
+| seed | Used `tree auto --dry-run` on the live session, then checked and applied (historical; regrouping now uses explicit `tree op` edits) | `bd01c6eb/seed-topic-tree` |
 | 2c | Pane: semantic view with exchanges/items toggle, minimap replacing tag chips, anchored pivots, semantic pointed-row cue | `bd01c6eb/ontology-pane` |
 | 2d | Provenance view: forest of `from` edges, absorbed leaves, roll-ups, `×n` sizes | `bd01c6eb/provenance-view` |
 | time travel (core) | Engine `show --at N[·K]`: any snapshot as of a point, by replay cut-off; positions exposed on tree events. A core capability. | `bd01c6eb/time-travel-engine` |

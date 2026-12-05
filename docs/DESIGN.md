@@ -222,7 +222,7 @@ header.
 | `diagram [--format svg\|png]` | Mermaid stdin to cached file plus JSON path/dimensions; default PNG |
 | `tree <s> [--json] [--log PATH]` | topic-tree outline and subtree counts; JSON emits tree, links, focus, and untagged counts |
 | `tree <s> op <add\|rename\|move\|merge\|remove\|place\|unplace\|link\|focus> [--field VALUE]… [--by you\|agent\|model]` | validate and append one anchored tree event |
-| `tree <s> auto [--command CMD] [--axis TEXT] [--dry-run]` | ask a configured command for an incremental, validated tree diff |
+| `tree <s> apply --note TEXT [--by you\|agent\|model] < ops.json` | validate and append a batch of tree events |
 | `amend <s> [--log PATH] [--by you\|agent] [--at N[·K]] [--from ID] [--rel split\|followup] [--into ID] --item id=on[:text] … [--gist TEXT] [--thread TEXT] [--title TEXT]` | append one attributed correction event |
 | `watch <s>` | NDJSON: one full snapshot per change |
 | `init [--agents-md \| --claude-md]` | write the instruction for setups with no extension |
@@ -293,8 +293,7 @@ Replay follows turn order, so later-turn trailers can change an amended item
 again. Unknown item ids require text; invalid states, out-of-range points, and
 empty amendments exit 2 without writing. Tree operation ids and members are checked
 before append; cycles and unknown references fail, while depth beyond 3 is retained
-with a `tree-depth` anomaly. The model command reads its JSON prompt from stdin and
-returns an operation array on stdout; no credentials are stored by the engine.
+with a `tree-depth` anomaly.
 
 ## Frontends
 
@@ -332,11 +331,10 @@ returns an operation array on stdout; no credentials are stored by the engine.
 - **Tags generalise thread.** `thread` already works: the agent writes it, it
   costs nothing, and it gets reused. Allow `tags: [...]` with the same reuse
   rule. `show` and `brief` list the existing tags, and the board merges them
-  by name across sessions into swimlanes. AI does the grouping and manual
-  edits stay possible; regrouping with an axis prompt is the power tool.
-- **Model calls** (backfill, regrouping) go through a configured command
-  (`claude -p --model haiku`), so the engine never holds credentials. aghist
-  can show them as their own agent type.
+  by name across sessions into swimlanes. For topic-tree regrouping, ask the agent
+  in chat to make explicit `tree op` edits.
+- **Backfill** is separate from topic-tree editing. The Claude plugin's backfill
+  button uses Haiku through the harness; the engine holds no credentials.
 
 ## Non-goals
 

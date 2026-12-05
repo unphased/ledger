@@ -115,11 +115,10 @@ empty arrays, and `- +N more` only for positive counts, without a trailing newli
   and undo. `at` includes `{n,k,promptId}`. The engine accepts
   `add-node`, `rename`, `move-node`, `merge`, `remove-node`, `place`, `unplace`, `link`,
   and `focus`. An omitted/null parent makes a top-level node; `root` is an ordinary valid id.
-  `tree <s> op …` appends one validated event; `tree <s> auto` sends current tree context
-  and eligible members to a configured command (default `claude -p --model haiku`), validates
-  its JSON diff, then appends accepted operations as `by:"model"`. `--command` parses quoted
-  arguments without invoking a shell. `--dry-run` prints the accepted/rejected diff without
-  appending.
+  `tree <s> op …` appends one validated event. For regrouping, the agent runs explicit
+  `op` commands when asked. Existing `by:"model"` records still replay, and `tree log`
+  still displays their `placer` provenance if present. Both `op` and `apply` continue
+  to accept `--by model` for compatibility.
 - **Derived tree signals** count unique open items in a node's subtree: `waiting` is user,
   `owed` is agent or working, `oldestOpen` is the raising exchange number of the oldest open
   item (null if none), `lastActive` is the latest exchange number touching a member, and

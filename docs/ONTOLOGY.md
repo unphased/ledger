@@ -5,7 +5,7 @@ not today's flat tags.
 
 **Tags are the nodes.** This is not a replacement for tagging: the existing tag core (and
 what the frontends already do with it) becomes a mind map: tags gain parent edges, the
-person curates it by hand, and the agent auto-tunes it by proposing diffs.
+person curates it by hand, and the agent edits it when asked.
 
 The ledger organises a session along three independent axes. None of them is a
 priority field. What to work on next comes from a **focus** the person picks, aided by
@@ -33,7 +33,7 @@ flowchart TB
 
 - **Nodes are tags:** `{id, label, parent, color}`. `id` is stable (kebab-case, never reused), while `label` may change. The tree is shallow: 2–3 levels below a session root. Optional cross-links between nodes make it a mind map rather than a strict tree.
 - **Membership stays many-to-many**, as tags are today: an item or exchange may carry several nodes, and stripes and hover keep working unchanged.
-- **Coverage is not enforced.** Untagged items and exchanges are allowed. They render without colour and count as `untagged` at the root. A hands-off person can leave them; an auto-tuning agent may choose to gather leftovers under a prudent `misc` node. Roll-up counts count a member once per subtree.
+- **Coverage is not enforced.** Untagged items and exchanges are allowed. They render without colour and count as `untagged` at the root. Roll-up counts count a member once per subtree.
 
 ### Colour encodes position
 
@@ -58,8 +58,8 @@ Every node has its own colour on one hue ring in OKLCH (perceptually even):
 | `<sid>.tags.json`, inherited by continued sessions | tree events in the session log, inherited the same way |
 | a fixed palette colour per tag (least-used first) | hue per top-level branch, shade per depth (see "Colour encodes position") |
 | band chips: pin keeps members' sections open; `×` removes | chips for focused nodes: pinning a chip sets focus |
-| the tag-axis input ("tag by… build vs plan") | regroup by axis: the model proposes a diff, not a rewrite |
-| auto-tag mode with a reviewed set | incremental placement, same reviewed-set bookkeeping |
+| the tag-axis input ("tag by… build vs plan") | ask the agent in chat to regroup with explicit tree operations |
+| auto-tag mode with a reviewed set | no automatic placement |
 | `ledger` tool `tags` / `set_tags` | agent tree operations: add, rename, move, merge, place |
 | stripes, tag hover scopes, strong background on the pointed tag | unchanged: a stripe per node, same hover spec |
 
@@ -100,26 +100,21 @@ They make the right focus obvious while browsing, and they cannot go stale.
 
 ```mermaid
 sequenceDiagram
-  participant E as engine
-  participant M as model (configured command)
   participant U as person
-  E->>M: new exchange/item + current tree (ids, labels)
-  M-->>E: diff: place X under node, maybe add node
-  E->>E: append tree events (by: model)
-  E-->>U: receipt/pane shows the change
-  U->>E: move/rename/merge (by: you, pinned)
+  participant A as agent
+  participant E as engine
+  U->>A: ask to regroup topics
+  A->>E: submit explicit tree ops (by: agent)
+  E->>E: validate and append tree events
+  E-->>U: pane shows updated topics
 ```
 
-- **Incremental placement:** each new exchange or item is classified as it appears.
-  Whole-tree regrouping happens only when asked, through an axis prompt (`agent-ledger tree <s> auto --axis TEXT`).
-  The pane no longer has an axis input (removed in job 2c); ask the agent in chat. See SEMANTIC.md for the open design.
-- **Diffs, not rewrites:** the model returns operations (`place`, `add-node`, `rename`,
-  `merge`, `move`), and the engine validates them. Unknown ids and cycles are rejected;
-  depth beyond 3 is accepted with a `tree-depth` anomaly, because 3 is a soft limit.
-- **Pinning:** a member placed `by: you` is never moved by the model. Merges and
-  renames by the person are final.
-- **Model calls** go through a configured command (default `claude -p --model haiku`), so the
-  engine holds no credentials.
+- **Regroup on request:** ask the agent in chat. It inspects the current tree and makes
+  explicit changes with `agent-ledger tree <s> op … --by agent`. Nothing places automatically.
+- **Ops, not rewrites:** the engine validates node and member references. Unknown ids and
+  cycles are rejected; depth beyond 3 is accepted with a `tree-depth` anomaly.
+- **Pinning:** model-authored events replay without moving user-pinned members.
+  Agent and model renames cannot override a user's rename.
 
 ## 6. Storage and JSON
 
@@ -193,5 +188,5 @@ A third view, beside the semantic and chronological views, of **where work came 
   memberships and retires every removed id. A user's rename cannot be overwritten by an
   agent/model rename. An empty focus clears that author's focus; a nonempty user focus hides
   agent suggestions until the user clears it.
-- **Build split:** 2b = engine (tree data, operations, focus, signals, model diffs, CLI, JSON);
+- **Build split:** 2b = engine (tree data, operations, focus, signals, CLI, JSON);
   2c = pane (semantic view, toggle, minimap, pivots, old tag UI removed), after 2a lands.
