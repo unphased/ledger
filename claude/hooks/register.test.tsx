@@ -682,6 +682,33 @@ test('thread headers show their first exchange and how many exchanges they fold'
   await pane.unmount()
 })
 
+test('a collapsed thread header lights up with the topics its exchanges touch', async ($, on) => {
+  const snapshot = deepTreeSnapshot()
+  // Exchanges 2 and 3 sit in the collapsed Old thread (#1–5); 7 in the open Now thread.
+  snapshot.exchanges = snapshot.exchanges.map(exchange => exchange.n === 2 ? { ...exchange, nodes: ['receipts'] }
+    : exchange.n === 3 ? { ...exchange, nodes: ['archive', 'receipts'] }
+      : exchange.n === 7 ? { ...exchange, nodes: ['pane'] } : exchange)
+  await start($, on, {}, { snapshot })
+  const pane = await $.ui.mount(PANE)
+  const tree = visitTree(await serializedTree(pane))
+  const scopesAround = (key: string) => {
+    const scopes: { scope: string; bg?: string }[] = []
+    const walk = (node: RenderNode, above: { scope: string; bg?: string }[]): boolean => {
+      const here = node.hover?.scope?.startsWith('node:') ? [...above, { scope: node.hover.scope, bg: node.hover.backgroundColor }] : above
+      if (node.props?.key === key) { scopes.push(...here); return true }
+      return (node.children ?? []).some(child => typeof child === 'object' && walk(child as RenderNode, here))
+    }
+    walk(tree[0]!, [])
+    return scopes
+  }
+  // The leaves its exchanges carry, and their top-level branches, each in its own colour.
+  expect(scopesAround('thread:1').map(s => s.scope).sort()).toEqual(['node:archive', 'node:receipts', 'node:topic'])
+  expect(scopesAround('thread:1').find(s => s.scope === 'node:receipts')?.bg).toBe('#55748c')
+  // An open thread's own rows already light up: its header stays plain.
+  expect(scopesAround('thread:6')).toEqual([])
+  await pane.unmount()
+})
+
 test('semantic exchange clips its gist with no hover reveal', async ($, on) => {
   const snapshot = ontologySnapshot()
   snapshot.exchanges[6]!.gist = expansionText
