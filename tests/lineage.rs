@@ -199,6 +199,51 @@ fn child_uses_parent_continued_in_marker_and_replays_with_global_numbers() {
 }
 
 #[test]
+fn receipt_acknowledges_a_new_parent_relabel_without_repeating_child_relabels() {
+    let s = Sandbox::new();
+    let parent = s.fixture("parent.jsonl", "parent-id.jsonl");
+    let child = s.fixture("child.jsonl", "child-id.jsonl");
+    let (parent, child) = (parent.to_str().unwrap(), child.to_str().unwrap());
+    let state = s.0.join("receipt.json");
+    let delta = ["delta", child, "--state", state.to_str().unwrap()];
+    stdout(s.run(&delta));
+    stdout(s.run(&[
+        "threads",
+        child,
+        "relabel",
+        "--from",
+        "3",
+        "--to",
+        "4",
+        "--label",
+        "Child label",
+    ]));
+    let receipt = stdout(s.run(&delta));
+    assert!(
+        receipt.contains("≡ threads #3–4 → \"Child label\""),
+        "{receipt}"
+    );
+    stdout(s.run(&[
+        "threads",
+        parent,
+        "relabel",
+        "--from",
+        "1",
+        "--to",
+        "1",
+        "--label",
+        "Parent label",
+    ]));
+    let receipt = stdout(s.run(&delta));
+    assert!(
+        receipt.contains("≡ threads #1–1 → \"Parent label\""),
+        "{receipt}"
+    );
+    assert!(!receipt.contains("Child label"), "{receipt}");
+    assert!(stdout(s.run(&delta)).is_empty());
+}
+
+#[test]
 fn amend_anchor_prompt_uuid_survives_later_lineage_stitching() {
     let s = Sandbox::new();
     let parent = s.0.join("parent-id.jsonl");

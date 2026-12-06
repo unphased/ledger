@@ -14,6 +14,7 @@ mod images;
 mod lineage;
 mod receipt;
 mod table;
+mod threads_cli;
 mod tree_cli;
 
 const USAGE: &str = "usage: agent-ledger tree <session> [view] [--at REV] [--json] [--log PATH]\n       agent-ledger tree <session> op <add|rename|move|merge|remove|place|unplace|link|focus> [--field VALUE]… [--by you|agent|model] [--note TEXT]\n       agent-ledger tree <session> apply --note TEXT [--by you|agent|model] < ops.json\n       agent-ledger tree <session> retract (--batch ID | --rev REV)\n       agent-ledger tree <session> log [--json]\n       agent-ledger show <transcript> [--json] [--log PATH]\n       agent-ledger exchange <transcript> <n> [--turn k] [--part prompt|reply] [--json] [--log PATH]\n       agent-ledger exchange <transcript> N·K [N·K]… --json [--log PATH]\n       agent-ledger images <transcript> <n> [--turn k] [--log PATH]\n       agent-ledger brief <transcript> [--log PATH]\n       agent-ledger delta <transcript> [--log PATH] [--state PATH] [--dry-run]\n       agent-ledger amend <transcript> [--log PATH] [--by you|agent] [--at N[·K]] [--item id=on[:text]]… [--from id] [--rel split|followup] [--into id] [--gist TEXT] [--thread TEXT] [--title TEXT]\n       agent-ledger anchor <transcript> --item ID --event N[·K] (--at TEXT | --line L | --clear) [--by you|agent] [--log PATH]\n       agent-ledger instruction [--access tool|cli]\n       agent-ledger hook claude-prompt\n       agent-ledger table --width N < table.md\n       agent-ledger diagram [--background CSS] [--theme THEME]";
@@ -22,7 +23,7 @@ fn run() -> Result<(), String> {
     let mut args = env::args_os().skip(1);
     let command = args.next().ok_or(USAGE)?;
     if command == "--help" || command == "-h" {
-        println!("{USAGE}");
+        println!("{USAGE}\n\n{}", threads_cli::USAGE);
         return Ok(());
     }
     if command == "instruction" {
@@ -185,6 +186,16 @@ fn run() -> Result<(), String> {
     }
 }
 
+fn write_stdout(
+    write: impl FnOnce(&mut io::StdoutLock<'_>) -> io::Result<()>,
+) -> Result<(), String> {
+    let mut out = io::stdout().lock();
+    match write(&mut out).and_then(|()| out.flush()) {
+        Err(error) if error.kind() != io::ErrorKind::BrokenPipe => Err(error.to_string()),
+        _ => Ok(()),
+    }
+}
+
 fn load(transcript: &lineage::Transcript, log_path: PathBuf) -> Result<Ledger, String> {
     Ok(lineage::load(transcript, Some(log_path))?.ledger)
 }
@@ -242,6 +253,13 @@ fn claude_session_hook() -> Result<(), String> {
 }
 
 fn main() {
+    if env::args_os().nth(1).as_deref() == Some(OsStr::new("threads")) {
+        if let Err(error) = threads_cli::run() {
+            eprintln!("agent-ledger: {error}");
+            std::process::exit(2);
+        }
+        return;
+    }
     if env::args_os().nth(1).as_deref() == Some(OsStr::new("tree")) {
         if let Err(error) = tree_cli::run() {
             eprintln!("agent-ledger: {error}");

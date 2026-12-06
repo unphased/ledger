@@ -238,10 +238,35 @@ struct Exchange {
     label: String,
     turns: Vec<Turn>,
     thread: String,
+    thread_amend_by: Option<String>,
+    thread_pinned: bool,
     annotation: Annotation,
     anomalies: Vec<Anomaly>,
     pending: bool,
     interrupted: bool,
+}
+
+// Pending exchanges borrow thread labels (and their pins) from adjacent exchanges.
+fn project_threads<'a, T: Copy>(
+    exchanges: &'a [Exchange],
+    initial: T,
+    get: impl Fn(&'a Exchange) -> T,
+) -> Vec<T> {
+    let mut values = Vec::with_capacity(exchanges.len());
+    for exchange in exchanges {
+        let value = if exchange.pending && !exchange.interrupted {
+            values.last().copied().unwrap_or(initial)
+        } else {
+            get(exchange)
+        };
+        values.push(value);
+    }
+    for i in (0..exchanges.len().saturating_sub(1)).rev() {
+        if exchanges[i].pending && exchanges[i].interrupted {
+            values[i] = values[i + 1];
+        }
+    }
+    values
 }
 
 #[derive(Serialize)]
@@ -351,6 +376,12 @@ pub struct Parent {
 pub enum ExchangePart {
     Prompt,
     Reply,
+}
+
+pub struct ThreadTarget<'a> {
+    pub at: Value,
+    pub prior: Option<(&'a str, &'a str)>,
+    pub pinned: bool,
 }
 
 /// One replay, shared by the snapshot and the three CLI views.
@@ -1049,6 +1080,16 @@ fn guess_score(block: &str, id: &str, distinctive: &HashSet<String>) -> f64 {
         .count();
     let id_bonus = if contains_item_id(block, id) { 10 } else { 0 };
     (id_bonus + matched) as f64 / (block.split_whitespace().count().max(1) as f64).sqrt()
+}
+
+fn is_amend_record(value: &Value) -> bool {
+    value["kind"] == "amend"
+        && ((value["v"] == 2 && matches!(value["by"].as_str(), Some("you" | "agent")))
+            || (value["v"] == 3
+                && matches!(value["by"].as_str(), Some("you" | "agent" | "model"))
+                && value
+                    .get("thread")
+                    .is_some_and(|thread| thread.is_string() || thread.is_null())))
 }
 
 fn amendment_exchange_index(value: &Value, prompt_ids: &[String]) -> Option<usize> {
@@ -2242,7 +2283,8 @@ fn filter_ancestor_log(
                 return true;
             };
             if tree::is_tree_record(&record)
-                || (record["v"] == 2 && matches!(record["kind"].as_str(), Some("amend" | "anchor")))
+                || (record["v"] == 2 && matches!(record["kind"].as_str(), Some("anchor" | "amend")))
+                || (record["v"] == 3 && is_amend_record(&record))
             {
                 // Anchor records spend `at` on the quote; their point is the target.
                 let point = if record["kind"] == "anchor" {
@@ -2389,10 +2431,10 @@ impl Ledger {
             let Ok(value) = serde_json::from_str::<Value>(raw) else {
                 continue;
             };
-            if value["v"] == 2 && value["kind"] == "amend" {
-                if matches!(value["by"].as_str(), Some("you" | "agent")) {
-                    amends.push(value);
-                }
+            if is_amend_record(&value) {
+                amends.push(value);
+            } else if value["v"] == 2 && value["kind"] == "amend" {
+                // Historically ignored, even when a legacy prompt_id is present.
             } else if tree::is_tree_record(&value) {
                 tree_events.push(value);
             } else if value["v"] == 2 && value["kind"] == "anchor" {
@@ -2419,6 +2461,7 @@ impl Ledger {
             earlier_exchanges: 0,
         };
         let mut carried_thread = String::new();
+        let mut carried_thread_pin = false;
         let mut pending_anchors: Vec<PendingAnchor> = vec![];
         for (i, row) in rows.iter().enumerate() {
             match row {
@@ -2598,8 +2641,20 @@ impl Ledger {
                                     .is_some_and(|k| k > 0 && k <= turns.len() as u64)
                         })
                         .collect();
+                    // v2-only exchanges keep turn order and legacy thread carry. Once an
+                    // exchange has a v3 thread write, its thread uses physical log order.
+                    let thread_write = overlays.iter().any(|value| value["v"] == 3).then(|| {
+                        *overlays
+                            .iter()
+                            .rfind(|value| value["v"] == 3 || value["thread"].is_string())
+                            .unwrap()
+                    });
+                    let unamended_thread =
+                        a.thread.as_deref().unwrap_or(&carried_thread).to_owned();
+                    let unamended_pin = a.thread.is_none() && carried_thread_pin;
+                    let mut thread_amend_by = None;
                     overlays.sort_by_key(|value| value["at"]["k"].as_u64().unwrap());
-                    for value in overlays {
+                    for value in overlays.into_iter().filter(|value| value["v"] == 2) {
                         pending = false;
                         let k = value["at"]["k"].as_u64().unwrap() as usize;
                         if let Some(gist) = string(value, "gist") {
@@ -2607,6 +2662,7 @@ impl Ledger {
                         }
                         if let Some(thread) = string(value, "thread") {
                             a.thread = Some(thread);
+                            thread_amend_by = string(value, "by");
                         }
                         if let Some(title) = string(value, "title") {
                             result
@@ -2666,7 +2722,27 @@ impl Ledger {
                         .collect();
                     if let Some(thread) = &a.thread {
                         carried_thread = thread.clone();
+                        carried_thread_pin = thread_amend_by.as_deref() == Some("you");
                     }
+                    let (thread, thread_pinned) = match thread_write {
+                        Some(write) => match string(write, "thread") {
+                            Some(thread) => {
+                                pending = false;
+                                thread_amend_by =
+                                    if write["v"] == 3 && write["retracts"].is_string() {
+                                        string(write, "threadBy").or_else(|| string(write, "by"))
+                                    } else {
+                                        string(write, "by")
+                                    };
+                                (thread, thread_amend_by.as_deref() == Some("you"))
+                            }
+                            None => {
+                                thread_amend_by = None;
+                                (unamended_thread, unamended_pin)
+                            }
+                        },
+                        None => (carried_thread.clone(), carried_thread_pin),
+                    };
                     let e = Exchange {
                         n,
                         prompt_id: id.clone(),
@@ -2677,7 +2753,9 @@ impl Ledger {
                             .unwrap_or("")
                             .into(),
                         turns,
-                        thread: carried_thread.clone(),
+                        thread,
+                        thread_amend_by,
+                        thread_pinned,
                         annotation: a,
                         anomalies,
                         pending,
@@ -2695,6 +2773,10 @@ impl Ledger {
                 }
                 _ => {}
             }
+        }
+        let pins = project_threads(&result.exchanges, false, |exchange| exchange.thread_pinned);
+        for (exchange, pin) in result.exchanges.iter_mut().zip(pins) {
+            exchange.thread_pinned = pin;
         }
         for record in &anchor_records {
             let (Some(by @ ("you" | "agent")), Some(id)) =
@@ -3276,9 +3358,34 @@ impl Ledger {
         self.earlier_exchanges
     }
 
+    /// Last-turn amend anchor and the current local thread override (if any).
+    pub fn thread_target(&self, n: usize) -> Option<ThreadTarget<'_>> {
+        let e = self.exchanges.get(n.checked_sub(1)?)?;
+        Some(ThreadTarget {
+            at: json!({"n":n,"k":e.turns.len(),"promptId":e.prompt_id}),
+            prior: e
+                .thread_amend_by
+                .as_deref()
+                .map(|by| (e.thread.as_str(), by)),
+            pinned: e.thread_pinned,
+        })
+    }
+
     /// Accepted amend records in log order, for receipt acknowledgment.
     pub fn amends(&self) -> &[Value] {
         &self.amends
+    }
+
+    /// Thread writes as (amend log offset, resolved exchange number, record).
+    pub fn thread_amends(&self) -> impl Iterator<Item = (usize, usize, &Value)> {
+        let prompt_ids = self.prompt_ids();
+        self.amends
+            .iter()
+            .enumerate()
+            .filter(|(_, event)| event["v"] == 3 || event["thread"].is_string())
+            .filter_map(move |(offset, event)| {
+                amendment_exchange_index(event, &prompt_ids).map(|index| (offset, index + 1, event))
+            })
     }
 
     pub fn tree_events(&self) -> &[Value] {
@@ -3444,23 +3551,9 @@ impl Ledger {
                 .map(|anomaly| json!(anomaly)),
         );
         if view_models {
-            let mut labels: Vec<&str> = Vec::with_capacity(self.exchanges.len());
-            for exchange in &self.exchanges {
-                let label = if exchange.pending && !exchange.interrupted {
-                    labels.last().copied().unwrap_or("(not yet in ledger)")
-                } else {
-                    exchange.thread.as_str()
-                };
-                labels.push(label);
-            }
-            for i in (0..self.exchanges.len()).rev() {
-                if self.exchanges[i].pending
-                    && self.exchanges[i].interrupted
-                    && i + 1 < labels.len()
-                {
-                    labels[i] = labels[i + 1];
-                }
-            }
+            let labels = project_threads(&self.exchanges, "(not yet in ledger)", |exchange| {
+                exchange.thread.as_str()
+            });
             let mut threads: Vec<Value> = Vec::new();
             for (exchange, label) in self.exchanges.iter().zip(labels) {
                 if let Some(last) = threads.last_mut().filter(|thread| thread["label"] == label) {

@@ -176,7 +176,7 @@ pub(crate) fn append_record(log_path: &Path, record: &Value) -> Result<(), Strin
     LockedLog::open(log_path)?.append(std::slice::from_ref(record))
 }
 
-/// Cooperating side-log writers share a lock; tree writers hold it from replay through append.
+/// Cooperating side-log writers share a lock; audited batches hold it from replay through append.
 /// The sidecar lets a failed validation leave a previously absent log absent.
 pub(crate) struct LockedLog<'a> {
     path: &'a Path,
@@ -230,10 +230,7 @@ impl<'a> LockedLog<'a> {
                 bytes.push(b'\n');
             }
         }
-        for record in records {
-            serde_json::to_writer(&mut bytes, record)?;
-            bytes.push(b'\n');
-        }
+        encode_records(&mut bytes, records)?;
         // One O_APPEND write. If it writes a short prefix, roll back under the lock.
         if file.write(&bytes)? != bytes.len() {
             file.set_len(len)?;
@@ -244,6 +241,32 @@ impl<'a> LockedLog<'a> {
         }
         Ok(())
     }
+}
+
+fn encode_records(bytes: &mut Vec<u8>, records: &[Value]) -> std::io::Result<()> {
+    for record in records {
+        serde_json::to_writer(&mut *bytes, record)?;
+        bytes.push(b'\n');
+    }
+    Ok(())
+}
+
+fn batch_id() -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    format!("{nanos:x}-{:x}", std::process::id())
+}
+
+pub(crate) fn audit_batch(kind: &str, note: Option<&str>, by: &str) -> Value {
+    let mut base = json!({
+        "v":3,"kind":kind,"by":by,"ts":timestamp(),"batch":{"id":batch_id()}
+    });
+    if let Some(note) = note {
+        base["batch"]["note"] = json!(note);
+    }
+    base
 }
 
 pub(crate) fn timestamp() -> String {
