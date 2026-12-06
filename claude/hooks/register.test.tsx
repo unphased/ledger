@@ -7107,21 +7107,55 @@ test('turns without images draw no preview rows and a failed images call stays q
   await pane.unmount()
 })
 
-test('a pane that fails to draw says why and how to recover instead of going blank', async ($, on) => {
+test('a pane that fails to draw recovers once by itself, forgetting the view that broke it', async ($, on) => {
   // An engine answer the pane does not expect (an image entry without its PNG) breaks the terminal drawing.
   const started = await start($, on, {}, { binary: (command, argv) => ({ stdout: command === 'show' ? JSON.stringify(binarySnapshot())
     : command === 'images' ? JSON.stringify([{ k: 1, role: 'reply', svg: { path: '/missing.svg', width: 1, height: 1 } }]) : argv.at(-1) === 'prompt' ? 'Prompt' : 'Reply' }) })
   const pane = await $.ui.mount(PANE)
   await openReply(pane, 7)
-  const lines = (await pane.findAll({ type: 'Text' })).map(node => node.text ?? '')
-  expect(lines).toHaveLength(1)
-  expect(lines[0]).toMatch(/^ledger: render error — .+ \(see mod\.log\)$/)
-  expect((await pane.find({ type: 'Text' }))?.props.dimColor).toBe(true)
+  const settled = async () => {
+    for (let i = 0; i < 20; i++) {
+      const lines = (await pane.findAll({ type: 'Text' })).map(node => node.text ?? '')
+      if (!lines.some(line => line.includes('reloading'))) return lines
+      await Promise.resolve()
+    }
+    return (await pane.findAll({ type: 'Text' })).map(node => node.text ?? '')
+  }
+  const lines = await settled()
+  expect(lines.some(line => line.includes('render error'))).toBe(false)
+  expect(lines.some(line => line.includes('Build the mod'))).toBe(true)
   const log = Object.entries(started.files).find(([path]) => path.endsWith('/mod.log'))?.[1] ?? ''
   expect(log).toMatch(/s1 render error: .+ at /)
-  // The relief valve forgets the broken panel and draws the ledger again.
+  expect(log).toContain('auto reload')
+  await pane.unmount()
+})
+
+test('a pane that fails again after its automatic reload says why and how to recover, never looping', async ($, on) => {
+  let shows = 0
+  const started = await start($, on, {}, { binary: (command, argv) => {
+    if (command === 'show') shows++
+    return { stdout: command === 'show' ? JSON.stringify(binarySnapshot())
+      : command === 'images' ? JSON.stringify([{ k: 1, role: 'reply', svg: { path: '/missing.svg', width: 1, height: 1 } }]) : argv.at(-1) === 'prompt' ? 'Prompt' : 'Reply' }
+  } })
+  const pane = await $.ui.mount(PANE)
+  const texts = async () => (await pane.findAll({ type: 'Text' })).map(node => node.text ?? '')
+  const settle = async () => { for (let i = 0; i < 20; i++) await texts() }
+  const before = shows
+  await openReply(pane, 7)
+  await settle()
+  expect(shows - before).toBe(1)
+  // The same fault again, before any turn or hand-run reload: no second automatic reload.
+  await openReply(pane, 7)
+  await settle()
+  const lines = await texts()
+  expect(lines).toHaveLength(1)
+  expect(lines[0]).toMatch(/^ledger: render error — .+ \(see mod\.log; \/ledger reload\)$/)
+  expect((await pane.find({ type: 'Text' }))?.props.dimColor).toBe(true)
+  expect(shows - before).toBe(1)
+  // A hand-run reload forgets the broken view and re-arms recovery.
   await $.command.run({ command: 'ledger', args: 'reload' } as never)
-  expect((await pane.findAll({ type: 'Text' })).some(node => node.text?.includes('ledger: render error'))).toBe(false)
+  expect((await texts()).some(text => text.includes('render error'))).toBe(false)
+  void started
   await pane.unmount()
 })
 
