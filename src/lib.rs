@@ -238,6 +238,7 @@ struct Exchange {
     label: String,
     turns: Vec<Turn>,
     thread: String,
+    thread_amend_by: Option<String>,
     annotation: Annotation,
     anomalies: Vec<Anomaly>,
     pending: bool,
@@ -1049,6 +1050,16 @@ fn guess_score(block: &str, id: &str, distinctive: &HashSet<String>) -> f64 {
         .count();
     let id_bonus = if contains_item_id(block, id) { 10 } else { 0 };
     (id_bonus + matched) as f64 / (block.split_whitespace().count().max(1) as f64).sqrt()
+}
+
+fn is_amend_record(value: &Value) -> bool {
+    value["kind"] == "amend"
+        && ((value["v"] == 2 && matches!(value["by"].as_str(), Some("you" | "agent")))
+            || (value["v"] == 3
+                && matches!(value["by"].as_str(), Some("you" | "agent" | "model"))
+                && value
+                    .get("thread")
+                    .is_some_and(|thread| thread.is_string() || thread.is_null())))
 }
 
 fn amendment_exchange_index(value: &Value, prompt_ids: &[String]) -> Option<usize> {
@@ -2242,7 +2253,8 @@ fn filter_ancestor_log(
                 return true;
             };
             if tree::is_tree_record(&record)
-                || (record["v"] == 2 && matches!(record["kind"].as_str(), Some("amend" | "anchor")))
+                || is_amend_record(&record)
+                || (record["v"] == 2 && record["kind"] == "anchor")
             {
                 // Anchor records spend `at` on the quote; their point is the target.
                 let point = if record["kind"] == "anchor" {
@@ -2389,10 +2401,10 @@ impl Ledger {
             let Ok(value) = serde_json::from_str::<Value>(raw) else {
                 continue;
             };
-            if value["v"] == 2 && value["kind"] == "amend" {
-                if matches!(value["by"].as_str(), Some("you" | "agent")) {
-                    amends.push(value);
-                }
+            if is_amend_record(&value) {
+                amends.push(value);
+            } else if value["v"] == 2 && value["kind"] == "amend" {
+                // Historically ignored, even when a legacy prompt_id is present.
             } else if tree::is_tree_record(&value) {
                 tree_events.push(value);
             } else if value["v"] == 2 && value["kind"] == "anchor" {
@@ -2598,8 +2610,19 @@ impl Ledger {
                                     .is_some_and(|k| k > 0 && k <= turns.len() as u64)
                         })
                         .collect();
+                    // v2-only exchanges keep turn order and legacy thread carry. Once an
+                    // exchange has a v3 thread write, its thread uses physical log order.
+                    let thread_write = overlays.iter().any(|value| value["v"] == 3).then(|| {
+                        *overlays
+                            .iter()
+                            .rfind(|value| value["v"] == 3 || value["thread"].is_string())
+                            .unwrap()
+                    });
+                    let unamended_thread =
+                        a.thread.as_deref().unwrap_or(&carried_thread).to_owned();
+                    let mut thread_amend_by = None;
                     overlays.sort_by_key(|value| value["at"]["k"].as_u64().unwrap());
-                    for value in overlays {
+                    for value in overlays.into_iter().filter(|value| value["v"] == 2) {
                         pending = false;
                         let k = value["at"]["k"].as_u64().unwrap() as usize;
                         if let Some(gist) = string(value, "gist") {
@@ -2607,6 +2630,7 @@ impl Ledger {
                         }
                         if let Some(thread) = string(value, "thread") {
                             a.thread = Some(thread);
+                            thread_amend_by = string(value, "by");
                         }
                         if let Some(title) = string(value, "title") {
                             result
@@ -2667,6 +2691,20 @@ impl Ledger {
                     if let Some(thread) = &a.thread {
                         carried_thread = thread.clone();
                     }
+                    let thread = match thread_write {
+                        Some(write) => match string(write, "thread") {
+                            Some(thread) => {
+                                pending = false;
+                                thread_amend_by = string(write, "by");
+                                thread
+                            }
+                            None => {
+                                thread_amend_by = None;
+                                unamended_thread
+                            }
+                        },
+                        None => carried_thread.clone(),
+                    };
                     let e = Exchange {
                         n,
                         prompt_id: id.clone(),
@@ -2677,7 +2715,8 @@ impl Ledger {
                             .unwrap_or("")
                             .into(),
                         turns,
-                        thread: carried_thread.clone(),
+                        thread,
+                        thread_amend_by,
                         annotation: a,
                         anomalies,
                         pending,
@@ -3274,6 +3313,18 @@ impl Ledger {
 
     pub fn earlier_exchanges(&self) -> usize {
         self.earlier_exchanges
+    }
+
+    /// Last-turn amend anchor and the current local thread override (if any).
+    pub fn thread_target(&self, n: usize) -> Option<(Value, Option<(&str, &str)>)> {
+        let e = self.exchanges.get(n.checked_sub(1)?)?;
+        let at = json!({"n":n,"k":e.turns.len(),"promptId":e.prompt_id});
+        Some((
+            at,
+            e.thread_amend_by
+                .as_deref()
+                .map(|by| (e.thread.as_str(), by)),
+        ))
     }
 
     /// Accepted amend records in log order, for receipt acknowledgment.

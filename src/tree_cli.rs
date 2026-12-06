@@ -1,4 +1,7 @@
-use crate::{amend::LockedLog, lineage};
+use crate::{
+    amend::{LockedLog, audit_batch},
+    lineage,
+};
 use agent_ledger::{default_log_path, tree::RetractionTarget};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -7,7 +10,6 @@ use std::{
     env,
     io::{self, Write},
     path::PathBuf,
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 pub fn run() -> Result<(), String> {
@@ -237,17 +239,8 @@ struct Batch(Value);
 
 impl Batch {
     fn new(note: Option<&str>, by: &str, n: usize, k: usize, prompt_id: &str) -> Self {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let mut base = json!({
-            "v":3,"kind":"tree","by":by,"at":{"n":n,"k":k,"promptId":prompt_id},
-            "ts":crate::amend::timestamp(),"batch":{"id":format!("{nanos:x}-{:x}", std::process::id())}
-        });
-        if let Some(note) = note {
-            base["batch"]["note"] = json!(note);
-        }
+        let mut base = audit_batch("tree", note, by);
+        base["at"] = json!({"n":n,"k":k,"promptId":prompt_id});
         Self(base)
     }
 
