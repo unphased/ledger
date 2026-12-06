@@ -177,6 +177,9 @@ let backfillProgress: { done: number; total: number } | null = null
 const titleFailuresNotified = new Set<string>()
 let questionHint = false
 let unavailableReason: string | null = null
+// One automatic recovery per failure streak: a turn or a hand-run /ledger reload re-arms it, so a
+// drawing that keeps failing settles on its notice instead of reloading in a loop.
+let autoRecoverArmed = true
 let changeSummary = ''
 type Part = 'prompt' | 'reply'
 type TurnPart = Part | `input:${number}`
@@ -668,6 +671,42 @@ function resetModuleState(resetDrawn = false) {
   threadLimits.clear()
   paneLayout = null
   priorityItemRows.clear()
+}
+
+// The part of /ledger reload that a drawing can do: forget the view, fetched turns and caches that
+// broke it. The loaded ledger stays (a refetch would draw the same); no process runs in a render.
+async function recoverPane($: EngineInterface) {
+  turnText.clear()
+  turnData.clear()
+  turnImages.clear()
+  turnRequests.clear()
+  itemSelections.clear()
+  itemArchiveConfirmations.clear()
+  itemPreviews.clear()
+  plotHover = undefined
+  plotLocations = []
+  plotPivot = undefined
+  threadLimits.clear()
+  paneLayout = null
+  tableCache.clear()
+  mermaidCache.clear()
+  await resetViewState($)
+  $.ui.invalidate('ui.render')
+}
+
+// A failed drawing (a throw, or a tree the host refused or timed out on) never leaves the pane
+// blank: the first in a streak recovers by itself (true when it ran); a repeat shows the notice.
+async function recoverOnce($: EngineInterface) {
+  if (!autoRecoverArmed) return false
+  autoRecoverArmed = false
+  modLog('render failed: auto reload')
+  try { await recoverPane($) } catch { /* The notice on the next failure covers it. */ }
+  return true
+}
+
+function renderNotice($: EngineInterface, e: Parameters<EngineInterface['ui']['resolve']>[0], reason: string) {
+  const { Text } = $.ui.resolve(e)
+  return <Text dimColor wrap="truncate-end">{`ledger: render error — ${reason} (see mod.log; /ledger reload)`}</Text>
 }
 
 /** The view state a pane keeps across reloads; cleared for a new session or `/ledger reload`. */
@@ -1686,6 +1725,7 @@ export const register: Register = on => {
     }
     // The relief valve for a wedged or blank pane: drop all held state, refetch, reopen.
     if (e.args.trim() === 'reload') {
+      autoRecoverArmed = true
       resetModuleState()
       tableCache.clear()
       mermaidCache.clear()
@@ -1909,6 +1949,7 @@ export const register: Register = on => {
 
   on('turn.complete', async ($, e, next) => {
     const result = await next(e)
+    if (e.agentId === undefined) autoRecoverArmed = true
     // turn.complete is the final visible answer (including interruptions); agentId marks
     // child loops, not this session's exchange. Recap work never holds up the turn.
     if (e.agentId === undefined && await read($, recapAuto)) void runRecap($, 'tick')
@@ -2371,12 +2412,23 @@ export const register: Register = on => {
       return tree
     } catch (error) {
       // Never leave the pane blank: report the failure in the pane and mod.log.
-      const { Text } = $.ui.resolve(e)
       const reason = (error instanceof Error ? error.message : String(error)).replace(/\s+/g, ' ').trim()
       const frame = error instanceof Error ? error.stack?.split('\n').find(line => line.trim().startsWith('at '))?.trim() : undefined
       modLog(`render error: ${reason}${frame ? ` ${frame}` : ''}`)
+      if (await recoverOnce($)) {
+        try {
+          const recovered = await drawPane()
+          await flushModLog($)
+          return recovered
+        } catch (again) {
+          const reason = (again instanceof Error ? again.message : String(again)).replace(/\s+/g, ' ').trim()
+          modLog(`render error after auto reload: ${reason}`)
+          await flushModLog($)
+          return renderNotice($, e, reason)
+        }
+      }
       await flushModLog($)
-      return <Text dimColor wrap="truncate-end">{`ledger: render error — ${reason} (see mod.log)`}</Text>
+      return renderNotice($, e, reason)
     }
     finally {
       perf.add('pane', performance.now() - renderStart)
@@ -4434,5 +4486,13 @@ export const register: Register = on => {
       </Box>
     )
     }
+  // Failures the hook cannot catch itself: a tree the host refused, or a drawing past its budget.
+  }).catch(async ($, e, next) => {
+    const reason = `${next.error.kind}: ${next.error.message}`.replace(/\s+/g, ' ').trim()
+    modLog(`render error (host): ${reason}`)
+    // The recovery invalidates, so the next drawing replaces this notice when it succeeds.
+    await recoverOnce($)
+    await flushModLog($)
+    return renderNotice($, e, reason)
   })
 }
