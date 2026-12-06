@@ -2,7 +2,7 @@ use agent_ledger::Ledger;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs::{self, File, OpenOptions},
     io::{self, Write},
     path::{Path, PathBuf},
@@ -29,6 +29,8 @@ struct Delivered {
     anomalies: Vec<String>,
     #[serde(default)]
     amend_count: Option<usize>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    thread_batches: BTreeSet<String>,
     #[serde(default)]
     lineage: Vec<String>,
     /// Exchange count at the last stale digest (a reminder, never a state change).
@@ -84,6 +86,7 @@ pub fn deliver(
         })
         .collect();
     let amendments = ledger.amends();
+    let relabels = crate::threads_cli::relabel_lines(ledger);
     let mut current = Delivered {
         last_n: snapshot["exchanges"].as_array().unwrap().len(),
         compactions: snapshot["compactions"].as_array().unwrap().len(),
@@ -113,6 +116,7 @@ pub fn deliver(
             .collect(),
         anomalies: keys,
         amend_count: Some(amendments.len()),
+        thread_batches: relabels.iter().map(|(id, _)| id.clone()).collect(),
         lineage: ledger.lineage_ids().to_vec(),
         digest_n: 0,
         tree_event_count: Some(ledger.tree_events().len()),
@@ -154,7 +158,12 @@ pub fn deliver(
             &amendments[amend_cursor..],
             snapshot["exchanges"].as_array().unwrap(),
         );
-        metadata.extend(crate::threads_cli::relabel_lines(ledger, amend_cursor));
+        // An ancestor can acquire a new batch ahead of already delivered child batches.
+        metadata.extend(
+            relabels
+                .into_iter()
+                .filter_map(|(id, line)| (!previous.thread_batches.contains(&id)).then_some(line)),
+        );
         let corrections = ledger.anchor_corrections();
         let anchor_cursor = previous
             .anchor_count

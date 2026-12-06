@@ -246,6 +246,29 @@ struct Exchange {
     interrupted: bool,
 }
 
+// Pending exchanges borrow thread labels (and their pins) from adjacent exchanges.
+fn project_threads<'a, T: Copy>(
+    exchanges: &'a [Exchange],
+    initial: T,
+    get: impl Fn(&'a Exchange) -> T,
+) -> Vec<T> {
+    let mut values = Vec::with_capacity(exchanges.len());
+    for exchange in exchanges {
+        let value = if exchange.pending && !exchange.interrupted {
+            values.last().copied().unwrap_or(initial)
+        } else {
+            get(exchange)
+        };
+        values.push(value);
+    }
+    for i in (0..exchanges.len().saturating_sub(1)).rev() {
+        if exchanges[i].pending && exchanges[i].interrupted {
+            values[i] = values[i + 1];
+        }
+    }
+    values
+}
+
 #[derive(Serialize)]
 struct Change {
     n: usize,
@@ -2751,6 +2774,10 @@ impl Ledger {
                 _ => {}
             }
         }
+        let pins = project_threads(&result.exchanges, false, |exchange| exchange.thread_pinned);
+        for (exchange, pin) in result.exchanges.iter_mut().zip(pins) {
+            exchange.thread_pinned = pin;
+        }
         for record in &anchor_records {
             let (Some(by @ ("you" | "agent")), Some(id)) =
                 (record["by"].as_str(), record["target"]["id"].as_str())
@@ -3350,12 +3377,11 @@ impl Ledger {
     }
 
     /// Thread writes as (amend log offset, resolved exchange number, record).
-    pub fn thread_amends(&self, start: usize) -> impl Iterator<Item = (usize, usize, &Value)> {
+    pub fn thread_amends(&self) -> impl Iterator<Item = (usize, usize, &Value)> {
         let prompt_ids = self.prompt_ids();
         self.amends
             .iter()
             .enumerate()
-            .skip(start)
             .filter(|(_, event)| event["v"] == 3 || event["thread"].is_string())
             .filter_map(move |(offset, event)| {
                 amendment_exchange_index(event, &prompt_ids).map(|index| (offset, index + 1, event))
@@ -3525,23 +3551,9 @@ impl Ledger {
                 .map(|anomaly| json!(anomaly)),
         );
         if view_models {
-            let mut labels: Vec<&str> = Vec::with_capacity(self.exchanges.len());
-            for exchange in &self.exchanges {
-                let label = if exchange.pending && !exchange.interrupted {
-                    labels.last().copied().unwrap_or("(not yet in ledger)")
-                } else {
-                    exchange.thread.as_str()
-                };
-                labels.push(label);
-            }
-            for i in (0..self.exchanges.len()).rev() {
-                if self.exchanges[i].pending
-                    && self.exchanges[i].interrupted
-                    && i + 1 < labels.len()
-                {
-                    labels[i] = labels[i + 1];
-                }
-            }
+            let labels = project_threads(&self.exchanges, "(not yet in ledger)", |exchange| {
+                exchange.thread.as_str()
+            });
             let mut threads: Vec<Value> = Vec::new();
             for (exchange, label) in self.exchanges.iter().zip(labels) {
                 if let Some(last) = threads.last_mut().filter(|thread| thread["label"] == label) {

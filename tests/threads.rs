@@ -159,6 +159,49 @@ fn invalid_relabel_never_writes() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn batch_write_failure_leaves_log_byte_identical() {
+    let s = Session::new(&[Some("A"), Some("B")]);
+    let original = br#"{"v":2,"kind":"amend","by":"agent","at":{"n":1,"k":1},"thread":"Legacy"}"#;
+    fs::write(&s.log, original).unwrap();
+    let oversized = "x".repeat(4096);
+    let result = Command::new("/bin/sh")
+        .args([
+            "-c",
+            "trap '' XFSZ && ulimit -f 1 && exec \"$@\"",
+            "limited-ledger",
+            env!("CARGO_BIN_EXE_agent-ledger"),
+            "threads",
+        ])
+        .arg(&s.transcript)
+        .args([
+            "relabel", "--from", "1", "--to", "2", "--label", &oversized, "--log",
+        ])
+        .arg(&s.log)
+        .env("HOME", &s.dir)
+        .output()
+        .unwrap();
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        !result.status.success() && error.contains("File too large"),
+        "{error}"
+    );
+    assert_eq!(fs::read(&s.log).unwrap(), original);
+    assert!(!fs::read_dir(&s.dir).unwrap().any(|entry| {
+        entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".ledger-batch-")
+    }));
+    s.relabel("1", "2", "Normal", "agent");
+    let bytes = fs::read(&s.log).unwrap();
+    assert_eq!(&bytes[..original.len()], original);
+    assert_eq!(bytes[original.len()], b'\n');
+    assert_eq!(s.records().len(), 3);
+}
+
 #[test]
 fn model_skips_you_pins_from_both_amend_commands() {
     let s = Session::new(&[Some("A"), Some("B"), None, Some("D"), Some("E")]);
@@ -215,6 +258,32 @@ fn model_skips_you_pins_from_both_amend_commands() {
     );
     assert!(!result.status.success());
     assert!(String::from_utf8_lossy(&result.stderr).contains("#1, #2, #3"));
+    assert_eq!(fs::read(&s.log).unwrap(), previous);
+}
+
+#[test]
+fn model_cannot_overwrite_a_user_pin_projected_onto_a_pending_exchange() {
+    let s = Session::new(&[Some("Trailer"), None]);
+    let transcript = fs::read_to_string(&s.transcript).unwrap();
+    fs::write(
+        &s.transcript,
+        transcript.lines().take(3).collect::<Vec<_>>().join("\n"),
+    )
+    .unwrap();
+    s.relabel("1", "1", "You override", "you");
+    assert_eq!(
+        s.show()["threads"],
+        json!([{"label":"You override","exchanges":[1,2]}])
+    );
+    let previous = fs::read(&s.log).unwrap();
+    let result = s.run(
+        "threads",
+        &[
+            "relabel", "--from", "2", "--to", "2", "--label", "Rejected", "--by", "model",
+        ],
+    );
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("#2"));
     assert_eq!(fs::read(&s.log).unwrap(), previous);
 }
 

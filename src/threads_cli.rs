@@ -11,7 +11,7 @@ use std::{
     path::PathBuf,
 };
 
-const USAGE: &str = "usage: agent-ledger threads <session> relabel --from N --to M --label TEXT [--note TEXT] [--by you|agent|model] [--log PATH]\n       agent-ledger threads <session> retract --batch ID [--log PATH]\n       agent-ledger threads <session> log [--json] [--log PATH]";
+pub(crate) const USAGE: &str = "usage: agent-ledger threads <session> relabel --from N --to M --label TEXT [--note TEXT] [--by you|agent|model] [--log PATH]\n       agent-ledger threads <session> retract --batch ID [--log PATH]\n       agent-ledger threads <session> log [--json] [--log PATH]";
 
 pub fn run() -> Result<(), String> {
     let mut args = env::args_os().skip(2);
@@ -65,7 +65,7 @@ pub fn run() -> Result<(), String> {
                 .ok_or("retract requires --batch ID")?,
         )?
     };
-    writer.append(&records)?;
+    writer.append_atomic_batch(&records)?;
     drop(writer);
     write_stdout(|out| writeln!(out, "{}", records[0]["batch"]["id"].as_str().unwrap()))
 }
@@ -156,9 +156,9 @@ impl Batch<'_> {
     }
 }
 
-fn batches(ledger: &Ledger, start: usize) -> Vec<Batch<'_>> {
+fn batches(ledger: &Ledger) -> Vec<Batch<'_>> {
     let mut batches = Vec::<Batch>::new();
-    for (offset, n, record) in ledger.thread_amends(start) {
+    for (offset, n, record) in ledger.thread_amends() {
         let explicit_id = record["batch"]["id"]
             .as_str()
             .filter(|id| record["v"] == 3 && !id.is_empty() && !id.starts_with("legacy:"));
@@ -189,7 +189,7 @@ fn batches(ledger: &Ledger, start: usize) -> Vec<Batch<'_>> {
 }
 
 fn print_log(ledger: &Ledger, json_output: bool) -> Result<(), String> {
-    let batches = batches(ledger, 0);
+    let batches = batches(ledger);
     write_stdout(|out| {
         if json_output {
             let summaries: Vec<_> = batches
@@ -245,11 +245,8 @@ fn labels(batch: &Batch<'_>) -> Value {
     )
 }
 
-pub fn relabel_lines(ledger: &Ledger, start: usize) -> Vec<String> {
-    if start >= ledger.amends().len() {
-        return vec![];
-    }
-    batches(ledger, start)
+pub fn relabel_lines(ledger: &Ledger) -> Vec<(String, String)> {
+    batches(ledger)
         .into_iter()
         .filter_map(|batch| {
             if batch.id.starts_with("legacy:") || batch.retracts().is_some() {
@@ -262,13 +259,14 @@ pub fn relabel_lines(ledger: &Ledger, start: usize) -> Vec<String> {
             } else {
                 ""
             };
-            Some(format!("≡ threads #{from}–{to} → {}{suffix}", json!(label)))
+            let line = format!("≡ threads #{from}–{to} → {}{suffix}", json!(label));
+            Some((batch.id, line))
         })
         .collect()
 }
 
 fn retract(ledger: &Ledger, id: &str) -> Result<Vec<Value>, String> {
-    let batches = batches(ledger, 0);
+    let batches = batches(ledger);
     let (index, target) = batches
         .iter()
         .enumerate()

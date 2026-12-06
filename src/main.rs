@@ -23,7 +23,7 @@ fn run() -> Result<(), String> {
     let mut args = env::args_os().skip(1);
     let command = args.next().ok_or(USAGE)?;
     if command == "--help" || command == "-h" {
-        println!("{USAGE}");
+        println!("{USAGE}\n\n{}", threads_cli::USAGE);
         return Ok(());
     }
     if command == "instruction" {
