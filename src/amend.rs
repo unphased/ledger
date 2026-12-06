@@ -218,56 +218,6 @@ impl<'a> LockedLog<'a> {
             .map_err(|e| format!("{}: {e}", self.path.display()))
     }
 
-    /// Publish the old bytes plus a complete batch in one rename under the side-log lock.
-    /// Unlike a short O_APPEND write followed by rollback, readers cannot see a prefix.
-    pub(crate) fn append_atomic_batch(&self, records: &[Value]) -> Result<(), String> {
-        self.append_atomic_batch_io(records)
-            .map_err(|e| format!("{}: {e}", self.path.display()))
-    }
-
-    fn append_atomic_batch_io(&self, records: &[Value]) -> std::io::Result<()> {
-        let (path, mut contents, permissions) = match fs::symlink_metadata(self.path) {
-            Ok(_) => {
-                let path = fs::canonicalize(self.path)?;
-                if !path.is_file() {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::InvalidInput,
-                        "side log must be a regular file",
-                    ));
-                }
-                let mut file = OpenOptions::new().read(true).write(true).open(&path)?;
-                let mut contents = Vec::new();
-                file.read_to_end(&mut contents)?;
-                (path, contents, Some(file.metadata()?.permissions()))
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                (self.path.to_owned(), Vec::new(), None)
-            }
-            Err(error) => return Err(error),
-        };
-        if !contents.is_empty() && !contents.ends_with(b"\n") {
-            contents.push(b'\n');
-        }
-        encode_records(&mut contents, records)?;
-        let temporary = path.with_file_name(format!(".ledger-batch-{}.tmp", batch_id()));
-        let mut file = private_options()
-            .create_new(true)
-            .write(true)
-            .open(&temporary)?;
-        let result = (|| {
-            file.write_all(&contents)?;
-            if let Some(permissions) = permissions {
-                file.set_permissions(permissions)?;
-            }
-            file.sync_all()?;
-            fs::rename(&temporary, path)
-        })();
-        if result.is_err() {
-            let _ = fs::remove_file(temporary);
-        }
-        result
-    }
-
     fn append_io(&self, records: &[Value]) -> std::io::Result<()> {
         let mut file = private_options().read(true).append(true).open(self.path)?;
         let len = file.metadata()?.len();

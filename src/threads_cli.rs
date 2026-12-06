@@ -65,7 +65,7 @@ pub fn run() -> Result<(), String> {
                 .ok_or("retract requires --batch ID")?,
         )?
     };
-    writer.append_atomic_batch(&records)?;
+    writer.append(&records)?;
     drop(writer);
     write_stdout(|out| writeln!(out, "{}", records[0]["batch"]["id"].as_str().unwrap()))
 }

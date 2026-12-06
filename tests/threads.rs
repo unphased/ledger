@@ -184,7 +184,7 @@ fn batch_write_failure_leaves_log_byte_identical() {
         .unwrap();
     let error = String::from_utf8_lossy(&result.stderr);
     assert!(
-        !result.status.success() && error.contains("File too large"),
+        !result.status.success() && error.contains("short append write"),
         "{error}"
     );
     assert_eq!(fs::read(&s.log).unwrap(), original);
