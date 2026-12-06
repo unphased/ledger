@@ -7143,15 +7143,20 @@ test('a pane that fails again after its automatic reload says why and how to rec
   const before = shows
   await openReply(pane, 7)
   await settle()
-  expect(shows - before).toBe(1)
-  // The same fault again, before any turn or hand-run reload: no second automatic reload.
-  await openReply(pane, 7)
-  await settle()
+  // Recovered by forgetting the view: the ledger draws again, and nothing was refetched.
+  expect((await texts()).some(text => text.includes('Build the mod'))).toBe(true)
+  // The same fault again, before any turn or hand-run reload: no second automatic recovery.
+  // (The reply may still read as open after recovery: toggle it until it draws again.)
+  for (let i = 0; i < 3 && !(await texts()).some(text => text.includes('render error')); i++) {
+    if (await pane.find({ key: 'turn:7:1:reply' })) await pane.press({ key: 'turn:7:1:reply' })
+    else await openReply(pane, 7)
+    await settle()
+  }
   const lines = await texts()
   expect(lines).toHaveLength(1)
   expect(lines[0]).toMatch(/^ledger: render error — .+ \(see mod\.log; \/ledger reload\)$/)
   expect((await pane.find({ type: 'Text' }))?.props.dimColor).toBe(true)
-  expect(shows - before).toBe(1)
+  expect(shows - before).toBe(0)
   // A hand-run reload forgets the broken view and re-arms recovery.
   await $.command.run({ command: 'ledger', args: 'reload' } as never)
   expect((await texts()).some(text => text.includes('render error'))).toBe(false)

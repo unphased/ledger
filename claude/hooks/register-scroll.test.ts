@@ -327,11 +327,13 @@ async function harness(surface: 'terminal' | 'desktop', bodyRows = 30, bodyColum
   } as unknown as EngineInterface
   const on = ((event: string, matcherOrHook: unknown, matchedHook?: Hook) => {
     const hook = typeof matcherOrHook === 'function' ? matcherOrHook as Hook : matchedHook
-    if (!hook) return
+    if (!hook) return { catch: () => {} }
     if (event === 'ui.render' && ['UserMessage', 'AssistantMessage'].includes((matcherOrHook as any)?.component)) {
       transcriptHooks.set((matcherOrHook as any).component, hook)
     } else hooks.set(event, hook)
-  }) as On
+    // A registration, as the host returns it: the pane hook chains a .catch on it.
+    return { catch: () => {} }
+  }) as unknown as On
   register(on, {} as never)
   const invoke = async (name: string, event: any, result: any = {}) => (name === 'ui.render' && transcriptHooks.has(event.component) ? transcriptHooks.get(event.component)! : hooks.get(name)!)(engine, event, async nextEvent => {
     if (name === 'ui.open' && nextEvent.id === 'ledger') placed = true
