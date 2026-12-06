@@ -145,6 +145,65 @@ fn invalid_relabel_never_writes() {
 }
 
 #[test]
+fn model_skips_you_pins_from_both_amend_commands() {
+    let s = Session::new(&[Some("A"), Some("B"), None, Some("D"), Some("E")]);
+    success(s.run(
+        "threads",
+        &[
+            "relabel",
+            "--from",
+            "1",
+            "--to",
+            "1",
+            "--label",
+            "Audited pin",
+        ],
+    ));
+    success(s.run("amend", &["--at", "2", "--thread", "Legacy pin"]));
+    success(s.run(
+        "amend",
+        &["--at", "4", "--thread", "Agent label", "--by", "agent"],
+    ));
+    let result = s.run(
+        "threads",
+        &[
+            "relabel",
+            "--from",
+            "1",
+            "--to",
+            "5",
+            "--label",
+            "Model label",
+            "--by",
+            "model",
+        ],
+    );
+    assert!(String::from_utf8_lossy(&result.stderr).contains("#1, #2, #3"));
+    success(result);
+    assert_eq!(
+        s.show()["threads"],
+        json!([
+            {"label":"Audited pin","exchanges":[1]},
+            {"label":"Legacy pin","exchanges":[2,3]},
+            {"label":"Model label","exchanges":[4,5]}
+        ])
+    );
+    let records = s.records();
+    assert_eq!(records.len(), 5);
+    assert_eq!(records[3]["undo"]["thread"], "Agent label");
+    let previous = fs::read(&s.log).unwrap();
+    let result = s.run(
+        "threads",
+        &[
+            "relabel", "--from", "1", "--to", "3", "--label", "Rejected", "--by", "model",
+        ],
+    );
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("#1, #2, #3"));
+    assert_eq!(fs::read(&s.log).unwrap(), previous);
+}
+
+#[test]
 fn v2_only_log_keeps_legacy_thread_carry_and_ignores_null_and_model() {
     let s = Session::new(&[Some("A"), None, Some("B")]);
     fs::write(

@@ -239,6 +239,7 @@ struct Exchange {
     turns: Vec<Turn>,
     thread: String,
     thread_amend_by: Option<String>,
+    thread_pinned: bool,
     annotation: Annotation,
     anomalies: Vec<Anomaly>,
     pending: bool,
@@ -352,6 +353,12 @@ pub struct Parent {
 pub enum ExchangePart {
     Prompt,
     Reply,
+}
+
+pub struct ThreadTarget<'a> {
+    pub at: Value,
+    pub prior: Option<(&'a str, &'a str)>,
+    pub pinned: bool,
 }
 
 /// One replay, shared by the snapshot and the three CLI views.
@@ -2431,6 +2438,7 @@ impl Ledger {
             earlier_exchanges: 0,
         };
         let mut carried_thread = String::new();
+        let mut carried_thread_pin = false;
         let mut pending_anchors: Vec<PendingAnchor> = vec![];
         for (i, row) in rows.iter().enumerate() {
             match row {
@@ -2620,6 +2628,7 @@ impl Ledger {
                     });
                     let unamended_thread =
                         a.thread.as_deref().unwrap_or(&carried_thread).to_owned();
+                    let unamended_pin = a.thread.is_none() && carried_thread_pin;
                     let mut thread_amend_by = None;
                     overlays.sort_by_key(|value| value["at"]["k"].as_u64().unwrap());
                     for value in overlays.into_iter().filter(|value| value["v"] == 2) {
@@ -2690,20 +2699,21 @@ impl Ledger {
                         .collect();
                     if let Some(thread) = &a.thread {
                         carried_thread = thread.clone();
+                        carried_thread_pin = thread_amend_by.as_deref() == Some("you");
                     }
-                    let thread = match thread_write {
+                    let (thread, thread_pinned) = match thread_write {
                         Some(write) => match string(write, "thread") {
                             Some(thread) => {
                                 pending = false;
                                 thread_amend_by = string(write, "by");
-                                thread
+                                (thread, thread_amend_by.as_deref() == Some("you"))
                             }
                             None => {
                                 thread_amend_by = None;
-                                unamended_thread
+                                (unamended_thread, unamended_pin)
                             }
                         },
-                        None => carried_thread.clone(),
+                        None => (carried_thread.clone(), carried_thread_pin),
                     };
                     let e = Exchange {
                         n,
@@ -2717,6 +2727,7 @@ impl Ledger {
                         turns,
                         thread,
                         thread_amend_by,
+                        thread_pinned,
                         annotation: a,
                         anomalies,
                         pending,
@@ -3316,15 +3327,16 @@ impl Ledger {
     }
 
     /// Last-turn amend anchor and the current local thread override (if any).
-    pub fn thread_target(&self, n: usize) -> Option<(Value, Option<(&str, &str)>)> {
+    pub fn thread_target(&self, n: usize) -> Option<ThreadTarget<'_>> {
         let e = self.exchanges.get(n.checked_sub(1)?)?;
-        let at = json!({"n":n,"k":e.turns.len(),"promptId":e.prompt_id});
-        Some((
-            at,
-            e.thread_amend_by
+        Some(ThreadTarget {
+            at: json!({"n":n,"k":e.turns.len(),"promptId":e.prompt_id}),
+            prior: e
+                .thread_amend_by
                 .as_deref()
                 .map(|by| (e.thread.as_str(), by)),
-        ))
+            pinned: e.thread_pinned,
+        })
     }
 
     /// Accepted amend records in log order, for receipt acknowledgment.

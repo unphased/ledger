@@ -63,13 +63,24 @@ pub fn run() -> Result<(), String> {
     }
     let batch = audit_batch("amend", options.get("--note").map(String::as_str), by);
     let mut records = Vec::new();
+    let mut skipped = Vec::new();
     for n in from..=to {
-        let (at, prior) = ledger.thread_target(n).unwrap();
+        let target = ledger.thread_target(n).unwrap();
+        if by == "model" && target.pinned {
+            skipped.push(format!("#{n}"));
+            continue;
+        }
         let mut record = batch.clone();
-        record["at"] = at;
+        record["at"] = target.at;
         record["thread"] = json!(label);
-        record["undo"] = json!({"thread":prior.map(|(label, _)| label)});
+        record["undo"] = json!({"thread":target.prior.map(|(label, _)| label)});
         records.push(record);
+    }
+    if !skipped.is_empty() {
+        eprintln!("skipped you-pinned exchanges: {}", skipped.join(", "));
+    }
+    if records.is_empty() {
+        return Err("all exchanges in the range are pinned".into());
     }
     writer.append(&records)?;
     println!("{}", batch["batch"]["id"].as_str().unwrap());
