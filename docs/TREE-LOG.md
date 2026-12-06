@@ -1,6 +1,7 @@
 # Topic-tree audit log
 
 The session side log interleaves `kind:"tree"` with `amend` and `anchor`.
+Exchange labels have a separate [thread relabel audit log](THREAD-LOG.md).
 A **revision** counts v2/v3 tree records in physical log order, starting at 1;
 0 is before the first record. Ignored tree records still count. In a continued
 session, the inherited log prefix comes first. v3 applies in append order;
