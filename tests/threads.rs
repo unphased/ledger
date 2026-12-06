@@ -55,6 +55,21 @@ impl Session {
             .unwrap()
     }
 
+    fn relabel(&self, from: &str, to: &str, label: &str, by: &str) -> String {
+        success(self.run(
+            "threads",
+            &[
+                "relabel", "--from", from, "--to", to, "--label", label, "--by", by,
+            ],
+        ))
+        .trim()
+        .into()
+    }
+
+    fn retract(&self, batch: &str) -> Output {
+        self.run("threads", &["retract", "--batch", batch])
+    }
+
     fn show(&self) -> Value {
         serde_json::from_str(&success(self.run("show", &["--json"]))).unwrap()
     }
@@ -201,6 +216,93 @@ fn model_skips_you_pins_from_both_amend_commands() {
     assert!(!result.status.success());
     assert!(String::from_utf8_lossy(&result.stderr).contains("#1, #2, #3"));
     assert_eq!(fs::read(&s.log).unwrap(), previous);
+}
+
+#[test]
+fn retract_restores_trailers_and_overrides_and_redo_reinstates_relabel() {
+    let s = Session::new(&[Some("A"), Some("B"), None, Some("D")]);
+    success(s.run(
+        "amend",
+        &["--at", "2", "--thread", "Agent override", "--by", "agent"],
+    ));
+    success(s.run("amend", &["--at", "4", "--thread", "You override"]));
+    let original = s.show()["threads"].clone();
+    let batch = s.relabel("1", "4", "Grouped", "model");
+    let grouped = s.show()["threads"].clone();
+    let compensation = success(s.retract(&batch)).trim().to_owned();
+    assert_eq!(s.show()["threads"], original);
+    let records = s.records();
+    for (record, label) in
+        records[5..]
+            .iter()
+            .zip([json!(null), json!("Agent override"), json!(null)])
+    {
+        assert_eq!(record["batch"]["id"], compensation);
+        assert_eq!(record["retracts"], batch);
+        assert_eq!(record["thread"], label);
+        assert_eq!(record["undo"]["thread"], "Grouped");
+    }
+    success(s.retract(&compensation));
+    assert_eq!(s.show()["threads"], grouped);
+    // Redo restores the model's label, not a new user pin. An active prior pin is restored too.
+    s.relabel("1", "3", "Followup", "model");
+    let replaced_pin = s.relabel("4", "4", "Unpinned", "agent");
+    success(s.retract(&replaced_pin));
+    let previous = fs::read(&s.log).unwrap();
+    assert!(
+        !s.run(
+            "threads",
+            &[
+                "relabel", "--from", "4", "--to", "4", "--label", "Rejected", "--by", "model"
+            ]
+        )
+        .status
+        .success()
+    );
+    assert_eq!(fs::read(&s.log).unwrap(), previous);
+}
+
+#[test]
+fn retract_conflicts_with_later_active_writes_only_and_is_atomic() {
+    let s = Session::new(&[Some("A"), Some("B"), Some("C")]);
+    let original = s.relabel("1", "2", "Old", "agent");
+    let disjoint = s.relabel("3", "3", "Later, disjoint", "agent");
+    let overlapping = s.relabel("2", "2", "Later, overlapping", "agent");
+    let previous = fs::read(&s.log).unwrap();
+    let result = s.retract(&original);
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        !result.status.success() && error.contains(&overlapping) && !error.contains(&disjoint),
+        "{error}"
+    );
+    assert_eq!(fs::read(&s.log).unwrap(), previous);
+    let compensation = success(s.retract(&overlapping)).trim().to_owned();
+    let result = s.retract(&original);
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        !result.status.success() && error.contains(&compensation) && !error.contains(&overlapping),
+        "{error}"
+    );
+    success(s.retract(&disjoint));
+    assert_eq!(s.show()["exchanges"][2]["thread"], "C");
+    assert!(!s.retract(&disjoint).status.success());
+}
+
+#[test]
+fn legacy_thread_amend_conflicts_but_gist_amend_does_not() {
+    let s = Session::new(&[Some("A"), Some("B")]);
+    let first = s.relabel("1", "1", "New A", "agent");
+    let second = s.relabel("2", "2", "New B", "agent");
+    success(s.run("amend", &["--at", "1", "--thread", "Legacy"]));
+    success(s.run("amend", &["--at", "2", "--gist", "Not a thread edit"]));
+    let previous = fs::read(&s.log).unwrap();
+    let result = s.retract(&first);
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("legacy:"));
+    assert_eq!(fs::read(&s.log).unwrap(), previous);
+    success(s.retract(&second));
+    assert_eq!(s.show()["exchanges"][0]["thread"], "Legacy");
+    assert_eq!(s.show()["exchanges"][1]["gist"], "Not a thread edit");
 }
 
 #[test]

@@ -2260,8 +2260,8 @@ fn filter_ancestor_log(
                 return true;
             };
             if tree::is_tree_record(&record)
-                || is_amend_record(&record)
-                || (record["v"] == 2 && record["kind"] == "anchor")
+                || (record["v"] == 2 && matches!(record["kind"].as_str(), Some("anchor" | "amend")))
+                || (record["v"] == 3 && is_amend_record(&record))
             {
                 // Anchor records spend `at` on the quote; their point is the target.
                 let point = if record["kind"] == "anchor" {
@@ -2705,7 +2705,12 @@ impl Ledger {
                         Some(write) => match string(write, "thread") {
                             Some(thread) => {
                                 pending = false;
-                                thread_amend_by = string(write, "by");
+                                thread_amend_by =
+                                    if write["v"] == 3 && write["retracts"].is_string() {
+                                        string(write, "threadBy").or_else(|| string(write, "by"))
+                                    } else {
+                                        string(write, "by")
+                                    };
                                 (thread, thread_amend_by.as_deref() == Some("you"))
                             }
                             None => {
@@ -3342,6 +3347,18 @@ impl Ledger {
     /// Accepted amend records in log order, for receipt acknowledgment.
     pub fn amends(&self) -> &[Value] {
         &self.amends
+    }
+
+    /// Thread writes as (amend log offset, resolved exchange number, record).
+    pub fn thread_amends(&self) -> impl Iterator<Item = (usize, usize, &Value)> {
+        let prompt_ids = self.prompt_ids();
+        self.amends
+            .iter()
+            .enumerate()
+            .filter(|(_, event)| event["v"] == 3 || event["thread"].is_string())
+            .filter_map(move |(offset, event)| {
+                amendment_exchange_index(event, &prompt_ids).map(|index| (offset, index + 1, event))
+            })
     }
 
     pub fn tree_events(&self) -> &[Value] {
