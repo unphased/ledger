@@ -4142,6 +4142,26 @@ export const register: Register = on => {
         {l.compactions.flatMap((compact, index) => compact.n === 0 ? [<Text key={`compact:${index}`} dimColor>{compactLabel(compact)}</Text>] : [])}
         {l.titles.flatMap((change, index) => change.n === 0 ? [<Text key={`title:${index}`} dimColor wrap="truncate-end">{titleLabel(change).replace(/[\r\n\t]+/g, ' ')}</Text>] : [])}
         {threadsExpanded && perf.time('threads', () => searched.threads.flatMap(thread => {
+          // Folded, a thread still lights up for the topics its exchanges touch (each leaf and its
+          // top-level branch, as exchange rows do), so a topic hover finds it without opening it.
+          const threadScoped = (first: number, thread: Thread, header: JSX.Element) => {
+            const nodes = new Map<string, TreeNode>()
+            for (const id of new Set(thread.exchanges.flatMap(exchange => exchange.nodes ?? []))) {
+              let node = l.tree.find(candidate => candidate.id === id)
+              if (!node) continue
+              nodes.set(node.id, node)
+              for (let parent = node.parent; parent;) {
+                const next = l.tree.find(candidate => candidate.id === parent)
+                if (!next) break
+                node = next
+                parent = next.parent
+              }
+              nodes.set(node.id, node)
+            }
+            return [...nodes.values()].reduceRight<JSX.Element>((child, node) => <Box key={`thread-node:${first}:${node.id}`}
+              flexDirection="row" flexShrink={1} minWidth={0}
+              hover={{ scope: nodeScope(node.id), backgroundColor: node.color.bg }}>{child}</Box>, header)
+          }
           const first = thread.exchanges[0]!.n
           const header = row(
             `thread:${first}`,
@@ -4155,7 +4175,7 @@ export const register: Register = on => {
             },
           )
           // A closed thread still shows the title changes inside it, indented under its label.
-          if (!threadOpen(thread)) return [header, ...l.titles.flatMap((change, index) => thread.exchanges.some(exchange => exchange.n === change.n)
+          if (!threadOpen(thread)) return [threadScoped(first, thread, header), ...l.titles.flatMap((change, index) => thread.exchanges.some(exchange => exchange.n === change.n)
             ? [<Text key={`title:${index}`} dimColor wrap="truncate-end">{`${' '.repeat(terminal ? 3 : 2)}${titleLabel(change).replace(/[\r\n\t]+/g, ' ')}`}</Text>] : [])]
           const visible = visibleThreadExchanges(thread)
           const remaining = thread.exchanges.length - visible.length
