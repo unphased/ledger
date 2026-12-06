@@ -1,16 +1,17 @@
 use crate::{
     amend::{LockedLog, audit_batch},
-    lineage,
+    lineage, write_stdout,
 };
 use agent_ledger::{Ledger, ThreadTarget, default_log_path};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     env,
+    io::Write,
     path::PathBuf,
 };
 
-const USAGE: &str = "usage: agent-ledger threads <session> relabel --from N --to M --label TEXT [--note TEXT] [--by you|agent|model] [--log PATH]\n       agent-ledger threads <session> retract --batch ID [--log PATH]";
+const USAGE: &str = "usage: agent-ledger threads <session> relabel --from N --to M --label TEXT [--note TEXT] [--by you|agent|model] [--log PATH]\n       agent-ledger threads <session> retract --batch ID [--log PATH]\n       agent-ledger threads <session> log [--json] [--log PATH]";
 
 pub fn run() -> Result<(), String> {
     let mut args = env::args_os().skip(2);
@@ -19,12 +20,18 @@ pub fn run() -> Result<(), String> {
     let allowed: &[&str] = match mode.to_str() {
         Some("relabel") => &["--from", "--to", "--label", "--note", "--by"],
         Some("retract") => &["--batch"],
+        Some("log") => &[],
         _ => return Err(USAGE.into()),
     };
     let mut options = HashMap::new();
     let mut log_path = None;
+    let mut json_output = false;
     while let Some(flag) = args.next() {
         let flag = flag.into_string().map_err(|_| USAGE)?;
+        if mode == "log" && flag == "--json" && !json_output {
+            json_output = true;
+            continue;
+        }
         if flag == "--log" && log_path.is_none() {
             log_path = Some(PathBuf::from(args.next().ok_or("--log requires a path")?));
             continue;
@@ -40,6 +47,12 @@ pub fn run() -> Result<(), String> {
     }
     let transcript = lineage::resolve(&input)?;
     let log_path = log_path.unwrap_or_else(|| default_log_path(&transcript.session_id));
+    if mode == "log" {
+        return print_log(
+            &lineage::load(&transcript, Some(log_path))?.ledger,
+            json_output,
+        );
+    }
     let writer = LockedLog::open(&log_path)?;
     let ledger = lineage::load(&transcript, Some(log_path.clone()))?.ledger;
     let records = if mode == "relabel" {
@@ -54,8 +67,7 @@ pub fn run() -> Result<(), String> {
     };
     writer.append(&records)?;
     drop(writer);
-    println!("{}", records[0]["batch"]["id"].as_str().unwrap());
-    Ok(())
+    write_stdout(|out| writeln!(out, "{}", records[0]["batch"]["id"].as_str().unwrap()))
 }
 
 fn relabel(ledger: &Ledger, options: &HashMap<String, String>) -> Result<Vec<Value>, String> {
@@ -122,6 +134,21 @@ struct Batch<'a> {
 }
 
 impl Batch<'_> {
+    fn range(&self) -> (usize, usize) {
+        (
+            *self.writes.first_key_value().unwrap().0,
+            *self.writes.last_key_value().unwrap().0,
+        )
+    }
+
+    fn label(&self) -> Option<&Value> {
+        let label = &self.first["thread"];
+        self.writes
+            .values()
+            .all(|record| &record["thread"] == label)
+            .then_some(label)
+    }
+
     fn retracts(&self) -> Option<&str> {
         (self.first["v"] == 3)
             .then(|| self.first["retracts"].as_str())
@@ -129,9 +156,9 @@ impl Batch<'_> {
     }
 }
 
-fn batches(ledger: &Ledger) -> Vec<Batch<'_>> {
+fn batches(ledger: &Ledger, start: usize) -> Vec<Batch<'_>> {
     let mut batches = Vec::<Batch>::new();
-    for (offset, n, record) in ledger.thread_amends() {
+    for (offset, n, record) in ledger.thread_amends(start) {
         let explicit_id = record["batch"]["id"]
             .as_str()
             .filter(|id| record["v"] == 3 && !id.is_empty() && !id.starts_with("legacy:"));
@@ -161,8 +188,87 @@ fn batches(ledger: &Ledger) -> Vec<Batch<'_>> {
     batches
 }
 
+fn print_log(ledger: &Ledger, json_output: bool) -> Result<(), String> {
+    let batches = batches(ledger, 0);
+    write_stdout(|out| {
+        if json_output {
+            let summaries: Vec<_> = batches
+                .iter()
+                .map(|batch| {
+                    let (from, to) = batch.range();
+                    let mut summary = json!({
+                        "id":batch.id,"ts":batch.first["ts"],"by":batch.first["by"],
+                        "note":batch.first["batch"]["note"],"from":from,"to":to,
+                        "exchanges":batch.writes.keys().collect::<Vec<_>>(),"label":batch.label(),
+                        "retracted":batch.retracted,"retracts":batch.retracts()
+                    });
+                    if batch.label().is_none() {
+                        summary["labels"] = labels(batch);
+                    }
+                    summary
+                })
+                .collect();
+            return writeln!(out, "{}", json!(summaries));
+        }
+        for batch in &batches {
+            let (from, to) = batch.range();
+            let label = batch.label().map_or_else(|| labels(batch), Value::clone);
+            write!(
+                out,
+                "#{from}–{to}  {}  {}  {}  {label}",
+                batch.id,
+                batch.first["ts"].as_str().unwrap_or("-"),
+                batch.first["by"].as_str().unwrap_or("-")
+            )?;
+            if let Some(note) = batch.first["batch"]["note"].as_str() {
+                write!(out, "  note={note:?}")?;
+            }
+            if let Some(id) = batch.retracts() {
+                write!(out, "  retracts={id}")?;
+            }
+            if batch.retracted {
+                write!(out, "  [retracted]")?;
+            }
+            writeln!(out)?;
+        }
+        Ok(())
+    })
+}
+
+fn labels(batch: &Batch<'_>) -> Value {
+    Value::Object(
+        batch
+            .writes
+            .iter()
+            .map(|(n, record)| (n.to_string(), record["thread"].clone()))
+            .collect(),
+    )
+}
+
+pub fn relabel_lines(ledger: &Ledger, start: usize) -> Vec<String> {
+    if start >= ledger.amends().len() {
+        return vec![];
+    }
+    batches(ledger, start)
+        .into_iter()
+        .filter_map(|batch| {
+            if batch.id.starts_with("legacy:") || batch.retracts().is_some() {
+                return None;
+            }
+            let label = batch.label()?.as_str()?;
+            let (from, to) = batch.range();
+            let suffix = if batch.first["by"] == "you" {
+                " (by you)"
+            } else {
+                ""
+            };
+            Some(format!("≡ threads #{from}–{to} → {}{suffix}", json!(label)))
+        })
+        .collect()
+}
+
 fn retract(ledger: &Ledger, id: &str) -> Result<Vec<Value>, String> {
-    let batches = batches(ledger);
+    let batches = batches(ledger, 0);
     let (index, target) = batches
         .iter()
         .enumerate()

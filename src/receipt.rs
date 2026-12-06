@@ -154,6 +154,7 @@ pub fn deliver(
             &amendments[amend_cursor..],
             snapshot["exchanges"].as_array().unwrap(),
         );
+        metadata.extend(crate::threads_cli::relabel_lines(ledger, amend_cursor));
         let corrections = ledger.anchor_corrections();
         let anchor_cursor = previous
             .anchor_count
@@ -524,7 +525,7 @@ fn anchor_line(correction: &Value) -> String {
 fn amendment_metadata(amendments: &[Value], exchanges: &[Value]) -> Vec<String> {
     let mut lines = Vec::new();
     for amendment in amendments {
-        if amendment["by"] != "you" {
+        if amendment["v"] == 3 || amendment["by"] != "you" {
             continue;
         }
         let n = amendment["at"]["promptId"]

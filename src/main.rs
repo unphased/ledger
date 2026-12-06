@@ -186,6 +186,16 @@ fn run() -> Result<(), String> {
     }
 }
 
+fn write_stdout(
+    write: impl FnOnce(&mut io::StdoutLock<'_>) -> io::Result<()>,
+) -> Result<(), String> {
+    let mut out = io::stdout().lock();
+    match write(&mut out).and_then(|()| out.flush()) {
+        Err(error) if error.kind() != io::ErrorKind::BrokenPipe => Err(error.to_string()),
+        _ => Ok(()),
+    }
+}
+
 fn load(transcript: &lineage::Transcript, log_path: PathBuf) -> Result<Ledger, String> {
     Ok(lineage::load(transcript, Some(log_path))?.ledger)
 }

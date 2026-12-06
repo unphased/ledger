@@ -3350,11 +3350,12 @@ impl Ledger {
     }
 
     /// Thread writes as (amend log offset, resolved exchange number, record).
-    pub fn thread_amends(&self) -> impl Iterator<Item = (usize, usize, &Value)> {
+    pub fn thread_amends(&self, start: usize) -> impl Iterator<Item = (usize, usize, &Value)> {
         let prompt_ids = self.prompt_ids();
         self.amends
             .iter()
             .enumerate()
+            .skip(start)
             .filter(|(_, event)| event["v"] == 3 || event["thread"].is_string())
             .filter_map(move |(offset, event)| {
                 amendment_exchange_index(event, &prompt_ids).map(|index| (offset, index + 1, event))

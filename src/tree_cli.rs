@@ -1,6 +1,6 @@
 use crate::{
     amend::{LockedLog, audit_batch},
-    lineage,
+    lineage, write_stdout,
 };
 use agent_ledger::{default_log_path, tree::RetractionTarget};
 use serde::Serialize;
@@ -360,16 +360,6 @@ fn print_log(ledger: &agent_ledger::Ledger, json_output: bool) -> Result<(), Str
         }
         Ok(())
     })
-}
-
-fn write_stdout(
-    write: impl FnOnce(&mut io::StdoutLock<'_>) -> io::Result<()>,
-) -> Result<(), String> {
-    let mut out = io::stdout().lock();
-    match write(&mut out).and_then(|()| out.flush()) {
-        Err(error) if error.kind() != io::ErrorKind::BrokenPipe => Err(error.to_string()),
-        _ => Ok(()),
-    }
 }
 
 fn render(view: &Value) -> String {

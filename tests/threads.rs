@@ -306,6 +306,80 @@ fn legacy_thread_amend_conflicts_but_gist_amend_does_not() {
 }
 
 #[test]
+fn log_lists_batches_with_ranges_metadata_and_active_status() {
+    let s = Session::new(&[Some("A"), Some("B"), Some("C"), Some("D")]);
+    let pinned = s.relabel("2", "2", "Pinned", "you");
+    success(s.run(
+        "amend",
+        &["--at", "3", "--thread", "Legacy", "--by", "agent"],
+    ));
+    let grouped = success(s.run(
+        "threads",
+        &[
+            "relabel", "--from", "1", "--to", "4", "--label", "Grouped", "--note", "Intent",
+            "--by", "model",
+        ],
+    ))
+    .trim()
+    .to_owned();
+    let compensation = success(s.retract(&grouped)).trim().to_owned();
+    let output = success(s.run("threads", &["log", "--json"]));
+    let batches: Vec<Value> = serde_json::from_str(&output).unwrap();
+    assert_eq!(batches.len(), 4);
+    assert_eq!(batches[0]["id"], pinned);
+    assert_eq!(batches[0]["retracted"], false);
+    assert!(batches[1]["id"].as_str().unwrap().starts_with("legacy:"));
+    assert_eq!(batches[1]["label"], "Legacy");
+    assert_eq!(
+        batches[2],
+        json!({
+            "id":grouped, "ts":s.records()[2]["ts"], "by":"model", "note":"Intent",
+            "from":1, "to":4, "exchanges":[1,3,4], "label":"Grouped", "retracted":true, "retracts":null
+        })
+    );
+    assert_eq!(batches[3]["id"], compensation);
+    assert_eq!(batches[3]["retracts"], grouped);
+    assert_eq!(batches[3]["retracted"], false);
+    assert_eq!(
+        batches[3]["labels"],
+        json!({"1":null,"3":"Legacy","4":null})
+    );
+    let human = success(s.run("threads", &["log"]));
+    assert!(
+        human.contains("#1–4")
+            && human.contains("note=\"Intent\"")
+            && human.contains("[retracted]")
+    );
+    assert!(human.contains(&format!("retracts={grouped}")));
+}
+
+#[test]
+fn delta_acknowledges_each_relabel_batch_once_for_all_authors() {
+    let s = Session::new(&[Some("A"), Some("B"), Some("C"), Some("D")]);
+    let path = s.dir.join("receipt.json");
+    let args = ["--state", path.to_str().unwrap()];
+    assert!(success(s.run("delta", &args)).is_empty());
+    s.relabel("1", "2", "By you", "you");
+    s.relabel("3", "4", "By agent", "agent");
+    s.relabel("3", "4", "By model", "model");
+    let receipt = success(s.run("delta", &args));
+    let relabels: Vec<_> = receipt
+        .lines()
+        .filter(|line| line.starts_with("≡ threads"))
+        .collect();
+    assert_eq!(
+        relabels,
+        [
+            "≡ threads #1–2 → \"By you\" (by you)",
+            "≡ threads #3–4 → \"By agent\"",
+            "≡ threads #3–4 → \"By model\"",
+        ]
+    );
+    assert!(!receipt.contains("✎"), "{receipt}");
+    assert!(success(s.run("delta", &args)).is_empty());
+}
+
+#[test]
 fn v2_only_log_keeps_legacy_thread_carry_and_ignores_null_and_model() {
     let s = Session::new(&[Some("A"), None, Some("B")]);
     fs::write(
