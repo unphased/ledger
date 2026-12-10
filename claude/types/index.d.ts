@@ -241,6 +241,7 @@ declare module 'claude-code' {
       bandOffset: number
       minimapOpen: boolean
       threadsOpen: boolean
+      soloRunGists: Record<string, boolean>
       openItemsOpen: boolean
       recapOpen: boolean
       recapAuto: boolean

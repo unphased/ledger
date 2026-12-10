@@ -501,17 +501,21 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const value = JSON.parse(snapshot())
     value.exchanges[0].thread = 'Older'
     value.exchanges[1].thread = 'Latest'
+    const append = (n: number, thread: string) => value.exchanges.push({ ...value.exchanges[1], n, promptId: `p${n}`, finalId: `f${n}`, thread,
+      turns: [{ ...value.exchanges[1].turns[0], startId: `p${n}`, finalId: `f${n}` }] })
+    append(3, 'Latest')
     h.setSnapshot(JSON.stringify(value))
     await h.setState('threadStates', null)
     await h.setState('toggled', [2]) // Latest was explicitly closed under the old latest-relative scheme.
     await h.restart('s1')
     expect(await h.state('threadStates')).toEqual({ '2': false })
     expect(await h.buttonLabel('thread:2')).toContain('▶ Latest')
-    value.exchanges.push({ ...value.exchanges[1], n: 3, promptId: 'p3', finalId: 'f3', thread: 'Newest', turns: [{ ...value.exchanges[1].turns[0], startId: 'p3', finalId: 'f3' }] })
+    append(4, 'Newest')
+    append(5, 'Newest')
     h.setSnapshot(JSON.stringify(value))
     await h.invoke('turn.complete', turn('answer'))
     expect(await h.buttonLabel('thread:2')).toContain('▶ Latest')
-    expect(await h.buttonLabel('thread:3')).toContain('▼ Newest')
+    expect(await h.buttonLabel('thread:4')).toBe('▼ Newest #4 ×2')
   })
 
   test(`expanded turn previews show the appropriate age on ${surface}`, async () => {
