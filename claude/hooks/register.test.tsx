@@ -1013,6 +1013,28 @@ test('one persisted state filter scopes semantic items, touched exchanges, roll-
   await pane.unmount()
 })
 
+test('provenance toggles sit at their own depth and rails line up under their parents', async ($, on) => {
+  const snapshot = provenanceSnapshot() as ReturnType<typeof provenanceSnapshot> & { provenance: { id: string; children: string[] }[] }
+  snapshot.items.push({ id: 'grand', on: 'agent', text: 'Grand task', n: 6, changedN: 6, history: [{ n: 6, k: 1, on: 'agent', text: 'Grand task' }] })
+  snapshot.provenance.find(row => row.id === 'child')!.children = ['grand']
+  snapshot.provenance.splice(2, 0, { id: 'grand', parent: 'child', rel: 'followup', depth: 2, children: [], absorbed: [], size: 1,
+    rollup: { open: 1, working: 0, waiting: 0, closed: 0, lastActive: 6 } } as never)
+  await start($, on, {}, { snapshot, view: 'provenance' })
+  const pane = await $.ui.mount(PANE)
+  // A row as drawn: Text runs, plus each childless Button's label (the toggle glyph).
+  const drawn = (node: RenderNode | string): string => typeof node === 'string' ? node
+    : node.type === 'Button' && !(node.children ?? []).length ? String(node.props?.label ?? '')
+      : (node.children ?? []).map(child => drawn(child as RenderNode | string)).join('') || node.text || ''
+  const line = async (id: string) => drawn(await pane.find({ key: `provenance:item:${id}:line` }) as RenderNode)
+  // Each child's connector sits under its parent's state glyph; its own toggle follows the connector.
+  expect(await line('root')).toMatch(/^▼ \S root #1/)
+  expect(await line('child')).toMatch(/^ {2}├ ▼ \S child #2/)
+  expect(await line('grand')).toMatch(/^ {2}│ {3}└ {3}\S grand #6/)
+  expect(await line('absorbed')).toMatch(/^ {2}└ {3}← absorbed: /)
+  expect(await line('closed-root')).toMatch(/^▶ \S closed-root #4/)
+  await pane.unmount()
+})
+
 test('provenance state filter uses roll-ups to retain matching subtrees', async ($, on) => {
   await start($, on, {}, { snapshot: provenanceSnapshot(), view: 'provenance' })
   const pane = await $.ui.mount(PANE)
@@ -1052,7 +1074,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const provenance = visitTree(await serializedTree(pane))
     const userRow = provenance.find(node => node.props?.key === 'provenance:item:child')!
     const userRowLine = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'provenance:item:child:line')!
-    const userGlyph = visitTree(userRowLine).find(node => node.type === 'Text' && textContent(node) === '↩ ' && node.props?.color === '#fb923c')
+    const userGlyph = visitTree(userRowLine).find(node => node.type === 'Text' && textContent(node).startsWith('↩') && node.props?.color === '#fb923c')
     expect(userGlyph?.props?.color).toBe('#fb923c')
     expect(userGlyph?.props?.weight).toBe('bold')
     await pane.unmount()
@@ -1074,7 +1096,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const absorbedText = textContent(await pane.find({ key: 'provenance:item:absorbed:line' }) as RenderNode)
     const rendered = visitTree(await serializedTree(pane)).filter(node => node.type === 'Text').map(textContent)
     expect(rootText).toContain('root #1 ×2')
-    expect(childText).toContain('├ ↩ child #2 ×1 (split)')
+    expect(childText).toContain('├   ↩ child #2 ×1 (split)')
     expect(absorbedText).toContain('← absorbed: ✗ absorbed #3 ×2')
     expect(rendered.some(text => text.includes('○1 ↩1 ✓1') && text.includes('#7'))).toBe(true)
     expect(visitTree(await serializedTree(pane)).some(node => node.props?.key === 'provenance:item:absorbed' && node.props?.dimColor === true)).toBe(true)
@@ -1105,8 +1127,8 @@ test('terminal provenance rows inline roll-ups, reserve the disclosure gutter, a
   expect(textContent(root)).toContain('○1 ↩1 ✓1 · last #7')
   expect((block.children ?? []).some(node => typeof node !== 'string' && node.type === 'Text' &&
     textContent(node).includes('○1 ↩1 ✓1 · last #7'))).toBe(false)
-  expect(textContent(child)).toContain('├ ↩ child #2 ×1 (split)')
-  expect(textContent(absorbed)).toContain('└ ← absorbed: ✗ absorbed #3 ×2')
+  expect(textContent(child)).toContain('├   ↩ child #2 ×1 (split)')
+  expect(textContent(absorbed)).toContain('└   ← absorbed: ✗ absorbed #3 ×2')
   for (const id of ['root', 'child', 'absorbed', 'closed-root']) {
     const gutter = tree.find(node => node.props?.key === `provenance-gutter:${id}`)
     expect(gutter?.props?.width).toBe(2)
