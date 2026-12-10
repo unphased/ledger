@@ -4870,6 +4870,90 @@ test(`the ${surface} pane lists open asks, collapses older threads and expands t
 
 }
 
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`${surface} solo Threads are exchange rows with a shared names/gists toggle`, async ($, on) => {
+    const snapshot = snapshotCopy()
+    const labels = ['First', 'Second', '', 'Pair', 'Pair', 'Last', '']
+    snapshot.exchanges = snapshot.exchanges.map((exchange, index) => ({
+      ...exchange, thread: labels[index], gist: `Gist ${index + 1}`,
+      ...(index === 6 ? { pending: true, finalId: null, prompt: 'Pending prompt',
+        pendingReason: 'interrupted' as const, interruptedBy: 8 } : {}),
+    }))
+    snapshot.items = []
+    snapshot.titles = [{ n: 2, title: 'Renamed', by: 'you' }]
+    await start($, on, {}, { snapshot })
+    const pane = await $.ui.mount({ ...PANE, surface })
+    const buttons = () => pane.findAll({ type: 'Button' })
+    const label = async (key: string) => (await pane.find({ key }))?.props.label
+    const exchangeRow = async (n: number) => (await pane.find({ key: `exchange-row:${n}` })) as RenderNode
+    const rowText = async (n: number) => {
+      const row = await exchangeRow(n)
+      const content = visitTree(row).find(node => node.props?.key === `x:${n}:styled`)
+        ?? visitTree(row).find(node => node.props?.key === `x:${n}`)
+      return textContent(content)
+    }
+    const mode = 'solo-thread-labels'
+    expect((await buttons()).flatMap(b => /^thread:|^x:/.test(b.key ?? '') ? [b.key] : []))
+      .toEqual(['x:1', 'x:2', 'x:3', 'thread:4', 'x:6', 'x:7'])
+    expect((await buttons()).some(b => String(b.props.label).includes('×1'))).toBe(false)
+    expect(await label('thread:4')).toBe('▶ Pair #4 ×2')
+    expect(await label(mode)).toBe('names')
+    const header = (await pane.find({ key: 'threads-header' })) as RenderNode
+    expect(header.children?.slice(-3).map(child => child.props?.key)).toEqual(['expand-all', 'collapse-all', mode])
+    const solos = [1, 2, 3, 6, 7]
+    const readSolos = () => Promise.all(solos.map(rowText))
+    const names = ['#1 First', '#2 Second', '#3 Gist 3', '#6 Last', '#7 Pending prompt (interrupted → #8)']
+    const gists = ['#1 Gist 1', '#2 Gist 2', '#3 Gist 3', '#6 Gist 6', names[4]]
+    expect(await readSolos()).toEqual(names)
+    expect(visitTree(await exchangeRow(2)).some(node => node.type === 'Text' && node.props?.bold === true && textContent(node) === 'Second')).toBe(true)
+    const tree = visitTree(await serializedTree(pane))
+    const rowIndex = tree.findIndex(node => node.props?.key === 'exchange-container:2')
+    const title = tree.find(node => node.props?.key === 'title:0')!
+    expect(tree.indexOf(title)).toBeGreaterThan(rowIndex)
+    expect(tree.indexOf(title)).toBeLessThan(tree.findIndex(node => node.props?.key === 'exchange-container:3'))
+    expect(textContent(title)).toBe(`${surface === 'terminal' ? '   ' : '  '}── ✎ [you] Renamed ──`)
+    expect(await label('exchange-jump:2')).toBe('↖j')
+    expect(await pane.find({ key: 'pivot:exchange:2' })).toBeDefined()
+
+    const footer = 'threads-section-collapse'
+    expect(await label(footer)).toBeUndefined()
+    await pane.press({ key: 'x:2' })
+    expect(await pane.find({ key: 'turn:2:1:prompt' })).toBeDefined()
+    expect(await rowText(2)).toBe('#2 Second · Gist 2')
+    expect(await label(footer)).toBe('▲ collapse Threads (1 of 6 threads · 1 exchange · 0 turns expanded)')
+    await pane.press({ key: mode })
+    expect(await label(mode)).toBe('gists')
+    expect(await readSolos()).toEqual(gists)
+    expect(await pane.find({ key: 'turn:2:1:prompt' })).toBeDefined()
+    await pane.press({ key: footer })
+    expect(await label(footer)).toBeUndefined()
+    expect(await pane.find({ key: 'turn:2:1:prompt' })).toBeUndefined()
+    await pane.press({ key: mode })
+    expect(await label(mode)).toBe('names')
+    expect(await readSolos()).toEqual(names)
+
+    await pane.press({ key: 'thread:4' })
+    expect(await label('thread:4')).toBe('▼ Pair #4 ×2')
+    expect(await pane.find({ key: 'x:5' })).toBeDefined()
+    await pane.press({ key: 'thread:4' })
+    expect(await pane.find({ key: 'x:5' })).toBeUndefined()
+    await pane.press({ key: 'expand-all' })
+    expect(await readSolos()).toEqual(names)
+    expect(await label(footer)).toBe('▲ collapse Threads (1 of 6 threads · 0 exchanges · 0 turns expanded)')
+    await pane.press({ key: 'collapse-all' })
+    expect(await readSolos()).toEqual(names)
+    expect(await label(footer)).toBeUndefined()
+    await pane.press({ key: 'threads-section-toggle' })
+    expect(await label(mode)).toBeUndefined()
+    await pane.press({ key: 'threads-section-toggle' })
+    await $.ui.input({ plugin: 'ledger', key: 'search', text: 'Gist 5' })
+    expect(await label(mode)).toBeUndefined()
+    expect(await label('thread:5')).toBe('▼ Pair #5 ×1')
+    expect(await pane.find({ key: 'x:5' })).toBeDefined()
+    await pane.unmount()
+  })
+}
+
 test('expand-all and collapse-all control every thread without changing Archived', async ($, on) => {
   await start($, on, {}, { binary: itemBinary })
   const ui = await $.ui.mount(PANE)
