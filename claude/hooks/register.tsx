@@ -3982,14 +3982,16 @@ export const register: Register = on => {
         const explicitlyExpanded = provenanceState[id]
         const expanded = query && rowHasVisibleDescendant(row)
           ? true : explicitlyExpanded ?? expandedByDefault(row)
-        const prefix = row.depth === 0 ? '' : `${ancestorLast.map(last => last ? '   ' : '│  ').join('')}${isLast ? '└ ' : '├ '}`
+        // A child's connector sits under its parent's state glyph, after the parent's two-column toggle
+        // gutter; each ancestor below the root adds a four-column rail. The row's own toggle follows.
+        const prefix = row.depth === 0 ? '' : `  ${ancestorLast.map(last => last ? '    ' : '│   ').join('')}${isLast ? '└ ' : '├ '}`
         const absorbed = row.parent !== null && byId.get(row.parent)?.absorbed.includes(row.id) === true
         const relation = row.rel ? ` (${row.rel})` : ''
         const label: LabelPart[] = absorbed
-          ? [{ text: `${prefix}← absorbed: ` },
+          ? [{ text: '← absorbed: ' },
             { text: `${STATE_GLYPHS[item.on]} `, color: STATE_COLORS[item.on], bold: item.on === 'user' },
             { text: `${item.id} #${item.n} ×${row.size}` }]
-          : [{ text: prefix }, { text: `${STATE_GLYPHS[item.on]} `, color: STATE_COLORS[item.on], bold: item.on === 'user' },
+          : [{ text: `${STATE_GLYPHS[item.on]} `, color: STATE_COLORS[item.on], bold: item.on === 'user' },
             { text: `${item.id} #${item.n} ×${row.size}${relation}` }]
         const key = `provenance:item:${row.id}`
         const archived = item.on === 'done' || item.on === 'dropped'
@@ -4001,14 +4003,16 @@ export const register: Register = on => {
           : ''
         const shownRollup = rollupText && terminal ? clip(rollupText, Math.max(1, width - 4)) : rollupText
         const rollupWidth = shownRollup ? [...shownRollup].length : 0
-        const rowWidth = Math.max(1, width - 2 - (rollupWidth ? rollupWidth + 1 : 0))
+        const rowWidth = Math.max(1, width - prefix.length - 2 - (rollupWidth ? rollupWidth + 1 : 0))
         const rowElement = <Box key={`${key}:line`} flexDirection="row" flexWrap="wrap" columnGap={rollupWidth ? 1 : 0}>
-          <Box key={`provenance-gutter:${row.id}`} width={2} flexShrink={0}>
+          {prefix && <Text key={`provenance-rails:${row.id}`}>{prefix}</Text>}
+          <Box key={`provenance-gutter:${row.id}`} width={2} flexShrink={0} flexDirection="row">
             {children.length > 0
               ? <Button key={`provenance-${expanded ? 'collapse' : 'expand'}:${row.id}`} plain
                   label={expanded ? '▼' : '▶'}
                   onPress={() => update($, provenanceStates, states => ({ ...states, [row.id]: !expanded }))} />
-              : <Text>{'  '}</Text>}
+              : <Text>{' '}</Text>}
+            <Text>{' '}</Text>
           </Box>
           {coloredMember('item', key, item.nodes, label, () => inspectItem($, row.id), absorbed || archived,
             { scope: `item:${row.id}` }, itemFollow(row.id), rowWidth,
@@ -4018,7 +4022,7 @@ export const register: Register = on => {
         return [<Box key={`${key}:block`} flexDirection="column">
           {rowElement}{itemInspector(row.id, <></>)}
           {expanded && children.flatMap((childId, index) => renderRow(childId,
-            [...ancestorLast, isLast], index === children.length - 1))}
+            row.depth === 0 ? [] : [...ancestorLast, isLast], index === children.length - 1))}
         </Box>]
       }
       const roots = l.provenance.filter(row => row.parent === null && visible.has(row.id))
