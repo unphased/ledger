@@ -213,6 +213,8 @@ const REPLY_BORDER = '#67e8f9'
 // Not neutral #262626: that is the host's own sidebar background, so the tint vanished in a docked pane.
 const ITEM_BLOCK_HOVER = '#1c1e22'
 const THREAD_PAGE = 25
+// Topic hover scopes a folded thread header nests, branches first: each costs a tree level.
+const THREAD_SCOPE_CAP = 6
 const threadLimits = new Map<number, number>()
 const ARCHIVED_PAGE = 25
 // Re-anchor delays after a press: no API reports the redrawn frame, and a big pane can take
@@ -4144,21 +4146,27 @@ export const register: Register = on => {
         {threadsExpanded && perf.time('threads', () => searched.threads.flatMap(thread => {
           // Folded, a thread still lights up for the topics its exchanges touch (each leaf and its
           // top-level branch, as exchange rows do), so a topic hover finds it without opening it.
+          // Each scope is one nested Box, so cap them: the host refuses trees deeper than 32.
           const threadScoped = (first: number, thread: Thread, header: JSX.Element) => {
-            const nodes = new Map<string, TreeNode>()
-            for (const id of new Set(thread.exchanges.flatMap(exchange => exchange.nodes ?? []))) {
+            const branches = new Map<string, TreeNode>()
+            const leaves = new Map<string, { node: TreeNode; count: number }>()
+            for (const id of thread.exchanges.flatMap(exchange => [...new Set(exchange.nodes ?? [])])) {
               let node = l.tree.find(candidate => candidate.id === id)
               if (!node) continue
-              nodes.set(node.id, node)
+              const leaf = leaves.get(node.id)
+              leaves.set(node.id, { node, count: (leaf?.count ?? 0) + 1 })
               for (let parent = node.parent; parent;) {
                 const next = l.tree.find(candidate => candidate.id === parent)
                 if (!next) break
                 node = next
                 parent = next.parent
               }
-              nodes.set(node.id, node)
+              branches.set(node.id, node)
             }
-            return [...nodes.values()].reduceRight<JSX.Element>((child, node) => <Box key={`thread-node:${first}:${node.id}`}
+            const ranked = [...leaves.values()].filter(leaf => !branches.has(leaf.node.id))
+              .sort((a, b) => b.count - a.count).map(leaf => leaf.node)
+            const nodes = [...branches.values(), ...ranked].slice(0, THREAD_SCOPE_CAP)
+            return nodes.reduceRight<JSX.Element>((child, node) => <Box key={`thread-node:${first}:${node.id}`}
               flexDirection="row" flexShrink={1} minWidth={0}
               hover={{ scope: nodeScope(node.id), backgroundColor: node.color.bg }}>{child}</Box>, header)
           }

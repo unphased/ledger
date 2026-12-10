@@ -709,6 +709,37 @@ test('a collapsed thread header lights up with the topics its exchanges touch', 
   await pane.unmount()
 })
 
+test('a collapsed thread touching many topics stays within the host depth limit', async ($, on) => {
+  const snapshot = deepTreeSnapshot()
+  const color = (bg: string) => ({ fg: '#ffffff', bg })
+  const signals = { waiting: 0, owed: 0, oldestOpen: null, lastActive: null, blocking: 0 }
+  const leaves = Array.from({ length: 40 }, (_, i) => ({ id: `leaf-${i}`, label: `Leaf ${i}`, parent: 'engine', depth: 3, color: color('#55748c'), signals }))
+  snapshot.tree = [...(snapshot.tree ?? []), ...leaves] as Snapshot['tree']
+  // The collapsed Old thread (#1–5): exchange 2 carries most leaves; leaf-39 recurs, so it ranks first.
+  snapshot.exchanges = snapshot.exchanges.map(exchange => exchange.n === 2 ? { ...exchange, nodes: leaves.map(leaf => leaf.id) }
+    : exchange.n === 3 ? { ...exchange, nodes: ['leaf-39', 'archive'] }
+      : exchange.n === 4 ? { ...exchange, nodes: ['leaf-39'] } : exchange)
+  await start($, on, {}, { snapshot })
+  const pane = await $.ui.mount(PANE)
+  const root = await serializedTree(pane)
+  const depth = (node: RenderNode): number => 1 + Math.max(0, ...(node.children ?? [])
+    .filter((child): child is RenderNode => typeof child === 'object' && child !== null).map(depth))
+  expect(depth(root as RenderNode)).toBeLessThanOrEqual(32)
+  const scopes: string[] = []
+  const walk = (node: RenderNode, above: string[]): boolean => {
+    const here = node.hover?.scope?.startsWith('node:') ? [...above, node.hover.scope] : above
+    if (node.props?.key === 'thread:1') { scopes.push(...here); return true }
+    return (node.children ?? []).some(child => typeof child === 'object' && child !== null && walk(child as RenderNode, here))
+  }
+  walk(root as RenderNode, [])
+  // Top-level branches always; then the most-touched leaves, up to the cap.
+  expect(scopes.length).toBe(6)
+  expect(scopes).toContain('node:topic')
+  expect(scopes).toContain('node:archive')
+  expect(scopes).toContain('node:leaf-39')
+  await pane.unmount()
+})
+
 test('semantic exchange clips its gist with no hover reveal', async ($, on) => {
   const snapshot = ontologySnapshot()
   snapshot.exchanges[6]!.gist = expansionText
