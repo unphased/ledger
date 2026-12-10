@@ -121,6 +121,7 @@ const bandLevel = atom({ plugin: 'ledger', key: 'bandLevel' } as const, 0)
 const bandOffset = atom({ plugin: 'ledger', key: 'bandOffset' } as const, 0)
 const minimapOpen = atom({ plugin: 'ledger', key: 'minimapOpen' } as const, false)
 const threadsOpen = atom({ plugin: 'ledger', key: 'threadsOpen' } as const, true)
+const soloRunGists = atom({ plugin: 'ledger', key: 'soloRunGists' } as const, {})
 const openItemsOpen = atom({ plugin: 'ledger', key: 'openItemsOpen' } as const, true)
 const recapOpen = atom({ plugin: 'ledger', key: 'recapOpen' } as const, true)
 const recapAuto = atom({ plugin: 'ledger', key: 'recapAuto' } as const, true)
@@ -1913,7 +1914,7 @@ export const register: Register = on => {
         : element === 'open-section-collapse' ? 'open-items-header'
         : element === 'threads-section-collapse' ? 'threads-header'
         : footer ? `x:${footer[1]}`
-        : /^(x:|thread:|thread-older:|turn:|turn-text:|ask:|closed:|item-event:|item-insert:|item-expand-all:|item-archive-(done|drop|confirm|cancel):|anchor-(above|below):)/.test(element) ||
+        : /^(x:|thread:|thread-older:|solo-run-toggle:|turn:|turn-text:|ask:|closed:|item-event:|item-insert:|item-expand-all:|item-archive-(done|drop|confirm|cancel):|anchor-(above|below):)/.test(element) ||
           ['expand-all', 'collapse-all', 'open-collapse-all', 'archived-section-toggle', 'archived-older'].includes(element) ? element : null)
       // Disappearing controls anchor real headers, not blank Text (whose keys the native renderer drops).
       const archiveId = /^item-archive-(?:done|drop|confirm|cancel):(.+)$/.exec(element)?.[1]
@@ -2457,6 +2458,7 @@ export const register: Register = on => {
     const paneView = await read($, view)
     const topicsExpanded = await read($, minimapOpen)
     const threadsExpanded = await read($, threadsOpen)
+    const gistRuns = await read($, soloRunGists)
     const openExpanded = await read($, openItemsOpen)
     if (paneView !== 'priority') { plotHover = undefined; plotLocations = []; plotPivot = undefined }
     const memberKind = await read($, semanticMembers)
@@ -2472,6 +2474,17 @@ export const register: Register = on => {
     const inspectedIds = await read($, inspected)
     // A search shows only matching rows, with every section holding a match opened.
     const searched = query ? filterLedger(l, query) : l
+    const soloNs = new Set(l.threads.flatMap(thread => thread.exchanges.length === 1 ? [thread.exchanges[0]!.n] : []))
+    const isSoloThread = (thread: Thread) => soloNs.has(thread.exchanges[0]!.n)
+    const soloRuns = new Map<number, { first: number; count: number }>()
+    let run: { first: number; count: number } | undefined
+    for (const thread of searched.threads) {
+      if (!isSoloThread(thread)) { run = undefined; continue }
+      const n = thread.exchanges[0]!.n
+      run ??= { first: n, count: 0 }
+      run.count++
+      soloRuns.set(n, run)
+    }
     const allExchanges = l.threads.flatMap(thread => thread.exchanges)
     let reach = await read($, jumpReach)
     // Drawing is pure; the prompt-row timer persists this evidence outside ui.render.
@@ -2501,7 +2514,9 @@ export const register: Register = on => {
     }
     const closedOpen = !!query || searched.closed.some(ask => inspectedIds.includes(ask.id)) || flipped.includes(0)
     const baseThreadOpen = (thread: Thread) => isOpen(l, thread, threadOpenValue)
-    const threadOpen = (thread: Thread) => !!query || thread.exchanges.some(exchange => exchangeNs.includes(exchange.n)) || baseThreadOpen(thread)
+    const threadOpen = (thread: Thread) => thread.exchanges.some(exchange => exchangeNs.includes(exchange.n)) ||
+      (!isSoloThread(thread) && (!!query || baseThreadOpen(thread)))
+    const expandedThreads = threadsExpanded && !query ? searched.threads.filter(threadOpen) : []
     const itemEventCount = (id: string) => l.items?.find(item => item.id === id)?.events?.length ?? 0
     const archivedMode = await read($, archivedSort)
     // State sort groups the list by what each row is waiting on; ties fall back to most recent first.
@@ -2695,11 +2710,16 @@ export const register: Register = on => {
     estimatedRows += l.tree.length > 0 ? 1 + (topicsExpanded ? l.tree.filter(node => node.parent === null).length : 0) : 0
     const rowHeaders: { key: string; row: number }[] = []
     for (const thread of threadsExpanded ? searched.threads : []) {
-      rowHeaders.push({ key: `thread:${thread.exchanges[0]!.n}`, row: estimatedRows })
-      estimatedRows++
-      if (!threadOpen(thread)) {
-        estimatedRows += l.titles.filter(title => thread.exchanges.some(exchange => exchange.n === title.n)).length
-        continue
+      const first = thread.exchanges[0]!.n
+      const run = soloRuns.get(first)
+      if (run?.first === first && run.count > 1) estimatedRows++
+      if (!run) {
+        rowHeaders.push({ key: `thread:${first}`, row: estimatedRows })
+        estimatedRows++
+        if (!threadOpen(thread)) {
+          estimatedRows += l.titles.filter(title => thread.exchanges.some(exchange => exchange.n === title.n)).length
+          continue
+        }
       }
       const visible = visibleThreadExchanges(thread)
       if (visible.length < thread.exchanges.length) estimatedRows++
@@ -2722,7 +2742,7 @@ export const register: Register = on => {
         estimatedRows += l.compactions.filter(c => c.n === exchange.n).length + l.titles.filter(t => t.n === exchange.n).length
       }
     }
-    if (threadsExpanded && !query && searched.threads.some(threadOpen)) estimatedRows++ // Footer collapse.
+    if (expandedThreads.length > 0) estimatedRows++ // Footer collapse.
     const itemRows = new Map<string, number>()
     const itemEstimatedRows = (id: string, forceOpen = false) => {
       let rows = 1 // Each item header occupies exactly one row.
@@ -4132,7 +4152,7 @@ export const register: Register = on => {
             label="▼"
             onPress={() => void update($, threadStates, states => ({
               ...states,
-              ...Object.fromEntries(l.threads.map(thread => [String(thread.exchanges[0]!.n), true])),
+              ...Object.fromEntries(l.threads.filter(thread => !isSoloThread(thread)).map(thread => [String(thread.exchanges[0]!.n), true])),
             }))}
           />}
           {threadsExpanded && <Button
@@ -4171,7 +4191,11 @@ export const register: Register = on => {
               hover={{ scope: nodeScope(node.id), backgroundColor: node.color.bg }}>{child}</Box>, header)
           }
           const first = thread.exchanges[0]!.n
-          const header = row(
+          const run = soloRuns.get(first)
+          const solo = !!run
+          const showGists = run && run.count > 1 && gistRuns[run.first]
+          const name = solo && !showGists && thread.label.trim() !== '(not yet in ledger)' ? thread.label.trim() : ''
+          const header = solo ? null : row(
             `thread:${first}`,
             `${threadOpen(thread) ? '▼' : '▶'} ${thread.label} ${span(thread)}`,
             () => {
@@ -4183,12 +4207,17 @@ export const register: Register = on => {
             },
           )
           // A closed thread still shows the title changes inside it, indented under its label.
-          if (!threadOpen(thread)) return [threadScoped(first, thread, header), ...l.titles.flatMap((change, index) => thread.exchanges.some(exchange => exchange.n === change.n)
+          if (header && !threadOpen(thread)) return [threadScoped(first, thread, header), ...l.titles.flatMap((change, index) => thread.exchanges.some(exchange => exchange.n === change.n)
             ? [<Text key={`title:${index}`} dimColor wrap="truncate-end">{`${' '.repeat(terminal ? 3 : 2)}${titleLabel(change).replace(/[\r\n\t]+/g, ' ')}`}</Text>] : [])]
           const visible = visibleThreadExchanges(thread)
           const remaining = thread.exchanges.length - visible.length
           return [
             header,
+            run?.first === first && run.count > 1 && <Box key={`solo-run:${first}`} flexDirection="row" columnGap={1}>
+              <Text dimColor>{`≡ ${run.count} one-exchange threads`}</Text>
+              <Button key={`solo-run-toggle:${first}`} label={showGists ? 'gists' : 'names'}
+                onPress={() => update($, soloRunGists, runs => ({ ...runs, [first]: !runs[first] }))} />
+            </Box>,
             ...(remaining > 0 ? [
               <Button key={`thread-older:${first}`} plain
                 label={`≡ ${Math.min(THREAD_PAGE, remaining)} older (${remaining} more)`}
@@ -4198,21 +4227,19 @@ export const register: Register = on => {
                 }} />,
             ] : []),
             ...visible.flatMap(exchange => {
-              const reason = exchange as Exchange & { pendingReason?: 'interrupted' | 'no-trailer'; interruptedBy?: number }
-              const pendingLabel = reason.pendingReason === 'interrupted' && reason.interruptedBy != null
-                ? ` (interrupted → #${reason.interruptedBy})` : reason.pendingReason === 'no-trailer' ? ' (no trailer)' : ''
-              const label = exchange.pending ? `${exchange.promptText ?? ''}${pendingLabel}` : exchange.gist
+              const gist = exchangeText(exchange)
               const key = `x:${exchange.n}`
               const exchangeOpen = exchangeNs.includes(exchange.n)
               // The open frame's header shares its row with the one-glyph ◇ pivot and its gap.
               const jumpable = exchange.promptId != null
               const reachable = reach.reachableFrom !== null && exchange.n >= reach.reachableFrom
               const history = reach.historyThrough !== null && exchange.n <= reach.historyThrough
-              const columns = Math.max(1, (exchangeOpen ? innerWidth - (terminal ? 2 : 0) : width) - (jumpable ? jumpColumns : 0))
-              // Collapsed rows indent under their thread; inside the open frame the header aligns with its ├ rows.
-              // Collapsed rows indent under their thread title's text ("▼ " on desktop, three columns on the terminal).
-              const indent = exchangeOpen ? 0 : terminal ? 3 : 2
-              const exchangeLabel = `${' '.repeat(indent)}#${exchange.n} ${label}`
+              const columns = Math.max(1, (exchangeOpen ? innerWidth - (terminal ? 2 : 0) : width - (solo ? 2 : 0)) - (jumpable ? jumpColumns : 0))
+              // Only collapsed rows within a multi-exchange thread sit under its title text.
+              const indent = exchangeOpen || solo ? 0 : terminal ? 3 : 2
+              const prefix = `${' '.repeat(indent)}#${exchange.n} `
+              const displayLabel = name && exchangeOpen ? `${name} · ${gist}` : name || gist
+              const exchangeLabel = prefix + displayLabel
               const onPress = async () => {
                 await update($, openExchanges, list => list.includes(exchange.n)
                   ? list.filter(n => n !== exchange.n)
@@ -4220,11 +4247,13 @@ export const register: Register = on => {
                 await refreshAgeTimer($)
               }
               const subscriptions = exchangeFollow(exchange.n)
-              const expandedLabel = clipLabel(exchangeLabel, Math.max(1, columns - 1))
-              // Open, the header wraps the whole gist; closed, it clips to one row.
-              const clippedLabel = terminal && exchangeOpen ? [{ text: wrapLine(exchangeLabel.replace(/[\r\n\t]+/g, ' '), Math.max(1, columns - 1)).join('\n') }]
-                : terminal ? clippedParts([{ text: exchangeLabel }], expandedLabel)
-                : [{ text: clip(exchangeLabel, Math.max(1, columns - 1)) }]
+              const labelWidth = Math.max(1, columns - 1)
+              const clipped = terminal ? clipLabel(exchangeLabel, labelWidth)
+                : { head: clip(exchangeLabel, labelWidth), truncated: exchangeLabel.length > labelWidth }
+              const labelParts = name && !exchangeOpen ? [{ text: prefix }, { text: name, bold: true }] : [{ text: exchangeLabel }]
+              // Open, the terminal header wraps the whole gist; closed, it clips to one row.
+              const clippedLabel = terminal && exchangeOpen ? [{ text: wrapLine(exchangeLabel.replace(/[\r\n\t]+/g, ' '), labelWidth).join('\n') }]
+                : clippedParts(labelParts, clipped)
               const highlighted = coloredMember('exchange', key, exchange.nodes, clippedLabel, onPress, exchange.pending === true,
                   { scope: key }, subscriptions, columns,
                   [{ key, start: 0, end: columns, onPress, hover: { scope: key } }])
@@ -4361,22 +4390,22 @@ export const register: Register = on => {
               </Box> : highlighted
               return [
                 <Box key={`exchange-container:${exchange.n}`} flexDirection="column">
-                  <Box key={`exchange-row:${exchange.n}`} flexDirection="row" columnGap={1}>{block}{!exchangeOpen && jumpButton}</Box>
+                  <Box key={`exchange-row:${exchange.n}`} flexDirection="row" columnGap={1}>{block}{!exchangeOpen && solo && pivotButton}{!exchangeOpen && jumpButton}</Box>
                 </Box>,
                 ...l.compactions.flatMap((compact, index) => compact.n === exchange.n ? [<Text key={`compact:${index}`} dimColor>{compactLabel(compact)}</Text>] : []),
-                ...l.titles.flatMap((change, index) => change.n === exchange.n ? [<Text key={`title:${index}`} dimColor wrap="truncate-end">{titleLabel(change).replace(/[\r\n\t]+/g, ' ')}</Text>] : []),
+                ...l.titles.flatMap((change, index) => change.n === exchange.n ? [<Text key={`title:${index}`} dimColor wrap="truncate-end">{`${solo ? ' '.repeat(terminal ? 3 : 2) : ''}${titleLabel(change).replace(/[\r\n\t]+/g, ' ')}`}</Text>] : []),
               ]
             }),
           ]
         }))}
-        {threadsExpanded && !query && searched.threads.some(threadOpen) && <Button key="threads-section-collapse" plain
+        {expandedThreads.length > 0 && <Button key="threads-section-collapse" plain
           label={(() => {
             // Count every open level under open threads: threads, exchanges, and turn panels in open exchanges.
-            const shown = searched.threads.filter(threadOpen).flatMap(thread => thread.exchanges.map(exchange => exchange.n))
+            const shown = expandedThreads.flatMap(thread => thread.exchanges.map(exchange => exchange.n))
             const exchanges = shown.filter(n => exchangeNs.includes(n))
             const turns = turnKeys.filter(key => exchanges.includes(Number(key.split(':')[0])))
             const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`
-            return `▲ collapse Threads (${searched.threads.filter(threadOpen).length} of ${count(searched.threads.length, 'thread')} · ${count(exchanges.length, 'exchange')} · ${count(turns.length, 'turn')} expanded)`
+            return `▲ collapse Threads (${expandedThreads.length} of ${count(searched.threads.length, 'thread')} · ${count(exchanges.length, 'exchange')} · ${count(turns.length, 'turn')} expanded)`
           })()}
           hover={rowHover('threads-section-collapse')} onPress={collapseThreads} />}
         {searched.closed.length > 0 && <Text> </Text>}
