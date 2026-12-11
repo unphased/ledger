@@ -3153,6 +3153,70 @@ test('inline tables wait as Markdown then draw styled non-wrapping Text lines', 
   await pane.unmount()
 })
 
+for (const anchored of [false, true]) {
+  test(`${anchored ? 'anchored' : 'inline'} table runs link known ids without changing the other text`, async ($, on) => {
+    const snapshot = ontologySnapshot()
+    snapshot.items = ['alpha', 'beta'].map(id => ({ id, on: 'agent' as const, text: `Item ${id}`, n: 7, changedN: 7, nodes: ['pane'],
+      history: [{ n: 7, k: 1, on: 'agent' as const, text: `Item ${id}`,
+        ...(anchored && id === 'alpha' ? { line: 2, lineId: 'table-row' } : {}) }] }))
+    on('clock.sleep', () => ({ value: undefined }))
+    const inspected: unknown[] = []
+    on('state.set', async (_, e, next) => {
+      if (e.plugin === 'ledger' && e.key === 'inspected') inspected.push(e.value)
+      return next(e)
+    })
+    const reply = '| Item | Note |\n| --- | --- |\n| `beta` | **[alpha]** |\n| `unknown` | plain |'
+    // Feed the table cache the styled runs and row ownership emitted by agent-ledger table.
+    const lines = [
+      [{ text: '┌─────────┬───────────────────────────────┐', row: 0 }],
+      [{ text: '│ Item    │ Note                          │', row: 0 }],
+      [{ text: '├─────────┼───────────────────────────────┤', row: 1 }],
+      [{ text: '│ ', row: 1 }, { text: 'beta', code: true }, { text: '    │ ' },
+        { text: '[alpha] *|_ `x` beta_', bold: true, italic: true }, { text: '           │' }],
+      [{ text: '│ ' }, { text: 'unknown', code: true }, { text: ' │ plain                         │' }],
+    ]
+    const payload = { n: 7, k: 1, prompt: 'Prompt', inputs: [], reply, guesses: [],
+      anchors: anchored ? [{ id: 'alpha', line: 2, start: 2, end: 2 }] : [] }
+    await start($, on, {}, { snapshot, binary: (command, argv) => ({ stdout: command === 'show' ? JSON.stringify(snapshot)
+      : command === 'table' ? JSON.stringify({ lines }) : argv.includes('--part') ? reply : JSON.stringify(payload) }) })
+    const pane = await $.ui.mount(PANE)
+    await openReply(pane, 7)
+    const nodes = visitTree(await serializedTree(pane))
+    const key = 'turn-panel:7:1:reply'
+    const rowKey = (row: number) => anchored ? `${key}:0:table-line:${row}` : `${key}:table:0:row:${row}`
+    const plainRow = anchored ? nodes.find(node => node.props?.key === rowKey(4))!
+      : nodes.find(node => node.props?.key === `${key}:table:0`)!.children![4]!
+    const plainText = anchored ? plainRow.children?.[0] : plainRow
+    expect(plainText?.type).toBe('Text')
+    expect(plainText?.props?.wrap).toBe('truncate-end')
+    // The host strips reconciliation-only keys from Text; compare the serialized shape and styled runs.
+    expect(plainText?.children?.map(node => [node.type, textContent(node)])).toEqual([
+      ['Text', '│ '], ['Text', 'unknown'], ['Text', ' │ plain                         │'],
+    ])
+    expect(plainText?.children?.[1]?.props?.color).toBe('suggestion')
+
+    const markdown = await pane.findAll({ type: 'Markdown' })
+    const betaHref = 'https://ledger.invalid/item/beta'
+    const alphaHref = 'https://ledger.invalid/item/alpha'
+    const link = markdown.find(node => (node.props.pressableLinks as string[] | undefined)?.includes(betaHref))
+    expect(link?.props.pressableLinks).toEqual([betaHref])
+    expect(link?.props.text).toBe(`[\`beta\`](${betaHref})`)
+    const row = nodes.find(node => node.props?.key === rowKey(3))!
+    expect(row.type).toBe('Box')
+    expect(row.props?.flexDirection).toBe('row')
+    expect(row.props?.height).toBe(1)
+    expect(row.props?.overflow).toBe('hidden')
+    expect(row.children?.map(node => node.type === 'Markdown' ? node.props?.pressableLinks : textContent(node))).toEqual([
+      ...(anchored ? ['▐', ' '] : ['│ ']), [betaHref], '    │ ', '[', [alphaHref], '] *|_ `x` beta_', '           │',
+    ])
+    expect(row.children?.find(node => textContent(node) === '] *|_ `x` beta_')?.props).toMatchObject({ bold: true, italic: true })
+    expect(link!.key).toBe(anchored ? `${key}:0:cell:3:1` : `${rowKey(3)}:cell:1`)
+    await $.ui.press({ plugin: 'ledger', key: link!.key!, surface: 'terminal', link: { href: betaHref } })
+    expect(inspected.at(-1)).toEqual(['beta'])
+    await pane.unmount()
+  })
+}
+
 for (const failure of ['exit', 'json', 'shape'] as const) {
   test(`inline table ${failure} falls back to original Markdown without retrying`, async ($, on) => {
     const table = `| ${failure} |\n| --- |\n| value |`
