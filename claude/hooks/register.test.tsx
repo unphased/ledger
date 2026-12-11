@@ -3,7 +3,7 @@ import type { EngineInterface, On, SessionStartInput, TextHoverProps } from 'cla
 import type { Engine } from 'claude-code/testing'
 
 import type { Snapshot, SnapshotItem } from '../types'
-import { ageRange, closedAskRevealTargets, closedAskStatusGlyph, compactAgo, exchangeRevealId, formatAgo, pressPivotTarget, scrollTo, strip } from './register'
+import { ageRange, closedAskRevealTargets, closedAskStatusGlyph, compactAgo, compactDuration, exchangeRevealId, formatAgo, pressPivotTarget, scrollTo, strip } from './register'
 import { serializePlotPointer } from './plot-pointer'
 import { plotLayout, priorityPoints } from './plot'
 
@@ -64,6 +64,12 @@ test('compactAgo floors a single unit and switches at each boundary', () => {
     [365 * day - 1, '12mo'], [365 * day, '1y'], [730 * day, '2y'],
   ] as const) expect(compactAgo(new Date(now - seconds * 1000).toISOString(), now)).toBe(expected)
   expect(compactAgo('invalid', now)).toBe('now')
+})
+
+test('compactDuration uses the same compact units without a timestamp', () => {
+  for (const [hours, expected] of [[1, '1h'], [3.5, '3h'], [120, '5d'], [2880, '4mo'], [17520, '2y']] as const) {
+    expect(compactDuration(hours * 3600_000)).toBe(expected)
+  }
 })
 
 test('ageRange puts the older end first and collapses matching ages', () => {

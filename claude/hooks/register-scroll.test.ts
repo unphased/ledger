@@ -564,15 +564,19 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await h.setState('threadStates', { '1': true, '10': true })
     await h.setState('openExchanges', [1])
     expect(await h.text('solo-run:6')).toContain('≡ 4 one-exchange threads 6h–4h')
-    for (const [n, age] of [[2, '9h'], [7, '5h'], [11, '2h'], [12, '1h']]) {
-      expect((await h.text(`gap:${n}`)).trim()).toBe(`┄ ${age} ago`)
+    for (const n of [2, 6, 7, 11, 12]) {
+      expect((await h.text(`gap:${n}`)).trim()).toBe('┄ 1h later')
     }
-    // No gap for the first row under a header, missing timestamps, or intervals below an hour.
-    for (const n of [1, 3, 4, 5, 6, 8, 9, 10]) expect(await h.hasKey(`gap:${n}`)).toBe(false)
+    // No gap for the first row under an expanded header, missing timestamps, or intervals below an hour.
+    for (const n of [1, 3, 4, 5, 8, 9, 10]) expect(await h.hasKey(`gap:${n}`)).toBe(false)
     expect(await h.text()).not.toContain('now')
+    await h.setState('threadStates', { '1': true, '10': false })
+    expect((await h.text('gap:10')).trim()).toBe('┄ 1h later') // Solo → collapsed thread.
+    expect(await h.hasKey('gap:11')).toBe(false)
+    expect((await h.text('gap:12')).trim()).toBe('┄ 1h later') // Collapsed thread → solo.
   })
 
-  test(`duplicate gap ages are suppressed and missing timestamps don't start a timer on ${surface}`, async () => {
+  test(`equal elapsed gaps are all shown and missing timestamps don't start a timer on ${surface}`, async () => {
     const h = await harness(surface)
     const value = JSON.parse(snapshot('First', { exchanges: 4, items: 0 })) as Snapshot
     h.setSnapshot(JSON.stringify(value))
@@ -584,8 +588,15 @@ for (const surface of ['terminal', 'desktop'] as const) {
     }
     h.setSnapshot(JSON.stringify(value))
     await h.invoke('turn.complete', turn('answer'))
-    expect((await h.text('gap:2')).trim()).toBe('┄ 2d ago')
-    expect(await h.hasKey('gap:3')).toBe(false)
+    for (const n of [2, 3, 4]) expect((await h.text(`gap:${n}`)).trim()).toBe('┄ 2h later')
+    // After collapsing both multi-exchange threads, the gap uses the left thread's last final timestamp.
+    value.exchanges[2]!.thread = value.exchanges[3]!.thread = 'Next'
+    value.exchanges[1]!.turns![0]!.finalTs = timestampAgo(h.time(), 70 * 3600)
+    h.setSnapshot(JSON.stringify(value))
+    await h.invoke('turn.complete', turn('answer'))
+    await h.setState('threadStates', { '1': false, '3': false })
+    expect((await h.text('gap:3')).trim()).toBe('┄ 1h later')
+    expect(await h.hasKey('gap:2')).toBe(false)
     expect(await h.hasKey('gap:4')).toBe(false)
   })
 
@@ -596,7 +607,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
     value.exchanges[1]!.turns![0]!.startTs = timestampAgo(h.time(), 3 * 3600 + 58 * 60)
     h.setSnapshot(JSON.stringify(value))
     await h.invoke('turn.complete', turn('answer'))
-    expect((await h.text('gap:2')).trim()).toBe('┄ 3h ago')
+    expect((await h.text('gap:2')).trim()).toBe('┄ 1h later')
+    expect(await h.text()).toContain('#1 ×2 5h–3h')
     expect(h.timerPeriods()).toEqual([60000])
     const before = h.invalidations()
     h.advance(60_000)
@@ -605,7 +617,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
     h.advance(60_000)
     await Promise.resolve()
     expect(h.invalidations()).toBe(before + 1)
-    expect((await h.text('gap:2')).trim()).toBe('┄ 4h ago')
+    expect(await h.text()).toContain('#1 ×2 5h–4h')
+    expect((await h.text('gap:2')).trim()).toBe('┄ 1h later')
     await h.press('threads-section-toggle')
     await h.render()
     expect(h.timerPeriods()).toEqual([])
