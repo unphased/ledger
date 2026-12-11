@@ -583,6 +583,9 @@ const expectChip = (button: { props?: Record<string, unknown>; text?: string } |
   ? expect(button?.text ?? textContent(button as RenderNode)).toBe(`[${button?.props?.label}]`)
   : expect(button?.props?.plain).not.toBe(true)
 const visitTree = (node: RenderNode): RenderNode[] => [node, ...(node.children ?? []).flatMap(child => typeof child === 'string' ? [] : visitTree(child))]
+const enclosingItemHovers = (root: RenderNode, target: RenderNode) => visitTree(root)
+  .filter(node => node.type === 'Box' && node.hover?.scope?.startsWith('item:') && visitTree(node).includes(target))
+  .map(node => node.hover)
 const textContent = (node: RenderNode | string | undefined): string => typeof node === 'string' ? node
   : node ? (node.children ?? []).map(textContent).join('') || node.text ||
     // Client bodies run on the surface, not in the hooks test host; band-edge.test covers their drawing.
@@ -2289,8 +2292,60 @@ test('a guessed block names every item it is guessed for', async ($, on) => {
   await pane.press({ key: 'turn:7:1:reply' })
   const labels = (await pane.findAll({ type: 'Text' })).map(node => node.text ?? '')
   expect(labels).toContain('≈ guessed for a, b: not marked by the authoring model')
+  const root = await serializedTree(pane)
+  const rail = visitTree(root).find(node => String(node.props?.key).startsWith('anchor-rail:') && textContent(node).includes('≈ guessed for a, b:'))!
+  expect(enclosingItemHovers(root, rail)).toEqual(['a', 'b'].map(id => ({ scope: `item:${id}`, backgroundColor: '#43627a' })))
+  for (const id of ['a', 'b']) {
+    const run = visitTree(rail).find(node => node.type === 'Text' && textContent(node) === id)
+    expect(run?.hover).toEqual({ scope: `item:${id}`, backgroundColor: '#43627a' })
+  }
   await pane.unmount()
 })
+
+for (const count of [1, 2, 6]) {
+  test(`reply paragraph shares its ${count} anchor item scopes, capped at four enclosing boxes`, async ($, on) => {
+    const snapshot = ontologySnapshot()
+    const ids = Array.from({ length: count }, (_, index) => `anchor-${index}`)
+    snapshot.items = [...ids, 'other-item'].map((id, index) => ({
+      id, on: 'agent', text: id, n: 7, changedN: 7,
+      nodes: index === count ? [] : index % 2 === 0 ? ['pane', 'topic'] : ['topic', 'pane'],
+      history: [{ n: 7, k: 1, on: 'agent', text: id, line: index === count ? 2 : 0, lineId: id }],
+    }))
+    const payload = { n: 7, k: 1, prompt: 'Question', inputs: [], reply: 'Shared paragraph.\n\nSeparate paragraph.', anchors: [] }
+    await start($, on, {}, { snapshot, binary: command => command === 'show'
+      ? { stdout: JSON.stringify(snapshot) } : { stdout: JSON.stringify(payload) } })
+    const pane = await $.ui.mount(PANE)
+    await openReply(pane, 7)
+    const root = await serializedTree(pane)
+    const nodes = visitTree(root)
+    const group = (text: string) => nodes.find(node => String(node.props?.key).startsWith('anchor-rail:') &&
+      node.children?.some(child => String(child.props?.key).startsWith('anchor-caption:')) &&
+      visitTree(node).some(child => child.type === 'Markdown' && child.props?.text === text))!
+    const expectGroup = (rail: RenderNode, members: string[], backgrounds: string[]) => {
+      expect(rail).toBeDefined()
+      expect(enclosingItemHovers(root, rail)).toEqual(members.slice(0, 4).map((id, index) => ({
+        scope: `item:${id}`, backgroundColor: backgrounds[index],
+      })))
+      const caption = rail.children!.find(node => String(node.props?.key).startsWith('anchor-caption:'))!
+      for (const [index, id] of members.entries()) {
+        const cue = { scope: `item:${id}`, ...(id === 'other-item' ? { underline: true } : { backgroundColor: backgrounds[index] }) }
+        const run = visitTree(caption).find(node => node.type === 'Text' && textContent(node).includes(`${id} → agent`) &&
+          textContent(node).match(/→ agent/g)?.length === 1)
+        expect(run?.hover).toEqual(cue)
+        const itemRow = nodes.find(node => node.props?.key === `turn-item:7:1:${id}:row`)!
+        expect(visitTree(itemRow).some(node => node.hover?.scope === cue.scope &&
+          node.hover.backgroundColor === cue.backgroundColor && node.hover.underline === cue.underline)).toBe(true)
+      }
+      expect(visitTree(rail).some(node => node.hover?.scope === 'item:other-item')).toBe(members.includes('other-item'))
+    }
+    expectGroup(group('Shared paragraph.'), ids, ids.map((_, index) => index % 2 === 0 ? '#43627a' : '#31506a'))
+    expectGroup(group('Separate paragraph.'), ['other-item'], ['#1c1e22'])
+    const depth = (node: RenderNode): number => 1 + Math.max(0, ...(node.children ?? [])
+      .filter(child => typeof child === 'object' && child !== null).map(depth))
+    expect(depth(root)).toBeLessThanOrEqual(32)
+    await pane.unmount()
+  })
+}
 
 test('item ids in a reply preview link to their items, as in the transcript', async ($, on) => {
   const snapshot = ontologySnapshot()
@@ -4406,7 +4461,8 @@ for (const anchoredLine of [0, 1, 3]) {
             anchors: [{ id, line: anchoredLine, start: anchoredLine, end: anchoredLine }] }) }) })
       const pane = await $.ui.mount({ ...PANE, surface: 'terminal' })
       await openReply(pane, 7)
-      const nodes = visitTree(await serializedTree(pane))
+      const root = await serializedTree(pane)
+      const nodes = visitTree(root)
       const markdown = (await pane.findAll({ type: 'Markdown' })).map(node => String(node.props.text))
       if (available && mode !== 'stacked') {
         const rows = nodes.filter(node => String(node.props?.key).includes(':table-line:'))
@@ -4424,7 +4480,15 @@ for (const anchoredLine of [0, 1, 3]) {
         // The anchored row's own left border becomes the rail, in the state colour; no gutter column.
         const anchoredRow = rows[anchoredLine <= 1 ? 1 : 5]!
         expect(textContent(anchoredRow).startsWith('▐ ')).toBe(true)
-        expect(visitTree(anchoredRow).some(node => node.type === 'Text' && textContent(node) === '▐' && node.props?.color === '#fb923c' && !node.props?.dimColor)).toBe(true)
+        const rail = visitTree(anchoredRow).find(node => node.type === 'Text' && textContent(node) === '▐' && node.props?.color === '#fb923c' && !node.props?.dimColor)!
+        expect(rail).toBeDefined()
+        if (mode === 'boxed') {
+          const hover = [{ scope: `item:${id}`, backgroundColor: '#1c1e22' }]
+          expect(enclosingItemHovers(root, anchoredRow)).toEqual(hover)
+          expect(enclosingItemHovers(root, rail)).toEqual(hover)
+          expect(enclosingItemHovers(root, rows[anchoredLine <= 1 ? 0 : 4]!)).toEqual(hover)
+          expect(enclosingItemHovers(root, rows[3]!)).toEqual([])
+        }
         expect(rendered.every(text => /^[┌├│▐└]/.test(text))).toBe(true)
         expect(rendered.filter(text => text.startsWith('▐'))).toHaveLength(1)
       } else if (mode === 'stacked') {
@@ -4440,6 +4504,29 @@ for (const anchoredLine of [0, 1, 3]) {
     })
   }
 }
+
+test('boxed table row hover counts authored ids before guessed ids up to four', async ($, on) => {
+  const snapshot = ontologySnapshot()
+  const authored = ['real-a', 'real-b', 'real-c']
+  const guessed = ['guess-a', 'guess-b', 'guess-c']
+  snapshot.items = [...guessed, ...authored].map(id => ({ id, on: 'agent', text: id, n: 7, changedN: 7, nodes: ['pane'],
+    history: [{ n: 7, k: 1, on: 'agent', text: id, ...(authored.includes(id) ? { line: 2, lineId: id } : {}) }],
+  }))
+  const table = '| Header |\n| --- |\n| anchored entry |'
+  const layout = ['┌────────────────┐', '│ Header         │', '├────────────────┤', '│ anchored entry │', '└────────────────┘']
+    .map((text, index) => [{ text, ...(index < 4 ? { row: Math.floor(index / 2) } : {}) }])
+  const payload = { n: 7, k: 1, prompt: 'Question', inputs: [], reply: table, anchors: [],
+    guesses: guessed.map(id => ({ id, line: 2, start: 2, end: 2, score: 0.9 })) }
+  await start($, on, {}, { snapshot, binary: command => ({ stdout: JSON.stringify(command === 'show' ? snapshot
+    : command === 'table' ? { lines: layout } : payload) }) })
+  const pane = await $.ui.mount(PANE)
+  await openReply(pane, 7)
+  const root = await serializedTree(pane)
+  const row = visitTree(root).find(node => String(node.props?.key).endsWith(':table-line:3'))!
+  expect(row).toBeDefined()
+  expect(enclosingItemHovers(root, row)).toEqual([...authored, 'guess-a'].map(id => ({ scope: `item:${id}`, backgroundColor: '#43627a' })))
+  await pane.unmount()
+})
 
 test('several items are inspected independently of turn panels', async ($, on) => {
   await start($, on, {}, { binary: itemBinary })
