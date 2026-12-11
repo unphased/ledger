@@ -369,15 +369,24 @@ async function harness(surface: 'terminal' | 'desktop', bodyRows = 30, bodyColum
       const text = Array.isArray(children) ? children[0] : children
       return props ? { ...button?.props, color: text?.props?.color } : button?.props?.label
     },
-    text: async () => {
+    text: async (key?: string) => {
       const tree = await render()
+      const find = (node: any): any => {
+        if (!node || typeof node !== 'object') return undefined
+        if ((node.key ?? node.props?.key) === key) return node
+        const children = Array.isArray(node) ? node : node.props?.children ?? node.children ?? []
+        for (const child of Array.isArray(children) ? children : [children]) {
+          const found = find(child)
+          if (found) return found
+        }
+      }
       const collect = (node: any): string => {
         if (typeof node === 'string' || typeof node === 'number') return String(node)
         if (!node || typeof node !== 'object') return ''
         const children = Array.isArray(node) ? node : node.props?.children ?? node.children ?? []
         return (Array.isArray(children) ? children : [children]).map(collect).join('')
       }
-      return collect(tree)
+      return collect(key ? find(tree) : tree)
     },
     scrolls,
     placedAtScroll,
@@ -516,6 +525,90 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await h.invoke('turn.complete', turn('answer'))
     expect(await h.buttonLabel('thread:2')).toContain('▶ Latest')
     expect(await h.buttonLabel('thread:4')).toBe('▼ Newest #4 ×2')
+  })
+
+  test(`thread headers keep the full age range when the name clips on ${surface}`, async () => {
+    const h = await harness(surface, 30, 27)
+    const value = JSON.parse(snapshot()) as Snapshot
+    const name = 'A particularly long thread name that cannot fit'
+    for (const exchange of value.exchanges) exchange.thread = name
+    value.exchanges[0]!.turns![0]!.startTs = timestampAgo(h.time(), 5 * 86400)
+    // Use the final timestamp of the last turn, not the first turn of the last exchange.
+    const second = value.exchanges[1]!.turns!
+    second[0]!.startTs = timestampAgo(h.time(), 4 * 3600)
+    second.push({ ...second[0]!, k: 2, finalTs: timestampAgo(h.time(), 3 * 3600) })
+    h.setSnapshot(JSON.stringify(value))
+    await h.invoke('turn.complete', turn('answer'))
+    await h.setState('threadStates', { '1': false })
+    for (const marker of ['▶', '▼']) {
+      const text = await h.text()
+      const header = text.match(new RegExp(`${marker} [^▶▼]*?#1 ×2 5d–3h`))?.[0]
+      expect(header).toBeDefined()
+      expect(header!.length).toBeLessThanOrEqual(27)
+      expect(header).not.toContain(name)
+      if (marker === '▶') await h.press('thread:1')
+    }
+  })
+
+  test(`thread and solo gaps respect visible exchange boundaries on ${surface}`, async () => {
+    const h = await harness(surface)
+    const value = JSON.parse(snapshot('First', { exchanges: 12, items: 0 })) as Snapshot
+    const ages = [10, 9, 8.5, undefined, 7, 6, 5, 4.5, 4, 3, 2, 1]
+    for (const [index, exchange] of value.exchanges.entries()) {
+      exchange.thread = index < 5 ? 'First group' : index === 9 || index === 10 ? 'Second group' : `Solo ${exchange.n}`
+      const age = ages[index]
+      if (age !== undefined) exchange.turns![0]!.startTs = timestampAgo(h.time(), age * 3600)
+    }
+    h.setSnapshot(JSON.stringify(value))
+    await h.invoke('turn.complete', turn('answer'))
+    await h.setState('threadStates', { '1': true, '10': true })
+    await h.setState('openExchanges', [1])
+    expect(await h.text('solo-run:6')).toContain('≡ 4 one-exchange threads 6h–4h')
+    for (const [n, age] of [[2, '9h'], [7, '5h'], [11, '2h'], [12, '1h']]) {
+      expect((await h.text(`gap:${n}`)).trim()).toBe(`┄ ${age} ago`)
+    }
+    // No gap for the first row under a header, missing timestamps, or intervals below an hour.
+    for (const n of [1, 3, 4, 5, 6, 8, 9, 10]) expect(await h.hasKey(`gap:${n}`)).toBe(false)
+    expect(await h.text()).not.toContain('now')
+  })
+
+  test(`duplicate gap ages are suppressed and missing timestamps don't start a timer on ${surface}`, async () => {
+    const h = await harness(surface)
+    const value = JSON.parse(snapshot('First', { exchanges: 4, items: 0 })) as Snapshot
+    h.setSnapshot(JSON.stringify(value))
+    await h.invoke('turn.complete', turn('answer'))
+    expect(await h.buttonLabel('thread:1')).toBe('▼ Test #1 ×4')
+    expect(h.timerPeriods()).toEqual([])
+    for (const [index, exchange] of value.exchanges.entries()) {
+      exchange.turns![0]!.startTs = timestampAgo(h.time(), (73 - index * 2) * 3600)
+    }
+    h.setSnapshot(JSON.stringify(value))
+    await h.invoke('turn.complete', turn('answer'))
+    expect((await h.text('gap:2')).trim()).toBe('┄ 2d ago')
+    expect(await h.hasKey('gap:3')).toBe(false)
+    expect(await h.hasKey('gap:4')).toBe(false)
+  })
+
+  test(`thread age refresh redraws only when a visible age changes on ${surface}`, async () => {
+    const h = await harness(surface)
+    const value = JSON.parse(snapshot()) as Snapshot
+    value.exchanges[0]!.turns![0]!.startTs = timestampAgo(h.time(), 5 * 3600)
+    value.exchanges[1]!.turns![0]!.startTs = timestampAgo(h.time(), 3 * 3600 + 58 * 60)
+    h.setSnapshot(JSON.stringify(value))
+    await h.invoke('turn.complete', turn('answer'))
+    expect((await h.text('gap:2')).trim()).toBe('┄ 3h ago')
+    expect(h.timerPeriods()).toEqual([60000])
+    const before = h.invalidations()
+    h.advance(60_000)
+    await Promise.resolve()
+    expect(h.invalidations()).toBe(before)
+    h.advance(60_000)
+    await Promise.resolve()
+    expect(h.invalidations()).toBe(before + 1)
+    expect((await h.text('gap:2')).trim()).toBe('┄ 4h ago')
+    await h.press('threads-section-toggle')
+    await h.render()
+    expect(h.timerPeriods()).toEqual([])
   })
 
   test(`expanded turn previews show the appropriate age on ${surface}`, async () => {
