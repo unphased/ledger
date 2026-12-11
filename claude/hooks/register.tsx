@@ -2977,20 +2977,45 @@ export const register: Register = on => {
         return <Image key={`${key}:diagram:${index}`} source={{ file: diagram.path, format: 'png' }} columns={columns} rows={rows} alt="diagram" />
       })
     }
-    const anchorCaption = (events: AnchoredEvent[], key: string) => {
+    const anchorItemBackground = (id: string) => {
+      for (const nodeId of l.items?.find(item => item.id === id)?.nodes ?? []) {
+        const node = l.tree.find(candidate => candidate.id === nodeId)
+        if (node) return node.color.bg
+      }
+      return undefined
+    }
+    const anchorLabelHover = (id: string): TextHoverProps => {
+      const scope = `item:${id}`
+      const backgroundColor = anchorItemBackground(id)
+      return backgroundColor ? { scope, backgroundColor } : { scope, underline: true }
+    }
+    const anchorGroupHover = (key: string, events: AnchoredEvent[], content: JSX.Element) => {
+      if (events.length === 0) return content
       const authored = events.filter(event => !event.guessed)
       const guessed = events.filter(event => event.guessed)
+      // One Box per distinct scope. Bound the added depth and give authored anchors first claim.
+      const ids = [...new Set([...authored, ...guessed].map(event => event.id))].slice(0, 4)
+      return ids.reduceRight((child, id) => <Box key={`anchor-hover:${key}:${id}`} flexDirection="column"
+        hover={{ scope: `item:${id}`, backgroundColor: anchorItemBackground(id) ?? ITEM_BLOCK_HOVER }}>{child}</Box>, content)
+    }
+    const anchorCaption = (events: AnchoredEvent[], key: string) => {
+      const authored = events.filter(event => !event.guessed)
+      const guessedIds = [...new Set(events.filter(event => event.guessed).map(event => event.id))]
       return <Box key={key} flexDirection="column">
         {authored.length === 1
-          ? <Text color={STATE_COLORS[authored[0]!.on]}>{`▸ ${STATE_GLYPHS[authored[0]!.on]} ${authored[0]!.id} → ${authored[0]!.on}`}</Text>
+          ? <Text color={STATE_COLORS[authored[0]!.on]} hover={anchorLabelHover(authored[0]!.id)}>
+              {`▸ ${STATE_GLYPHS[authored[0]!.on]} ${authored[0]!.id} → ${authored[0]!.on}`}
+            </Text>
           : authored.length > 1
-            ? <Text>{'▸ '}{authored.map((event, index) => <Text key={`${key}:event:${index}`} color={STATE_COLORS[event.on]}>
+            ? <Text>{'▸ '}{authored.map((event, index) => <Text key={`${key}:event:${index}`} color={STATE_COLORS[event.on]} hover={anchorLabelHover(event.id)}>
                 {`${index ? ' · ' : ''}${STATE_GLYPHS[event.on]} ${event.id} → ${event.on}`}
               </Text>)}</Text> : null}
         {authored.some(event => event.correctedBy) && <Text key={`${key}:corrected`} dimColor>
           {`⚓ anchored later by ${[...new Set(authored.flatMap(event => event.correctedBy ?? []))].join(' and ')}`}</Text>}
-        {guessed.length > 0 && <Text key={`${key}:guessed`} dimColor>
-          {`≈ guessed for ${[...new Set(guessed.map(event => event.id))].join(', ')}: not marked by the authoring model`}</Text>}
+        {guessedIds.length > 0 && <Text key={`${key}:guessed`} dimColor>
+          {'≈ guessed for '}{guessedIds.flatMap((id, index) => [index ? ', ' : '',
+            <Text key={`${key}:guessed:${id}`} hover={anchorLabelHover(id)}>{id}</Text>,
+          ])}{': not marked by the authoring model'}</Text>}
       </Box>
     }
     // Rail glyphs are clipped to the content's height, so only an upper bound is needed: wrapped prose rows plus
@@ -3000,7 +3025,7 @@ export const register: Register = on => {
     const anchorRail = (text: string, key: string, events: AnchoredEvent[], isCurrent: () => boolean, bodyWidth = contentWidth, body?: JSX.Element) => {
       const color = STATE_COLORS[events[0]!.on]
       const isGuessed = events.some(event => event.guessed)
-      return <Box key={`anchor-rail:${key}`} flexDirection="column">
+      return anchorGroupHover(key, events, <Box key={`anchor-rail:${key}`} flexDirection="column">
         {anchorCaption(events, `anchor-caption:${key}`)}
         <Box key={`anchor-rail:${key}:body`} flexDirection="row" columnGap={1}>
           {isGuessed
@@ -3016,7 +3041,7 @@ export const register: Register = on => {
             {body ?? exchangeBody(text, `${key}:body`, isCurrent, Math.max(1, bodyWidth - 2))}
           </Box>
         </Box>
-      </Box>
+      </Box>)
     }
     const anchoredTable = (source: string, start: number, key: string, events: AnchoredEvent[], isCurrent: () => boolean, bodyWidth: number) => {
       // The rail is the anchored row's own left border, so the table keeps the full width.
@@ -3058,14 +3083,15 @@ export const register: Register = on => {
           const labels = visible.map(({ text, event }, eventIndex) => <Text key={`${key}:legend:${eventIndex}`}
             color={STATE_COLORS[event.on]} dimColor={event.guessed || undefined}>{text}</Text>)
           const rowKey = `${key}:table-line:${index}`
-          if (rule && rowEvents.length) return <Box key={rowKey} flexDirection="row">
+          const hoverKey = `${key}:table-hover:${index}`
+          if (rule && rowEvents.length) return anchorGroupHover(hoverKey, rowEvents, <Box key={rowKey} flexDirection="row">
             <Text wrap="truncate-end"><Text>{`${raw[0]}${roomy ? '─ ' : ''}`}{labels}{`${roomy ? ' ' : ''}${'─'.repeat(remaining + (roomy ? 1 : 0))}${raw.at(-1)}`}</Text></Text>
-          </Box>
+          </Box>)
           const guessedRow = rowEvents.some(event => event.guessed)
           const rail = rowEvents.length > 0 && !rule && line[0]?.text.startsWith('│')
             ? <Text key={`${key}:rail:${index}`} color={STATE_COLORS[rowEvents[0]!.on]}
                 dimColor={guessedRow || undefined}>{guessedRow ? '┊' : '▐'}</Text> : undefined
-          return tableRow(rowKey, line, column => `${key}:cell:${index}:${column}`, { rail })
+          return anchorGroupHover(hoverKey, rowEvents, tableRow(rowKey, line, column => `${key}:cell:${index}:${column}`, { rail }))
         })}
       </Box>
     }

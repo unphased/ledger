@@ -2328,13 +2328,13 @@ for (const count of [1, 2, 6]) {
       })))
       const caption = rail.children!.find(node => String(node.props?.key).startsWith('anchor-caption:'))!
       for (const [index, id] of members.entries()) {
-        const cue = { scope: `item:${id}`, ...(id === 'other-item' ? { underline: true } : { backgroundColor: backgrounds[index] }) }
+        const cue: TextHoverProps = { scope: `item:${id}`, ...(id === 'other-item' ? { underline: true } : { backgroundColor: backgrounds[index] }) }
         const run = visitTree(caption).find(node => node.type === 'Text' && textContent(node).includes(`${id} → agent`) &&
           textContent(node).match(/→ agent/g)?.length === 1)
         expect(run?.hover).toEqual(cue)
         const itemRow = nodes.find(node => node.props?.key === `turn-item:7:1:${id}:row`)!
         expect(visitTree(itemRow).some(node => node.hover?.scope === cue.scope &&
-          node.hover.backgroundColor === cue.backgroundColor && node.hover.underline === cue.underline)).toBe(true)
+          node.hover?.backgroundColor === cue.backgroundColor && node.hover?.underline === cue.underline)).toBe(true)
       }
       expect(visitTree(rail).some(node => node.hover?.scope === 'item:other-item')).toBe(members.includes('other-item'))
     }
