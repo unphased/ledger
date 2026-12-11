@@ -636,7 +636,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
     h.setSnapshot(JSON.stringify(value))
     await h.invoke('turn.complete', turn('answer'))
     await h.setState('openExchanges', [1])
-    expect(await h.text()).not.toContain('ago')
+    // The thread's age range reads 'ago'; closed turn previews show none.
+    expect(await h.text()).not.toMatch(/(?:you|reply) · \S+ ago/)
     await h.press('turn:1:1:prompt')
     await h.press('turn:1:1:input:0')
     const text = await h.text()
