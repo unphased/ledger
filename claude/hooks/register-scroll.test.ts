@@ -130,11 +130,11 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await h.invoke('ui.render', message, drawing)
     await h.invoke('ui.render', { ...message, requestId: 'unrelated' }, drawing)
     expect(h.invalidations()).toBe(before)
-    h.advance(249)
+    await h.advance(249)
     expect(h.invalidations()).toBe(before)
-    h.advance(1)
+    await h.advance(1)
     expect(h.invalidations()).toBe(before + 1)
-    h.advance(250)
+    await h.advance(250)
     expect(h.invalidations()).toBe(before + 1)
     expect(await h.buttonLabel('exchange-jump:3')).toBe('↖j')
     expect(await h.hasKey('exchange-jump:4')).toBe(true)
@@ -176,7 +176,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
   test(`${surface} restores drawn prompt jumps after a plugin reload`, async () => {
     const h = await harness(surface)
     await h.invoke('ui.render', { component: 'UserMessage', requestId: 'p2', props: { text: 'Question 2' }, surface })
-    h.advance(250)
+    await h.advance(250)
     for (let i = 0; i < 20; i++) await Promise.resolve()
     await h.reload()
     expect(await h.hasKey('exchange-jump:2')).toBe(true)
@@ -188,7 +188,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await h.hasKey('exchange-jump:2')).toBe(true)
     h.failScroll(false)
     await h.invoke('ui.render', { component: 'UserMessage', requestId: 'p2', props: { text: 'Question 2' }, surface })
-    h.advance(250)
+    await h.advance(250)
     for (let i = 0; i < 20; i++) await Promise.resolve()
     await h.restart('s2')
     await h.reload()
@@ -369,15 +369,24 @@ async function harness(surface: 'terminal' | 'desktop', bodyRows = 30, bodyColum
       const text = Array.isArray(children) ? children[0] : children
       return props ? { ...button?.props, color: text?.props?.color } : button?.props?.label
     },
-    text: async () => {
+    text: async (key?: string) => {
       const tree = await render()
+      const find = (node: any): any => {
+        if (!node || typeof node !== 'object') return undefined
+        if ((node.key ?? node.props?.key) === key) return node
+        const children = Array.isArray(node) ? node : node.props?.children ?? node.children ?? []
+        for (const child of Array.isArray(children) ? children : [children]) {
+          const found = find(child)
+          if (found) return found
+        }
+      }
       const collect = (node: any): string => {
         if (typeof node === 'string' || typeof node === 'number') return String(node)
         if (!node || typeof node !== 'object') return ''
         const children = Array.isArray(node) ? node : node.props?.children ?? node.children ?? []
-        return (Array.isArray(children) ? children : [children]).map(collect).join('')
+        return (Array.isArray(children) ? children : [children]).map(collect).join('') || node.text || ''
       }
-      return collect(tree)
+      return collect(key ? find(tree) : tree)
     },
     scrolls,
     placedAtScroll,
@@ -419,14 +428,14 @@ async function harness(surface: 'terminal' | 'desktop', bodyRows = 30, bodyColum
       await invoke('session.start', { cwd: '/work/demo', surface, isInteractive: true }, { cwd: '/work/demo' })
     },
     time: () => now,
-    advance: (ms: number) => {
+    advance: async (ms: number) => {
       const target = now + ms
       while (true) {
         const due = [...timers].filter(timer => !timer.canceled && timer.due <= target).sort((a, b) => a.due - b.due)[0]
         if (!due) break
         now = due.due
-        due.fn()
         due.due += due.ms
+        await due.fn()
       }
       now = target
     },
@@ -518,6 +527,102 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await h.buttonLabel('thread:4')).toBe('▼ Newest #4 ×2')
   })
 
+  test(`thread headers keep the full age range when the name clips on ${surface}`, async () => {
+    const h = await harness(surface, 30, 27)
+    const value = JSON.parse(snapshot()) as Snapshot
+    const name = 'A particularly long thread name that cannot fit'
+    for (const exchange of value.exchanges) exchange.thread = name
+    value.exchanges[0]!.turns![0]!.startTs = timestampAgo(h.time(), 5 * 86400)
+    // Use the final timestamp of the last turn, not the first turn of the last exchange.
+    const second = value.exchanges[1]!.turns!
+    second[0]!.startTs = timestampAgo(h.time(), 4 * 3600)
+    second.push({ ...second[0]!, k: 2, finalTs: timestampAgo(h.time(), 3 * 3600) })
+    h.setSnapshot(JSON.stringify(value))
+    await h.invoke('turn.complete', turn('answer'))
+    await h.press('thread:1')
+    for (const marker of ['▶', '▼']) {
+      const text = await h.text()
+      const header = text.match(new RegExp(`${marker} [^▶▼]*?#1 ×2 5d–3h`))?.[0]
+      if (!header) throw new Error(text)
+      expect(header!.length).toBeLessThanOrEqual(27)
+      expect(header).not.toContain(name)
+      if (marker === '▶') await h.press('thread:1')
+    }
+  })
+
+  test(`thread and solo gaps respect visible exchange boundaries on ${surface}`, async () => {
+    const h = await harness(surface)
+    const value = JSON.parse(snapshot('First', { exchanges: 12, items: 0 })) as Snapshot
+    const ages = [10, 9, 8.5, undefined, 7, 6, 5, 4.5, 4, 3, 2, 1]
+    for (const [index, exchange] of value.exchanges.entries()) {
+      exchange.thread = index < 5 ? 'First group' : index === 9 || index === 10 ? 'Second group' : `Solo ${exchange.n}`
+      const age = ages[index]
+      if (age !== undefined) exchange.turns![0]!.startTs = timestampAgo(h.time(), age * 3600)
+    }
+    h.setSnapshot(JSON.stringify(value))
+    await h.invoke('turn.complete', turn('answer'))
+    await h.press('thread:1')
+    await h.press('thread:10')
+    await h.setState('openExchanges', [1])
+    expect(await h.text('solo-run:6')).toContain('≡ 4 one-exchange threads 6h–4h')
+    for (const n of [2, 6, 7, 11, 12]) {
+      expect((await h.text(`gap:${n}`)).trim()).toBe('┄ 1h later')
+    }
+    // No gap for the first row under an expanded header, missing timestamps, or intervals below an hour.
+    for (const n of [1, 3, 4, 5, 8, 9, 10]) expect(await h.hasKey(`gap:${n}`)).toBe(false)
+    expect(await h.text()).not.toContain('now')
+    await h.press('thread:10')
+    expect((await h.text('gap:10')).trim()).toBe('┄ 1h later') // Solo → collapsed thread.
+    expect(await h.hasKey('gap:11')).toBe(false)
+    expect((await h.text('gap:12')).trim()).toBe('┄ 1h later') // Collapsed thread → solo.
+  })
+
+  test(`equal elapsed gaps are all shown and missing timestamps don't start a timer on ${surface}`, async () => {
+    const h = await harness(surface)
+    const value = JSON.parse(snapshot('First', { exchanges: 4, items: 0 })) as Snapshot
+    h.setSnapshot(JSON.stringify(value))
+    await h.invoke('turn.complete', turn('answer'))
+    expect(await h.buttonLabel('thread:1')).toBe('▼ Test #1 ×4')
+    expect(h.timerPeriods()).toEqual([])
+    for (const [index, exchange] of value.exchanges.entries()) {
+      exchange.turns![0]!.startTs = timestampAgo(h.time(), (73 - index * 2) * 3600)
+    }
+    h.setSnapshot(JSON.stringify(value))
+    await h.invoke('turn.complete', turn('answer'))
+    for (const n of [2, 3, 4]) expect((await h.text(`gap:${n}`)).trim()).toBe('┄ 2h later')
+    // After collapsing both multi-exchange threads, the gap uses the left thread's last final timestamp.
+    value.exchanges[2]!.thread = value.exchanges[3]!.thread = 'Next'
+    value.exchanges[1]!.turns![0]!.finalTs = timestampAgo(h.time(), 70 * 3600)
+    h.setSnapshot(JSON.stringify(value))
+    await h.invoke('turn.complete', turn('answer'))
+    await h.press('thread:3')
+    expect((await h.text('gap:3')).trim()).toBe('┄ 1h later')
+    expect(await h.hasKey('gap:2')).toBe(false)
+    expect(await h.hasKey('gap:4')).toBe(false)
+  })
+
+  test(`thread age refresh redraws only when a visible age changes on ${surface}`, async () => {
+    const h = await harness(surface)
+    const value = JSON.parse(snapshot()) as Snapshot
+    value.exchanges[0]!.turns![0]!.startTs = timestampAgo(h.time(), 5 * 3600)
+    value.exchanges[1]!.turns![0]!.startTs = timestampAgo(h.time(), 3 * 3600 + 58 * 60)
+    h.setSnapshot(JSON.stringify(value))
+    await h.invoke('turn.complete', turn('answer'))
+    expect((await h.text('gap:2')).trim()).toBe('┄ 1h later')
+    expect(await h.text()).toContain('#1 ×2 5h–3h')
+    expect(h.timerPeriods()).toEqual([60000])
+    const before = h.invalidations()
+    await h.advance(60_000)
+    expect(h.invalidations()).toBe(before)
+    await h.advance(60_000)
+    expect(h.invalidations()).toBe(before + 1)
+    expect(await h.text()).toContain('#1 ×2 5h–4h')
+    expect((await h.text('gap:2')).trim()).toBe('┄ 1h later')
+    await h.press('threads-section-toggle')
+    await h.render()
+    expect(h.timerPeriods()).toEqual([])
+  })
+
   test(`expanded turn previews show the appropriate age on ${surface}`, async () => {
     const h = await harness(surface)
     const value = JSON.parse(snapshot())
@@ -567,9 +672,9 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await h.render()
     expect(h.timerPeriods()).toEqual([60000])
     const before = h.invalidations()
-    h.advance(59_999)
+    await h.advance(59_999)
     expect(h.invalidations()).toBe(before)
-    h.advance(1)
+    await h.advance(1)
     expect(h.invalidations()).toBe(before + 1)
     // A restored partial expansion first opens both parts, then closes both.
     await h.press('turn:1:1:reply')

@@ -3,7 +3,7 @@ import type { EngineInterface, On, SessionStartInput, TextHoverProps } from 'cla
 import type { Engine } from 'claude-code/testing'
 
 import type { Snapshot, SnapshotItem } from '../types'
-import { closedAskRevealTargets, closedAskStatusGlyph, exchangeRevealId, formatAgo, pressPivotTarget, scrollTo, strip } from './register'
+import { ageRange, closedAskRevealTargets, closedAskStatusGlyph, compactAgo, compactDuration, exchangeRevealId, formatAgo, pressPivotTarget, scrollTo, strip } from './register'
 import { serializePlotPointer } from './plot-pointer'
 import { plotLayout, priorityPoints } from './plot'
 
@@ -53,6 +53,30 @@ test('v3 assistant display forwards isSummary exactly and leaves the input untou
     expect(props.text).toBe('‹Passage›«task w»')
     await ui.unmount()
   }
+})
+
+test('compactAgo floors a single unit and switches at each boundary', () => {
+  const now = Date.parse('2025-01-01T00:00:00Z')
+  const day = 86400
+  for (const [seconds, expected] of [
+    [-1, 'now'], [0, 'now'], [59, 'now'], [60, '1m'], [3599, '59m'], [3600, '1h'],
+    [day - 1, '23h'], [day, '1d'], [30 * day - 1, '29d'], [30 * day, '1mo'],
+    [365 * day - 1, '12mo'], [365 * day, '1y'], [730 * day, '2y'],
+  ] as const) expect(compactAgo(new Date(now - seconds * 1000).toISOString(), now)).toBe(expected)
+  expect(compactAgo('invalid', now)).toBe('now')
+})
+
+test('compactDuration uses the same compact units without a timestamp', () => {
+  for (const [hours, expected] of [[1, '1h'], [3.5, '3h'], [120, '5d'], [2880, '4mo'], [17520, '2y']] as const) {
+    expect(compactDuration(hours * 3600_000)).toBe(expected)
+  }
+})
+
+test('ageRange puts the older end first and collapses matching ages', () => {
+  const now = Date.parse('2025-01-01T00:00:00Z')
+  expect(ageRange('2024-12-27T00:00:00Z', '2024-12-31T21:00:00Z', now)).toBe('5d–3h')
+  expect(ageRange('2024-12-31T21:00:00Z', '2024-12-27T00:00:00Z', now)).toBe('5d–3h')
+  expect(ageRange('2024-12-31T20:15:00Z', '2024-12-31T21:00:00Z', now)).toBe('3h')
 })
 
 test('formatAgo floors all units and switches at every prescribed boundary', () => {

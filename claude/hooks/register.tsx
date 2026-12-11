@@ -261,7 +261,9 @@ async function revealBandNode($: EngineInterface, id?: string) {
 }
 
 let ageTimer: { cancel: () => void } | null = null
-let ageTimerPeriod = 0
+let ageLabelsAt: ((now: number) => string) | undefined
+let renderedAgeSignature = ''
+let hasNonTurnAges = false
 type PaneLayout = { offset: number; bodyRows: number; totalRows: number; headers: { key: string; row: number }[] }
 let paneLayout: PaneLayout | null = null
 let priorityItemRows = new Map<string, number>()
@@ -287,6 +289,33 @@ export function formatAgo(timestamp: string, now: number): string {
   const totalDays = Math.floor(seconds / (24 * 60 * 60))
   if (seconds < 365 * 24 * 60 * 60) return `${Math.floor(totalDays / 30)}mo${totalDays % 30}d${hour}h${minute}m ago`
   return `${Math.floor(totalDays / 365)}y${totalDays % 365}d${hour}h${minute}m ago`
+}
+
+const GAP_MS = 60 * 60_000
+
+export function compactDuration(ms: number): string {
+  const minutes = Math.floor(ms / 60_000)
+  if (!Number.isFinite(minutes) || minutes < 1) return '0m'
+  if (minutes < 60) return `${minutes}m`
+  if (minutes < 1440) return `${Math.floor(minutes / 60)}h`
+  const days = Math.floor(minutes / 1440)
+  if (days < 30) return `${days}d`
+  if (days < 365) return `${Math.floor(days / 30)}mo`
+  return `${Math.floor(days / 365)}y`
+}
+
+export function compactAgo(timestamp: string | number, now: number): string {
+  const at = typeof timestamp === 'string' ? Date.parse(timestamp) : timestamp
+  const duration = compactDuration(now - at)
+  return duration === '0m' ? 'now' : duration
+}
+
+export function ageRange(startTs: string | number, endTs: string | number, now: number): string {
+  const start = typeof startTs === 'string' ? Date.parse(startTs) : startTs
+  const end = typeof endTs === 'string' ? Date.parse(endTs) : endTs
+  const older = compactAgo(Math.min(start, end), now)
+  const newer = compactAgo(Math.max(start, end), now)
+  return older === newer ? older : `${older}–${newer}`
 }
 
 // Hover follow scopes nest one Text each; hosts refuse trees deeper than 32.
@@ -334,6 +363,24 @@ const turnsOf = (exchange: Exchange): Turn[] => exchange.turns ?? [{
   k: 1, trigger: 'you' as const, startId: exchange.promptId, finalId: exchange.finalId,
   ...(exchange.gist ? { gist: exchange.gist } : {}), hasTrailer: false, items: [],
 }]
+type TimeSpan = { start: number; end: number }
+const exchangeSpan = (exchange: Exchange): TimeSpan | undefined => {
+  const turns = turnsOf(exchange)
+  const last = turns.at(-1)
+  const start = Date.parse(turns[0]?.startTs ?? '')
+  const end = Date.parse(last?.finalTs ?? last?.startTs ?? '')
+  if (Number.isFinite(start) && Number.isFinite(end)) return { start, end }
+}
+
+const spanning = (exchanges: Exchange[]) => {
+  let start = Infinity, end = -Infinity
+  for (const exchange of exchanges) {
+    const span = exchangeSpan(exchange)
+    if (span) { start = Math.min(start, span.start); end = Math.max(end, span.end) }
+  }
+  if (start !== Infinity) return { start, end }
+}
+
 const turnExists = (key: string) => {
   const [n, k, part, i] = key.split(':')
   const exchange = currentLedger?.threads.flatMap(thread => thread.exchanges).find(exchange => exchange.n === Number(n))
@@ -364,22 +411,33 @@ const openPreviewTimestamps = (exchangeNs: readonly number[], turnKeys: readonly
 const stopAgeTimer = () => {
   ageTimer?.cancel()
   ageTimer = null
-  ageTimerPeriod = 0
+  ageLabelsAt = undefined
+  hasNonTurnAges = false
 }
 // Once a minute, never per second: every redraw replaces each Button's handle, and a click that
 // lands mid-redraw meets a stale one ("no handler is held under handle N").
 const AGE_TICK_MS = 60_000
-const syncAgeTimer = ($: EngineInterface, timestamps: readonly string[]) => {
-  if (timestamps.length === 0) { stopAgeTimer(); return }
-  if (ageTimer && ageTimerPeriod === AGE_TICK_MS) return
-  stopAgeTimer()
-  ageTimerPeriod = AGE_TICK_MS
-  ageTimer = $.clock.every(AGE_TICK_MS, () => $.ui.invalidate('ui.render'))
+function syncAgeTimer($: EngineInterface, labelsAt: ((now: number) => string) | undefined, signature: string, nonTurnAges: boolean) {
+  if (!labelsAt) { stopAgeTimer(); return }
+  ageLabelsAt = labelsAt
+  renderedAgeSignature = signature
+  hasNonTurnAges = nonTurnAges
+  ageTimer ??= $.clock.every(AGE_TICK_MS, async () => {
+    const timer = ageTimer
+    const now = await $.clock.now()
+    if (timer !== ageTimer || !ageLabelsAt) return
+    const signature = ageLabelsAt(now)
+    if (signature !== renderedAgeSignature) {
+      renderedAgeSignature = signature
+      $.ui.invalidate('ui.render')
+    }
+  })
 }
 const refreshAgeTimer = async ($: EngineInterface) => {
+  // The next render picks up newly visible labels. Stop immediately when the last turn preview closes.
+  if (hasNonTurnAges || !ageTimer) return
   const [exchangeNs, turnKeys] = await Promise.all([read($, openExchanges), read($, openTurns)])
-  const timestamps = openPreviewTimestamps(exchangeNs, turnKeys)
-  syncAgeTimer($, timestamps)
+  if (!hasNonTurnAges && !openPreviewTimestamps(exchangeNs, turnKeys).length) stopAgeTimer()
 }
 type ItemChangeSegment = { text: string; color?: string; bold?: boolean }
 type ItemTimelineChange = { text: string; segments: ItemChangeSegment[] }
@@ -2420,8 +2478,10 @@ export const register: Register = on => {
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     await flushModLog($)
     const renderStart = performance.now()
+    let syncRenderedAges = stopAgeTimer
     try {
       let tree = await drawPane()
+      syncRenderedAges()
       const chars = logTreeChars(tree)
       if (chars.total > 98_000) {
         const { Box, Text } = $.ui.resolve(e)
@@ -2436,7 +2496,9 @@ export const register: Register = on => {
       modLog(`render error: ${reason}${frame ? ` ${frame}` : ''}`)
       if (await recoverOnce($)) {
         try {
+          syncRenderedAges = stopAgeTimer
           const recovered = await drawPane()
+          syncRenderedAges()
           await flushModLog($)
           return recovered
         } catch (again) {
@@ -2492,13 +2554,14 @@ export const register: Register = on => {
     const searched = query ? filterLedger(l, query) : l
     const soloNs = new Set(l.threads.flatMap(thread => thread.exchanges.length === 1 ? [thread.exchanges[0]!.n] : []))
     const isSoloThread = (thread: Thread) => soloNs.has(thread.exchanges[0]!.n)
-    const soloRuns = new Map<number, { first: number; count: number }>()
-    let run: { first: number; count: number } | undefined
+    const soloRuns = new Map<number, { first: number; count: number; exchanges: Exchange[] }>()
+    let run: { first: number; count: number; exchanges: Exchange[] } | undefined
     for (const thread of searched.threads) {
       if (!isSoloThread(thread)) { run = undefined; continue }
       const n = thread.exchanges[0]!.n
-      run ??= { first: n, count: 0 }
+      run ??= { first: n, count: 0, exchanges: [] }
       run.count++
+      run.exchanges.push(thread.exchanges[0]!)
       soloRuns.set(n, run)
     }
     const allExchanges = l.threads.flatMap(thread => thread.exchanges)
@@ -2533,6 +2596,33 @@ export const register: Register = on => {
     const threadOpen = (thread: Thread) => thread.exchanges.some(exchange => exchangeNs.includes(exchange.n)) ||
       (!isSoloThread(thread) && (!!query || baseThreadOpen(thread)))
     const expandedThreads = threadsExpanded && !query ? searched.threads.filter(threadOpen) : []
+    const threadSpans = new Map<number, TimeSpan>()
+    const threadGaps = new Map<number, string>()
+    let previousEnd: number | undefined
+    const measureGap = (n: number, start?: number, end?: number) => {
+      if (start !== undefined && previousEnd !== undefined && start - previousEnd >= GAP_MS) {
+        threadGaps.set(n, `┄ ${compactDuration(start - previousEnd)} later`)
+      }
+      previousEnd = end
+    }
+    for (const thread of threadsExpanded && paneView === 'chrono' ? searched.threads : []) {
+      const first = thread.exchanges[0]!.n
+      const run = soloRuns.get(first)
+      if (!run || (run.first === first && run.count > 1)) {
+        const span = spanning(run?.exchanges ?? thread.exchanges)
+        if (span) threadSpans.set(first, span)
+      }
+      if (!run && !threadOpen(thread)) {
+        measureGap(first, exchangeSpan(thread.exchanges[0]!)?.start, exchangeSpan(thread.exchanges.at(-1)!)?.end)
+        continue
+      }
+      // An expanded header is not an exchange row; never put a gap under it before its first exchange.
+      if (!run) previousEnd = undefined
+      for (const exchange of visibleThreadExchanges(thread)) {
+        const span = exchangeSpan(exchange)
+        measureGap(exchange.n, span?.start, span?.end)
+      }
+    }
     const itemEventCount = (id: string) => l.items?.find(item => item.id === id)?.events?.length ?? 0
     const archivedMode = await read($, archivedSort)
     // State sort groups the list by what each row is waiting on; ties fall back to most recent first.
@@ -2587,7 +2677,6 @@ export const register: Register = on => {
     const turnParts = (n: number, turn: Turn): TurnPart[] => [...(turn.k === 1 ? ['prompt' as const] : []),
       ...(turn.inputs ?? []).flatMap((input, i) => input.kind === 'you' ? [`input:${i}` as const] : []),
       ...(turn.hasTrailer === true || l.threads.some(thread => thread.exchanges.some(exchange => exchange.n === n && exchange.pending)) ? ['reply' as const] : [])]
-    const visibleExchangeNs = exchangeNs.filter(n => searched.threads.some(thread => thread.exchanges.some(exchange => exchange.n === n)))
     const exchangeAt = (n: number) => l.threads.flatMap(thread => thread.exchanges).find(exchange => exchange.n === n)
     const turnAt = (n: number, k: number) => exchangeAt(n)?.turns?.find(turn => turn.k === k)
     // The turn's own gist, else the exchange's: a hand-back turn may carry none.
@@ -2599,16 +2688,27 @@ export const register: Register = on => {
         turn.inputs?.find(input => input.kind === 'notification')?.text)?.split(/\r?\n/)[0]
       return { label: `turn ${k} · ${turn.trigger}`, summary }
     }
-    // Item event preview labels keep the age timer alive too.
-    const previewTimestamps = inspectedIds.flatMap(id => [...(itemPreviews.get(id)?.values() ?? [])]
-      .flatMap(preview => [turnAt(preview.n, preview.k)?.startTs, turnAt(preview.n, preview.k)?.finalTs,
-        ...(preview.data?.replyBlocks?.map(block => block.at) ?? []),
-        ...(preview.data?.inputs.map(input => input.at) ?? []),
-        ...(turnAt(preview.n, preview.k)?.inputs?.filter(input => input.kind === 'you').map(input => input.ts) ?? [])]
-        .filter((ts): ts is string => !!ts)))
-    const timestamps = [...openPreviewTimestamps(visibleExchangeNs, turnKeys), ...previewTimestamps]
-    const now = timestamps.length > 0 ? await $.clock.now() : 0
-    syncAgeTimer($, timestamps)
+    const previewHasAges = inspectedIds.some(id => [...(itemPreviews.get(id)?.values() ?? [])].some(preview => {
+      const turn = turnAt(preview.n, preview.k)
+      return turn?.startTs || turn?.finalTs || turn?.inputs?.some(input => input.kind === 'you' && input.ts) ||
+        preview.data?.replyBlocks?.some(block => block.at) || preview.data?.inputs.some(input => input.at)
+    }))
+    const now = threadSpans.size || previewHasAges || openPreviewTimestamps(exchangeNs, turnKeys).length ? await $.clock.now() : 0
+    const threadLabelsAt = (at: number) => [...threadSpans].map(([n, span]) => [n, ageRange(span.start, span.end, at)] as const)
+    const threadLabels = new Map(threadLabelsAt(now))
+    const shownAges = new Set<string>()
+    let itemAges = false
+    const showAge = (timestamp: string, item = true) => {
+      shownAges.add(timestamp)
+      itemAges ||= item
+      return formatAgo(timestamp, now)
+    }
+    syncRenderedAges = () => {
+      const labelsAt = (at: number) => [...threadLabelsAt(at).map(([, age]) => age),
+        ...[...shownAges].map(timestamp => formatAgo(timestamp, at))].join('|')
+      const signature = labelsAt(now)
+      syncAgeTimer($, signature ? labelsAt : undefined, signature, itemAges || threadLabels.size > 0)
+    }
     const turnItems = (n: number, k: number) => {
       const occurrence = new Map<string, number>()
       return (turnAt(n, k)?.items ?? []).map(item => {
@@ -2730,6 +2830,7 @@ export const register: Register = on => {
       const run = soloRuns.get(first)
       if (run?.first === first && run.count > 1) estimatedRows++
       if (!run) {
+        if (!threadOpen(thread) && threadGaps.has(first)) estimatedRows++
         rowHeaders.push({ key: `thread:${first}`, row: estimatedRows })
         estimatedRows++
         if (!threadOpen(thread)) {
@@ -2740,6 +2841,7 @@ export const register: Register = on => {
       const visible = visibleThreadExchanges(thread)
       if (visible.length < thread.exchanges.length) estimatedRows++
       for (const exchange of visible) {
+        if (threadGaps.has(exchange.n)) estimatedRows++
         rowHeaders.push({ key: `x:${exchange.n}`, row: estimatedRows })
         estimatedRows++
         if (exchangeNs.includes(exchange.n)) estimatedRows += 2 // Outer border.
@@ -3161,7 +3263,7 @@ export const register: Register = on => {
         const { block, start, end } = entry!
         const index = imageBlocks.indexOf(block)
         if (index > 0 && block.toolsBefore > 0) {
-          const ago = block.at ? formatAgo(block.at, now) : ''
+          const ago = block.at ? showAge(block.at) : ''
           const calls = `${block.toolsBefore} tool ${block.toolsBefore === 1 ? 'call' : 'calls'}${ago ? ` · ${ago}` : ''}`
           rendered.push(<Box key={`${key}:tools:${index}`} flexDirection="row">
             <Text dimColor>{`── ${calls} `}</Text>{ruleFiller()}<Text dimColor>──</Text>
@@ -3382,7 +3484,7 @@ export const register: Register = on => {
             const previewBodyWidth = Math.max(1, contentWidth - 2)
             const replyHeading = (at?: string) => {
               const ts = at ?? turnAt(line.n, line.k)?.finalTs
-              const metadata = `${turnHeader ? ` · ${turnHeader.label}` : ''}${ts ? ` · ${formatAgo(ts, now)}` : ''}`
+              const metadata = `${turnHeader ? ` · ${turnHeader.label}` : ''}${ts ? ` · ${showAge(ts)}` : ''}`
               const summary = turnHeader?.summary ? clip(` · ${turnHeader.summary}`, Math.max(0, previewBodyWidth - [...`reply${metadata}`].length)) : ''
               return <Text key={`${key}:reply-heading`}><Text bold>reply</Text><Text dimColor>{metadata}{summary}</Text></Text>
             }
@@ -3417,13 +3519,13 @@ export const register: Register = on => {
                     {parts.prompt.text !== '' && <>
                       <Text><Text bold>{`#${line.n}·${line.k} you`}</Text>{(() => {
                         const ts = turnAt(line.n, line.k)?.startTs
-                        return ts ? <Text dimColor>{` · ${formatAgo(ts, now)}`}</Text> : null
+                        return ts ? <Text dimColor>{` · ${showAge(ts)}`}</Text> : null
                       })()}</Text>
                       <Text color={USER_TURN_FG}>{parts.prompt.text}</Text>
                     </>}
                     {!data?.replyBlocks?.length && parts.prompt.inputs.map((input, i) => {
                       const ts = turnAt(line.n, line.k)?.inputs?.find(item => item.uuid === input.uuid)?.ts
-                      const ago = ts ? formatAgo(ts, now) : ''
+                      const ago = ts ? showAge(ts) : ''
                       return <Box key={`${key}:input:${i}`} flexDirection="column">
                         <Text><Text bold>{`#${line.n}·${line.k} you (mid-turn)`}</Text>{ago && <Text dimColor>{` · ${ago}`}</Text>}</Text>
                         <Text color={USER_TURN_FG}>{input.text.trimEnd()}</Text>
@@ -3433,7 +3535,7 @@ export const register: Register = on => {
                   {data && (data.replyBlocks?.length || data.skills?.length) ? renderReplyStream(data, `${key}:reply`, isCurrent, previewAnchorEvents, previewBodyWidth,
                     data.inputs.filter(input => input.kind === 'you').map((input, i) => ({ at: input.at, render: () => {
                       const ts = input.at ?? turnAt(line.n, line.k)?.inputs?.find(item => item.uuid === input.uuid)?.ts
-                      const ago = ts ? formatAgo(ts, now) : ''
+                      const ago = ts ? showAge(ts) : ''
                       return <Box key={`${key}:input:${i}`} flexDirection="column" paddingX={1}>
                         <Text><Text bold>{`#${line.n}·${line.k} you (mid-turn)`}</Text>{ago && <Text dimColor>{` · ${ago}`}</Text>}</Text>
                         <Text color={USER_TURN_FG}>{input.text.trimEnd()}</Text>
@@ -4158,6 +4260,10 @@ export const register: Register = on => {
     if (paneView === 'semantic') return perf.time('semantic', renderSemantic)
     if (paneView === 'provenance') return renderProvenance()
 
+    const gapRow = (n: number, indent: number) => {
+      const label = threadGaps.get(n)
+      return label && <Box key={`gap:${n}`} paddingLeft={indent}><Text dimColor>{label}</Text></Box>
+    }
     return (
       <Box flexDirection="column">
         {l.title && <Text weight="bold">{rowLabel(l.title)}</Text>}
@@ -4240,26 +4346,33 @@ export const register: Register = on => {
           const solo = !!run
           const showGists = run && run.count > 1 && gistRuns[run.first]
           const name = solo && !showGists && thread.label.trim() !== '(not yet in ledger)' ? thread.label.trim() : ''
-          const header = solo ? null : row(
-            `thread:${first}`,
-            `${threadOpen(thread) ? '▼' : '▶'} ${thread.label} ${span(thread)}`,
-            () => {
-              const key = String(first)
-              return update($, threadStates, states => {
-                const current = states ?? {}
-                return { ...current, [key]: !(current[key] ?? thread === l.threads.at(-1)) }
-              })
-            },
-          )
+          const open = threadOpen(thread)
+          const key = `thread:${first}`
+          const marker = open ? '▼' : '▶'
+          const numbers = span(thread)
+          const age = threadLabels.get(first)
+          const suffix = age ? ` ${age}` : ''
+          const label = clip(thread.label.replace(/[\r\n\t]+/g, ' '), width - marker.length - numbers.length - suffix.length - 2)
+          const heading = `${marker}${label ? ` ${label}` : ''} ${numbers}`
+          const toggle = () => update($, threadStates, states => ({
+            ...states, [String(first)]: !(states?.[String(first)] ?? thread === l.threads.at(-1)),
+          }))
+          const header = solo ? null : !age ? row(key, heading, toggle)
+            : terminal ? <Button key={key} plain label={heading + suffix} hover={rowHover(key)} onPress={toggle}>
+              <Text>{heading}<Text dimColor>{suffix}</Text></Text>
+            </Button> : <Box key={`${key}:aged`} flexDirection="row">
+              <Button key={key} plain label={heading} hover={rowHover(key)} onPress={toggle}><Text>{heading}</Text></Button>
+              <Box flexShrink={0}><Text dimColor>{suffix}</Text></Box>
+            </Box>
           // A closed thread still shows the title changes inside it, indented under its label.
-          if (header && !threadOpen(thread)) return [threadScoped(first, thread, header), ...l.titles.flatMap((change, index) => thread.exchanges.some(exchange => exchange.n === change.n)
+          if (header && !open) return [gapRow(first, 0), threadScoped(first, thread, header), ...l.titles.flatMap((change, index) => thread.exchanges.some(exchange => exchange.n === change.n)
             ? [<Text key={`title:${index}`} dimColor wrap="truncate-end">{`${' '.repeat(terminal ? 3 : 2)}${titleLabel(change).replace(/[\r\n\t]+/g, ' ')}`}</Text>] : [])]
           const visible = visibleThreadExchanges(thread)
           const remaining = thread.exchanges.length - visible.length
           return [
             header,
             run?.first === first && run.count > 1 && <Box key={`solo-run:${first}`} flexDirection="row" columnGap={1}>
-              <Text dimColor>{`≡ ${run.count} one-exchange threads`}</Text>
+              <Text dimColor>{`≡ ${run.count} one-exchange threads${suffix}`}</Text>
               <Button key={`solo-run-toggle:${first}`} label={showGists ? 'gists' : 'names'}
                 onPress={() => update($, soloRunGists, runs => ({ ...runs, [first]: !runs[first] }))} />
             </Box>,
@@ -4351,7 +4464,7 @@ export const register: Register = on => {
                     const last = childKeys.at(-1) === `turn:${key}`
                     const expanded = turnKeys.includes(key)
                     const timestamp = expanded || (interleaved && input) ? timestampForPart(turn, part) : undefined
-                    const ago = timestamp ? formatAgo(timestamp, now) : ''
+                    const ago = timestamp ? showAge(timestamp, false) : ''
                     const ageLabel = ago ? ` · ${ago}` : ''
                     const labelWidth = Math.max(1, childWidth - (terminal ? 8 : 10) - (terminal ? ageLabel.length : 0))
                     const label = rowLabel(`${last ? '└' : '├'} ${field}`, labelWidth)
@@ -4434,6 +4547,7 @@ export const register: Register = on => {
                   hover={rowHover(`exchange-collapse:${exchange.n}`)} onPress={onPress} />
               </Box> : highlighted
               return [
+                gapRow(exchange.n, indent),
                 <Box key={`exchange-container:${exchange.n}`} flexDirection="column">
                   <Box key={`exchange-row:${exchange.n}`} flexDirection="row" columnGap={1}>{block}{!exchangeOpen && solo && pivotButton}{!exchangeOpen && jumpButton}</Box>
                 </Box>,
