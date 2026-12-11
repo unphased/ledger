@@ -130,11 +130,11 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await h.invoke('ui.render', message, drawing)
     await h.invoke('ui.render', { ...message, requestId: 'unrelated' }, drawing)
     expect(h.invalidations()).toBe(before)
-    h.advance(249)
+    await h.advance(249)
     expect(h.invalidations()).toBe(before)
-    h.advance(1)
+    await h.advance(1)
     expect(h.invalidations()).toBe(before + 1)
-    h.advance(250)
+    await h.advance(250)
     expect(h.invalidations()).toBe(before + 1)
     expect(await h.buttonLabel('exchange-jump:3')).toBe('↖j')
     expect(await h.hasKey('exchange-jump:4')).toBe(true)
@@ -176,7 +176,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
   test(`${surface} restores drawn prompt jumps after a plugin reload`, async () => {
     const h = await harness(surface)
     await h.invoke('ui.render', { component: 'UserMessage', requestId: 'p2', props: { text: 'Question 2' }, surface })
-    h.advance(250)
+    await h.advance(250)
     for (let i = 0; i < 20; i++) await Promise.resolve()
     await h.reload()
     expect(await h.hasKey('exchange-jump:2')).toBe(true)
@@ -188,7 +188,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await h.hasKey('exchange-jump:2')).toBe(true)
     h.failScroll(false)
     await h.invoke('ui.render', { component: 'UserMessage', requestId: 'p2', props: { text: 'Question 2' }, surface })
-    h.advance(250)
+    await h.advance(250)
     for (let i = 0; i < 20; i++) await Promise.resolve()
     await h.restart('s2')
     await h.reload()
@@ -384,7 +384,7 @@ async function harness(surface: 'terminal' | 'desktop', bodyRows = 30, bodyColum
         if (typeof node === 'string' || typeof node === 'number') return String(node)
         if (!node || typeof node !== 'object') return ''
         const children = Array.isArray(node) ? node : node.props?.children ?? node.children ?? []
-        return (Array.isArray(children) ? children : [children]).map(collect).join('')
+        return (Array.isArray(children) ? children : [children]).map(collect).join('') || node.text || ''
       }
       return collect(key ? find(tree) : tree)
     },
@@ -428,14 +428,14 @@ async function harness(surface: 'terminal' | 'desktop', bodyRows = 30, bodyColum
       await invoke('session.start', { cwd: '/work/demo', surface, isInteractive: true }, { cwd: '/work/demo' })
     },
     time: () => now,
-    advance: (ms: number) => {
+    advance: async (ms: number) => {
       const target = now + ms
       while (true) {
         const due = [...timers].filter(timer => !timer.canceled && timer.due <= target).sort((a, b) => a.due - b.due)[0]
         if (!due) break
         now = due.due
-        due.fn()
         due.due += due.ms
+        await due.fn()
       }
       now = target
     },
@@ -539,11 +539,11 @@ for (const surface of ['terminal', 'desktop'] as const) {
     second.push({ ...second[0]!, k: 2, finalTs: timestampAgo(h.time(), 3 * 3600) })
     h.setSnapshot(JSON.stringify(value))
     await h.invoke('turn.complete', turn('answer'))
-    await h.setState('threadStates', { '1': false })
+    await h.press('thread:1')
     for (const marker of ['▶', '▼']) {
       const text = await h.text()
       const header = text.match(new RegExp(`${marker} [^▶▼]*?#1 ×2 5d–3h`))?.[0]
-      expect(header).toBeDefined()
+      if (!header) throw new Error(text)
       expect(header!.length).toBeLessThanOrEqual(27)
       expect(header).not.toContain(name)
       if (marker === '▶') await h.press('thread:1')
@@ -561,7 +561,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
     }
     h.setSnapshot(JSON.stringify(value))
     await h.invoke('turn.complete', turn('answer'))
-    await h.setState('threadStates', { '1': true, '10': true })
+    await h.press('thread:1')
+    await h.press('thread:10')
     await h.setState('openExchanges', [1])
     expect(await h.text('solo-run:6')).toContain('≡ 4 one-exchange threads 6h–4h')
     for (const n of [2, 6, 7, 11, 12]) {
@@ -570,7 +571,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     // No gap for the first row under an expanded header, missing timestamps, or intervals below an hour.
     for (const n of [1, 3, 4, 5, 8, 9, 10]) expect(await h.hasKey(`gap:${n}`)).toBe(false)
     expect(await h.text()).not.toContain('now')
-    await h.setState('threadStates', { '1': true, '10': false })
+    await h.press('thread:10')
     expect((await h.text('gap:10')).trim()).toBe('┄ 1h later') // Solo → collapsed thread.
     expect(await h.hasKey('gap:11')).toBe(false)
     expect((await h.text('gap:12')).trim()).toBe('┄ 1h later') // Collapsed thread → solo.
@@ -594,7 +595,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     value.exchanges[1]!.turns![0]!.finalTs = timestampAgo(h.time(), 70 * 3600)
     h.setSnapshot(JSON.stringify(value))
     await h.invoke('turn.complete', turn('answer'))
-    await h.setState('threadStates', { '1': false, '3': false })
+    await h.press('thread:3')
     expect((await h.text('gap:3')).trim()).toBe('┄ 1h later')
     expect(await h.hasKey('gap:2')).toBe(false)
     expect(await h.hasKey('gap:4')).toBe(false)
@@ -611,11 +612,9 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await h.text()).toContain('#1 ×2 5h–3h')
     expect(h.timerPeriods()).toEqual([60000])
     const before = h.invalidations()
-    h.advance(60_000)
-    await Promise.resolve()
+    await h.advance(60_000)
     expect(h.invalidations()).toBe(before)
-    h.advance(60_000)
-    await Promise.resolve()
+    await h.advance(60_000)
     expect(h.invalidations()).toBe(before + 1)
     expect(await h.text()).toContain('#1 ×2 5h–4h')
     expect((await h.text('gap:2')).trim()).toBe('┄ 1h later')
@@ -673,9 +672,9 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await h.render()
     expect(h.timerPeriods()).toEqual([60000])
     const before = h.invalidations()
-    h.advance(59_999)
+    await h.advance(59_999)
     expect(h.invalidations()).toBe(before)
-    h.advance(1)
+    await h.advance(1)
     expect(h.invalidations()).toBe(before + 1)
     // A restored partial expansion first opens both parts, then closes both.
     await h.press('turn:1:1:reply')
