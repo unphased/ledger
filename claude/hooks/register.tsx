@@ -1611,6 +1611,74 @@ async function editTree($: EngineInterface, input: string) {
   }
 }
 
+// Known item ids (bare or in code spans, outside fences and links) become pressable item links.
+function linkifyItemIds(text: string, ids: Set<string>) {
+  const hrefs = new Set<string>()
+  let fence = ''
+  let rewritten = ''
+  let copied = 0
+  const pattern = /^ {0,3}(`{3,}|~{3,})([^\n]*)(?:\n|$)|(!?\[(?:\\.|[^\]\\]|\[[^\]]*\])*\]\()|!?\[(?:\\.|[^\]\\]|\[[^\]]*\])*\]\[[^\]\n]*\]|<[^>\n]*>|https?:\/\/[^\s<>]+|(?<!`)(`+)([\s\S]*?)(?<!`)\4(?!`)|(?<![A-Za-z0-9_-])([a-z0-9-]+)(?![A-Za-z0-9_-])/gm
+  for (let match; (match = pattern.exec(text));) {
+    const [, marker, tail = '', link, ticks, code, bare] = match
+    if (marker) {
+      if (!fence) fence = marker
+      else if (marker[0] === fence[0] && marker.length >= fence.length && !tail.trim()) fence = ''
+      continue
+    }
+    if (fence) {
+      const newline = text.indexOf('\n', match.index)
+      pattern.lastIndex = newline < 0 ? text.length : newline + 1
+      continue
+    }
+    if (link) {
+      // Destinations can contain arbitrarily nested (or escaped) parentheses.
+      let depth = 1
+      let quote = ''
+      for (let i = pattern.lastIndex; i < text.length; i++) {
+        if (text[i] === '\\') i++
+        else if (quote) { if (text[i] === quote) quote = '' }
+        else if (depth === 1 && /\s/.test(text[i - 1] ?? '') && (text[i] === '"' || text[i] === "'")) quote = text[i]!
+        else if (text[i] === '(') depth++
+        else if (text[i] === ')' && --depth === 0) {
+          pattern.lastIndex = i + 1
+          break
+        }
+      }
+      continue
+    }
+    const id = code ?? bare
+    if (!id || !ids.has(id)) continue
+    // The host draws only https:, http: and file: links; .invalid never resolves should a cmd-click open it.
+    const href = `${ITEM_LINK}${id}`
+    if (href.length > 2048 || (!hrefs.has(href) && hrefs.size >= 256)) continue
+    hrefs.add(href)
+    rewritten += text.slice(copied, match.index) + `[${ticks ?? ''}${id}${ticks ?? ''}](${href})`
+    copied = pattern.lastIndex
+  }
+  return { rewritten: rewritten + text.slice(copied), hrefs }
+}
+
+// A pressed item link, from the transcript or a pane preview: reveal the item in the chrono inspector.
+async function openItemLink($: EngineInterface, href: string) {
+  const id = href.startsWith(ITEM_LINK) ? href.slice(ITEM_LINK.length) : ''
+  if (!currentItemIds.has(id)) return
+  modLog(`link ${id}`)
+  await showOpenSection($, id)
+  if (!(await $.ui.panes()).some(pane => pane.id === PANE && pane.isShown)) {
+    await $.ui.open({ id: PANE, title: 'Ledger', focus: true })
+  }
+  await update($, search, () => '')
+  await update($, view, () => 'chrono')
+  if (!(await read($, inspected)).includes(id)) await inspectItem($, id)
+  const key = currentLedger?.closed.some(item => item.id === id) ? `closed:${id}` : `ask:${id}`
+  const press = ++panePressVersion
+  for (const ms of [0, ...REANCHOR_SCHEDULE]) {
+    if (ms) await $.clock.sleep(ms)
+    if (press !== panePressVersion) break
+    try { await $.ui.scroll({ to: { key }, in: PANE, block: 'start' }) } catch { /* Pane no longer placed. */ }
+  }
+}
+
 export const register: Register = on => {
   const bandWindows = new Map<string, { left: number; width: number; height: number; offset: number; max: number }>()
   on('session.start', async ($, e, next) => {
@@ -1994,75 +2062,12 @@ export const register: Register = on => {
     const text = cached.stripped
     const forward = () => text === e.props.text ? next(e) : next({ ...e, props: { ...e.props, text } })
     if (e.props.isSummary || !currentLedger || !currentItemIds.size) return forward()
-    const linkify = (text: string) => {
-      const hrefs = new Set<string>()
-      let fence = ''
-      let rewritten = ''
-      let copied = 0
-      transcriptRenderStats.rewrites++
-      const pattern = /^ {0,3}(`{3,}|~{3,})([^\n]*)(?:\n|$)|(!?\[(?:\\.|[^\]\\]|\[[^\]]*\])*\]\()|!?\[(?:\\.|[^\]\\]|\[[^\]]*\])*\]\[[^\]\n]*\]|<[^>\n]*>|https?:\/\/[^\s<>]+|(?<!`)(`+)([\s\S]*?)(?<!`)\4(?!`)|(?<![A-Za-z0-9_-])([a-z0-9-]+)(?![A-Za-z0-9_-])/gm
-      for (let match; (match = pattern.exec(text));) {
-        const [, marker, tail = '', link, ticks, code, bare] = match
-        if (marker) {
-          if (!fence) fence = marker
-          else if (marker[0] === fence[0] && marker.length >= fence.length && !tail.trim()) fence = ''
-          continue
-        }
-        if (fence) {
-          const newline = text.indexOf('\n', match.index)
-          pattern.lastIndex = newline < 0 ? text.length : newline + 1
-          continue
-        }
-        if (link) {
-          // Destinations can contain arbitrarily nested (or escaped) parentheses.
-          let depth = 1
-          let quote = ''
-          for (let i = pattern.lastIndex; i < text.length; i++) {
-            if (text[i] === '\\') i++
-            else if (quote) { if (text[i] === quote) quote = '' }
-            else if (depth === 1 && /\s/.test(text[i - 1] ?? '') && (text[i] === '"' || text[i] === "'")) quote = text[i]!
-            else if (text[i] === '(') depth++
-            else if (text[i] === ')' && --depth === 0) {
-              pattern.lastIndex = i + 1
-              break
-            }
-          }
-          continue
-        }
-        const id = code ?? bare
-        if (!id || !currentItemIds.has(id)) continue
-        // The host draws only https:, http: and file: links; .invalid never resolves should a cmd-click open it.
-        const href = `${ITEM_LINK}${id}`
-        if (href.length > 2048 || (!hrefs.has(href) && hrefs.size >= 256)) continue
-        hrefs.add(href)
-        rewritten += text.slice(copied, match.index) + `[${ticks ?? ''}${id}${ticks ?? ''}](${href})`
-        copied = pattern.lastIndex
-      }
-      return { rewritten: rewritten + text.slice(copied), hrefs }
-    }
+    const linkify = (text: string) => (transcriptRenderStats.rewrites++, linkifyItemIds(text, currentItemIds))
     const whole = linkify(text)
     if (!whole.hrefs.size) return forward()
     // next() props are plain data; a link callback must live on our own Markdown.
     const { Markdown } = $.ui.resolve(e)
-    const linked = (key: string, { rewritten, hrefs }: ReturnType<typeof linkify>) => <Markdown key={key} text={rewritten} pressableLinks={[...hrefs]} onLinkPress={async link => {
-      const id = link.href.startsWith(ITEM_LINK) ? link.href.slice(ITEM_LINK.length) : ''
-      if (!currentItemIds.has(id)) return
-      modLog(`link ${id}`)
-      await showOpenSection($, id)
-      if (!(await $.ui.panes()).some(pane => pane.id === PANE && pane.isShown)) {
-        await $.ui.open({ id: PANE, title: 'Ledger', focus: true })
-      }
-      await update($, search, () => '')
-      await update($, view, () => 'chrono')
-      if (!(await read($, inspected)).includes(id)) await inspectItem($, id)
-      const key = currentLedger?.closed.some(item => item.id === id) ? `closed:${id}` : `ask:${id}`
-      const press = ++panePressVersion
-      for (const ms of [0, ...REANCHOR_SCHEDULE]) {
-        if (ms) await $.clock.sleep(ms)
-        if (press !== panePressVersion) break
-        try { await $.ui.scroll({ to: { key }, in: PANE, block: 'start' }) } catch { /* Pane no longer placed. */ }
-      }
-    }} />
+    const linked = (key: string, { rewritten, hrefs }: ReturnType<typeof linkify>) => <Markdown key={key} text={rewritten} pressableLinks={[...hrefs]} onLinkPress={link => openItemLink($, link.href)} />
     return (async () => {
       const tree = await forward()
       if (tree.type === 'engine') return cached.element = linked('ledger-item-links', whole)
@@ -2896,11 +2901,17 @@ export const register: Register = on => {
     const ruleFiller = () => <Box flexGrow={1} width={0} minWidth={0} height={1} overflow="hidden">
       <Text>{terminal ? '─'.repeat(400) : ' '}</Text>
     </Box>
+    // Prose links known item ids as the transcript does; a press reveals the item here.
+    const itemMarkdown = (key: string, text: string) => {
+      const { rewritten, hrefs } = linkifyItemIds(text, currentItemIds)
+      return hrefs.size ? <Markdown key={key} text={rewritten} pressableLinks={[...hrefs]} onLinkPress={link => openItemLink($, link.href)} />
+        : <Markdown key={key} text={text} />
+    }
     const exchangeBody = (text: string, key: string, isCurrent: () => boolean, bodyWidth = contentWidth) => {
       const chunks = splitInline(text, terminal)
-      if (!chunks) return <Markdown text={text} />
+      if (!chunks) return itemMarkdown(`${key}:markdown`, text)
       return chunks.map((chunk, index) => {
-        if (chunk.kind === 'markdown') return <Markdown key={`${key}:markdown:${index}`} text={chunk.markdown} />
+        if (chunk.kind === 'markdown') return itemMarkdown(`${key}:markdown:${index}`, chunk.markdown)
         if (chunk.kind === 'table') {
           const cacheKey = tableCacheKey(chunk.source, bodyWidth)
           const lines = tableCache.get(cacheKey)

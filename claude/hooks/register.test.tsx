@@ -2297,6 +2297,11 @@ test('item ids in a reply preview link to their items, as in the transcript', as
   snapshot.items = ['alpha', 'beta'].map(id => ({ id, on: 'agent' as const, text: `Item ${id}`, n: 7, changedN: 7, nodes: ['pane'],
     history: [{ n: 7, k: 1, on: 'agent' as const, text: `Item ${id}` }] }))
   on('clock.sleep', () => ({ value: undefined }))
+  const inspected: unknown[] = []
+  on('state.set', async (_, e, next) => {
+    if (e.plugin === 'ledger' && e.key === 'inspected') inspected.push(e.value)
+    return next(e)
+  })
   const payload = { n: 7, k: 1, prompt: 'Prompt', inputs: [], reply: 'Closed `beta` and `unknown`; alpha next.', anchors: [], guesses: [] }
   await start($, on, {}, { snapshot, binary: command => command === 'show'
     ? { stdout: JSON.stringify(snapshot) } : { stdout: JSON.stringify(payload) } })
@@ -2307,7 +2312,7 @@ test('item ids in a reply preview link to their items, as in the transcript', as
   expect(linked?.props.text).toBe('Closed [`beta`](https://ledger.invalid/item/beta) and `unknown`; [alpha](https://ledger.invalid/item/alpha) next.')
   expect(linked?.props.pressableLinks).toEqual(['https://ledger.invalid/item/beta', 'https://ledger.invalid/item/alpha'])
   await $.ui.press({ plugin: 'ledger', key: linked!.key!, surface: 'terminal', link: { href: 'https://ledger.invalid/item/beta' } })
-  expect(await pane.find({ key: 'item-event:beta:1:fields' })).not.toBeUndefined()
+  expect(inspected.at(-1)).toEqual(['beta'])
   await pane.unmount()
 })
 
