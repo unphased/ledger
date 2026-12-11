@@ -1612,14 +1612,18 @@ async function editTree($: EngineInterface, input: string) {
 }
 
 // Known item ids (bare or in code spans, outside fences and links) become pressable item links.
-function linkifyItemIds(text: string, ids: Set<string>) {
+const ITEM_TOKENS = /(?<!`)(?<ticks>`+)(?<code>[\s\S]*?)(?<!`)\k<ticks>(?!`)|(?<![A-Za-z0-9_-])(?<bare>[a-z0-9-]+)(?![A-Za-z0-9_-])/
+const MARKDOWN_CONTEXT = /^ {0,3}(?<marker>`{3,}|~{3,})(?<tail>[^\n]*)(?:\n|$)|(?<link>!?\[(?:\\.|[^\]\\]|\[[^\]]*\])*\]\()|!?\[(?:\\.|[^\]\\]|\[[^\]]*\])*\]\[[^\]\n]*\]|<[^>\n]*>|https?:\/\/[^\s<>]+/
+function linkifyItemIds(text: string, ids: Set<string>, literalCode?: boolean) {
   const hrefs = new Set<string>()
+  const spans: { start: number; end: number; markdown: string; href: string }[] = []
   let fence = ''
   let rewritten = ''
   let copied = 0
-  const pattern = /^ {0,3}(`{3,}|~{3,})([^\n]*)(?:\n|$)|(!?\[(?:\\.|[^\]\\]|\[[^\]]*\])*\]\()|!?\[(?:\\.|[^\]\\]|\[[^\]]*\])*\]\[[^\]\n]*\]|<[^>\n]*>|https?:\/\/[^\s<>]+|(?<!`)(`+)([\s\S]*?)(?<!`)\4(?!`)|(?<![A-Za-z0-9_-])([a-z0-9-]+)(?![A-Za-z0-9_-])/gm
+  const literal = literalCode !== undefined
+  const pattern = new RegExp(literal ? ITEM_TOKENS.source : `${MARKDOWN_CONTEXT.source}|${ITEM_TOKENS.source}`, 'gm')
   for (let match; (match = pattern.exec(text));) {
-    const [, marker, tail = '', link, ticks, code, bare] = match
+    const { marker, tail = '', link, ticks, code, bare } = match.groups!
     if (marker) {
       if (!fence) fence = marker
       else if (marker[0] === fence[0] && marker.length >= fence.length && !tail.trim()) fence = ''
@@ -1652,10 +1656,17 @@ function linkifyItemIds(text: string, ids: Set<string>) {
     const href = `${ITEM_LINK}${id}`
     if (href.length > 2048 || (!hrefs.has(href) && hrefs.size >= 256)) continue
     hrefs.add(href)
-    rewritten += text.slice(copied, match.index) + `[${ticks ?? ''}${id}${ticks ?? ''}](${href})`
-    copied = pattern.lastIndex
+    if (literal) {
+      // The table engine has already parsed markup. Keep everything outside the ID in Text (even literal ticks).
+      const start = match.index + (ticks?.length ?? 0)
+      const label = (literalCode || ticks) && /^[a-z0-9-]+$/.test(id) ? `\`${id}\`` : id.replace(/[!-/:-@\[-`{-~]/g, '\\$&')
+      spans.push({ start, end: start + id.length, markdown: `[${label}](${href})`, href })
+    } else {
+      rewritten += text.slice(copied, match.index) + `[${ticks ?? ''}${id}${ticks ?? ''}](${href})`
+      copied = pattern.lastIndex
+    }
   }
-  return { rewritten: rewritten + text.slice(copied), hrefs }
+  return { rewritten: rewritten + text.slice(copied), hrefs, spans }
 }
 
 // A pressed item link, from the transcript or a pane preview: reveal the item in the chrono inspector.
@@ -2901,11 +2912,37 @@ export const register: Register = on => {
     const ruleFiller = () => <Box flexGrow={1} width={0} minWidth={0} height={1} overflow="hidden">
       <Text>{terminal ? '─'.repeat(400) : ' '}</Text>
     </Box>
+    const linkedMarkdown = (key: string, text: string, hrefs: string[]) =>
+      <Markdown key={key} text={text} pressableLinks={hrefs} onLinkPress={link => openItemLink($, link.href)} />
     // Prose links known item ids as the transcript does; a press reveals the item here.
     const itemMarkdown = (key: string, text: string) => {
       const { rewritten, hrefs } = linkifyItemIds(text, currentItemIds)
-      return hrefs.size ? <Markdown key={key} text={rewritten} pressableLinks={[...hrefs]} onLinkPress={link => openItemLink($, link.href)} />
-        : <Markdown key={key} text={text} />
+      return hrefs.size ? linkedMarkdown(key, rewritten, [...hrefs]) : <Markdown key={key} text={text} />
+    }
+    const tableRow = (key: string, line: TableLine, cellKey: (column: number) => string, anchored?: { rail?: JSX.Element }) => {
+      const rail = anchored?.rail
+      const leaves = rail ? [rail] : []
+      let hasLinks = false
+      line.forEach((cell, column) => {
+        const key = cellKey(column)
+        const text = rail && column === 0 ? cell.text.slice(1) : cell.text
+        const plain = (key: string, text: string) => <Text key={key} bold={cell.bold || undefined}
+          italic={cell.italic || undefined} color={cell.code ? 'suggestion' : undefined}>{text}</Text>
+        const spans = currentItemIds.size && linkifyItemIds(text, currentItemIds, !!cell.code).spans
+        if (!spans || !spans.length) { leaves.push(plain(key, text)); return }
+        hasLinks = true
+        let offset = 0
+        spans.forEach(({ start, end, markdown, href }, index) => {
+          if (start > offset) leaves.push(plain(`${key}:text:${offset}`, text.slice(offset, start)))
+          leaves.push(linkedMarkdown(index ? `${key}:link:${index}` : key, markdown, [href]))
+          offset = end
+        })
+        if (offset < text.length) leaves.push(plain(`${key}:text:${offset}`, text.slice(offset)))
+      })
+      // Markdown is a block leaf, not an inline child of Text. Put only linked rows in the clipped leaf layout.
+      if (hasLinks) return <Box key={key} flexDirection="row" height={1} overflow="hidden">{leaves}</Box>
+      return anchored ? <Box key={key} flexDirection="row"><Text wrap="truncate-end">{leaves}</Text></Box>
+        : <Text key={key} wrap="truncate-end">{leaves}</Text>
     }
     const exchangeBody = (text: string, key: string, isCurrent: () => boolean, bodyWidth = contentWidth) => {
       const chunks = splitInline(text, terminal)
@@ -2919,15 +2956,10 @@ export const register: Register = on => {
           if (!lines) return <Markdown key={`${key}:markdown:${index}`} text={chunk.markdown} />
           return (
             <Box key={`${key}:table:${index}`} flexDirection="column">
-              {lines.map((line, row) => (
-                <Text key={`${key}:table:${index}:row:${row}`} wrap="truncate-end">
-                  {line.map((cell, column) => (
-                    <Text key={`${key}:table:${index}:row:${row}:cell:${column}`}
-                      bold={cell.bold || undefined} italic={cell.italic || undefined} color={cell.code ? 'suggestion' : undefined}
-                    >{cell.text}</Text>
-                  ))}
-                </Text>
-              ))}
+              {lines.map((line, row) => {
+                const rowKey = `${key}:table:${index}:row:${row}`
+                return tableRow(rowKey, line, column => `${rowKey}:cell:${column}`)
+              })}
             </Box>
           )
         }
@@ -3025,17 +3057,15 @@ export const register: Register = on => {
           if (clipped && raw.length > 2) visible.push({ text: '…', event: rowEvents[0]!, width: 1 })
           const labels = visible.map(({ text, event }, eventIndex) => <Text key={`${key}:legend:${eventIndex}`}
             color={STATE_COLORS[event.on]} dimColor={event.guessed || undefined}>{text}</Text>)
-          const railed = rowEvents.length > 0 && !rule && line[0]?.text.startsWith('│')
-          const guessedRow = rowEvents.some(event => event.guessed)
-          return <Box key={`${key}:table-line:${index}`} flexDirection="row">
-            <Text wrap="truncate-end">{rule && rowEvents.length
-              ? <Text>{`${raw[0]}${roomy ? '─ ' : ''}`}{labels}{`${roomy ? ' ' : ''}${'─'.repeat(remaining + (roomy ? 1 : 0))}${raw.at(-1)}`}</Text>
-              : [...railed ? [<Text key={`${key}:rail:${index}`} color={STATE_COLORS[rowEvents[0]!.on]}
-                  dimColor={guessedRow || undefined}>{guessedRow ? '┊' : '▐'}</Text>] : [],
-                ...line.map((cell, column) => <Text key={`${key}:cell:${index}:${column}`} bold={cell.bold || undefined}
-                  italic={cell.italic || undefined} color={cell.code ? 'suggestion' : undefined}>
-                  {railed && column === 0 ? cell.text.slice(1) : cell.text}</Text>)]}</Text>
+          const rowKey = `${key}:table-line:${index}`
+          if (rule && rowEvents.length) return <Box key={rowKey} flexDirection="row">
+            <Text wrap="truncate-end"><Text>{`${raw[0]}${roomy ? '─ ' : ''}`}{labels}{`${roomy ? ' ' : ''}${'─'.repeat(remaining + (roomy ? 1 : 0))}${raw.at(-1)}`}</Text></Text>
           </Box>
+          const guessedRow = rowEvents.some(event => event.guessed)
+          const rail = rowEvents.length > 0 && !rule && line[0]?.text.startsWith('│')
+            ? <Text key={`${key}:rail:${index}`} color={STATE_COLORS[rowEvents[0]!.on]}
+                dimColor={guessedRow || undefined}>{guessedRow ? '┊' : '▐'}</Text> : undefined
+          return tableRow(rowKey, line, column => `${key}:cell:${index}:${column}`, { rail })
         })}
       </Box>
     }
