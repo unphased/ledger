@@ -542,7 +542,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await h.press('thread:1')
     for (const marker of ['▶', '▼']) {
       const text = await h.text()
-      const header = text.match(new RegExp(`${marker} [^▶▼]*?#1 ×2 5d–3h`))?.[0]
+      const header = text.match(new RegExp(`${marker} [^▶▼]*?#1 ×2 5d–3h ago`))?.[0]
       if (!header) throw new Error(text)
       expect(header!.length).toBeLessThanOrEqual(27)
       expect(header).not.toContain(name)
@@ -564,7 +564,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await h.press('thread:1')
     await h.press('thread:10')
     await h.setState('openExchanges', [1])
-    expect(await h.text('solo-run:6')).toContain('≡ 4 one-exchange threads 6h–4h')
+    expect(await h.text('solo-run:6')).toContain('≡ 4 one-exchange threads 6h–4h ago')
     for (const n of [2, 6, 7, 11, 12]) {
       expect((await h.text(`gap:${n}`)).trim()).toBe('┄ 1h later')
     }
@@ -609,14 +609,14 @@ for (const surface of ['terminal', 'desktop'] as const) {
     h.setSnapshot(JSON.stringify(value))
     await h.invoke('turn.complete', turn('answer'))
     expect((await h.text('gap:2')).trim()).toBe('┄ 1h later')
-    expect(await h.text()).toContain('#1 ×2 5h–3h')
+    expect(await h.text()).toContain('#1 ×2 5h–3h ago')
     expect(h.timerPeriods()).toEqual([60000])
     const before = h.invalidations()
     await h.advance(60_000)
     expect(h.invalidations()).toBe(before)
     await h.advance(60_000)
     expect(h.invalidations()).toBe(before + 1)
-    expect(await h.text()).toContain('#1 ×2 5h–4h')
+    expect(await h.text()).toContain('#1 ×2 5h–4h ago')
     expect((await h.text('gap:2')).trim()).toBe('┄ 1h later')
     await h.press('threads-section-toggle')
     await h.render()
