@@ -2292,6 +2292,25 @@ test('a guessed block names every item it is guessed for', async ($, on) => {
   await pane.unmount()
 })
 
+test('item ids in a reply preview link to their items, as in the transcript', async ($, on) => {
+  const snapshot = ontologySnapshot()
+  snapshot.items = ['alpha', 'beta'].map(id => ({ id, on: 'agent' as const, text: `Item ${id}`, n: 7, changedN: 7, nodes: ['pane'],
+    history: [{ n: 7, k: 1, on: 'agent' as const, text: `Item ${id}` }] }))
+  on('clock.sleep', () => ({ value: undefined }))
+  const payload = { n: 7, k: 1, prompt: 'Prompt', inputs: [], reply: 'Closed `beta` and `unknown`; alpha next.', anchors: [], guesses: [] }
+  await start($, on, {}, { snapshot, binary: command => command === 'show'
+    ? { stdout: JSON.stringify(snapshot) } : { stdout: JSON.stringify(payload) } })
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'x:7' })
+  await pane.press({ key: 'turn:7:1:reply' })
+  const linked = (await pane.findAll({ type: 'Markdown' })).find(node => (node.props.pressableLinks as string[] | undefined)?.length)
+  expect(linked?.props.text).toBe('Closed [`beta`](https://ledger.invalid/item/beta) and `unknown`; [alpha](https://ledger.invalid/item/alpha) next.')
+  expect(linked?.props.pressableLinks).toEqual(['https://ledger.invalid/item/beta', 'https://ledger.invalid/item/alpha'])
+  await $.ui.press({ plugin: 'ledger', key: linked!.key!, surface: 'terminal', link: { href: 'https://ledger.invalid/item/beta' } })
+  expect(await pane.find({ key: 'item-event:beta:1:fields' })).not.toBeUndefined()
+  await pane.unmount()
+})
+
 test('a corrected anchor is marked as anchored later and by whom, never as guessed', async ($, on) => {
   const snapshot = ontologySnapshot()
   snapshot.items = [{ id: 'b', on: 'agent', text: 'Ship it', n: 7, changedN: 7, nodes: ['pane'],
