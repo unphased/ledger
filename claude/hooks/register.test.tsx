@@ -7628,6 +7628,15 @@ test('recap renders narrative and grounded chips, reveals rows, and persists col
   await pane.unmount()
 })
 
+test('a recap whose exchanges no longer match the session says stale instead of impossible coverage', async ($, on) => {
+  const stale = { sessions: [{ ...RECAP_STATUS.sessions[0]!, covered: 0, total: 3, stale: true }] }
+  await start($, on, {}, { processRun: argv => argv[1] === 'recap' && argv[2] === 'status' ? { stdout: JSON.stringify(stale) } : recapProcess(argv) })
+  const pane = await $.ui.mount(PANE)
+  await settleRecap(pane)
+  expect(textContent(await pane.find({ key: 'recap-header' }) as RenderNode)).toContain('0/3 stale · 2 recaps')
+  await pane.unmount()
+})
+
 test('recap run and ask use the session id, refresh, and return to narrative', async ($, on) => {
   const started = await start($, on, {}, { processRun: recapProcess })
   const pane = await $.ui.mount(PANE)
