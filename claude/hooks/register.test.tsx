@@ -74,9 +74,11 @@ test('compactDuration uses the same compact units without a timestamp', () => {
 
 test('ageRange puts the older end first and collapses matching ages', () => {
   const now = Date.parse('2025-01-01T00:00:00Z')
-  expect(ageRange('2024-12-27T00:00:00Z', '2024-12-31T21:00:00Z', now)).toBe('5d–3h')
-  expect(ageRange('2024-12-31T21:00:00Z', '2024-12-27T00:00:00Z', now)).toBe('5d–3h')
-  expect(ageRange('2024-12-31T20:15:00Z', '2024-12-31T21:00:00Z', now)).toBe('3h')
+  expect(ageRange('2024-12-27T00:00:00Z', '2024-12-31T21:00:00Z', now)).toBe('5d–3h ago')
+  expect(ageRange('2024-12-31T21:00:00Z', '2024-12-27T00:00:00Z', now)).toBe('5d–3h ago')
+  expect(ageRange('2024-12-31T20:15:00Z', '2024-12-31T21:00:00Z', now)).toBe('3h ago')
+  expect(ageRange('2024-12-31T21:00:00Z', '2024-12-31T23:59:40Z', now)).toBe('3h ago–now')
+  expect(ageRange('2024-12-31T23:59:30Z', '2024-12-31T23:59:40Z', now)).toBe('now')
 })
 
 test('formatAgo floors all units and switches at every prescribed boundary', () => {

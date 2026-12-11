@@ -315,7 +315,8 @@ export function ageRange(startTs: string | number, endTs: string | number, now: 
   const end = typeof endTs === 'string' ? Date.parse(endTs) : endTs
   const older = compactAgo(Math.min(start, end), now)
   const newer = compactAgo(Math.max(start, end), now)
-  return older === newer ? older : `${older}–${newer}`
+  if (older === newer) return older === 'now' ? 'now' : `${older} ago`
+  return newer === 'now' ? `${older} ago–now` : `${older}–${newer} ago`
 }
 
 // Hover follow scopes nest one Text each; hosts refuse trees deeper than 32.
