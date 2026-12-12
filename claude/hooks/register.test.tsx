@@ -72,6 +72,9 @@ test('compactDuration uses the same compact units without a timestamp', () => {
   }
 })
 
+// An anchored caption: one row of pressable event runs (a Box), not a single Text.
+const isCaption = (node: RenderNode) => node.type === 'Text' || String(node.props?.key).endsWith(':events')
+
 test('ageRange puts the older end first and collapses matching ages', () => {
   const now = Date.parse('2025-01-01T00:00:00Z')
   expect(ageRange('2024-12-27T00:00:00Z', '2024-12-31T21:00:00Z', now)).toBe('5d–3h ago')
@@ -2328,6 +2331,29 @@ test('a guessed block names every item it is guessed for', async ($, on) => {
   await pane.unmount()
 })
 
+test('pressing an item in an anchored paragraph caption focuses that item', async ($, on) => {
+  const snapshot = ontologySnapshot()
+  snapshot.items = ['first-anchor', 'second-anchor'].map(id => ({
+    id, on: 'agent', text: id, n: 7, changedN: 7, nodes: [],
+    history: [{ n: 7, k: 1, on: 'agent', text: id, line: 0, lineId: id }],
+  }))
+  const payload = { n: 7, k: 1, prompt: 'Question', inputs: [], reply: 'Shared paragraph.', anchors: [] }
+  const inspected: unknown[] = []
+  on('state.set', async (_, e, next) => {
+    if (e.plugin === 'ledger' && e.key === 'inspected') inspected.push(e.value)
+    return next(e)
+  })
+  await start($, on, {}, { snapshot, binary: command => command === 'show'
+    ? { stdout: JSON.stringify(snapshot) } : { stdout: JSON.stringify(payload) } })
+  const pane = await $.ui.mount(PANE)
+  await openReply(pane, 7)
+  const presses = visitTree(await serializedTree(pane)).filter(node => String(node.props?.key).startsWith('anchor-item:'))
+  expect(presses.map(node => String(node.props?.key).split(':').at(-1))).toEqual(['first-anchor', 'second-anchor'])
+  await pane.press({ key: String(presses[1]!.props!.key) })
+  expect(inspected.at(-1)).toEqual(['second-anchor'])
+  await pane.unmount()
+})
+
 for (const count of [1, 2, 6]) {
   test(`reply paragraph shares its ${count} anchor item scopes, capped at four enclosing boxes`, async ($, on) => {
     const snapshot = ontologySnapshot()
@@ -4372,9 +4398,10 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await pane.press({ key: 'ask:anchored' })
     const tree = await serializedTree(pane)
     expect(visitTree(tree).some(node => node.type === 'Text' && textContent(node) === '¶' && node.props?.dimColor === true)).toBe(true)
-    const caption = visitTree(tree).find(node => node.type === 'Text' && textContent(node) === '▸ ◐ anchored → working')
-    expect(caption?.props?.color).toBe('#fcd34d')
-    expect(caption?.props?.dimColor).toBeUndefined()
+    const caption = visitTree(tree).find(node => isCaption(node) && textContent(node) === '▸ ◐ anchored → working')
+    const captionRun = visitTree(caption!).find(node => node.type === 'Text' && textContent(node) === '◐ anchored → working')
+    expect(captionRun?.props?.color).toBe('#fcd34d')
+    expect(captionRun?.props?.dimColor).toBeUndefined()
     const bodies = (await pane.findAll({ type: 'Markdown' })).map(node => String(node.props.text))
     expect(bodies).toEqual(['Above two\n\nAbove three\n\n', 'Target paragraph first line\ncontinued target line', '\n\nBelow zero\n\nBelow one'])
     expect((await pane.find({ type: 'Button', key: 'anchor-above:anchored:7:4:1' }))?.props.label).toBe('≡ 4 lines above')
@@ -4446,9 +4473,9 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const pane = await $.ui.mount({ ...PANE, surface })
     await openReply(pane, 7)
     const tree = await serializedTree(pane)
-    const firstCaption = visitTree(tree).find(node => node.type === 'Text' && textContent(node) === '▸ ◐ state-colors → working · ✓ foo → done')
+    const firstCaption = visitTree(tree).find(node => isCaption(node) && textContent(node) === '▸ ◐ state-colors → working · ✓ foo → done')
     expect(firstCaption?.props?.dimColor).toBeUndefined()
-    expect(visitTree(tree).some(node => node.type === 'Text' && textContent(node) === '▸ ○ fence → agent')).toBe(true)
+    expect(visitTree(tree).some(node => isCaption(node) && textContent(node) === '▸ ○ fence → agent')).toBe(true)
     expect(visitTree(tree).some(node => node.type === 'Text' && node.props?.color === '#fcd34d' && textContent(node).includes('◐ state-colors'))).toBe(true)
     expect(visitTree(tree).some(node => node.type === 'Text' && node.props?.color === '#93c5fd' && textContent(node).includes('○ fence'))).toBe(true)
     if (surface === 'terminal') {
@@ -4518,11 +4545,11 @@ for (const anchoredLine of [0, 1, 3]) {
         expect(rendered.every(text => /^[┌├│▐└]/.test(text))).toBe(true)
         expect(rendered.filter(text => text.startsWith('▐'))).toHaveLength(1)
       } else if (mode === 'stacked') {
-        expect(nodes.some(node => node.type === 'Text' && textContent(node) === `▸ ↩ ${id} → user`)).toBe(true)
+        expect(nodes.some(node => isCaption(node) && textContent(node) === `▸ ↩ ${id} → user`)).toBe(true)
         expect(nodes.some(node => node.type === 'Text' && textContent(node).includes('Header: middle'))).toBe(true)
       } else {
         expect(markdown.filter(text => text.includes('| Header |'))).toEqual([table])
-        expect(nodes.some(node => node.type === 'Text' && textContent(node) === '▸ ↩ recap-history-in-pane → user')).toBe(true)
+        expect(nodes.some(node => isCaption(node) && textContent(node) === '▸ ↩ recap-history-in-pane → user')).toBe(true)
       }
       // A stacked layout has no border to carry the rail, so it lays out again behind a gutter.
       expect(started.processCalls.filter(call => call.argv[1] === 'table')).toHaveLength(mode === 'stacked' ? 2 : 1)
