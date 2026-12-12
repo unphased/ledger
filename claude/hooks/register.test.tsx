@@ -2328,6 +2328,29 @@ test('a guessed block names every item it is guessed for', async ($, on) => {
   await pane.unmount()
 })
 
+test('pressing an item in an anchored paragraph caption focuses that item', async ($, on) => {
+  const snapshot = ontologySnapshot()
+  snapshot.items = ['first-anchor', 'second-anchor'].map(id => ({
+    id, on: 'agent', text: id, n: 7, changedN: 7, nodes: [],
+    history: [{ n: 7, k: 1, on: 'agent', text: id, line: 0, lineId: id }],
+  }))
+  const payload = { n: 7, k: 1, prompt: 'Question', inputs: [], reply: 'Shared paragraph.', anchors: [] }
+  const inspected: unknown[] = []
+  on('state.set', async (_, e, next) => {
+    if (e.plugin === 'ledger' && e.key === 'inspected') inspected.push(e.value)
+    return next(e)
+  })
+  await start($, on, {}, { snapshot, binary: command => command === 'show'
+    ? { stdout: JSON.stringify(snapshot) } : { stdout: JSON.stringify(payload) } })
+  const pane = await $.ui.mount(PANE)
+  await openReply(pane, 7)
+  const presses = visitTree(await serializedTree(pane)).filter(node => String(node.props?.key).startsWith('anchor-item:'))
+  expect(presses.map(node => String(node.props?.key).split(':').at(-1))).toEqual(['first-anchor', 'second-anchor'])
+  await pane.press({ key: String(presses[1]!.props!.key) })
+  expect(inspected.at(-1)).toEqual(['second-anchor'])
+  await pane.unmount()
+})
+
 for (const count of [1, 2, 6]) {
   test(`reply paragraph shares its ${count} anchor item scopes, capped at four enclosing boxes`, async ($, on) => {
     const snapshot = ontologySnapshot()
