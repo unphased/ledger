@@ -3105,14 +3105,21 @@ export const register: Register = on => {
       const authored = events.filter(event => !event.guessed)
       const guessedIds = [...new Set(events.filter(event => event.guessed).map(event => event.id))]
       return <Box key={key} flexDirection="column">
-        {authored.length === 1
-          ? <Text color={STATE_COLORS[authored[0]!.on]} hover={anchorLabelHover(authored[0]!.id)}>
-              {`▸ ${STATE_GLYPHS[authored[0]!.on]} ${authored[0]!.id} → ${authored[0]!.on}`}
-            </Text>
-          : authored.length > 1
-            ? <Text>{'▸ '}{authored.map((event, index) => <Text key={`${key}:event:${index}`} color={STATE_COLORS[event.on]} hover={anchorLabelHover(event.id)}>
-                {`${index ? ' · ' : ''}${STATE_GLYPHS[event.on]} ${event.id} → ${event.on}`}
-              </Text>)}</Text> : null}
+        {/* Each event is a press target: it focuses its item, as an item link does. */}
+        {authored.length > 0 && <Box key={`${key}:events`} flexDirection="row" flexWrap="wrap">
+          <Text>{'▸ '}</Text>
+          {authored.map((event, index) => {
+            const label = `${STATE_GLYPHS[event.on]} ${event.id} → ${event.on}`
+            const hover = anchorLabelHover(event.id)
+            return <Box key={`${key}:event:${index}`} flexDirection="row">
+              {index > 0 && <Text>{' · '}</Text>}
+              <Button key={`anchor-item:${key}:${index}:${event.id}`} plain label={label} hover={hover}
+                onPress={() => openItemLink($, `${ITEM_LINK}${event.id}`)}>
+                <Text color={STATE_COLORS[event.on]} hover={hover}>{label}</Text>
+              </Button>
+            </Box>
+          })}
+        </Box>}
         {authored.some(event => event.correctedBy) && <Text key={`${key}:corrected`} dimColor>
           {`⚓ anchored later by ${[...new Set(authored.flatMap(event => event.correctedBy ?? []))].join(' and ')}`}</Text>}
         {guessedIds.length > 0 && <Text key={`${key}:guessed`} dimColor>
