@@ -671,7 +671,8 @@ test('pane exceeding 98k starts with a dim limit notice', async ($, on) => {
   await pane.unmount()
 })
 
-for (const inspected of ['none', 'other', 'long'] as const) {
+// Inspected, the long item wraps instead (below).
+for (const inspected of ['none', 'other'] as const) {
   test(`Open item clips with no hover reveal, ${inspected} inspected`, async ($, on) => {
     const snapshot = snapshotCopy()
     snapshot.items = [
@@ -703,6 +704,50 @@ test('Threads exchange row clips its gist; opening it wraps the whole gist in it
   expect(label).not.toContain('…')
   expect(label.split('\n').length).toBeGreaterThan(1)
   expect(label.replace(/\s+/g, '')).toBe(`#7 ${expansionText}`.replace(/\s+/g, ''))
+  await pane.unmount()
+})
+
+const expectWrappedLabel = (label: string, text: string) => {
+  expect(label).not.toContain('…')
+  expect(label.split('\n').length).toBeGreaterThan(1)
+  expect(label.replace(/\s+/g, '')).toContain(text.replace(/\s+/g, ''))
+}
+
+test('an open item header wraps its whole text, as an open exchange header does', async ($, on) => {
+  const snapshot = itemSnapshot()
+  snapshot.items![0]!.text = expansionText
+  await start($, on, {}, { binary: command => command === 'show'
+    ? { stdout: JSON.stringify(snapshot) } : { stdout: 'Item context' } })
+  const pane = await $.ui.mount(PANE)
+  expect(String((await pane.find({ type: 'Button', key: 'ask:open' }))?.props.label)).toContain('…')
+  await pane.press({ key: 'ask:open' })
+  expectWrappedLabel(String((await pane.find({ type: 'Button', key: 'ask:open' }))?.props.label), expansionText)
+  await pane.unmount()
+})
+
+test('an open archived item header wraps its whole text too', async ($, on) => {
+  const snapshot = itemSnapshot()
+  snapshot.items![1]!.text = expansionText
+  await start($, on, {}, { binary: command => command === 'show'
+    ? { stdout: JSON.stringify(snapshot) } : { stdout: 'Item context' } })
+  const pane = await $.ui.mount(PANE)
+  if (!await pane.find({ type: 'Button', key: 'closed:closed:text' })) await pane.press({ key: 'archived-section-toggle' })
+  expect(String((await pane.find({ type: 'Button', key: 'closed:closed:text' }))?.props.label)).toContain('…')
+  await pane.press({ key: 'closed:closed:text' })
+  expectWrappedLabel(String((await pane.find({ type: 'Button', key: 'closed:closed:text' }))?.props.label), expansionText)
+  await pane.unmount()
+})
+
+test('an open item wraps each event row’s whole gist', async ($, on) => {
+  const snapshot = itemSnapshot()
+  const exchange = snapshot.exchanges.find(exchange => exchange.n === 1)!
+  exchange.gist = expansionText
+  for (const turn of exchange.turns ?? []) turn.gist = expansionText
+  await start($, on, {}, { binary: command => command === 'show'
+    ? { stdout: JSON.stringify(snapshot) } : { stdout: 'Item context' } })
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'ask:open' })
+  expectWrappedLabel(String((await pane.find({ type: 'Button', key: 'item-event:open:1' }))?.props.label), expansionText)
   await pane.unmount()
 })
 
@@ -783,7 +828,7 @@ test('semantic exchange clips its gist with no hover reveal', async ($, on) => {
   await pane.unmount()
 })
 
-test('archived item header clips with no hover reveal before and during inspection', async ($, on) => {
+test('archived item header clips with no hover reveal; inspected, it wraps', async ($, on) => {
   const snapshot = snapshotCopy()
   snapshot.items = [{ id: 'long', on: 'done', text: expansionText, n: 1, changedN: 1, history: [{ n: 1, k: 1, on: 'done', text: expansionText }] }]
   await start($, on, {}, { snapshot })
@@ -799,11 +844,11 @@ test('archived item header clips with no hover reveal before and during inspecti
   await check()
   await pane.press({ key: 'closed:long:text' })
   expect(await pane.find({ key: 'item-inline:long' })).toBeDefined()
-  await check()
+  expectWrappedLabel(String((await pane.find({ type: 'Button', key: 'closed:long:text' }))?.props.label), expansionText)
   await pane.unmount()
 })
 
-test('item event row clips its text with no hover reveal', async ($, on) => {
+test('item event row wraps its whole text, with no hover reveal', async ($, on) => {
   const snapshot = snapshotCopy()
   snapshot.items = [{ id: 'long', on: 'agent', text: 'Current item', n: 1, changedN: 7, history: [
     { n: 1, k: 1, on: 'agent', text: expansionText }, { n: 7, k: 1, on: 'agent', text: 'Current item' },
@@ -811,7 +856,7 @@ test('item event row clips its text with no hover reveal', async ($, on) => {
   await start($, on, {}, { snapshot })
   const pane = await $.ui.mount(PANE)
   await pane.press({ key: 'ask:long' })
-  expectClippedRow(await serializedTree(pane), 'item-event:long:1:fields', expansionText)
+  expectWrappedLabel(String((await pane.find({ type: 'Button', key: 'item-event:long:1' }))?.props.label), expansionText)
   await pane.unmount()
 })
 
@@ -2735,7 +2780,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
   })
 }
 
-test('terminal item event rows clip and preserve the event and target', async ($, on) => {
+test('terminal item event rows wrap and preserve the event and target', async ($, on) => {
   const snapshot = snapshotCopy()
   const text = 'Alpha bravo charlie delta echo foxtrot golf hotel'
   snapshot.items = [{ id: 'wrap', on: 'agent', text, n: 1, changedN: 1, history: [{ n: 1, k: 1, on: 'agent', text }] }]
@@ -2743,16 +2788,15 @@ test('terminal item event rows clip and preserve the event and target', async ($
   const pane = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 40 } })
   await pane.press({ key: 'ask:wrap' })
   const label = await itemRowText(pane, 'item-event:wrap:1')
-  expect(label).not.toContain('\n')
-  expect(label.length).toBeLessThanOrEqual(25)
-  expect(label).toBe('#1 ○ raised [agent] Alph…')
+  expect(label.split('\n').every(line => [...line].length <= 25)).toBe(true)
+  expect(label.replace(/\n/g, ' ')).toBe(`#1 ○ raised [agent] ${text} · Kickoff`)
   expect((await pane.findAll({ type: 'Button' })).filter(button => button.key === 'item-event:wrap:1')).toHaveLength(1)
   await pane.press({ key: 'item-event:wrap:1' })
   expect(await pane.find({ key: 'item-event:wrap:1' })).not.toBeUndefined()
   await pane.unmount()
 })
 
-test('terminal item events clip text edits alongside state changes', async ($, on) => {
+test('terminal item events wrap text edits alongside state changes', async ($, on) => {
   const snapshot = snapshotCopy()
   const text = 'Alpha bravo charlie delta echo foxtrot golf hotel'
   snapshot.items = [{ id: 'wrap', on: 'user', text, n: 1, changedN: 7, history: [
@@ -2762,10 +2806,10 @@ test('terminal item events clip text edits alongside state changes', async ($, o
   const pane = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 40 } })
   await pane.press({ key: 'ask:wrap' })
   const label = await itemRowText(pane, 'item-event:wrap:7')
-  expect(label).not.toContain('\n')
-  expect(label.length).toBeLessThanOrEqual(25)
-  expect(label).toContain('…')
+  expect(label.split('\n').every(line => [...line].length <= 25)).toBe(true)
+  expect(label).not.toContain('…')
   expect(label).toContain('user')
+  expect(label.replace(/\n/g, ' ')).toContain(text)
   await pane.unmount()
 })
 
@@ -4084,7 +4128,7 @@ test(`an open item inspects its history and latest exchange without nesting pane
   const events = (await pane.findAll({ type: 'Button' })).filter(button => button.key?.startsWith('item-event:open:'))
   expect(await Promise.all(events.map(button => itemRowText(pane, String(button.key))))).toEqual([
     ...(surface === 'terminal'
-      ? ['#1 ○ raised [agent] Original task · Kickoff', '#2 ↩ user, ✎ "Original task" → "Handed off" …', '#6 ✎ "Handed off" → "Edited task" · Design t…', '#7 ○ agent · Build the mod']
+      ? ['#1 ○ raised [agent] Original task · Kickoff', '#2 ↩ user, ✎ "Original task" → "Handed off"\n· More old', '#6 ✎ "Handed off" → "Edited task" · Design\nthe ledger', '#7 ○ agent · Build the mod']
       : ['#1 ○ raised [agent] Original task · Kickoff', '#2 ↩ user, ✎ "Original task" → "Handed off" · More old', '#6 ✎ "Handed off" → "Edited task" · Design the ledger', '#7 ○ agent · Build the mod']),
   ])
   expect(events.every(button => button.props.plain === true)).toBe(true)
@@ -4115,7 +4159,7 @@ test(`item timeline events preview independently and collapse from the item head
   expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual([
     'Exchange 1 context', 'Exchange 6 context', 'Exchange 7 context',
   ])
-  expect(await itemRowText(pane, 'item-event:open:6')).toBe(surface === 'terminal' ? '#6 ✎ "Handed off" → "Edited task" · Design t…' : '#6 ✎ "Handed off" → "Edited task" · Design the ledger')
+  expect(await itemRowText(pane, 'item-event:open:6')).toBe(surface === 'terminal' ? '#6 ✎ "Handed off" → "Edited task" · Design\nthe ledger' : '#6 ✎ "Handed off" → "Edited task" · Design the ledger')
   expect(started.processCalls.filter(call => call.argv[1] === 'exchange').map(call => call.argv[3])).toEqual(['7', '1', '6'])
   expect(await pane.find({ type: 'Button', key: 'item-close:open' })).toBeUndefined()
   expect((await pane.find({ type: 'Button', key: 'open-collapse-all' }))?.props.plain).toBe(true)
@@ -4265,7 +4309,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
       'item-event:multi:1', 'item-event:multi:1:2', 'item-event:multi:7:2',
     ])
     expect(await Promise.all(events.map(button => itemRowText(pane, String(button.key))))).toEqual([
-      '#1 ○ raised [agent] Raised · Kickoff', surface === 'terminal' ? '#1·2 ↩ user, ✎ "Raised" → "Asked again", ✎ "…' : '#1·2 ↩ user, ✎ "Raised" → "Asked again", ✎ "Asked again" → "Edited in same turn" · Kickoff', '#7·2 ✓ done · Build the mod',
+      '#1 ○ raised [agent] Raised · Kickoff', surface === 'terminal' ? '#1·2 ↩ user, ✎ "Raised" → "Asked again", ✎\n"Asked again" → "Edited in same turn" ·\nKickoff' : '#1·2 ↩ user, ✎ "Raised" → "Asked again", ✎ "Asked again" → "Edited in same turn" · Kickoff', '#7·2 ✓ done · Build the mod',
     ])
     expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual(['Reply 7-2'])
     const latestReply = visitTree(await serializedTree(pane)).find(node => node.type === 'Box' && node.props?.borderColor === '#67e8f9')
@@ -4305,7 +4349,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const lines = (await pane.findAll({ type: 'Button' })).filter(button => button.key?.startsWith('item-event:timeline:'))
     expect(lines.map(button => button.key)).toEqual(['item-event:timeline:1', 'item-event:timeline:6', 'item-event:timeline:7'])
     expect(await Promise.all(lines.map(button => itemRowText(pane, String(button.key))))).toEqual(surface === 'terminal'
-      ? ['#1 ○ raised [agent] Original, ✎ "Original" →…', '#6 ↩ user, ✎ "First edit" → "Edited", ✗ drop…', '#7 ○ agent, ✓ done · Build the mod']
+      ? ['#1 ○ raised [agent] Original, ✎ "Original" →\n"First edit" · Kickoff', '#6 ↩ user, ✎ "First edit" → "Edited", ✗\ndropped · Design the ledger', '#7 ○ agent, ✓ done · Build the mod']
       : ['#1 ○ raised [agent] Original, ✎ "Original" → "First edit" · Kickoff', '#6 ↩ user, ✎ "First edit" → "Edited", ✗ dropped · Design the ledger', '#7 ○ agent, ✓ done · Build the mod'])
     const selectedRowIsBold = async (key: string) => {
       const selected = visitTree(await serializedTree(pane)).find(node => node.props?.key === key)

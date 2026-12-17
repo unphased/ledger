@@ -3010,6 +3010,18 @@ export const register: Register = on => {
       if (!result.truncated) return normalized
       return [...sliceParts(normalized, 0, result.head.length - 1), { text: '…' }]
     }
+    // Open, a terminal row wraps its whole label instead of clipping it; each part keeps its style across breaks.
+    const wrappedParts = (parts: LabelPart[], width: number): LabelPart[] => {
+      const flat = parts.map(part => ({ ...part, text: part.text.replace(/[\r\n\t]+/g, ' ') }))
+      const text = flat.map(part => part.text).join('')
+      let at = 0
+      return wrapLine(text, width).flatMap((line, index) => {
+        const start = text.indexOf(line, at)
+        if (start < 0) return [...(index ? [{ text: '\n' }] : []), { text: line }]
+        at = start + line.length
+        return [...(index ? [{ text: '\n' }] : []), ...sliceParts(flat, start, at)]
+      })
+    }
     const followLabel = (label: JSX.Element | string | (JSX.Element | string)[], subscriptions: Follow[]) => subscriptions.reduce<JSX.Element | string | (JSX.Element | string)[]>(
       (child, hover) => <Text hover={hover}>{child}</Text>, label)
     const ruleFiller = () => <Box flexGrow={1} width={0} minWidth={0} height={1} overflow="hidden">
@@ -3539,7 +3551,7 @@ export const register: Register = on => {
               <Box key={`${key}:fields`} flexDirection="row" paddingLeft={2} columnGap={1}>
                 <Text>{index === lines.length - 1 ? '└ ' : '├ '}</Text>
                 {itemJump(id, line.n, line.k)}
-                {row(key, clippedParts(eventLabel, eventExpansion), () => inspectItem($, id, line.n, line.k), false, rowHover(key), subscriptions,
+                {row(key, terminal ? wrappedParts(eventLabel, eventColumns) : clippedParts(eventLabel, eventExpansion), () => inspectItem($, id, line.n, line.k), false, rowHover(key), subscriptions,
                   // The terminal row clips itself; a wrap prop there cost it the pointer underline. Without one the
                   // host wraps a label that fills its room exactly onto a blank second line, so leave a column spare.
                   // An anchored row also gives its ¶ marker and gap two columns.
@@ -4625,8 +4637,9 @@ export const register: Register = on => {
           const prefix = `${marked ? '➜ ' : ''}${glyph}`
           const columns = inspectedIds.includes(ask.id) ? innerWidth : width
           const rawLabel = itemLabel(ask.id, `#${ask.n}→#${ask.closedN} ×${itemEventCount(ask.id)}`, ask.text, ask.status === 'done' ? STATE_COLORS.done : undefined)
-          const expanded = clipLabel(rawLabel.map(part => part.text).join(''), Math.max(1, columns - [...prefix].length - insertColumns))
-          const label = clippedParts(rawLabel, expanded)
+          const labelColumns = Math.max(1, columns - [...prefix].length - insertColumns)
+          const label = terminal && inspectedIds.includes(ask.id) ? wrappedParts(rawLabel, labelColumns)
+            : clippedParts(rawLabel, clipLabel(rawLabel.map(part => part.text).join(''), labelColumns))
           const headerWidth = [...prefix].length + label.reduce((sum, part) => sum + [...part.text].length, 0)
           const back = marked ? landing : null
           const backWidth = back ? 1 + [...`[← back to #${back.n}·${back.k}]`].length : 0
@@ -4695,8 +4708,9 @@ export const register: Register = on => {
           const itemTextHover = { ...itemHover, underline: true as const }
           const subscriptions = itemFollow(ask.id)
           const columns = inspectedIds.includes(ask.id) ? innerWidth : width
-          const expanded = clipLabel(rawLabel.map(part => part.text).join(''), Math.max(1, columns - [...prefix].length - insertColumns))
-          const label = clippedParts(rawLabel, expanded)
+          const labelColumns = Math.max(1, columns - [...prefix].length - insertColumns)
+          const label = terminal && inspectedIds.includes(ask.id) ? wrappedParts(rawLabel, labelColumns)
+            : clippedParts(rawLabel, clipLabel(rawLabel.map(part => part.text).join(''), labelColumns))
           const item = (actions: JSX.Element | null) => <Box flexDirection="column">
           <Box key={`item-header:${ask.id}`} flexDirection="row"
             // The terminal measured that the actions fit; the desktop cannot, so its row wraps them below a long title.
