@@ -1819,7 +1819,8 @@ export const register: Register = on => {
     if (!(await read($, interactive)) || e.traits.includes('print') || e.traits.includes('teammate') || e.traits.includes('analysis')) return result
     // The launch shim already appended the instruction (it works even where org policy skips this hook).
     if ((await $.env.get('LEDGER_INSTRUCTION')) === 'shim') return result
-    const instruction = (await $.env.get('AGENT_LEDGER_TRAILER')) === 'v3' ? 'INSTRUCTION-v3.md' : 'INSTRUCTION.md'
+    // v3 inline markers by default; AGENT_LEDGER_TRAILER=v2 keeps hidden trailers.
+    const instruction = (await $.env.get('AGENT_LEDGER_TRAILER')) === 'v2' ? 'INSTRUCTION.md' : 'INSTRUCTION-v3.md'
     const text = await readFile($, `${$.plugin.root}/${instruction}`)
     if (!text) return result
     const section = { id: 'ledger:session-ledger', text, scope: 'session' as const }

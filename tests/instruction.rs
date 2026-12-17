@@ -26,7 +26,8 @@ fn instruction_with_trailer(args: &[&str], access: Option<&str>, trailer: Option
 
 #[test]
 fn instruction_modes_share_one_source() {
-    let source = include_str!("../claude/INSTRUCTION.md");
+    // v3 inline markers are the default instruction.
+    let source = include_str!("../claude/INSTRUCTION-v3.md");
     for args in [vec![], vec!["--access", "tool"]] {
         let out = instruction(&args, None);
         assert!(out.status.success());
@@ -42,11 +43,11 @@ fn instruction_modes_share_one_source() {
 }
 
 #[test]
-fn instruction_trailer_env_selects_v3_or_v2_for_both_access_modes() {
+fn instruction_trailer_env_defaults_to_v3_and_keeps_v2_on_request() {
     for (trailer, source) in [
         (Some("v3"), include_str!("../claude/INSTRUCTION-v3.md")),
         (Some("v2"), include_str!("../claude/INSTRUCTION.md")),
-        (None, include_str!("../claude/INSTRUCTION.md")),
+        (None, include_str!("../claude/INSTRUCTION-v3.md")),
     ] {
         for access in ["tool", "cli"] {
             let out = instruction_with_trailer(&["--access", access], None, trailer);
@@ -69,7 +70,7 @@ fn instruction_trailer_env_selects_v3_or_v2_for_both_access_modes() {
 
 #[test]
 fn instruction_override_and_invalid_values() {
-    let source = include_str!("../claude/INSTRUCTION.md");
+    let source = include_str!("../claude/INSTRUCTION-v3.md");
     assert_eq!(
         instruction(&[], Some("cli")).stdout,
         source.replace(TOOL, CLI).as_bytes()

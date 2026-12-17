@@ -50,7 +50,7 @@ The pane's `↙p` (prompt) button inserts `ledger item <id> (#n: text)` into the
 Don't guess from the inserted one-line text alone. It is a handle, not the context.
 
 ## V3 inline markers
-Set `AGENT_LEDGER_TRAILER=v3` for inline markers; `v2` remains the default.
+Inline v3 markers are the default; set `AGENT_LEDGER_TRAILER=v2` for hidden trailers.
 Use `‹passage›«+id s text»` to raise, `«id s»` to change state; see `docs/TRAILER-v3.md`.
 End user-started replies with `«=gist»`; add `«~Thread In Title Case»` only on sub-topic changes.
 Use `«#Title»` only when the session's main purpose changes; v3 placement replaces v2 `at` rules below.

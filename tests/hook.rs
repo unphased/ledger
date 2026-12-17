@@ -7,21 +7,24 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-const INSTRUCTION: &str = include_str!("../claude/INSTRUCTION.md");
+// The session hook gives the same default instruction as `agent-ledger instruction`: v3.
+const INSTRUCTION: &str = include_str!("../claude/INSTRUCTION-v3.md");
+// The v2 hidden-trailer wording, still served with AGENT_LEDGER_TRAILER=v2.
+const V2_INSTRUCTION: &str = include_str!("../claude/INSTRUCTION.md");
 
 #[test]
 fn instruction_requires_a_sub_topic_thread() {
-    assert!(INSTRUCTION.contains("title ≤6 words: names the whole session; change it only when the session's main purpose changes, never for a side question or a new thread."));
-    assert!(INSTRUCTION.contains("thread: the current sub-topic in Title Case words, never a kebab-case id; narrower than the title, reused while it continues"));
+    assert!(V2_INSTRUCTION.contains("title ≤6 words: names the whole session; change it only when the session's main purpose changes, never for a side question or a new thread."));
+    assert!(V2_INSTRUCTION.contains("thread: the current sub-topic in Title Case words, never a kebab-case id; narrower than the title, reused while it continues"));
 }
 
 #[test]
 fn instruction_requires_at_on_every_raise() {
-    assert!(INSTRUCTION.contains("- Placement: every event that raises an item carries \"at\": the first words of the paragraph or list/table row it belongs to, copied exactly from your reply. Put each item line right after that paragraph or block; a change to an existing item carries \"at\" too when a paragraph discusses it. The final line carries gist and thread (title only when it changes)."));
+    assert!(V2_INSTRUCTION.contains("- Placement: every event that raises an item carries \"at\": the first words of the paragraph or list/table row it belongs to, copied exactly from your reply. Put each item line right after that paragraph or block; a change to an existing item carries \"at\" too when a paragraph discusses it. The final line carries gist and thread (title only when it changes)."));
 }
 #[test]
 fn instruction_keeps_trailers_out_of_prose() {
-    assert!(INSTRUCTION.lines().any(|line| line == "- Turns the user didn't start: changes only; a gist there replaces the exchange gist. Omit empty fields. Don't discuss trailers in prose. A ledger receipt on a prompt shows how your trailers were recorded; fix its ! lines in your next trailer. After a compaction, call the `ledger` tool with action `brief`."));
+    assert!(V2_INSTRUCTION.lines().any(|line| line == "- Turns the user didn't start: changes only; a gist there replaces the exchange gist. Omit empty fields. Don't discuss trailers in prose. A ledger receipt on a prompt shows how your trailers were recorded; fix its ! lines in your next trailer. After a compaction, call the `ledger` tool with action `brief`."));
 }
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
