@@ -2,6 +2,8 @@
 
 Ledger is a local, per-session work tracker for coding-agent conversations. It records exchanges and threads, plus items such as tasks and questions, each with one current state. The agent updates it in hidden reply trailers; `agent-ledger` reads the transcript and supplies change receipts back to the agent. The Claude Code plugin shows the ledger in a pane beside the chat.
 
+> **Claude Desktop is deprecated.** The pane, instruction and hooks target the Claude Code terminal. Desktop rendering branches and `hook claude-session` remain but are unmaintained and slated for removal; fixes land for the terminal only.
+
 ```mermaid
 flowchart LR
   A[Agent] -->|hidden trailer| T[Session transcript]
@@ -54,7 +56,7 @@ Merge these two command hooks into your Claude Code `settings.json`:
 }
 ```
 
-`UserPromptSubmit` delivers receipts only when recorded items or trailer problems change. `SessionStart` supplies the instruction on Claude Desktop; errors and a missing binary do not block a prompt.
+`UserPromptSubmit` delivers receipts only when recorded items or trailer problems change. `SessionStart` supplies the instruction on Claude Desktop (deprecated); errors and a missing binary do not block a prompt.
 
 The plugin normally delivers [`claude/INSTRUCTION.md`](claude/INSTRUCTION.md) through its `prompt.compose` mod hook. If your organization's policy blocks mod prompt hooks, start Claude Code with:
 
@@ -74,7 +76,7 @@ claude --append-system-prompt-file claude/INSTRUCTION.md
 | `agent-ledger amend <transcript> ...` | Append a correction or state change |
 | `agent-ledger anchor <transcript> --item ID --event N[·K] (--at TEXT \| --line L \| --clear)` | Correct where an item event is anchored in the reply |
 | `agent-ledger hook claude-prompt` | Deliver a prompt receipt |
-| `agent-ledger hook claude-session` | Supply the Desktop session instruction |
+| `agent-ledger hook claude-session` | Supply the Desktop session instruction (deprecated) |
 | `agent-ledger tree <transcript> ...` | Inspect or edit the topic tree |
 | `agent-ledger images <transcript> <n>` | List exchange image previews |
 | `agent-ledger diagram` / `table` | Render Mermaid or lay out a Markdown table |
@@ -87,7 +89,7 @@ For other harnesses, append CLI guidance with `agent-ledger instruction --access
 
 ## Priority view
 
-Select **◎ priority** in the pane to rank open items by their recorded activity and recency. The terminal plot shows effort vertically and recency horizontally (newer on the right); item colors indicate state. Select a ranked item to jump to it in the chronological view. The ranked list also works on desktop.
+Select **◎ priority** in the pane to rank open items by their recorded activity and recency. The terminal plot shows effort vertically and recency horizontally (newer on the right); item colors indicate state. Select a ranked item to jump to it in the chronological view.
 
 ## Recap
 

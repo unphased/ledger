@@ -151,7 +151,11 @@ the prompt proceeds without context (set `AGENT_LEDGER_DEBUG` for diagnostics).
   compaction) and auditing.
 - **Board decisions** (later) use the same next-prompt receipt channel.
 
-## Desktop capture and rendering
+## Desktop capture and rendering (deprecated)
+
+**Deprecated:** Claude Desktop support is unmaintained and slated for removal.
+New pane work targets the terminal only; desktop branches are not extended or
+fixed, and tests for them may be deleted rather than updated.
 
 The settings `SessionStart` command `agent-ledger hook claude-session` embeds the
 same `claude/INSTRUCTION.md` used by the mod. It injects on startup/resume/clear/
@@ -218,7 +222,7 @@ header.
 | `brief <s> [--log PATH]` | the state handed over after a compaction: title, thread, all open items, last 10 gists |
 | `delta <s> [--log PATH] [--state PATH] [--dry-run]` | silent baseline, then receipts on item/anomaly changes; full brief after compaction |
 | `hook claude-prompt` | fail-open settings hook: stdin hook JSON, stdout additionalContext only on change |
-| `hook claude-session` | desktop-only SessionStart instruction, fail-open and skipped when supplied by the shim |
+| `hook claude-session` | deprecated: desktop-only SessionStart instruction, fail-open and skipped when supplied by the shim |
 | `diagram [--format svg\|png]` | Mermaid stdin to cached file plus JSON path/dimensions; default PNG |
 | `tree <s> [--json] [--log PATH]` | topic-tree outline and subtree counts; JSON emits tree, links, focus, and untagged counts |
 | `tree <s> op <add\|rename\|move\|merge\|remove\|place\|unplace\|link\|focus> [--field VALUE]… [--by you\|agent\|model]` | validate and append one anchored tree event |
