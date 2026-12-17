@@ -83,6 +83,5 @@ Every diagnostic reaches the receipt as a `!` anomaly line with a fix hint:
 
 The engine parses v1, v2, and v3 in one reply. Events apply in reply order;
 merge rules remain those in [TRAILER.md](TRAILER.md). Set
-`AGENT_LEDGER_TRAILER=v2` (default) or `AGENT_LEDGER_TRAILER=v3` to choose the
-session instruction, both in the pane and with `agent-ledger instruction`.
-V2 stays the default until an A/B comparison of tokens per turn and anchor coverage.
+`AGENT_LEDGER_TRAILER=v2` to keep hidden trailers; v3 is the default session
+instruction, both in the pane and with `agent-ledger instruction`.

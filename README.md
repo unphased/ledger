@@ -1,12 +1,12 @@
 # ledger
 
-Ledger is a local, per-session work tracker for coding-agent conversations. It records exchanges and threads, plus items such as tasks and questions, each with one current state. The agent updates it in hidden reply trailers; `agent-ledger` reads the transcript and supplies change receipts back to the agent. The Claude Code plugin shows the ledger in a pane beside the chat.
+Ledger is a local, per-session work tracker for coding-agent conversations. It records exchanges and threads, plus items such as tasks and questions, each with one current state. The agent updates it with compact inline markers in its replies (stripped from display); `agent-ledger` reads the transcript and supplies change receipts back to the agent. The Claude Code plugin shows the ledger in a pane beside the chat.
 
 > **Claude Desktop is deprecated.** The pane, instruction and hooks target the Claude Code terminal. Desktop rendering branches and `hook claude-session` remain but are unmaintained and slated for removal; fixes land for the terminal only.
 
 ```mermaid
 flowchart LR
-  A[Agent] -->|hidden trailer| T[Session transcript]
+  A[Agent] -->|inline markers| T[Session transcript]
   T --> L[agent-ledger]
   L -->|receipt on change| A
   L --> P[Ledger pane beside chat]
@@ -58,10 +58,10 @@ Merge these two command hooks into your Claude Code `settings.json`:
 
 `UserPromptSubmit` delivers receipts only when recorded items or trailer problems change. `SessionStart` supplies the instruction on Claude Desktop (deprecated); errors and a missing binary do not block a prompt.
 
-The plugin normally delivers [`claude/INSTRUCTION.md`](claude/INSTRUCTION.md) through its `prompt.compose` mod hook. If your organization's policy blocks mod prompt hooks, start Claude Code with:
+The plugin normally delivers [`claude/INSTRUCTION-v3.md`](claude/INSTRUCTION-v3.md) (inline markers; `AGENT_LEDGER_TRAILER=v2` picks the hidden-trailer [`INSTRUCTION.md`](claude/INSTRUCTION.md)) through its `prompt.compose` mod hook. If your organization's policy blocks mod prompt hooks, start Claude Code with:
 
 ```sh
-claude --append-system-prompt-file claude/INSTRUCTION.md
+claude --append-system-prompt-file claude/INSTRUCTION-v3.md
 ```
 
 ## CLI

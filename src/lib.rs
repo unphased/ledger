@@ -2337,10 +2337,11 @@ impl AccessMode {
     }
 
     pub fn instruction(self) -> String {
-        let source = if env::var("AGENT_LEDGER_TRAILER").as_deref() == Ok("v3") {
-            include_str!("../claude/INSTRUCTION-v3.md")
-        } else {
+        // v3 inline markers by default; AGENT_LEDGER_TRAILER=v2 keeps hidden trailers.
+        let source = if env::var("AGENT_LEDGER_TRAILER").as_deref() == Ok("v2") {
             include_str!("../claude/INSTRUCTION.md")
+        } else {
+            include_str!("../claude/INSTRUCTION-v3.md")
         };
         match self {
             Self::Tool => source.to_owned(),
