@@ -6709,13 +6709,14 @@ test('prompt.compose adds the session section only for interactive non-teammate 
 })
 
 for (const trailer of ['v3', 'v2', 'other', undefined]) {
-  test(`prompt.compose selects the ${trailer === 'v3' ? 'v3' : 'v2'} instruction for trailer=${trailer}`, async ($, on) => {
+  // v3 inline markers are the default; only an explicit v2 keeps the hidden-trailer instruction.
+  test(`prompt.compose selects the ${trailer === 'v2' ? 'v2' : 'v3'} instruction for trailer=${trailer}`, async ($, on) => {
     await start($, on, {}, { env: { AGENT_LEDGER_TRAILER: trailer ?? '' } })
     const composed = await $.prompt.compose({ model: 'm', promptModel: 'm', surfaces: ['terminal'], tools: [], outputStyle: null, traits: [] })
     expect(composed.sections.find(section => section.id === 'ledger:session-ledger')?.text).toBe(
-      trailer === 'v3'
-        ? '## Session ledger\nV3 inline marker instruction from the plugin file.'
-        : '## Session ledger\nInstruction text from the plugin file.',
+      trailer === 'v2'
+        ? '## Session ledger\nInstruction text from the plugin file.'
+        : '## Session ledger\nV3 inline marker instruction from the plugin file.',
     )
   })
 }
