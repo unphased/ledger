@@ -706,6 +706,50 @@ test('Threads exchange row clips its gist; opening it wraps the whole gist in it
   await pane.unmount()
 })
 
+const expectWrappedLabel = (label: string, text: string) => {
+  expect(label).not.toContain('…')
+  expect(label.split('\n').length).toBeGreaterThan(1)
+  expect(label.replace(/\s+/g, '')).toContain(text.replace(/\s+/g, ''))
+}
+
+test('an open item header wraps its whole text, as an open exchange header does', async ($, on) => {
+  const snapshot = itemSnapshot()
+  snapshot.items![0]!.text = expansionText
+  await start($, on, {}, { binary: command => command === 'show'
+    ? { stdout: JSON.stringify(snapshot) } : { stdout: 'Item context' } })
+  const pane = await $.ui.mount(PANE)
+  expect(String((await pane.find({ type: 'Button', key: 'ask:open' }))?.props.label)).toContain('…')
+  await pane.press({ key: 'ask:open' })
+  expectWrappedLabel(String((await pane.find({ type: 'Button', key: 'ask:open' }))?.props.label), expansionText)
+  await pane.unmount()
+})
+
+test('an open archived item header wraps its whole text too', async ($, on) => {
+  const snapshot = itemSnapshot()
+  snapshot.items![1]!.text = expansionText
+  await start($, on, {}, { binary: command => command === 'show'
+    ? { stdout: JSON.stringify(snapshot) } : { stdout: 'Item context' } })
+  const pane = await $.ui.mount(PANE)
+  if (!await pane.find({ type: 'Button', key: 'closed:closed:text' })) await pane.press({ key: 'archived-section-toggle' })
+  expect(String((await pane.find({ type: 'Button', key: 'closed:closed:text' }))?.props.label)).toContain('…')
+  await pane.press({ key: 'closed:closed:text' })
+  expectWrappedLabel(String((await pane.find({ type: 'Button', key: 'closed:closed:text' }))?.props.label), expansionText)
+  await pane.unmount()
+})
+
+test('an open item wraps each event row’s whole gist', async ($, on) => {
+  const snapshot = itemSnapshot()
+  const exchange = snapshot.exchanges.find(exchange => exchange.n === 1)!
+  exchange.gist = expansionText
+  for (const turn of exchange.turns ?? []) turn.gist = expansionText
+  await start($, on, {}, { binary: command => command === 'show'
+    ? { stdout: JSON.stringify(snapshot) } : { stdout: 'Item context' } })
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'ask:open' })
+  expectWrappedLabel(String((await pane.find({ type: 'Button', key: 'item-event:open:1' }))?.props.label), expansionText)
+  await pane.unmount()
+})
+
 test('thread headers show their first exchange and how many exchanges they fold', async ($, on) => {
   await start($, on, {}, { snapshot: snapshotCopy() })
   const pane = await $.ui.mount(PANE)
