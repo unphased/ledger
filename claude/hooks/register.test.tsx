@@ -6478,7 +6478,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(markdown?.props.pressableLinks).toEqual(['https://ledger.invalid/item/known-id', 'https://ledger.invalid/item/closed'])
     // The host draws a link it would not open (not https:, http: or file:) as plain text, which no click reaches.
     expect((markdown?.props.pressableLinks as string[] | undefined)?.every(href => /^(https?|file):/.test(href))).toBe(true)
-    expect(await reply.findAll({ type: 'Text' })).toHaveLength(0)
+    expect((await reply.findAll({ type: 'Text' })).filter(node => node.key !== 'ledger-reply-bullet')).toHaveLength(0)
     await $.ui.press({ plugin: 'ledger', key: markdown!.key!, surface, link: { href: 'https://ledger.invalid/item/known-id' } })
     expect(started.panes.has('ledger')).toBe(true)
     expect(inspected.at(-1)).toEqual(['known-id'])
@@ -6562,6 +6562,25 @@ test('assistant item links keep whole-reply linking for vega-lite without charts
   })
   expect((await reply.find({ key: 'ledger-item-links' }))?.props.text).toBe('see [`open`](https://ledger.invalid/item/open)\n```vega-lite\n{"mark":"bar"}\n```')
   await reply.unmount()
+})
+
+// A hook's own AssistantMessage tree draws in the row's place, so replacing core's engine drawing
+// with a bare Markdown dropped the terminal's reply frame: the blank row above, the `●` opening a
+// reply and the two-cell indent of every line.
+test('terminal assistant item links keep the reply frame core draws', async ($, on) => {
+  await start($, on, {}, { snapshot: itemSnapshot() })
+  for (const isFirstOfReply of [true, false]) {
+    const reply = await $.ui.mount({
+      plugin: 'ledger', component: 'AssistantMessage', requestId: `frame-${isFirstOfReply}`, surface: 'terminal',
+      props: { text: 'see `open`', isFirstOfReply },
+    })
+    const frame = await reply.find({ key: 'ledger-reply-frame' })
+    expect(frame?.props).toMatchObject({ flexDirection: 'row', marginTop: 1 })
+    expect((await reply.find({ key: 'ledger-reply-gutter' }))?.props).toMatchObject({ width: 2, flexShrink: 0 })
+    expect((await reply.findAll({ type: 'Text' })).map(textContent)).toEqual(isFirstOfReply ? ['●'] : [])
+    expect((await reply.find({ key: 'ledger-item-links' }))?.props.text).toBe('see [`open`](https://ledger.invalid/item/open)')
+    await reply.unmount()
+  }
 })
 
 test('assistant item links leave a charts tree with no linkable leaves unchanged', async ($, on) => {
