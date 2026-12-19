@@ -2137,11 +2137,19 @@ export const register: Register = on => {
     const whole = linkify(text)
     if (!whole.hrefs.size) return forward()
     // next() props are plain data; a link callback must live on our own Markdown.
-    const { Markdown } = $.ui.resolve(e)
+    const { Box, Markdown, Text } = $.ui.resolve(e)
     const linked = (key: string, { rewritten, hrefs }: ReturnType<typeof linkify>) => <Markdown key={key} text={rewritten} pressableLinks={[...hrefs]} onLinkPress={link => openItemLink($, link.href)} />
+    // Our tree draws in the row's place: on the terminal, redraw the frame core's own drawing had
+    // (blank row above, `●` opening a reply, two-cell indent) or the reply lands flush at column 0.
+    const framed = (body: RenderElement) => e.surface !== 'terminal' ? body : (
+      <Box key="ledger-reply-frame" flexDirection="row" marginTop={1}>
+        <Box key="ledger-reply-gutter" width={2} flexShrink={0}>{e.props.isFirstOfReply ? [<Text key="ledger-reply-bullet">●</Text>] : []}</Box>
+        <Box key="ledger-reply-body" flexGrow={1} flexShrink={1}>{body}</Box>
+      </Box>
+    )
     return (async () => {
       const tree = await forward()
-      if (tree.type === 'engine') return cached.element = linked('ledger-item-links', whole)
+      if (tree.type === 'engine') return cached.element = framed(linked('ledger-item-links', whole))
       let i = 0
       const walk = (node: RenderElement): RenderElement => {
         if (node.type === 'engine') return node

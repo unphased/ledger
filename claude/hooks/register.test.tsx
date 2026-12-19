@@ -6478,7 +6478,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(markdown?.props.pressableLinks).toEqual(['https://ledger.invalid/item/known-id', 'https://ledger.invalid/item/closed'])
     // The host draws a link it would not open (not https:, http: or file:) as plain text, which no click reaches.
     expect((markdown?.props.pressableLinks as string[] | undefined)?.every(href => /^(https?|file):/.test(href))).toBe(true)
-    expect((await reply.findAll({ type: 'Text' })).filter(node => node.key !== 'ledger-reply-bullet')).toHaveLength(0)
+    expect((await reply.findAll({ type: 'Text' })).filter(node => textContent(node as RenderNode) !== '●')).toHaveLength(0)
     await $.ui.press({ plugin: 'ledger', key: markdown!.key!, surface, link: { href: 'https://ledger.invalid/item/known-id' } })
     expect(started.panes.has('ledger')).toBe(true)
     expect(inspected.at(-1)).toEqual(['known-id'])
@@ -6577,7 +6577,7 @@ test('terminal assistant item links keep the reply frame core draws', async ($, 
     const frame = await reply.find({ key: 'ledger-reply-frame' })
     expect(frame?.props).toMatchObject({ flexDirection: 'row', marginTop: 1 })
     expect((await reply.find({ key: 'ledger-reply-gutter' }))?.props).toMatchObject({ width: 2, flexShrink: 0 })
-    expect((await reply.findAll({ type: 'Text' })).map(textContent)).toEqual(isFirstOfReply ? ['●'] : [])
+    expect((await reply.findAll({ type: 'Text' })).map(node => textContent(node as RenderNode))).toEqual(isFirstOfReply ? ['●'] : [])
     expect((await reply.find({ key: 'ledger-item-links' }))?.props.text).toBe('see [`open`](https://ledger.invalid/item/open)')
     await reply.unmount()
   }
