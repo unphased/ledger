@@ -1300,13 +1300,15 @@ async function locateHistory($: EngineInterface) {
 }
 
 type RecapStatus = {
-  session: string; covered: number; total: number; recaps: number; last_recap_at?: string; model?: string; headline?: string
+  session: string; covered: number; total: number; recaps: number; last_recap_at?: string; model?: string; host?: string; headline?: string
   ledger?: { waiting?: { id: string }[]; open?: { id: string }[]; closed?: { id: string }[]; more_waiting?: number; more_open?: number; more_closed?: number; fallback?: boolean }
 }
 type RecapState = {
   loaded: boolean; refreshing?: Promise<void>; binary?: Promise<string>; running: boolean; failed: boolean
   status?: RecapStatus; narrative?: string; message?: string; asking: boolean; answer?: string
 }
+// The machine in place of Pi's `home` provider; recaps from before it was recorded have no host.
+const recapModel = ({ model, host }: RecapStatus) => !model ? 'unknown model' : host ? model.replace(/^home\//, `${host}/`) : model
 const freshRecap = (): RecapState => ({ loaded: false, running: false, failed: false, asking: false })
 let recapState = freshRecap()
 const recapBinary = ($: EngineInterface, state: RecapState) => state.binary ??= locateHistory($).catch(() => '')
@@ -2780,7 +2782,7 @@ export const register: Register = on => {
       <Box key="recap-header" flexDirection="row" flexWrap="wrap" columnGap={1}>
         <Text weight="bold">── Recap</Text>
         <Text color={recap.running ? '#f9e2af' : recap.failed ? '#f38ba8' : recapStatus ? '#a6e3a1' : undefined} dimColor={!recap.running && !recap.failed && !recapStatus}>{recap.running ? '◐' : '●'}</Text>
-        {recapStatus && <Text dimColor>{`${recapStatus.covered}/${recapStatus.total} · ${recapStatus.recaps} recaps · ${recapStatus.last_recap_at ? formatAgo(recapStatus.last_recap_at, Date.now()) : 'never'} · ${recapStatus.model ?? 'unknown model'}`}</Text>}
+        {recapStatus && <Text dimColor>{`${recapStatus.covered}/${recapStatus.total} · ${recapStatus.recaps} recaps · ${recapStatus.last_recap_at ? formatAgo(recapStatus.last_recap_at, Date.now()) : 'never'} · ${recapModel(recapStatus)}`}</Text>}
         <Button key="recap-run" label="run" onPress={() => { void runRecap($, 'run') }} />
         <Button key="recap-ask" label="ask" onPress={() => { recap.asking = true; recap.answer = undefined; $.ui.invalidate('ui.render') }} />
         <Button key="recap-open" label="open" onPress={() => openHistoryFallback($, 0, '', true)} />
