@@ -7845,7 +7845,7 @@ test('priority caption stays on one clipped line in a narrow pane even with a ne
   await pane.unmount()
 })
 
-const RECAP_STATUS = { sessions: [{ session: 's1', covered: 4, total: 5, recaps: 2, last_recap_at: '2026-11-29T18:40:33Z', model: 'home/test', headline: 'Ready to ship', ledger: {
+const RECAP_STATUS = { sessions: [{ session: 's1', covered: 4, total: 5, recaps: 2, last_recap_at: '2026-11-29T18:40:33Z', model: 'home/test', host: 'ws', headline: 'Ready to ship', ledger: {
   waiting: [{ id: 'b', text: 'Do not duplicate me', state: 'user' }], open: [{ id: 'a', text: 'Nor me', state: 'agent' }], closed: [], more_waiting: 2, more_open: 3, more_closed: 0,
 } }] }
 const RECAP_SHOW = 'Title: Hidden title\nNow: Ready to ship\nProgress:\n- Added tests\nWaiting on you:\n- b: Do not duplicate me\nOpen:\n- a: Nor me\nRecently closed:\n- none\n— by home/test'
@@ -7864,6 +7864,7 @@ test('recap renders narrative and grounded chips, reveals rows, and persists col
   const text = (await serializedTree(pane)).text
   expect(text).toContain('── Recap')
   expect(text).toContain('4/5 · 2 recaps')
+  expect(text).toContain('· ws/test')
   expect(text).toContain('Now: Ready to ship')
   expect(text).toContain('- Added tests')
   expect(text).not.toContain('Do not duplicate me')
