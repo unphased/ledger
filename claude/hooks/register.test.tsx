@@ -6841,7 +6841,7 @@ test('the session title is applied after load and only again when CLI metadata c
 })
 
 test('the rename reminder credits the ledger for its own titles and the user for theirs', async ($, on) => {
-  await start($, on)
+  await start($, on, {})
   const stored = async (text: string, origin: object) => {
     const row = await $.session.append({
       message: { type: 'user', role: 'user', isMeta: true, content: [{ type: 'text', text }] },

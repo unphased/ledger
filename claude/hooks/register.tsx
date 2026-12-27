@@ -1862,6 +1862,16 @@ export const register: Register = on => {
     return result
   })
 
+  // Claude Code follows /rename with a reminder that "The user named this session", even when
+  // this plugin ran it for an agent-set title. Credit the ledger, for the model and the transcript.
+  on('session.append', (_, e, next) => {
+    if (e.origin.kind !== 'plugin' || !('name' in e.origin) || e.origin.name !== 'ledger') return next(e)
+    const content = e.message.content.map(block => block.type === 'text' && typeof block.text === 'string'
+      ? { ...block, text: block.text.replace(/^(<system-reminder>\s*)The user (?=(?:named|asked to name) this session )/, '$1The ledger plugin ') }
+      : block)
+    return next({ ...e, message: { ...e.message, content } })
+  })
+
   on('command.run', { command: 'ledger' }, async ($, e) => {
     if (e.args.trim() === 'perf') {
       perfEnabled = await update($, perfBar, value => !value)
