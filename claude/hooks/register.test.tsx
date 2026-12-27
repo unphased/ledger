@@ -6840,6 +6840,27 @@ test('the session title is applied after load and only again when CLI metadata c
   expect(started.renameCalls.at(-1)).toEqual({ command: 'rename', args: 'A newer title' })
 })
 
+test('the rename reminder credits the ledger for its own titles and the user for theirs', async ($, on) => {
+  await start($, on)
+  const stored = async (text: string, origin: object) => {
+    const row = await $.session.append({
+      message: { type: 'user', role: 'user', isMeta: true, content: [{ type: 'text', text }] },
+      door: 'command', origin, uuid: 'u1',
+    } as never) as unknown as { message: { content: { text: string }[] } }
+    return row.message.content[0]!.text
+  }
+  const named = '<system-reminder>\nThe user named this session "The user named this session". This may indicate the session\'s focus or intent.\n</system-reminder>'
+  const taken = '<system-reminder>\nThe user asked to name this session "A"; another live session on this machine already holds that name, so this session is now "A-2".\n</system-reminder>'
+  const ledger = { kind: 'plugin', name: 'ledger' }
+
+  expect(await stored(named, ledger)).toBe(named.replace('The user', 'The ledger plugin'))
+  expect(await stored(taken, ledger)).toBe(taken.replace('The user', 'The ledger plugin'))
+  expect(await stored('The user named this session', ledger)).toBe('The user named this session')
+  for (const origin of [{ kind: 'composer' }, { kind: 'plugin', name: 'other' }]) {
+    expect(await stored(named, origin)).toBe(named)
+  }
+})
+
 test('a title the agent sets shows in the threads list on the turn that set it', async ($, on) => {
   const snapshot = snapshotCopy()
   snapshot.titles = []
