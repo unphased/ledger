@@ -423,6 +423,12 @@ async function harness(surface: 'terminal' | 'desktop', bodyRows = 30, bodyColum
       sessionId = id
       await invoke('session.start', { cwd: '/work/demo', surface, isInteractive: true }, { cwd: '/work/demo' })
     },
+    /** The host's in-process swap (/clear, /resume, /rewind): no session.start follows it. */
+    swap: async (id: string, event: Record<string, unknown> = {}) => {
+      const next = async () => { sessionId = id; return { id } }
+      const hook = hooks.get('session.load')
+      return hook ? hook(engine, event, next) : next()
+    },
     reload: async () => {
       register(on, {} as never)
       await invoke('session.start', { cwd: '/work/demo', surface, isInteractive: true }, { cwd: '/work/demo' })
@@ -489,6 +495,65 @@ for (const surface of ['terminal', 'desktop'] as const) {
       ['toggled', []], ['search', ''], ['view', 'chrono'],
     ] as const) expect(await h.state(key)).toEqual(value)
     expect(await h.state('sessionId')).toBe('s2')
+  })
+
+  test(`/clear keeps the old ledger under a stale banner until the new session's first reply on ${surface}`, async () => {
+    const h = await harness(surface)
+    await h.setState('search', '')
+    await h.setState('openExchanges', [1])
+    expect(await h.text()).not.toContain('stale')
+    expect(await h.swap('s2')).toEqual({ id: 's2' })
+    expect(await h.text('stale-session')).toContain('s1')
+    expect(await h.state('openExchanges')).toEqual([1])
+    // What the stale pane fetches still belongs to the session it shows.
+    h.processCalls.length = 0
+    await h.press('turn:1:1:reply')
+    const fetched = h.processCalls.filter(argv => argv[1] === 'exchange')
+    expect(fetched.length).toBeGreaterThan(0)
+    expect(fetched.every(argv => argv.join(' ').includes('/s1.jsonl') && !argv.join(' ').includes('/s2.jsonl'))).toBe(true)
+    // A second /clear before any reply still names the session on show.
+    await h.swap('s3')
+    expect(await h.text('stale-session')).toContain('s1')
+    h.processCalls.length = 0
+    await h.invoke('turn.complete', turn('answer'))
+    const shows = h.processCalls.filter(argv => argv[1] === 'show')
+    expect(shows.length).toBeGreaterThan(0)
+    expect(shows.every(argv => argv.join(' ').includes('/s3.jsonl'))).toBe(true)
+    expect(await h.text()).not.toContain('stale')
+    expect(await h.state('openExchanges')).toEqual([])
+    expect(await h.state('sessionId')).toBe('s3')
+  })
+
+  test(`an in-process /resume loads the resumed session at once and a rewind keeps the view on ${surface}`, async () => {
+    const h = await harness(surface)
+    await h.setState('openExchanges', [1])
+    h.processCalls.length = 0
+    await h.swap('s1', { id: 's1', messages: [{}] })
+    expect(h.processCalls.some(argv => argv[1] === 'show')).toBe(true)
+    expect(await h.state('openExchanges')).toEqual([1])
+    h.processCalls.length = 0
+    await h.swap('s2', { id: 's2' })
+    expect(h.processCalls.filter(argv => argv[1] === 'show').every(argv => argv.join(' ').includes('/s2.jsonl'))).toBe(true)
+    expect(h.processCalls.some(argv => argv[1] === 'show')).toBe(true)
+    expect(await h.text()).not.toContain('stale')
+    expect(await h.state('openExchanges')).toEqual([])
+    expect(await h.state('sessionId')).toBe('s2')
+  })
+
+  test(`an expanded reply shows its whole gist and what woke its turn on ${surface}`, async () => {
+    const h = await harness(surface, 30, 60)
+    const value = JSON.parse(snapshot())
+    const gist = 'A gist long enough that one terminal row of sixty columns cannot ever hold it, ending in LASTWORD'
+    const summary = 'Background command "Check edge cases" completed (exit code 0)'
+    Object.assign(value.exchanges[0].turns[0], { gist, hasTrailer: true })
+    value.exchanges[0].turns.push({ ...value.exchanges[0].turns[0], k: 2, trigger: 'notification', startId: 'n2', finalId: 'f2', gist: 'Second', summary, items: [], inputs: [] })
+    h.setSnapshot(JSON.stringify(value))
+    await h.invoke('turn.complete', turn('answer'))
+    await h.setState('openExchanges', [1])
+    expect(await h.text('turn-row:1:2:reply')).toContain(summary)
+    if (surface === 'terminal') expect(await h.text('turn-row:1:1:reply')).not.toContain('LASTWORD')
+    await h.press('turn:1:1:reply')
+    expect(await h.text('turn-row:1:1:reply')).toContain('LASTWORD')
   })
 
   test(`same-session reload refetches text for restored turn panels and item previews on ${surface}`, async () => {
@@ -638,8 +703,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await h.setState('openExchanges', [1])
     // The thread's age range reads 'ago'; closed turn previews show none.
     expect(await h.text()).not.toMatch(/(?:you|reply) · \S+ ago/)
-    await h.press('turn:1:1:prompt')
-    await h.press('turn:1:1:input:0')
+    for (const part of ['prompt', 'input:0', 'reply']) await h.press(`turn:1:1:${part}`)
     const text = await h.text()
     expect(text).toContain('you · <1m ago')
     expect(text).toContain('↪ you · 1d0h0m ago')
@@ -677,9 +741,6 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(h.invalidations()).toBe(before)
     await h.advance(1)
     expect(h.invalidations()).toBe(before + 1)
-    // A restored partial expansion first opens both parts, then closes both.
-    await h.press('turn:1:1:reply')
-    expect(h.timerPeriods()).toEqual([60000])
     await h.press('turn:1:1:reply')
     expect(h.timerPeriods()).toEqual([])
   })

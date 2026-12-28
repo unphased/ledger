@@ -307,6 +307,28 @@ fn queued_command_in_turn_two_does_not_create_a_third_turn() {
 }
 
 #[test]
+fn notification_turn_carries_its_task_summary() {
+    let s = snapshot(
+        vec![
+            prompt("p1", "Do it"),
+            reply("a1", "Started"),
+            prompt(
+                "n1",
+                "<task-notification>\n<status>completed</status>\n<summary>Background command \"Check\" completed (exit code 0)</summary>\n</task-notification>",
+            ),
+            reply("a2", "Noted"),
+        ],
+        "",
+    );
+    let turns = &s["exchanges"][0]["turns"];
+    assert!(turns[0].get("summary").is_none());
+    assert_eq!(
+        turns[1]["summary"],
+        "Background command \"Check\" completed (exit code 0)"
+    );
+}
+
+#[test]
 fn notification_preserves_answer_and_owns_its_gist_and_item_events() {
     let s = snapshot(
         vec![

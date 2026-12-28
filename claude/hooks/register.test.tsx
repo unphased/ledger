@@ -2311,7 +2311,12 @@ for (const view of ['threads', 'inspector'] as const) for (const variant of ['or
     const serialized = await serializedTree(pane)
     const tree = visitTree(serialized)
     const root = tree.find(node => node.props?.key ===
-      (view === 'threads' ? 'exchange-children:7' : 'item-event:b:7:preview'))!
+      (view === 'threads' ? 'turn-stream:7:1:reply' : 'item-event:b:7:preview'))!
+    // Opening the reply leaves the steering row where it was; the stream also carries it in full.
+    if (view === 'threads') {
+      expect(tree.some(node => node.props?.key === 'turn-row:7:1:input:0')).toBe(true)
+      expect(visitTree(root).some(node => node.props?.key === 'turn-row:7:1:input:0')).toBe(false)
+    }
     const contentText = (node: RenderNode): string => node.type === 'Markdown' ? String(node.props?.text ?? '')
       : node.children?.length ? node.children.map(child => typeof child === 'string' ? child : contentText(child)).join('') : textContent(node)
     const text = contentText(root)
@@ -3108,7 +3113,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await pane.find({ key: 'turn-panel:7:1:input:0' })).toBeUndefined()
     await pane.press({ key: 'turn:7:1:input:0' })
     expect(await pane.find({ key: 'turn-panel:7:1:input:0' })).toBeUndefined()
-    await pane.press({ key: 'turn:7:1:prompt' })
+    for (const part of ['prompt', 'reply']) await pane.press({ key: `turn:7:1:${part}` })
     const bodies = (await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)
     expect(bodies).toEqual(['Reply body'])
     const promptRow = visitTree(await serializedTree(pane)).find(node => node.props?.key === 'turn-row:7:1:prompt')!
@@ -3154,20 +3159,24 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await pane.unmount()
   })
 
-  test(`${surface} either Threads turn row toggles prompt and reply together`, async ($, on) => {
+  test(`${surface} Threads prompt and reply rows expand on their own`, async ($, on) => {
     const snapshot = binarySnapshot()
     await start($, on, {}, { binary: command => ({ stdout: command === 'show'
       ? JSON.stringify(snapshot) : '## #7 prompt\nFull prompt body\n\n## reply\nFull reply body' }) })
     const pane = await $.ui.mount({ ...PANE, surface })
     await pane.press({ key: 'x:7' })
-    for (const part of ['prompt', 'reply']) {
-      await pane.press({ key: `turn:7:1:${part}` })
-      expect((await pane.findAll({ type: 'Text' })).some(node => node.text === 'Full prompt body')).toBe(true)
-      expect(await pane.find({ key: 'turn-panel:7:1:reply' })).not.toBeUndefined()
-      await pane.press({ key: `turn:7:1:${part}` })
-      expect((await pane.findAll({ type: 'Text' })).some(node => node.text === 'Full prompt body')).toBe(false)
-      expect(await pane.find({ key: 'turn-panel:7:1:reply' })).toBeUndefined()
-    }
+    const shown = async () => [
+      (await pane.findAll({ type: 'Text' })).some(node => node.text === 'Full prompt body'),
+      await pane.find({ key: 'turn-panel:7:1:reply' }) !== undefined,
+    ]
+    await pane.press({ key: 'turn:7:1:prompt' })
+    expect(await shown()).toEqual([true, false])
+    await pane.press({ key: 'turn:7:1:reply' })
+    expect(await shown()).toEqual([true, true])
+    await pane.press({ key: 'turn:7:1:prompt' })
+    expect(await shown()).toEqual([false, true])
+    await pane.press({ key: 'turn:7:1:reply' })
+    expect(await shown()).toEqual([false, false])
     await pane.unmount()
   })
 
@@ -3189,8 +3198,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     } })
     const pane = await $.ui.mount({ ...PANE, surface })
     await pane.press({ key: 'x:7' })
-    await pane.press({ key: 'turn:7:1:prompt' })
-    await pane.press({ key: 'turn:7:2:reply' })
+    for (const key of ['7:1:prompt', '7:1:reply', '7:2:reply']) await pane.press({ key: `turn:${key}` })
     expect(await pane.find({ type: 'Box', key: 'turn-panel:7:1:prompt' })).toBeUndefined() // Expanded prompt is now part of its row.
     expect((await pane.findAll({ type: 'Markdown' })).map(node => node.props.text)).toEqual([
       'Reply body for turn 1', 'Reply body for turn 2',
@@ -3210,7 +3218,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
       ['agent-ledger', 'exchange', TRANSCRIPT, '7', '--turn', '1', '--json', '--log', FILE],
       ['agent-ledger', 'exchange', TRANSCRIPT, '7', '--turn', '2', '--json', '--log', FILE],
     ])
-    await pane.press({ key: 'turn:7:1:prompt' })
+    for (const key of ['7:1:prompt', '7:1:reply']) await pane.press({ key: `turn:${key}` })
     expect(await pane.find({ type: 'Box', key: 'turn-panel:7:1:prompt' })).toBeUndefined()
     expect(await pane.find({ type: 'Box', key: 'turn-panel:7:1:reply' })).toBeUndefined()
 
@@ -4958,7 +4966,11 @@ test('turn.complete retries while the CLI snapshot remains pending, then stops',
   const pane = await $.ui.mount(PANE)
   const paneText = () => pane.findAll({ type: 'Text' }).then(items => items.map(item => item.text ?? '').join('\n'))
 
-  const answered = (answer = 'Done\n<!-- ledger {"gist":"Done","thread":"Now"} -->') => $.turn.complete({ answer, isAborted: false, reason: 'answer', turnId: 'race', durationMs: 1 } as never)
+  // Every answered turn lands under a new final id, as in a real transcript.
+  let landed = 0
+  const land = () => { finished.exchanges.at(-1)!.turns!.at(-1)!.finalId = `final-${++landed}` }
+  const answered = (answer = 'Done\n<!-- ledger {"gist":"Done","thread":"Now"} -->') => (land(), complete(answer))
+  const complete = (answer: string) => $.turn.complete({ answer, isAborted: false, reason: 'answer', turnId: 'race', durationMs: 1 } as never)
 
   lagging = 2
   await answered()
@@ -4981,6 +4993,13 @@ test('turn.complete retries while the CLI snapshot remains pending, then stops',
   sleeps.length = 0
   await answered()
   expect(sleeps.length).toBe(0)
+
+  // A background notification's turn joins an exchange that already has its gist: not pending, yet behind.
+  Object.assign(behind, structuredClone(finished))
+  lagging = 2
+  sleeps.length = 0
+  await answered()
+  expect(sleeps.length).toBe(2)
 
   sleeps.length = 0
   await $.turn.complete({ answer: 'Done', isAborted: true, reason: 'aborted', turnId: 'aborted', durationMs: 1 } as never)

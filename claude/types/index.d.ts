@@ -36,6 +36,8 @@ export type Turn = {
   startTs?: string
   finalTs?: string
   gist?: string
+  /** What a notification turn was woken by, e.g. `Background command "…" completed (exit code 0)`. */
+  summary?: string
   finalLast?: string
   inputs?: { uuid: string; kind: 'you' | 'notification'; text: string; ts?: string }[]
   skills?: { name: string; at?: string }[]
