@@ -499,11 +499,12 @@ for (const surface of ['terminal', 'desktop'] as const) {
 
   test(`/clear keeps the old ledger under a stale banner until the new session's first reply on ${surface}`, async () => {
     const h = await harness(surface)
-    await h.setState('search', '')
+    h.setSnapshot(snapshot())
+    await h.invoke('turn.complete', turn('answer'))
     await h.setState('openExchanges', [1])
     expect(await h.text()).not.toContain('stale')
     expect(await h.swap('s2')).toEqual({ id: 's2' })
-    expect(await h.text('stale-session')).toContain('s1')
+    expect(await h.text()).toContain('stale: session s1')
     expect(await h.state('openExchanges')).toEqual([1])
     // What the stale pane fetches still belongs to the session it shows.
     h.processCalls.length = 0
@@ -513,7 +514,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(fetched.every(argv => argv.join(' ').includes('/s1.jsonl') && !argv.join(' ').includes('/s2.jsonl'))).toBe(true)
     // A second /clear before any reply still names the session on show.
     await h.swap('s3')
-    expect(await h.text('stale-session')).toContain('s1')
+    expect(await h.text()).toContain('stale: session s1')
     h.processCalls.length = 0
     await h.invoke('turn.complete', turn('answer'))
     const shows = h.processCalls.filter(argv => argv[1] === 'show')
@@ -526,6 +527,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
 
   test(`an in-process /resume loads the resumed session at once and a rewind keeps the view on ${surface}`, async () => {
     const h = await harness(surface)
+    h.setSnapshot(snapshot())
+    await h.invoke('turn.complete', turn('answer'))
     await h.setState('openExchanges', [1])
     h.processCalls.length = 0
     await h.swap('s1', { id: 's1', messages: [{}] })

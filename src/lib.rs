@@ -191,6 +191,14 @@ pub(crate) struct SkillLoad {
     at: Option<String>,
 }
 
+/// The `<summary>` of a task notification, on one line.
+fn task_summary(prompt: &str) -> Option<String> {
+    let (_, rest) = prompt.split_once("<summary>")?;
+    let (summary, _) = rest.split_once("</summary>")?;
+    let summary = summary.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!summary.is_empty()).then_some(summary)
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Turn {
@@ -204,6 +212,9 @@ struct Turn {
     final_ts: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     gist: Option<String>,
+    /// What woke a notification turn, in the harness's words.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    summary: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     final_last: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -2575,6 +2586,9 @@ impl Ledger {
                             start_ts: timestamp.clone(),
                             final_ts: last.and_then(|(_, _, _, timestamp)| timestamp.clone()),
                             gist,
+                            summary: (*trigger == "notification")
+                                .then(|| task_summary(full))
+                                .flatten(),
                             final_last: last.and_then(|(_, text, _, _)| final_last(text)),
                             inputs: turn_rows
                                 .iter()

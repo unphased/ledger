@@ -172,6 +172,18 @@ async function learnDrawnReach($: EngineInterface) {
 // Kept for the session: the host never redraws a transcript row it already drew, so a cleared id never
 // comes back. Only a failed jump (the row is gone) removes one.
 let loadVersion = 0
+// After /clear the pane keeps the old session's ledger until the new one has a reply to show.
+// Until then every read and write goes to the session on show, never to the one the host has bound.
+let staleSession: string | null = null
+const shownSession = async ($: EngineInterface) => staleSession ?? await $.session.id()
+// The last turn a turn.complete settled, so the next one can tell a lagging transcript from its own.
+let settledTurn: string | undefined
+const lastTurnKey = () => {
+  const last = currentLedger?.threads.flatMap(thread => thread.exchanges)
+    .reduce<Exchange | undefined>((last, exchange) => !last || exchange.n > last.n ? exchange : last, undefined)
+  const turn = last && turnsOf(last).at(-1)
+  return turn && last.pending !== true ? `${last.n}:${turn.k}:${turn.finalId}` : undefined
+}
 let searchVersion = 0
 let backfillRunning = false
 let backfillProgress: { done: number; total: number } | null = null
@@ -497,7 +509,7 @@ async function pathsFor($: EngineInterface) {
     $.env.get('LEDGER_DIR'),
     $.env.get('XDG_STATE_HOME'),
     $.env.get('HOME'),
-    $.session.id(),
+    shownSession($),
   ])
   const env = { ledgerDir, xdgStateHome, home }
   return { ledger: ledgerPath(env, sessionId) }
@@ -613,7 +625,7 @@ async function transcriptFile($: EngineInterface) {
     $.env.get('CLAUDE_CONFIG_DIR'),
     $.env.get('HOME'),
     $.session.cwd(),
-    $.session.id(),
+    shownSession($),
   ])
   const configDir = configuredRoot || `${home ?? ''}/.claude`
   const primary = transcriptPath({ configDir }, cwd, sessionId)
@@ -783,6 +795,26 @@ async function resetViewState($: EngineInterface, resetFilter = false) {
   await update($, provenanceStates, () => ({}))
   if (resetFilter) await update($, itemStateFilter, () => 'all')
   await update($, search, () => '')
+}
+
+async function resetSessionState($: EngineInterface) {
+  await update($, recapAuto, () => true)
+  await update($, recapOpen, () => true)
+  await update($, jumpReach, () => ({ reachableFrom: null, historyThrough: null }))
+  await resetViewState($, true)
+  await update($, appliedTitle, () => null)
+}
+
+/** Move the pane to the session the host swapped to; the caller loads. Drawn rows stay: the host never redraws them. */
+async function adoptSession($: EngineInterface) {
+  staleSession = null
+  loadVersion++
+  resetModuleState()
+  recapState = freshRecap()
+  settledTurn = undefined
+  const id = await $.session.id()
+  await update($, activeSession, () => id)
+  await resetSessionState($)
 }
 
 /** Regular loads use only the CLI snapshot; ontology and provenance data comes from API 4. */
@@ -1321,7 +1353,7 @@ async function refreshRecap($: EngineInterface, state = recapState): Promise<voi
     try {
       const binary = await recapBinary($, state)
       if (!binary) { state.message = 'agent-history not found'; return }
-      const sid = await $.session.id()
+      const sid = await shownSession($)
       const result = await historyProcess($, [binary, 'recap', 'status', sid, '--json'])
       if (result.exitCode !== 0) throw new Error(result.stderr || 'recap status failed')
       const sessions = JSON.parse(result.stdout).sessions as RecapStatus[] | undefined
@@ -1352,7 +1384,7 @@ async function runRecap($: EngineInterface, action: 'run' | 'tick' | 'ask', ques
     if (state.refreshing) await state.refreshing
     const binary = await recapBinary($, state)
     if (!binary) { state.message = 'agent-history not found'; return }
-    const sid = await $.session.id()
+    const sid = await shownSession($)
     const result = await $.process.run([binary, 'recap', action, sid, ...(action === 'ask' ? [question!] : ['--json'])], { timeoutMs: 300_000 })
     if (action === 'ask') {
       if (result.exitCode !== 0) throw new Error(result.stderr || 'recap ask failed')
@@ -1387,7 +1419,7 @@ async function openHistoryFallback($: EngineInterface, n: number, entryId: strin
     }
     const [home, herdrEnv, herdrBin, herdrPaneId, xdgCacheHome, sessionId] = await Promise.all([
       $.env.get('HOME'), $.env.get('HERDR_ENV'), $.env.get('HERDR_BIN_PATH'),
-      $.env.get('HERDR_PANE_ID'), $.env.get('XDG_CACHE_HOME'), $.session.id(),
+      $.env.get('HERDR_PANE_ID'), $.env.get('XDG_CACHE_HOME'), shownSession($),
     ])
     const binary = await locateHistory($)
     if (!binary) {
@@ -1513,15 +1545,12 @@ async function searchItems($: EngineInterface, value: string) {
 }
 
 async function toggleTurn($: EngineInterface, n: number, k: number, part: TurnPart) {
-  const keys = (part.startsWith('input:') ? [part] : ['prompt', 'reply'])
-    .map(part => `${n}:${k}:${part}`).filter(turnExists)
-  const list = await update($, openTurns, list => keys.every(key => list.includes(key))
-    ? list.filter(open => !keys.includes(open)) : [...new Set([...list, ...keys])])
+  const key = `${n}:${k}:${part}`
+  if (!turnExists(key)) return
+  const list = await update($, openTurns, list => list.includes(key) ? list.filter(open => open !== key) : [...list, key])
   await refreshAgeTimer($)
-  for (const key of keys) {
-    if (!list.includes(key)) { turnRequests.delete(key); continue }
-    await fetchTurnText($, n, k, key.slice(`${n}:${k}:`.length) as TurnPart)
-  }
+  if (list.includes(key)) await fetchTurnText($, n, k, part)
+  else turnRequests.delete(key)
 }
 
 async function restoreOpenPanels($: EngineInterface) {
@@ -1764,12 +1793,8 @@ export const register: Register = on => {
     resetModuleState(true)
     if (!sameSession || previousSessionId === null) recapState = freshRecap()
     if (!sameSession) {
-      await update($, recapAuto, () => true)
-      await update($, recapOpen, () => true)
       await update($, drawnPrompts, () => [])
-      await update($, jumpReach, () => ({ reachableFrom: null, historyThrough: null }))
-      await resetViewState($, true)
-      await update($, appliedTitle, () => null)
+      await resetSessionState($)
     }
     for (const id of await read($, drawnPrompts)) drawnMessages.add(id)
     await update($, interactive, () => isTopInteractive)
@@ -1800,6 +1825,7 @@ export const register: Register = on => {
       })
     }
     await load($)
+    settledTurn = lastTurnKey()
     if (currentLedger) await threadOpenStatesFor($, currentLedger)
     await applyLoadedTitle($)
     // A plugin reload keeps which panels are open but not their fetched text: fetch it again.
@@ -1814,6 +1840,32 @@ export const register: Register = on => {
     }
     modLog('load done')
     return next(e)
+  })
+
+  // /clear, /resume, /branch and /rewind swap the session in place: no session.start follows.
+  on('session.load', async ($, e, next) => {
+    const result = await next(e)
+    if (result.id === undefined) return result
+    try {
+      const shown = staleSession ?? await read($, activeSession)
+      modLog(`swap ${shown?.slice(0, 8)} -> ${result.id.slice(0, 8)}`)
+      const isEmpty = e.id === undefined && !e.messages?.length
+      if (isEmpty && shown && currentLedger) {
+        staleSession = shown
+        $.ui.invalidate('ui.render')
+      } else {
+        if (result.id !== shown || staleSession) await adoptSession($)
+        // An empty session may have no transcript yet, which the engine reports as an error.
+        if (isEmpty) $.ui.invalidate('ui.render')
+        else {
+          await load($)
+          settledTurn = lastTurnKey()
+        }
+      }
+    } catch (error) {
+      modLog(`swap failed: ${error instanceof Error ? error.stack ?? error.message : String(error)}`)
+    }
+    return result
   })
 
   on('prompt.compose', async ($, e, next) => {
@@ -1902,6 +1954,7 @@ export const register: Register = on => {
 
   on('tool.call', { tool: 'mcp__ledger__ledger' }, async ($, e) => {
     if (e.agentId !== undefined) return { deny: 'The ledger tool is for the main session.' }
+    if (staleSession) await adoptSession($)
     const input = e as unknown as ToolInput
     if (input.action === 'brief' || input.action === 'show') {
       try {
@@ -2104,6 +2157,7 @@ export const register: Register = on => {
   on('turn.complete', async ($, e, next) => {
     const result = await next(e)
     if (e.agentId === undefined) autoRecoverArmed = true
+    if (e.agentId === undefined && staleSession) await adoptSession($)
     // turn.complete is the final visible answer (including interruptions); agentId marks
     // child loops, not this session's exchange. Recap work never holds up the turn.
     if (e.agentId === undefined && await read($, recapAuto)) void runRecap($, 'tick')
@@ -2111,11 +2165,14 @@ export const register: Register = on => {
     // The transcript can lag the answer: retry briefly while its trailer (v2 line or v3 markers) is not on disk yet.
     if (e.reason === 'answer' && (stripLedgerTrailer(e.answer) !== e.answer || strip(e.answer) !== e.answer)) {
       for (const ms of [100, 200, 400, 800]) {
-        if (currentLedger?.threads.flatMap(thread => thread.exchanges).at(-1)?.pending !== true) break
+        // A notification's turn joins an exchange that already has a gist, so not pending is not enough.
+        const landed = lastTurnKey()
+        if (landed !== undefined && landed !== settledTurn) break
         await $.clock.sleep(ms)
         await load($)
       }
     }
+    if (e.agentId === undefined) settledTurn = lastTurnKey()
     const latest = currentLedger?.threads.flatMap(thread => thread.exchanges).at(-1)
     const items = currentLedger?.items ?? []
     questionHint = latest?.finalLast?.endsWith('?') === true &&
@@ -2260,7 +2317,7 @@ export const register: Register = on => {
     const row = (
       <Box>
         <Text dimColor>
-          ledger · {l.count} exchanges · {threadCount} · {l.open.length} open{counts.length > 0 ? [
+          ledger{staleSession ? ' (stale)' : ''} · {l.count} exchanges · {threadCount} · {l.open.length} open{counts.length > 0 ? [
             ' · ',
             ...counts.flatMap(([state, glyph, count], index) => [
               ...(index > 0 ? [' '] : []),
@@ -2696,6 +2753,9 @@ export const register: Register = on => {
     // An open exchange's turn rows and panels sit one column in from its header.
     const childWidth = Math.max(1, innerWidth - 1)
     const rowLabel = (text: string, columns = width) => terminal ? clip(text, columns) : text
+    const staleBanner = staleSession && <Text key="stale-session" color="#f9e2af" weight="bold" wrap="truncate-end">
+      {rowLabel(`⚠ stale: session ${staleSession} · the new session shows after its first reply`)}
+    </Text>
     const turnParts = (n: number, turn: Turn): TurnPart[] => [...(turn.k === 1 ? ['prompt' as const] : []),
       ...(turn.inputs ?? []).flatMap((input, i) => input.kind === 'you' ? [`input:${i}` as const] : []),
       ...(turn.hasTrailer === true || l.threads.some(thread => thread.exchanges.some(exchange => exchange.n === n && exchange.pending)) ? ['reply' as const] : [])]
@@ -2843,7 +2903,7 @@ export const register: Register = on => {
       return exchange.pending ? `${exchange.promptText ?? ''}${pendingLabel}` : exchange.gist
     }
     const pendingAtTop = l.threads.some(thread => thread.exchanges.some(exchange => exchange.pending)) && !backfillRunning
-    let estimatedRows = (l.title ? 1 : 0) + 1 + (Input ? 1 : 0) + (query ? 1 : 0) + 1 +
+    let estimatedRows = (staleSession ? 1 : 0) + (l.title ? 1 : 0) + 1 + (Input ? 1 : 0) + (query ? 1 : 0) + 1 +
       (pendingAtTop ? 1 : 0) + 1 + 1 + l.compactions.filter(compact => compact.n === 0).length + l.titles.filter(title => title.n === 0).length
     estimatedRows += l.tree.length > 0 ? 1 + (topicsExpanded ? l.tree.filter(node => node.parent === null).length : 0) : 0
     const rowHeaders: { key: string; row: number }[] = []
@@ -2869,7 +2929,10 @@ export const register: Register = on => {
         if (exchangeNs.includes(exchange.n)) estimatedRows += 2 // Outer border.
         if (exchangeNs.includes(exchange.n)) for (const turn of turnsOf(exchange)) {
           const parts = turnParts(exchange.n, turn)
-          estimatedRows += parts.length + turnItems(exchange.n, turn.k).length
+          estimatedRows += parts.length + turnItems(exchange.n, turn.k).length + (turn.summary && parts.includes('reply') ? 1 : 0)
+          // An expanded reply wraps its gist and summary: past one row they need measured layout too.
+          if (terminal && turnKeys.includes(`${exchange.n}:${turn.k}:reply`) &&
+            Math.max(turn.gist?.length ?? 0, turn.summary?.length ?? 0) > childWidth - 40) estimatedRows = Infinity
           // Split reply borders and interleaved input labels need measured layout.
           if (turnKeys.includes(`${exchange.n}:${turn.k}:reply`) && turnData.get(`${exchange.n}:${turn.k}`)?.replyBlocks?.length &&
             turn.inputs?.some(input => input.kind === 'you')) estimatedRows = Infinity
@@ -3008,6 +3071,11 @@ export const register: Register = on => {
         </Box>)}
       </Box>
     }
+    /** A steering message in full, where it landed in a reply stream. */
+    const midTurnInput = (key: string, n: number, k: number, text: string, ago?: string) => <Box key={key} flexDirection="column" paddingX={1}>
+      <Text><Text bold>{`#${n}·${k} you (mid-turn)`}</Text>{ago && <Text dimColor>{` · ${ago}`}</Text>}</Text>
+      <Text color={USER_TURN_FG}>{text.trimEnd()}</Text>
+    </Box>
     const trailingReplyImages = (n: number, k: number, data?: ExchangeJson | null, suffix = '') => imagePreviews(n, k, 'reply',
       (turnImages.get(`${n}:${k}`) ?? []).filter(image => image.role === 'reply' && (!image.at || !data?.replyBlocks?.length)), suffix)
     const collapseThreads = async () => {
@@ -3603,10 +3671,7 @@ export const register: Register = on => {
                     data.inputs.filter(input => input.kind === 'you').map((input, i) => ({ at: input.at, render: () => {
                       const ts = input.at ?? turnAt(line.n, line.k)?.inputs?.find(item => item.uuid === input.uuid)?.ts
                       const ago = ts ? showAge(ts) : ''
-                      return <Box key={`${key}:input:${i}`} flexDirection="column" paddingX={1}>
-                        <Text><Text bold>{`#${line.n}·${line.k} you (mid-turn)`}</Text>{ago && <Text dimColor>{` · ${ago}`}</Text>}</Text>
-                        <Text color={USER_TURN_FG}>{input.text.trimEnd()}</Text>
-                      </Box>
+                      return midTurnInput(`${key}:input:${i}`, line.n, line.k, input.text, ago)
                     } })), (content, first, index, at) => <Box key={`${key}:reply:${index}`} flexDirection="column"
                       borderStyle="round" borderColor={REPLY_BORDER} borderDimColor={line.k > 1 || undefined} paddingX={1}>
                       {first && replyHeading(at)}
@@ -4084,6 +4149,7 @@ export const register: Register = on => {
       const untaggedItems = (l.items ?? []).filter(item => itemMatchesFilter(item) && !item.nodes?.length)
       const anomalyNotes = notes.map(anomaly => <Text key={`tree-note:${anomaly.kind}`} dimColor>{anomaly.detail}</Text>)
       return <Box flexDirection="column">
+        {staleBanner}
         {l.title && <Text weight="bold">{rowLabel(l.title)}</Text>}
         {viewSwitch}
         <Text dimColor>{`${l.count} exchanges · ${threadCount} · ${l.tree.length} nodes`}</Text>
@@ -4237,6 +4303,7 @@ export const register: Register = on => {
       }
       const roots = l.provenance.filter(row => row.parent === null && visible.has(row.id))
       return <Box flexDirection="column">
+        {staleBanner}
         {l.title && <Text weight="bold">{rowLabel(l.title)}</Text>}
         {viewSwitch}
         <Text dimColor>{`${l.count} exchanges · ${threadCount} · ${l.provenance.length} items`}</Text>
@@ -4283,6 +4350,7 @@ export const register: Register = on => {
       const plot = Image && <Image key="priority-plot" columns={columns} rows={rows} alt={`priority plot of ${points.length} open items`}
         source={{ rgba: plotImage!.rgba, width: pixelWidth, height: pixelHeight }} />
       return <Box flexDirection="column">
+        {staleBanner}
         {l.title && <Text weight="bold">{rowLabel(l.title)}</Text>}
         {viewSwitch}
         <Box key="priority-metrics" flexDirection="row" columnGap={1}>
@@ -4333,6 +4401,7 @@ export const register: Register = on => {
     }
     return (
       <Box flexDirection="column">
+        {staleBanner}
         {l.title && <Text weight="bold">{rowLabel(l.title)}</Text>}
         {viewSwitch}
         {l.tree.length > 0 && miniMap}
@@ -4522,7 +4591,7 @@ export const register: Register = on => {
                     const key = `${exchange.n}:${turn.k}:${part}`
                     const input = part.startsWith('input:') ? turn.inputs?.[Number(part.split(':')[1])] : undefined
                     const prompt = part === 'prompt' || !!input
-                    const field = input ? (interleaved ? `#${exchange.n}·${turn.k} you (mid-turn)` : '↪ you') : part === 'prompt' ? 'you'
+                    const field = input ? '↪ you' : part === 'prompt' ? 'you'
                       : turn.k === 1 ? 'reply' : `turn ${turn.k} · ${turn.trigger}`
                     const preview = input ? input.text.split(/\r?\n/)[0] ?? ''
                       : part === 'prompt' ? exchange.prompt.split(/\r?\n/)[0] ?? '' : turn.gist ?? (exchange.pending ? '(no gist)' : '(items only)')
@@ -4530,7 +4599,7 @@ export const register: Register = on => {
                     const items = turnItems(exchange.n, turn.k)
                     const last = childKeys.at(-1) === `turn:${key}`
                     const expanded = turnKeys.includes(key)
-                    const timestamp = expanded || (interleaved && input) ? timestampForPart(turn, part) : undefined
+                    const timestamp = expanded ? timestampForPart(turn, part) : undefined
                     const ago = timestamp ? showAge(timestamp, false) : ''
                     const ageLabel = ago ? ` · ${ago}` : ''
                     const labelWidth = Math.max(1, childWidth - (terminal ? 8 : 10) - (terminal ? ageLabel.length : 0))
@@ -4542,8 +4611,10 @@ export const register: Register = on => {
                     const text = input ? input.text : turnText.get(key)
                     const panelData = turnData.get(`${exchange.n}:${turn.k}`)
                     const request = turnRequests.get(key)
-                    const inlineText = prompt && expanded && text != null
-                      ? inlinePromptText(text, bodyWidth, childWidth, terminal) : null
+                    // Expanded, a prompt shows its text and a terminal reply its whole gist (desktop never clips it).
+                    const inlineSource = !expanded ? null : prompt ? text : terminal ? preview : null
+                    const inlineText = inlineSource != null
+                      ? inlinePromptText(inlineSource, bodyWidth, childWidth, terminal) : null
                     const expandedPreview = clipLabel(preview, bodyWidth)
                     const body = inlineText ? inlineText.first : terminal ? expandedPreview.head : rowLabel(preview, bodyWidth)
                     return <Box key={`turn-row:${key}`} flexDirection="column">
@@ -4561,7 +4632,8 @@ export const register: Register = on => {
                           <Text color={prompt ? USER_TURN_FG : undefined} hover={hover}>{inlineText || !terminal ? followLabel(body, subscriptions) : followedParts(clippedParts([{ text: preview }], expandedPreview), subscriptions, 0, 0)}</Text>
                         </Button>
                       </Box>
-                      {inlineText && inlineText.rest.length > 0 && <Text color={USER_TURN_FG}>{inlineText.rest.join('\n')}</Text>}
+                      {inlineText && inlineText.rest.length > 0 && <Text color={prompt ? USER_TURN_FG : undefined}>{inlineText.rest.join('\n')}</Text>}
+                      {part === 'reply' && turn.summary && <Text key={`turn-summary:${key}`} dimColor wrap={expanded ? undefined : 'truncate-end'}>{`${last ? ' ' : '│'} ↳ ${turn.summary}`}</Text>}
                       {part === 'prompt' && expanded && imagePreviews(exchange.n, turn.k, 'you')}
                       {prompt && expanded && text === null && <Text dimColor>exchange text unavailable</Text>}
                       {part === parts.at(-1) && items.length > 0 && <Box key={`turn-items:${exchange.n}:${turn.k}`} flexDirection="column">
@@ -4589,7 +4661,7 @@ export const register: Register = on => {
                         turnAnchors(exchange.n, turn.k), Math.max(1, contentWidth - 1),
                         (turn.inputs ?? []).flatMap((input, i) => input.kind === 'you' ? [{
                           at: panelData.inputs.find(entry => entry.uuid === input.uuid)?.at,
-                          render: () => renderPart(`input:${i}`),
+                          render: () => midTurnInput(`turn-stream:${key}:input:${i}`, exchange.n, turn.k, input.text, input.ts && showAge(input.ts, false)),
                         }] : []), (content, _first, index) => <Box key={`turn-panel:${key}:${index}`} flexDirection="column" paddingX={1}
                           borderStyle="round" borderColor={REPLY_BORDER} borderDimColor={turn.k > 1 || undefined}>
                           {content}
@@ -4605,7 +4677,7 @@ export const register: Register = on => {
                       </Box>}
                     </Box>
                   }
-                  return parts.filter(part => !interleaved || !part.startsWith('input:')).map(renderPart)
+                  return parts.map(renderPart)
                 }) : []
               const block = exchangeOpen ? <Box key={`exchange-block:${exchange.n}`} flexDirection="column" borderStyle="round" borderDimColor hover={{ backgroundColor: ITEM_BLOCK_HOVER }}>
                 <Box key={`exchange-header:${exchange.n}`} flexDirection="row" columnGap={1}>{highlighted}{pivotButton}{jumpButton}</Box>
