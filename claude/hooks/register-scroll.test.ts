@@ -669,6 +669,19 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await h.hasKey('gap:4')).toBe(false)
   })
 
+  test(`exchange rows show their age before the gist, collapsed or open, on ${surface}`, async () => {
+    const h = await harness(surface)
+    const value = JSON.parse(snapshot()) as Snapshot
+    value.exchanges[0]!.turns![0]!.startTs = timestampAgo(h.time(), 5 * 3600)
+    value.exchanges[1]!.turns![0]!.startTs = timestampAgo(h.time(), 30)
+    h.setSnapshot(JSON.stringify(value))
+    await h.invoke('turn.complete', turn('answer'))
+    expect((await h.text('exchange-row:1')).trim()).toMatch(/^#1 5h ago · \S/)
+    expect((await h.text('exchange-row:2')).trim()).toMatch(/^#2 now · \S/)
+    await h.press('x:1')
+    expect(await h.text()).toMatch(/#1 5h ago · \S/)
+  })
+
   test(`thread age refresh redraws only when a visible age changes on ${surface}`, async () => {
     const h = await harness(surface)
     const value = JSON.parse(snapshot()) as Snapshot
