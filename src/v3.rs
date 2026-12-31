@@ -11,6 +11,8 @@ pub(super) struct Scan {
     pub visible: String,
     pub markers: Vec<Marker>,
     pub diagnostics: Vec<Diagnostic>,
+    /// Raw byte ranges of recognised markup, in source order.
+    pub markup: Vec<super::LedgerMarkup>,
     positions: Vec<usize>,
 }
 impl Scan {
@@ -170,6 +172,7 @@ pub(super) fn scan(text: &str) -> Scan {
     let mut markers = vec![];
     let mut diagnostics = vec![];
     let mut openers = vec![];
+    let mut markup = vec![];
     let mut shared = None;
     let mut fence: Option<(u8, usize)> = None;
     let mut i = 0;
@@ -212,6 +215,11 @@ pub(super) fn scan(text: &str) -> Scan {
                 continue;
             }
             if line.starts_with("<!-- ledger ") && line.ends_with(" -->") {
+                let at = i + text[i..end].find('<').unwrap_or(0);
+                markup.push(super::LedgerMarkup {
+                    range: at..at + line.len(),
+                    kind: super::MarkupKind::TrailerLine,
+                });
                 removed[i..end].fill(true);
                 if end == text.len() && !text.ends_with('\n') && i > 0 {
                     removed[i - 1] = true;
@@ -289,14 +297,34 @@ pub(super) fn scan(text: &str) -> Scan {
                     }
                     if let Some(start) = opener {
                         removed[start..start + 3].fill(true);
+                        markup.push(super::LedgerMarkup {
+                            range: start..start + 3,
+                            kind: super::MarkupKind::Delimiter,
+                        });
+                        markup.push(super::LedgerMarkup {
+                            range: start + 3..i,
+                            kind: super::MarkupKind::Passage,
+                        });
                         if ch == '›' {
                             removed[i..marker_start].fill(true);
+                            markup.push(super::LedgerMarkup {
+                                range: i..marker_start,
+                                kind: super::MarkupKind::Delimiter,
+                            });
                         }
                     } else if ch == '›' {
                         diagnostics.push(diagnostic("v3-orphan-close", "Add `‹` or remove `›`"));
                     }
                     removed[marker_start..end].fill(true);
                     marker_starts[marker_start] = true;
+                    let state = value
+                        .as_ref()
+                        .and_then(|v| v["items"][0]["on"].as_str())
+                        .map(str::to_owned);
+                    markup.push(super::LedgerMarkup {
+                        range: marker_start..end,
+                        kind: super::MarkupKind::Marker { state },
+                    });
                     markers.push(Marker {
                         offset: marker_start,
                         value,
@@ -379,10 +407,12 @@ pub(super) fn scan(text: &str) -> Scan {
         }
     }
     positions[text.len()] = visible.len();
+    markup.sort_by_key(|m| m.range.start);
     Scan {
         visible,
         markers,
         diagnostics,
+        markup,
         positions,
     }
 }
