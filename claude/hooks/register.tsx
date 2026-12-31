@@ -2785,11 +2785,21 @@ export const register: Register = on => {
       itemAges ||= item
       return formatAgo(timestamp, now)
     }
+    // Exchange rows lead with a compact age (#7 3h ago · gist), so when a row happened reads without opening it.
+    const rowAges = new Set<number>()
+    const rowAge = (exchange: Exchange) => {
+      const start = now ? exchangeSpan(exchange)?.start : undefined
+      if (start === undefined) return ''
+      rowAges.add(start)
+      const age = compactAgo(start, now)
+      return age === 'now' ? 'now' : `${age} ago`
+    }
     syncRenderedAges = () => {
       const labelsAt = (at: number) => [...threadLabelsAt(at).map(([, age]) => age),
-        ...[...shownAges].map(timestamp => formatAgo(timestamp, at))].join('|')
+        ...[...shownAges].map(timestamp => formatAgo(timestamp, at)),
+        ...[...rowAges].map(start => compactAgo(start, at))].join('|')
       const signature = labelsAt(now)
-      syncAgeTimer($, signature ? labelsAt : undefined, signature, itemAges || threadLabels.size > 0)
+      syncAgeTimer($, signature ? labelsAt : undefined, signature, itemAges || threadLabels.size > 0 || rowAges.size > 0)
     }
     const turnItems = (n: number, k: number) => {
       const occurrence = new Map<string, number>()
@@ -4532,8 +4542,10 @@ export const register: Register = on => {
               // Only collapsed rows within a multi-exchange thread sit under its title text.
               const indent = exchangeOpen || solo ? 0 : terminal ? 3 : 2
               const prefix = `${' '.repeat(indent)}#${exchange.n} `
+              const age = rowAge(exchange)
+              const agePart = age ? `${age} · ` : ''
               const displayLabel = name && exchangeOpen ? `${name} · ${gist}` : name || gist
-              const exchangeLabel = prefix + displayLabel
+              const exchangeLabel = prefix + agePart + displayLabel
               const onPress = async () => {
                 await update($, openExchanges, list => list.includes(exchange.n)
                   ? list.filter(n => n !== exchange.n)
@@ -4544,9 +4556,11 @@ export const register: Register = on => {
               const labelWidth = Math.max(1, columns - 1)
               const clipped = terminal ? clipLabel(exchangeLabel, labelWidth)
                 : { head: clip(exchangeLabel, labelWidth), truncated: exchangeLabel.length > labelWidth }
-              const labelParts = name && !exchangeOpen ? [{ text: prefix }, { text: name, bold: true }] : [{ text: exchangeLabel }]
+              const ageParts = agePart ? [{ text: agePart, dim: true }] : []
+              const labelParts = name && !exchangeOpen ? [{ text: prefix }, ...ageParts, { text: name, bold: true }]
+                : [{ text: prefix }, ...ageParts, { text: displayLabel }]
               // Open, the terminal header wraps the whole gist; closed, it clips to one row.
-              const clippedLabel = terminal && exchangeOpen ? [{ text: wrapLine(exchangeLabel.replace(/[\r\n\t]+/g, ' '), labelWidth).join('\n') }]
+              const clippedLabel = terminal && exchangeOpen ? wrappedParts(labelParts, labelWidth)
                 : clippedParts(labelParts, clipped)
               const highlighted = coloredMember('exchange', key, exchange.nodes, clippedLabel, onPress, exchange.pending === true,
                   { scope: key }, subscriptions, columns,
