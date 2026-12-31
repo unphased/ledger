@@ -217,11 +217,26 @@ fn malformed_markers_have_fix_hints_once() {
         ),
         ("text›«+task a Task»", "Add `‹` or remove `›`"),
         ("«+task a >other Task»", "Use `d`/`x` or remove `>`"),
+        (
+            "Best outcome: free, feels native, and no surgery. ‹free, feels native›«+task d Trial»",
+            "Wrap the words where they stand; don't retype them",
+        ),
     ] {
         let v = show(&[text]);
         let output = v.to_string();
         assert_eq!(output.matches(hint).count(), 1, "{hint}: {output}");
         assert_receipted_once(text, hint);
+    }
+}
+#[test]
+fn spans_in_place_or_of_short_words_are_not_repeats() {
+    for text in [
+        "Best outcome: ‹free, feels native›«+task d Trial», and no surgery.",
+        "‹The whole sentence is the anchor.›«+task a Task» Then more.",
+        "Fix it now, then ‹fix it›«+task a Task» later.",
+    ] {
+        let output = show(&[text]).to_string();
+        assert!(!output.contains("don't retype them"), "{text}: {output}");
     }
 }
 #[test]
