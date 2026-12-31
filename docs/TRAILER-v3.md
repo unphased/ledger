@@ -77,6 +77,7 @@ Every diagnostic reaches the receipt as a `!` anomaly line with a fix hint:
 | `‹` not closed by a marker before its block ends | End the span with a marker in that block |
 | `›` not directly followed by a marker | Put the marker immediately after `›` |
 | `›` without an opener | Add `‹` or remove `›` |
+| Span retypes words already earlier in its paragraph | Wrap the words where they stand; don't retype them |
 | Relation misuse: `>` on a non-closing state | Use `d`/`x` or remove `>` |
 
 ## Compatibility

@@ -32,6 +32,15 @@ fn diagnostic(kind: &str, hint: &str) -> Diagnostic {
         detail: hint.into(),
     }
 }
+/// A span should wrap prose in place. One whose words already appear earlier in
+/// its paragraph was retyped just to hold a marker, a visible non sequitur.
+fn repeats_earlier_words(text: &str, opener: usize, close: usize) -> bool {
+    let phrase = text[opener + '‹'.len_utf8()..close].trim();
+    let paragraph = text[..opener].rfind("\n\n").map_or(0, |at| at + 2);
+    phrase.split_whitespace().count() >= 2
+        && phrase.chars().count() >= 8
+        && text[paragraph..opener].contains(phrase)
+}
 fn id(s: &str) -> bool {
     !s.is_empty()
         && s.as_bytes()[0].is_ascii_alphanumeric()
@@ -270,6 +279,14 @@ pub(super) fn scan(text: &str) -> Scan {
                         openers.pop()
                     };
                     let span = opener.map(|start| (start, i)).or(shared);
+                    if let Some(start) = opener
+                        && repeats_earlier_words(text, start, i)
+                    {
+                        diagnostics.push(diagnostic(
+                            "v3-repeated-span",
+                            "Wrap the words where they stand; don't retype them",
+                        ));
+                    }
                     if let Some(start) = opener {
                         removed[start..start + 3].fill(true);
                         if ch == '›' {
