@@ -2189,6 +2189,32 @@ fn trailer(
     (found.then_some(merged), diagnostics)
 }
 
+/// What a [`LedgerMarkup`] range holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MarkupKind {
+    /// A v3 `«…»` marker; `state` is the item state it sets, if any.
+    Marker { state: Option<String> },
+    /// A span's `‹` or `›`.
+    Delimiter,
+    /// The prose a span anchors (stays visible).
+    Passage,
+    /// A whole v2 `<!-- ledger … -->` line.
+    TrailerLine,
+}
+
+/// A raw byte range of ledger markup in a reply.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LedgerMarkup {
+    pub range: std::ops::Range<usize>,
+    pub kind: MarkupKind,
+}
+
+/// Locate ledger markup in a reply without changing it, for viewers that
+/// highlight markers in place. Code and ordinary «quotes» yield nothing.
+pub fn ledger_markup(text: &str) -> Vec<LedgerMarkup> {
+    v3::scan(text).markup
+}
+
 /// Remove ledger trailer lines and inline v3 markup from visible text, leaving
 /// ordinary guillemet quotes and examples inside Markdown code untouched.
 pub fn strip_ledger_trailer(text: &str) -> String {
