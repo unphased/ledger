@@ -676,10 +676,10 @@ for (const surface of ['terminal', 'desktop'] as const) {
     value.exchanges[1]!.turns![0]!.startTs = timestampAgo(h.time(), 30)
     h.setSnapshot(JSON.stringify(value))
     await h.invoke('turn.complete', turn('answer'))
-    expect((await h.text('exchange-row:1')).trim()).toMatch(/^#1 5h ago · \S/)
-    expect((await h.text('exchange-row:2')).trim()).toMatch(/^#2 now · \S/)
+    expect((await h.text('exchange-row:1')).trim()).toMatch(/^#1 5h ago [^·\s]/)
+    expect((await h.text('exchange-row:2')).trim()).toMatch(/^#2 now [^·\s]/)
     await h.press('x:1')
-    expect(await h.text()).toMatch(/#1 5h ago · \S/)
+    expect(await h.text()).toMatch(/#1 5h ago [^·\s]/)
   })
 
   test(`thread age refresh redraws only when a visible age changes on ${surface}`, async () => {
