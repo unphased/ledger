@@ -438,7 +438,7 @@ type StartOptions = {
   promptFilled?: boolean
   promptFillError?: string
   modelResponse?: (request: { model: string; prompt: string }, call: number) => { text: string } | { error: string } | Promise<{ text: string } | { error: string }>
-  view?: 'semantic' | 'chrono' | 'provenance' | 'priority' | null
+  view?: 'semantic' | 'chrono' | 'provenance' | 'priority' | 'lab' | null
   /** Record the load's view write among the registrations, to check their order. */
   traceLoadOrder?: boolean
 }
@@ -475,7 +475,7 @@ async function start(
     const stored = result.value as { value?: unknown; version?: number } | undefined
     if (!starting) loadVersion ??= stored?.version ?? 0
     if (!starting && (stored?.version ?? 0) > loadVersion!) {
-      if (stored?.value === 'semantic' || stored?.value === 'chrono' || stored?.value === 'provenance' || stored?.value === 'priority') viewChoice = stored.value
+      if (stored?.value === 'semantic' || stored?.value === 'chrono' || stored?.value === 'provenance' || stored?.value === 'priority' || stored?.value === 'lab') viewChoice = stored.value
       return result
     }
     return { value: { value: viewChoice, version: stored?.version ?? 0 } }
@@ -1363,6 +1363,28 @@ test('priority tab plots the ranked open items and pivots to chrono', async ($, 
   await pane.press({ key: 'priority:item:root' })
   expect(started.viewChoice()).toBe('chrono')
   expect(await pane.find({ key: 'ask:root' })).not.toBeUndefined()
+})
+
+test('lab tab explains its purpose and logs which clickable-row style was pressed', async ($, on) => {
+  const started = await start($, on, {}, { snapshot: provenanceSnapshot(), view: 'chrono' })
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'view-lab' })
+  expect(started.viewChoice()).toBe('lab')
+  let text = (await serializedTree(pane)).text
+  for (const part of ['Interaction lab', 'What this is for', 'How to use it', 'What to look for', 'What we know so far', 'none yet']) expect(text).toContain(part)
+  await pane.press({ key: 'lab:button' })
+  await pane.press({ key: 'lab:chip-button' })
+  for (const key of ['lab:link-row', 'lab:link-chip']) {
+    const href = String((await pane.find({ key }))!.props.text).match(/\((https:[^)]+)\)/)![1]!
+    await $.ui.press({ plugin: 'ledger', key, surface: 'terminal', link: { href } })
+  }
+  text = (await serializedTree(pane)).text
+  expect(text).not.toContain('none yet')
+  for (const row of ['A', 'B', 'C', 'D']) expect(text).toContain(`pressed ${row} `)
+  expect(started.viewChoice()).toBe('lab')
+  await pane.press({ key: 'view-chrono' })
+  expect(await pane.find({ key: 'lab:button' })).toBeUndefined()
+  await pane.unmount()
 })
 
 test('priority metric controls indicate the selection and persist it across remount and reload', async ($, on) => {
