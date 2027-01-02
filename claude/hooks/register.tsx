@@ -2788,7 +2788,7 @@ export const register: Register = on => {
       itemAges ||= item
       return formatAgo(timestamp, now)
     }
-    // Exchange rows lead with a compact age (#7 3h ago · gist), so when a row happened reads without opening it.
+    // Exchange rows lead with a compact age (#7 3h ago gist), so when a row happened reads without opening it.
     const rowAges = new Set<number>()
     const rowAge = (exchange: Exchange) => {
       const start = now ? exchangeSpan(exchange)?.start : undefined
@@ -4556,7 +4556,7 @@ export const register: Register = on => {
               const indent = exchangeOpen || solo ? 0 : terminal ? 3 : 2
               const prefix = `${' '.repeat(indent)}#${exchange.n} `
               const age = rowAge(exchange)
-              const agePart = age ? `${age} · ` : ''
+              const agePart = age ? `${age} ` : ''
               const displayLabel = name && exchangeOpen ? `${name} · ${gist}` : name || gist
               const exchangeLabel = prefix + agePart + displayLabel
               const onPress = async () => {
