@@ -233,8 +233,8 @@ declare module 'claude-code' {
       interactive: boolean
       /** The pane's search text; empty shows everything. */
       search: string
-      /** Semantic, chronological, or provenance pane topology, persisted per session. */
-      view: 'semantic' | 'chrono' | 'provenance' | 'priority'
+      /** The pane's selected tab, persisted per session. */
+      view: 'semantic' | 'chrono' | 'provenance' | 'priority' | 'lab'
       /** Effort metric used for the priority plot and ranking. */
       perfBar: boolean
       bandContext: 'chain' | 'full' | 'off'

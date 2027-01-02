@@ -91,6 +91,10 @@ For other harnesses, append CLI guidance with `agent-ledger instruction --access
 
 Select **◎ priority** in the pane to rank open items by their recorded activity and recency. The terminal plot shows effort vertically and recency horizontally (newer on the right); item colors indicate state. Select a ranked item to jump to it in the chronological view.
 
+## Interaction lab
+
+Select **∴ lab** for a developer test page that compares clickable-row styles: whole-row button, whole-row link, link chip and button chip. The page explains what to try, and its press log shows what received each click. It never changes the ledger.
+
 ## Recap
 
 The pane ends with an optional `agent-history` recap: **Now**, **Progress**, and clickable **Surfaced** item IDs (⚑ means waiting). Chips reveal the ledger's own Open/Archived rows. `[run]` refreshes the recap, `[ask]` answers an inline question, and `[open]` selects this session in agent-history through Herdr or Ghostty.

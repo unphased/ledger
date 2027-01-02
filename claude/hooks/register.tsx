@@ -6,6 +6,7 @@ import { buildBackfillPrompt, filterLedger, fromSnapshot, ledgerPath, stripLedge
 import { plotQuadrants, createPlotRasterCache, nearestPoint, plotLayout, priorityPoints } from './plot'
 import type { EffortMetric, PlotLocation } from './plot'
 export { stripLedgerTrailer } from './ledger'
+import { renderLab } from './lab'
 import { createPerf, formatPerf, utf8Bytes } from './perf'
 
 /** Display-only v3 stripping: never parses events or mutates stored messages. */
@@ -368,7 +369,9 @@ export function pressPivotTarget(element: string, target: string | null): string
 /** Members whose "move to node" input is open (semantic view). */
 const movingMembers = new Set<string>()
 /** One glyph per view: the view switch spells them out, pivot buttons use them alone. */
-const VIEW_GLYPHS = { semantic: '◇', chrono: '◷', provenance: '↑', priority: '◎' } as const
+const VIEW_GLYPHS = { semantic: '◇', chrono: '◷', provenance: '↑', priority: '◎', lab: '∴' } as const
+/** Recent presses on the lab tab's samples, newest first. */
+let labPresses: string[] = []
 let panePressVersion = 0
 
 // Older snapshots have just one turn.
@@ -4002,7 +4005,7 @@ export const register: Register = on => {
       }
       if (owns()) await update($, view, current => owns() ? targetView : current)
     }
-    const viewSwitch = <Box key="view-switch" flexDirection="row" columnGap={1}>
+    const viewSwitch = <Box key="view-switch" flexDirection="row" flexWrap="wrap" columnGap={1}>
       <Button key="view-semantic" label={paneView === 'semantic' ? `● ${VIEW_GLYPHS.semantic} semantic` : `${VIEW_GLYPHS.semantic} semantic`}
         onPress={() => update($, view, () => 'semantic')} />
       <Button key="view-chrono" label={paneView === 'chrono' ? `● ${VIEW_GLYPHS.chrono} chrono` : `${VIEW_GLYPHS.chrono} chrono`}
@@ -4011,6 +4014,8 @@ export const register: Register = on => {
         onPress={() => update($, view, () => 'provenance')} />
       <Button key="view-priority" label={paneView === 'priority' ? `● ${VIEW_GLYPHS.priority} priority` : `${VIEW_GLYPHS.priority} priority`}
         onPress={() => update($, view, () => 'priority')} />
+      <Button key="view-lab" label={paneView === 'lab' ? `● ${VIEW_GLYPHS.lab} lab` : `${VIEW_GLYPHS.lab} lab`}
+        onPress={() => update($, view, () => 'lab')} />
     </Box>
     // The node's tinted text colour, as the semantic tab draws it; fg is for text on its chip.
     const topicText = (node: TreeNode) => node.color.text ?? node.color.fg
@@ -4404,6 +4409,14 @@ export const register: Register = on => {
     })
     if (paneView === 'semantic') return perf.time('semantic', renderSemantic)
     if (paneView === 'provenance') return renderProvenance()
+    if (paneView === 'lab') return <Box flexDirection="column" rowGap={1}>
+      {staleBanner}
+      {viewSwitch}
+      {renderLab(elements, labPresses, what => {
+        labPresses = [`${new Date().toLocaleTimeString()} pressed ${what}`, ...labPresses].slice(0, 6)
+        $.ui.invalidate('ui.render')
+      })}
+    </Box>
 
     const gapRow = (n: number, indent: number) => {
       const label = threadGaps.get(n)
